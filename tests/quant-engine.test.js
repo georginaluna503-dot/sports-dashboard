@@ -647,4 +647,35 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(tRes.jointWinProb > gRes.jointWinProb, `Expected Student-t tail joint prob (${tRes.jointWinProb}) > Gaussian (${gRes.jointWinProb})`);
     assert.ok(Math.abs(tRes.legWinProbs[0] - tRes.targetLegWinProbs[0]) < 0.015);
   });
+
+  it("audit v3: guards solvePortfolioKelly, excludes ties/soccer/missing-open-odds in BacktestHarness, and honors explicit bestOf", () => {
+    const { QE, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
+    const BH = sandbox.window.BacktestHarness;
+
+    assert.equal(QE.solvePortfolioKelly([{ id: "1", prob: 0.6, odds: -110, ev: 0.1 }], 0.25, 0).length, 0);
+    assert.equal(QE.solvePortfolioKelly([{ id: "1", prob: 0.6, odds: -110, ev: 0.1 }], 0.25, NaN).length, 0);
+
+    const bhRes = BH.runMatchupBacktest([
+      { id: "tie", sport: "football", home: "KC", away: "BUF", homeScore: 20, awayScore: 20, openHomeOdds: -110, openAwayOdds: -110, dateMs: 1000 },
+      { id: "soc", sport: "soccer", home: "ARS", away: "CHE", homeScore: 2, awayScore: 1, openHomeOdds: 120, openAwayOdds: 210, dateMs: 2000 },
+      { id: "no-open", sport: "basketball", home: "BOS", away: "MIA", homeScore: 110, awayScore: 100, closeHomeOdds: -120, closeAwayOdds: 100, dateMs: 3000 }
+    ]);
+    assert.equal(bhRes.count, 0);
+
+    const propRes = BH.runPropBacktest([
+      { player: "Test", market: "Points", sport: "basketball", line: 20, actual: 20, history: [18, 22, 19, 21] }
+    ]);
+    assert.equal(propRes.count, 0);
+
+    const tBo3 = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player A", homeName: "Player B", sportCat: "tennis", leagueCode: "Wimbledon",
+      baseProbHome: 0.6, gameObj: { id: "t1", name: "Wimbledon Women", bestOf: 3 }
+    });
+    const tBo5 = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player A", homeName: "Player B", sportCat: "tennis", leagueCode: "Wimbledon",
+      baseProbHome: 0.6, gameObj: { id: "t2", name: "Wimbledon Men", bestOf: 5 }
+    });
+    assert.ok(tBo5.probHome > tBo3.probHome);
+  });
 });
