@@ -1,5 +1,5 @@
 /* Lightweight PWA Service Worker — Offline Shell & Font Cache */
-const CACHE_NAME = "quant-sports-v1.6.6";
+const CACHE_NAME = "quant-sports-v1.6.7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -32,14 +32,14 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {})).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => Promise.all(SHELL_ASSETS.map((asset) => cache.add(asset).catch(() => {})))).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith("quant-sports-") && k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -65,7 +65,7 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       }).catch(() => cached);
-      return cached || networkFetch;
+      return networkFetch.then((res) => res || cached || new Response("Offline: resource unavailable", { status: 503 }));
     })
   );
 });

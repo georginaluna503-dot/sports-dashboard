@@ -97,6 +97,30 @@
 
 
   /* ─── Sport-Specific Simulation Engines: footballsim, fbsimcore, basket-simulation, ZenGM ─── */
+  function sampleGamma(rng, shape, scale) {
+    const a = Math.max(1e-6, Number(shape) || 1e-6);
+    const s = Math.max(1e-9, Number(scale) || 1e-9);
+    if (a < 1) {
+      const u = Math.max(1e-12, rng());
+      return sampleGamma(rng, a + 1, s) * Math.pow(u, 1 / a);
+    }
+    const d = a - 1 / 3, c = 1 / Math.sqrt(9 * d);
+    for (;;) {
+      let x, v;
+      do { x = sampleStandardNormal(rng); v = 1 + c * x; } while (v <= 0);
+      v = v * v * v;
+      const u = Math.max(1e-12, rng());
+      if (u < 1 - 0.0331 * x * x * x * x) return d * v * s;
+      if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v * s;
+    }
+  }
+  function sampleNegBin(rng, mu, variance) {
+    const m = Math.max(0.05, Number(mu) || 0.05);
+    const v = Math.max(m * 1.05, Number(variance) || m * 1.2);
+    const r = (m * m) / Math.max(1e-6, v - m);
+    return samplePoisson(rng, sampleGamma(rng, r, m / r));
+  }
+
   function simulateFootballSim({ featH, featA, eloH, eloA, baseAvg = 1.35, mktTotal = 2.65, trials = 350, seedKey = "" }, deps = {}) {
     const { fitDixonColesForSport, normalizeTeamKey } = deps;
     // footballsim (Intent-Action-Physics discrete 90-min zone & fatigue simulator)
@@ -392,8 +416,8 @@
       const lH = Math.max(0.2, Number(lamH) || (projTotal + expectedMargin) * 0.5);
       const lA = Math.max(0.2, Number(lamA) || (projTotal - expectedMargin) * 0.5);
       for (let i = 0; i < nTrials; i++) {
-        const h = samplePoisson(rng, lH);
-        const a = samplePoisson(rng, lA);
+        const h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + 0.14 * lH)) : samplePoisson(rng, lH);
+        const a = sportCat === "baseball" ? sampleNegBin(rng, lA, lA * (1 + 0.14 * lA)) : samplePoisson(rng, lA);
         sumH += h; sumA += a;
         if (h > a) homeWins++; else if (h === a) ties++;
         if (hasSp) {

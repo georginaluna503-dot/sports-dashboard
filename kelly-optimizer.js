@@ -76,6 +76,9 @@
     }
 
     function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = 0.25) {
+      // DEVELOPER: reject malformed controls before constructing covariance.
+      if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(maxGrossExposure) || maxGrossExposure <= 0) return [];
+      mult = Math.min(1, mult); maxGrossExposure = Math.min(1, maxGrossExposure);
       const active = bets.filter(b => b && b.ev > 0 && b.prob > 0.01 && b.prob < 0.99 && Number.isFinite(b.odds) && b.odds !== 0);
       if (!active.length) return [];
       const n = active.length;

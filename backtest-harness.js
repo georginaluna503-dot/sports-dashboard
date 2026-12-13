@@ -9,7 +9,7 @@
 
   function toDecimal(american) {
     const a = Number(american);
-    if (!Number.isFinite(a) || a === 0) return 2.0;
+    if (!Number.isFinite(a) || a === 0) return NaN;
     return a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a);
   }
   function toImpliedProb(american) {
@@ -78,7 +78,7 @@
     const state = {
       scores: [],
       props: [],
-      standings: opts.standings || [],
+      standings: [], // DEVELOPER: current standings are future information
       selectedBook: "pinnacle",
       bankroll: 1000,
       kellyMult: 0.25,
@@ -100,10 +100,15 @@
 
     for (let i = 0; i < sorted.length; i++) {
       const g = sorted[i];
+      const gDateMs = Number(g.dateMs ?? g.startTimestamp);
+      if (!Number.isFinite(gDateMs) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore)) || Number(g.homeScore) === Number(g.awayScore) || ["soccer", "golf", "racing"].includes(g.sport) || !Number.isFinite(toDecimal(g.openHomeOdds)) || !Number.isFinite(toDecimal(g.openAwayOdds))) continue;
       const homeWon = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
-      // Build prior history strictly from games BEFORE index i (walk-forward)
-      const priorGames = sorted.slice(0, i).map(pg => ({
+      // Build prior history strictly from concluded games BEFORE gDateMs (walk-forward)
+      const priorGames = sorted.slice(0, i).filter(pg => {
+        const pgAvail = Number(pg.availableAt ?? pg.endTimestamp ?? (Number(pg.dateMs ?? pg.startTimestamp ?? 0) + 86400000));
+        return Number.isFinite(pgAvail) && pgAvail < gDateMs;
+      }).map(pg => ({
         ...pg,
         sport: pg.sport || "basketball",
         league: pg.league || "nba",
@@ -116,7 +121,7 @@
       }));
       state.scores = priorGames;
 
-      const openNV = QE.noVigTwoWay(g.openHomeOdds || g.closeHomeOdds, g.openAwayOdds || g.closeAwayOdds);
+      const openNV = QE.noVigTwoWay(g.openHomeOdds, g.openAwayOdds);
       const closeNV = QE.noVigTwoWay(g.closeHomeOdds, g.closeAwayOdds);
       const baseProbHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : 0.5;
 
@@ -136,10 +141,8 @@
         gameObj: {
           id: g.id,
           startTimestamp: g.dateMs || 0,
-          awayScore: g.awayScore,
-          homeScore: g.homeScore,
-          homeOdds: g.openHomeOdds || g.closeHomeOdds,
-          awayOdds: g.openAwayOdds || g.closeAwayOdds
+          homeOdds: g.openHomeOdds,
+          awayOdds: g.openAwayOdds
         }
       });
 
@@ -151,8 +154,8 @@
       outcomes.push(homeWon);
 
       // Evaluate bet at opening line vs closing no-vig fair prob (CLV)
-      const openHomeOdds = g.openHomeOdds || g.closeHomeOdds;
-      const openAwayOdds = g.openAwayOdds || g.closeAwayOdds;
+      const openHomeOdds = g.openHomeOdds;
+      const openAwayOdds = g.openAwayOdds;
       const evHome = QE.expectedValue(pModel, openHomeOdds);
       const evAway = QE.expectedValue(1 - pModel, openAwayOdds);
 
@@ -173,7 +176,7 @@
     }
 
     return {
-      count: sorted.length,
+      count: outcomes.length,
       brier: brierScore(modelPreds, outcomes),
       marketBrier: brierScore(marketPreds, outcomes),
       logLoss: logLoss(modelPreds, outcomes),
@@ -198,6 +201,7 @@
     const outcomes = [];
 
     for (const p of historicalProps || []) {
+      if (!Number.isFinite(p.actual) || !Number.isFinite(p.line) || p.actual === p.line) continue;
       const hist = (p.history || []).filter(Number.isFinite);
       if (hist.length < 2) continue;
 

@@ -1404,7 +1404,7 @@
   function calibrateProbability(rawProb, sportCat = null) {
     const p = clampProb(rawProb), cal = getActiveCalibrationParams(sportCat);
     const pPlatt = clampProb(1 / (1 + Math.exp(-(cal.temp * safeLogit(p) + cal.bias))));
-    const bins = ratingStore.calibration?.probCal?.bins || [];
+    const bins = []; // DEVELOPER: no in-sample bin correction in production.
     if (bins.length) {
       const bIdx = Math.min(bins.length - 1, Math.max(0, Math.floor(pPlatt * bins.length)));
       const b = bins[bIdx];
@@ -1491,7 +1491,7 @@
     ratingStore.calibration.sigmaBySport = sigmaBySport;
     const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
     _engineVersion++;
-    ratingStore.calibration.probCal = { temp: fit.temp, bias: fit.bias, brierCal: metrics.brierCal, eceCal: metrics.eceCal, sampleCount: samples.length, espnCount, sourceLabel, bins: metrics.bins };
+    ratingStore.calibration.probCal = { evaluationScope: "in-sample-not-held-out", temp: fit.temp, bias: fit.bias, brierCal: metrics.brierCal, eceCal: metrics.eceCal, sampleCount: samples.length, espnCount, sourceLabel, bins: metrics.bins };
     runEspnPropCalibration({ log: false });
     if (log) logMath(`Calibrated via ${sourceLabel}: T=${fit.temp.toFixed(3)}, Brier=${metrics.brierCal !== null ? metrics.brierCal.toFixed(4) : "--"}`, "ok");
     return ratingStore.calibration.probCal;
@@ -1790,7 +1790,7 @@
     if (sportCat === "tennis") {
       // Markov Chain: Points -> Games -> Sets -> Match (alanakil/tennis_as_a_markov_chain)
       const pPointH = clampProb(0.5 + (0.55 * (effBaseProbHome - 0.5) + 0.45 * (glickoProbHome - 0.5) + spforgeLogitAdj * 0.18) * 0.14);
-      const bestOf5 = /WIMBLEDON|US OPEN|FRENCH OPEN|ROLAND GARROS|AUSTRALIAN OPEN|GRAND SLAM/i.test(String(leagueCode || gameObj?.name || ""));
+      const bestOf5 = Number(gameObj?.bestOf) === 5;
       sportModelProbHome = tennisMatchProbFromPoint(pPointH, bestOf5);
     } else if (sportCat === "racing") {
       // Plackett-Luce pairwise logistic strength (RoPillay / Yamauchi)
@@ -1799,8 +1799,8 @@
     } else if (sportCat === "esports") {
       // Bradley-Terry map win prob -> Bo3 / Bo5 series (Downey112/mpl-my-s18-ml-predictor)
       const pMapH = clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj) * 0.85 + 0.075);
-      const isBo5 = /BO5|GRAND FINAL/i.test(String(leagueCode || gameObj?.name || ""));
-      sportModelProbHome = isBo5
+      const isBo5 = Number(gameObj?.bestOf) === 5;
+      sportModelProbHome = Number(gameObj?.bestOf) === 1 ? pMapH : isBo5
         ? clampProb(Math.pow(pMapH, 3) * (1 + 3 * (1 - pMapH) + 6 * Math.pow(1 - pMapH, 2)))
         : clampProb(pMapH * pMapH * (3 - 2 * pMapH));
     } else if (sportCat === "mma" || sportCat === "boxing") {
@@ -1816,7 +1816,7 @@
       if (dcFit && dcFit.atkMap.has(hNorm) && dcFit.atkMap.has(aNorm)) {
         const dcMu0 = Number.isFinite(dcFit.mu0) ? dcFit.mu0 : Math.log(base.avg);
         const maxLam = sportCat === "soccer" ? 4.2 : 6.5;
-        const rawDcH = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(hNorm) + dcFit.defMap.get(aNorm) + dcFit.homeAdv), base.minTeam, maxLam);
+        const rawDcH = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(hNorm) + dcFit.defMap.get(aNorm) + (isNeutral ? 0 : dcFit.homeAdv)), base.minTeam, maxLam);
         const rawDcA = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(aNorm) + dcFit.defMap.get(hNorm)), base.minTeam, maxLam);
         lamH = clamp(0.55 * rawDcH + 0.45 * preHome, base.minTeam, maxLam);
         lamA = clamp(0.55 * rawDcA + 0.45 * preAway, base.minTeam, maxLam);
@@ -1917,7 +1917,7 @@
     } else if (sportCat === "basketball") {
       // Pace-adjusted Net Efficiency + basket-simulation + ZenGM + Pythagorean Log5
       const b2bPts = (restH <= 30 ? -1.8 : 0) - (restA <= 30 ? -1.8 : 0);
-      const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + base.homeAdv + b2bPts;
+      const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + (isNeutral ? 0 : base.homeAdv) + b2bPts;
       effSimMargin = 0.65 * expectedMargin + 0.35 * netEffMargin;
       const paceFactor = clamp(0.25 * (featH.atk + featH.def + featA.atk + featA.def), 0.90, 1.10);
       projTotal = hasLivePointTotal ? (0.76 * mktTotal + 0.24 * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
@@ -2018,8 +2018,8 @@
     let rawHome, rawAway, simHomeScore, simAwayScore;
     if (sportCat === "tennis" || sportCat === "esports") {
       const bestOf5 = sportCat === "tennis"
-        ? /WIMBLEDON|US OPEN|FRENCH OPEN|ROLAND GARROS|AUSTRALIAN OPEN|GRAND SLAM/i.test(String(leagueCode || gameObj?.name || ""))
-        : /BO5|GRAND FINAL/i.test(String(leagueCode || gameObj?.name || ""));
+        ? Number(gameObj?.bestOf) === 5
+        : Number(gameObj?.bestOf) === 5;
       const maxWin = bestOf5 ? 3 : 2;
       const pFav = Math.max(ensembleHome, ensembleAway);
       const loserSets = Math.min(maxWin - 1, Math.max(0, Math.round((1 - pFav) * (bestOf5 ? 2.5 : 1.6))));
@@ -2396,7 +2396,7 @@
       if (hasProfile || useFullSim) {
         const mcRes = runPropMonteCarlo({ line, projection, sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: hasProfile ? mcCount : Math.min(200, mcCount) });
         mcOverProb = mcRes.mcOverProb;
-        if (hasProfile) {
+        if (hasProfile && probRes.dist !== "POISSON_BINOMIAL") {
           const ctxRecentVals = (profile?.recentVals || []).map(v => Math.max(0, Number((v * contextMult).toFixed(2))));
           const mcmcRes = runMcmcPropPosterior({ line, bayesMean: projection, sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey });
           mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
@@ -2515,7 +2515,7 @@
     });
     const portInputs = evaluated.filter(p => p.signal !== "PASS" && p.propKelly > 0).map(p => ({
       id: p.id, gameId: p.gameId, sport: p.sport, market: p.market, player: p.player, team: p.team,
-      prob: p.chosenProb, odds: p.sideLean === "OVER" ? (p.overOdds || -110) : (p.underOdds || -110),
+      prob: p.chosenProb, odds: p.sideLean === "OVER" ? p.overOdds : p.underOdds,
       ev: p.evPct / 100, posteriorSd: 0.04
     }));
     const portOut = new Map(solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult).map(b => [b.id, b.portfolioKellyPct]));
@@ -2709,7 +2709,7 @@
       }
       const sim = runEnsembleSimulationForMatchup({
         awayName: g.awayFull || g.away, homeName: g.homeFull || g.home,
-        sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread, gameObj: { ...g, overUnder: line.overUnder || g.overUnder }
+        sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread, gameObj: { ...g, overUnder: line.overUnder }
       });
       const mlHomeShare = blendLogitProbability(nvHome, sim.probHome, state.settings.bbWeight);
       const mlAwayShare = clampProb(1 - mlHomeShare);
