@@ -1,0 +1,650 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function loadQuantEngine(customState = {}) {
+  const root = path.join(__dirname, "..");
+  const state = {
+    scores: [],
+    props: [],
+    futures: [],
+    providers: [],
+    betBetterRankings: [],
+    betBetterPredictions: [],
+    standings: [],
+    teamHistory: {},
+    leagueStats: {},
+    pregameSnapshots: {},
+    filters: { sportsbook: "PRIMARY" },
+    settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+    dataSettings: { minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 250 },
+    ...customState
+  };
+
+  const sandbox = {
+    window: {},
+    console,
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    JSON,
+    isNaN,
+    isFinite,
+    parseFloat,
+    parseInt
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "kelly-optimizer.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
+  const QE = sandbox.window.QuantEngine;
+  QE.configure({
+    getState: () => state,
+    log: () => {},
+    fmtGameDateTime: (ts) => (ts ? new Date(ts).toISOString() : "Date TBD"),
+    dedupeGamesList: (list) => list
+  });
+  return { QE, state, sandbox, root };
+}
+
+describe("QuantEngine Regression Suite", () => {
+  it("exposes SPORT_MODELS registry and LRU caches", () => {
+    const { QE } = loadQuantEngine();
+    assert.ok(QE.SPORT_MODELS.basketball);
+    assert.ok(QE.SPORT_MODELS.baseball);
+    assert.ok(QE.SPORT_MODELS.soccer);
+    assert.equal(QE.SPORT_MODELS.baseball.family, "negbin_pythagorean_log5");
+  });
+
+  it("de-vigs 2-way and 3-way soccer markets accurately via noVigMultiWay", () => {
+    const { QE } = loadQuantEngine();
+    const [pA, pH] = QE.noVigMultiWay([-110, -110]);
+    assert.ok(Math.abs(pA - 0.5) < 1e-6);
+    assert.ok(Math.abs(pH - 0.5) < 1e-6);
+
+    const [sA, sD, sH] = QE.noVigMultiWay([240, 230, 120]);
+    assert.ok(Math.abs(sA + sD + sH - 1.0) < 1e-5);
+    assert.ok(sH > sD && sH > sA);
+  });
+
+  it("computes overdispersed Negative Binomial PMF for MLB", () => {
+    const { QE } = loadQuantEngine();
+    const p4 = QE.negBinPMF(4, 4.5, 9.2);
+    assert.ok(Number.isFinite(p4) && p4 > 0 && p4 < 1);
+  });
+
+  it("caps portfolio Kelly gross exposure at maxGrossExposure", () => {
+    const { QE } = loadQuantEngine();
+    const bets = Array.from({ length: 10 }, (_, i) => ({
+      id: `b${i}`,
+      gameId: `g${i}`,
+      sport: "basketball",
+      market: "Points",
+      player: `Player ${i}`,
+      team: `T${i}`,
+      prob: 0.64,
+      odds: -110,
+      ev: 0.22,
+      posteriorSd: 0.03
+    }));
+    const sized = QE.solvePortfolioKelly(bets, 0.25, 0.25);
+    const totalPct = sized.reduce((acc, b) => acc + (b.portfolioKellyPct || 0), 0);
+    assert.ok(totalPct <= 25.01, `Expected <= 25%, got ${totalPct}`);
+    assert.ok(totalPct > 0);
+  });
+
+  it("freezes closing lines in pregameSnapshots when game is live or completed", () => {
+    const { QE, state } = loadQuantEngine({
+      scores: [
+        {
+          id: "g_live",
+          sport: "basketball",
+          league: "NBA",
+          away: "LAL",
+          home: "BOS",
+          awayFull: "Los Angeles Lakers",
+          homeFull: "Boston Celtics",
+          startTimestamp: Date.now() - 1800_000,
+          status: "Q3 5:12",
+          statusState: "in",
+          completed: false,
+          awayMl: 250,
+          homeMl: -310,
+          homeSpread: -7.5,
+          overUnder: 224.5
+        }
+      ],
+      pregameSnapshots: {
+        g_live: {
+          openHomeMl: -150,
+          openAwayMl: 130,
+          openSpread: -3.0,
+          closeHomeMl: -155,
+          closeAwayMl: 135,
+          closeSpread: -3.5,
+          capturedAt: Date.now() - 7200_000
+        }
+      }
+    });
+    const evaluated = QE.evaluateAllMatchups(state.scores);
+    assert.equal(evaluated.length, 1);
+    assert.equal(state.pregameSnapshots.g_live.closeHomeMl, -155);
+    assert.equal(state.pregameSnapshots.g_live.closeSpread, -3.5);
+  });
+
+  it("resolves numeric game startTimestamp on evaluated props for chronological sorting", () => {
+    const tEarly = Date.now() + 3600_000;
+    const tLate = Date.now() + 7200_000;
+    const { QE, state } = loadQuantEngine({
+      scores: [
+        { id: "g1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", startTimestamp: tLate, status: "Scheduled", completed: false },
+        { id: "g2", sport: "basketball", league: "NBA", away: "MIA", home: "NYK", startTimestamp: tEarly, status: "Scheduled", completed: false }
+      ],
+      props: [
+        { id: "p1", gameId: "g1", sport: "basketball", league: "NBA", player: "Player Late", team: "LAL", matchup: "LAL @ BOS", market: "Points", line: 24.5, overOdds: -110, underOdds: -110 },
+        { id: "p2", gameId: "g2", sport: "basketball", league: "NBA", player: "Player Early", team: "MIA", matchup: "MIA @ NYK", market: "Points", line: 21.5, overOdds: -110, underOdds: -110 }
+      ]
+    });
+    QE.evaluateAllProps();
+    assert.equal(state.props.find(p => p.id === "p1").startTimestamp, tLate);
+    assert.equal(state.props.find(p => p.id === "p2").startTimestamp, tEarly);
+    const sorted = [...state.props].sort((a, b) => a.startTimestamp - b.startTimestamp);
+    assert.equal(sorted[0].id, "p2");
+    assert.equal(sorted[1].id, "p1");
+  });
+
+  it("rejects synthetic datasets in BacktestHarness", () => {
+    const { sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
+    const BH = sandbox.window.BacktestHarness;
+    const res = BH.runFullSuite(null);
+    assert.equal(res.error ? true : false, true);
+    assert.match(res.error, /Synthetic data is disabled/i);
+  });
+
+  it("models situational weather, altitude, and QB injury shocks via computeSituationalModifiers", () => {
+    const { QE } = loadQuantEngine();
+    QE.ratingStore.injuries.set("patrickmahomes", { team: "Kansas City Chiefs", position: "QB", statusCode: "out" });
+
+    const windyColdNfl = QE.computeSituationalModifiers({
+      sport: "football",
+      home: "KC",
+      homeFull: "Kansas City Chiefs",
+      away: "BUF",
+      awayFull: "Buffalo Bills",
+      weather: { tempF: 18, windMph: 22, precip: true, isIndoor: false, isHighAltitude: false }
+    }, "football");
+    assert.ok(windyColdNfl.totalMult < 0.90, `expected <0.90 totalMult, got ${windyColdNfl.totalMult}`);
+    assert.ok(windyColdNfl.passMult < 0.85, `expected <0.85 passMult, got ${windyColdNfl.passMult}`);
+    assert.ok(windyColdNfl.logitAdj < -0.15, `expected negative home QB out logitAdj, got ${windyColdNfl.logitAdj}`);
+    assert.ok(windyColdNfl.flags.some(f => /Wind 22mph/i.test(f)));
+    assert.ok(windyColdNfl.flags.some(f => /Home QB OUT/i.test(f)));
+
+    const indoorNfl = QE.computeSituationalModifiers({
+      sport: "football",
+      home: "DET",
+      away: "MIN",
+      weather: { tempF: 18, windMph: 25, precip: true, isIndoor: true, isHighAltitude: false }
+    }, "football");
+    assert.equal(indoorNfl.totalMult, 1.0);
+    assert.equal(indoorNfl.passMult, 1.0);
+
+    const coorsMlb = QE.computeSituationalModifiers({
+      sport: "baseball",
+      home: "COL",
+      away: "LAD",
+      weather: { isIndoor: false, isHighAltitude: true }
+    }, "baseball");
+    assert.ok(coorsMlb.totalMult >= 1.11, `expected Coors altitude boost, got ${coorsMlb.totalMult}`);
+  });
+
+  it("estimates prop/game correlations and shrinks correlated portfolio Kelly stakes", () => {
+    const { QE } = loadQuantEngine();
+    const qbPass = { gameId: "nfl_1", sport: "football", team: "KC", player: "Patrick Mahomes", market: "Pass Yards", side: "OVER", ev: 0.06, prob: 0.57, odds: -110 };
+    const wrRec = { gameId: "nfl_1", sport: "football", team: "KC", player: "Travis Kelce", market: "Receiving Yards", side: "OVER", ev: 0.06, prob: 0.57, odds: -110 };
+    const sameOpp = { gameId: "nfl_1", sport: "football", team: "KC", player: "Patrick Mahomes", market: "Pass Yards", side: "UNDER", ev: 0.06, prob: 0.57, odds: -110 };
+    const otherGame = { gameId: "nfl_2", sport: "football", team: "BUF", player: "Josh Allen", market: "Pass Yards", side: "OVER", ev: 0.06, prob: 0.57, odds: -110 };
+
+    const rQbWr = QE.estimateBetCorrelation(qbPass, wrRec);
+    const rSameOpp = QE.estimateBetCorrelation(qbPass, sameOpp);
+    const rCrossGame = QE.estimateBetCorrelation(qbPass, otherGame);
+
+    assert.ok(rQbWr > 0.35, `expected positive QB-WR correlation, got ${rQbWr}`);
+    assert.equal(rSameOpp, -0.95);
+    assert.ok(rCrossGame > 0 && rCrossGame < 0.05, `expected small macro same-sport corr, got ${rCrossGame}`);
+
+    const corrAlloc = QE.solvePortfolioKelly([qbPass, wrRec], 0.50, 0.25);
+    const indepAlloc = QE.solvePortfolioKelly([qbPass, { ...wrRec, gameId: "nfl_other_game" }], 0.50, 0.25);
+    const corrSum = corrAlloc.reduce((s, x) => s + x.portfolioKellyPct, 0);
+    const indepSum = indepAlloc.reduce((s, x) => s + x.portfolioKellyPct, 0);
+    assert.ok(corrSum < indepSum, `expected correlated sum (${corrSum}) < independent sum (${indepSum})`);
+  });
+
+  it("computes walk-forward ROI/CLV t-stats, p-values, and per-bet CLV records", () => {
+    const { sandbox, state, root } = loadQuantEngine();
+    // Stub browser globals expected by espn-historical-odds.js
+    sandbox.window.fetch = async () => ({ ok: false, status: 404 });
+    sandbox.fetch = sandbox.window.fetch;
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+
+    const games = [];
+    const snaps = {};
+    const baseTs = Date.now() - 10 * 86400_000;
+    for (let i = 0; i < 8; i++) {
+      const id = `wf_${i}`;
+      games.push({
+        id,
+        sport: "basketball",
+        league: "NBA",
+        away: i % 2 === 0 ? "LAL" : "MIA",
+        home: i % 2 === 0 ? "BOS" : "NYK",
+        awayFull: i % 2 === 0 ? "Los Angeles Lakers" : "Miami Heat",
+        homeFull: i % 2 === 0 ? "Boston Celtics" : "New York Knicks",
+        startTimestamp: baseTs + i * 86400_000,
+        completed: true,
+        homeScore: (i % 3 !== 0) ? 114 : 102,
+        awayScore: (i % 3 !== 0) ? 101 : 108,
+        hasRealMl: true, source: "ESPN",
+        homeMl: 130,
+        awayMl: -150
+      });
+      snaps[id] = {
+        openHomeMl: 145 + (i % 3) * 10,
+        openAwayMl: -175,
+        closeHomeMl: 130,
+        closeAwayMl: -150,
+        frozen: true
+      };
+    }
+    state.pregameSnapshots = snaps;
+    sandbox.window.EspnHistoricalOdds.configure({ getState: () => state });
+    const bt = sandbox.window.EspnHistoricalOdds.runEspnWalkForwardBacktest(games, -50);
+    assert.equal(bt.totalGames, 8);
+    assert.ok(bt.bets >= 4, `expected >=4 bets, got ${bt.bets}`);
+    assert.ok(Number.isFinite(bt.roiTStat), `expected finite roiTStat, got ${bt.roiTStat}`);
+    assert.ok(bt.roiPValue >= 0 && bt.roiPValue <= 1, `expected valid roiPValue, got ${bt.roiPValue}`);
+    assert.ok(Number.isFinite(bt.clvTStat), `expected finite clvTStat, got ${bt.clvTStat}`);
+    assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
+  });
+
+  it("computes cross-book line shopping deltas via buildEvaluatedProps", () => {
+    const { QE } = loadQuantEngine();
+    const props = [
+      { id: "p1", sport: "basketball", league: "NBA", player: "Nikola Jokic", team: "DEN", matchup: "DEN @ LAL", market: "Points", line: 26.5, overOdds: -130, underOdds: -130, sportsbook: "ESPN BET" },
+      { id: "p2", sport: "basketball", league: "NBA", player: "Nikola Jokic", team: "DEN", matchup: "DEN @ LAL", market: "Points", line: 26.5, overOdds: -105, underOdds: -105, sportsbook: "DraftKings" }
+    ];
+    const out = QE.buildEvaluatedProps(props);
+    const p1 = out.find(p => p.id === "p1");
+    assert.ok(p1);
+    const p2 = out.find(p => p.id === "p2");
+    assert.ok(p1.bestBook && p2.bestBook);
+    assert.ok(Math.max(p1.lineShopDeltaCents || 0, p2.lineShopDeltaCents || 0) > 0);
+  });
+
+  it("round-trips Bet Ledger CSV via ImportExportUtils", () => {
+    const ie = require("../import-export.js");
+    const sample = [{
+      id: "led-1", createdAt: "2026-12-11T12:00:00Z", type: "MARKET",
+      sport: "basketball", league: "NBA", gameId: "401", matchup: "BOS @ NYK",
+      selection: "BOS ML", side: "HOME", line: null, odds: -135, fairOdds: -150,
+      modelProb: 0.6, evPct: 4.5, stakeUnits: 1.5, sportsbook: "DraftKings",
+      status: "WIN", pnlUnits: 1.11, closingOdds: -145, clvPct: 1.8
+    }];
+    const csv = ie.formatLedgerCsv(sample);
+    const parsed = ie.parseLedgerCsv(csv);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].selection, "BOS ML");
+    assert.equal(parsed[0].odds, -135);
+    assert.equal(parsed[0].pnlUnits, 1.11);
+  });
+
+  it("includes situationalCalibration in runEspnWalkForwardBacktest", () => {
+    const { sandbox, state } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({ getState: () => state });
+    const games = [
+      { id: "s1", source: "ESPN", sport: "football", league: "NFL", home: "BUF", away: "MIA", homeFull: "Buffalo Bills", awayFull: "Miami Dolphins", homeScore: 24, awayScore: 10, completed: true, startTimestamp: 1700000000000, homeMl: -130, awayMl: 110, weather: { windMph: 22, tempF: 28, isIndoor: false } },
+      { id: "s2", source: "ESPN", sport: "baseball", league: "MLB", home: "COL", away: "LAD", homeFull: "Colorado Rockies", awayFull: "Los Angeles Dodgers", homeScore: 8, awayScore: 6, completed: true, startTimestamp: 1700100000000, homeMl: 140, awayMl: -160, weather: { isHighAltitude: true } }
+    ];
+    const bt = EHO.runEspnWalkForwardBacktest(games, 0);
+    assert.ok(bt.situationalCalibration);
+    assert.ok(typeof bt.situationalCalibration.weather.recommendedScale === "number");
+    assert.ok(typeof bt.situationalCalibration.altitude.recommendedScale === "number");
+  });
+
+  it("extracts player stats from boxscore.players and team efficiency from boxscore.teams", () => {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state,
+      ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey,
+      normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey,
+      parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample,
+      buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+    const sampleSummary = {
+      header: { id: "401999111" },
+      predictor: { homeTeam: { gameProjection: 64.5 } },
+      boxscore: {
+        players: [{
+          team: { displayName: "Boston Celtics", abbreviation: "BOS" },
+          statistics: [{
+            labels: ["PTS", "REB", "AST"],
+            athletes: [{ athlete: { id: "42", displayName: "Jayson Tatum" }, stats: ["31", "9", "5"] }]
+          }]
+        }],
+        teams: [{
+          team: { displayName: "Boston Celtics", abbreviation: "BOS" },
+          statistics: [
+            { name: "fieldGoalPct", displayValue: "51.4" },
+            { name: "threePointFieldGoalPct", displayValue: "41.2" },
+            { name: "turnovers", displayValue: "10" },
+            { name: "totalRebounds", displayValue: "46" }
+          ]
+        }, {
+          team: { displayName: "Miami Heat", abbreviation: "MIA" },
+          statistics: [
+            { name: "fieldGoalPct", displayValue: "43.1" },
+            { name: "threePointFieldGoalPct", displayValue: "33.0" },
+            { name: "turnovers", displayValue: "15" },
+            { name: "totalRebounds", displayValue: "38" }
+          ]
+        }]
+      }
+    };
+    const pCount = EHO.parseEspnBoxScoreJson(sampleSummary, "basketball", "NBA");
+    const tCount = EHO.parseEspnTeamBoxStatsJson(sampleSummary, "basketball", "NBA");
+    assert.equal(pCount, 3);
+    assert.equal(tCount, 2);
+    assert.ok(QE.ratingStore.teamEfficiency.has("basketball|bostonceltics"));
+    assert.ok(QE.ratingStore.espnPredictor.get("basketball|401999111").homeProb > 0.64);
+  });
+
+  it("removes home-field advantage on neutralSite games and applies team efficiency/splits", () => {
+    const { QE } = loadQuantEngine();
+    const baseGame = { id: "g_hfa", sport: "basketball", league: "NBA", home: "BOS", homeFull: "Boston Celtics", away: "MIA", awayFull: "Miami Heat", homeMl: -110, awayMl: -110, hasRealMl: true, neutralSite: false };
+    const neutGame = { ...baseGame, id: "g_neut", neutralSite: true };
+    const res = QE.evaluateAllMatchups([baseGame, neutGame]);
+    const evalHome = res.find(r => r.id === "g_hfa");
+    const evalNeut = res.find(r => r.id === "g_neut");
+    assert.ok(evalHome?.sim && evalNeut?.sim && evalHome.sim.probHome > evalNeut.sim.probHome, "Neutral site should remove home-court advantage");
+  });
+
+  it("P0-1: solves equal-mean/var portfolio Kelly to 0.25 each and guards aliased projectCappedSimplex", () => {
+    const { QE } = loadQuantEngine();
+    assert.throws(() => {
+      const arr = [0.6, 0.6];
+      QE.projectCappedSimplex(arr, [0, 1], [0.5, 0.5], 1.0, arr);
+    }, /must differ/);
+    const out1 = new Array(4).fill(0);
+    QE.projectCappedSimplex([0.4, 0.4, 0.4, 0.4], [0, 1, 2, 3], [0.5, 0.5, 0.5, 0.5], 1.0, out1);
+    assert.ok(Math.abs(out1.reduce((a, b) => a + b, 0) - 1.0) < 1e-9);
+    for (const w of out1) assert.ok(Math.abs(w - 0.25) < 1e-9);
+    const out2 = new Array(4).fill(0);
+    QE.projectCappedSimplex([0.9, 0.3, 0.3, 0.3], [0, 1, 2, 3], [0.5, 0.5, 0.5, 0.5], 1.0, out2);
+    assert.ok(Math.abs(out2[0] - 0.5) < 1e-9);
+    assert.ok(Math.abs(out2.reduce((a, b) => a + b, 0) - 1.0) < 1e-9);
+    const legs = [1, 2, 3, 4].map(i => ({
+      id: `leg_${i}`, gameId: `g_${i}`, sport: "basketball", player: `P${i}`, market: "Points",
+      prob: 0.70, odds: 100, ev: 0.40, posteriorSd: 0.01
+    }));
+    const res = QE.solvePortfolioKelly(legs, 1.0, 1.0);
+    const weights = res.map(r => r.portfolioKellyPct / 100);
+    assert.ok(weights.every(w => Math.abs(w - weights[0]) < 1e-6));
+  });
+
+  it("P0-2: includes market in computePropOverUnderProb cache key", () => {
+    const { QE } = loadQuantEngine();
+    const a = QE.computePropOverUnderProb({ line: 2.5, projection: 2.5, sd: 1.2, market: "FG Made", sport: "basketball" });
+    const b = QE.computePropOverUnderProb({ line: 2.5, projection: 2.5, sd: 1.2, market: "Quarters with 2+", sport: "basketball" });
+    assert.notEqual(a.overProb, b.overProb);
+  });
+
+  it("P0-3: returns null for missing odds and sets ev/edge to null when one side lacks a price", () => {
+    const { QE } = loadQuantEngine();
+    assert.equal(QE.impliedProb(null), null);
+    assert.equal(QE.decimalFromAmerican(null), null);
+    QE.recordPlayerStatSample({ player: "Test Player", sport: "basketball", league: "NBA", marketKey: "Points", value: 26, sampleKey: "g1" });
+    QE.recordPlayerStatSample({ player: "Test Player", sport: "basketball", league: "NBA", marketKey: "Points", value: 28, sampleKey: "g2" });
+    const out = QE.buildEvaluatedProps([{
+      id: "p_one_side", player: "Test Player", team: "BOS", sport: "basketball", league: "NBA",
+      market: "Points", line: 24.5, overOdds: -110, underOdds: null, sportsbook: "TestBook"
+    }]);
+    assert.equal(out[0].evPct, null);
+    assert.equal(out[0].propKelly, 0);
+    assert.equal(out[0].edgePct, null);
+    assert.equal(out[0].playRec, "NO PRICE");
+  });
+
+  it("P0-4: clears injuries, teamInjuries, and lineups in resetEngine", () => {
+    const { QE } = loadQuantEngine();
+    QE.ratingStore.injuries.set("k1", { player: "A" });
+    QE.ratingStore.injuries.set("k2", { player: "B" });
+    QE.ratingStore.teamInjuries.set("basketball:bos", { outCount: 1, doubtfulCount: 0 });
+    QE.ratingStore.lineups.set("l1", { player: "C" });
+    QE.resetEngine();
+    assert.equal(QE.ratingStore.injuries.size, 0);
+    assert.equal(QE.ratingStore.teamInjuries.size, 0);
+    assert.equal(QE.ratingStore.lineups.size, 0);
+  });
+
+  it("P0-5: computes zero CLV on symmetric -110/-110 open and close in BacktestHarness", () => {
+    const { QE, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
+    const BH = sandbox.window.BacktestHarness;
+    const games = [
+      { id: "g1", sport: "basketball", home: "BOS", away: "MIA", homeScore: 110, awayScore: 100, openHomeOdds: -110, openAwayOdds: -110, closeHomeOdds: -110, closeAwayOdds: -110, startTimestamp: 1000, source: "ESPN" },
+      { id: "g2", sport: "basketball", home: "LAL", away: "DEN", homeScore: 105, awayScore: 102, openHomeOdds: -110, openAwayOdds: -110, closeHomeOdds: -110, closeAwayOdds: -110, startTimestamp: 2000, source: "ESPN" }
+    ];
+    const res = BH.runMatchupBacktest(games, { evThreshold: -1 });
+    assert.ok(Math.abs(res.avgClv) < 1e-9, `Expected avgClv ~ 0, got ${res.avgClv}`);
+  });
+
+  it("P0-8: getEmpiricalBinConfidence does not inflate 0.50 above 50", () => {
+    const { QE } = loadQuantEngine();
+    assert.ok(QE.getEmpiricalBinConfidence(0.5) <= 50);
+  });
+
+  it("P1-13: parseEspnPropBetDetail preserves team & espnAthleteId with null missing odds", async () => {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state, ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey, normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey, parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample, buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+    const prop = await EHO.parseEspnPropBetDetail(
+      { id: "99", athlete: { id: "3945274", displayName: "Jayson Tatum" }, team: { displayName: "Boston Celtics" }, type: { text: "Points" }, currentTarget: { displayValue: "27.5" } },
+      { id: "g1", away: "MIA", home: "BOS", homeFull: "Boston Celtics", league: "NBA" },
+      { sport: "basketball", label: "NBA", league: "nba" },
+      "58", "ESPN BET", 0
+    );
+    assert.equal(prop.team, "Boston Celtics");
+    assert.equal(prop.espnAthleteId, "3945274");
+    assert.equal(prop.overOdds, null);
+    assert.equal(prop.underOdds, null);
+  });
+
+  it("P1-13: refreshEspnSinglePlayer disambiguates by teamHint and rejects ambiguous multi-match without teamHint", async () => {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    const fetchedUrls = [];
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = setTimeout;
+    sandbox.clearTimeout = clearTimeout;
+    sandbox.URL = URL;
+    sandbox.encodeURIComponent = encodeURIComponent;
+    sandbox.fetch = async (url) => {
+      fetchedUrls.push(String(url));
+      if (String(url).includes("/apis/common/v3/search")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              { id: "111", displayName: "Josh Allen", sport: "football", league: "nfl", team: { displayName: "Buffalo Bills", abbreviation: "BUF" } },
+              { id: "222", displayName: "Josh Allen", sport: "football", league: "nfl", team: { displayName: "Jacksonville Jaguars", abbreviation: "JAX" } }
+            ]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state, ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey, normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey, parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample, buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+
+    // Without teamHint: ambiguous -> should NOT hit athlete #111 or #222 gamelog
+    const noTeamRes = await EHO.refreshEspnSinglePlayer("Josh Allen", "football", "NFL", "");
+    assert.equal(noTeamRes, false);
+    assert.ok(fetchedUrls.some(u => u.includes("/apis/common/v3/search")));
+    assert.equal(fetchedUrls.some(u => u.includes("/athletes/")), false);
+
+    // With teamHint: should resolve athlete #222 (Jacksonville Jaguars)
+    fetchedUrls.length = 0;
+    await EHO.refreshEspnSinglePlayer("Josh Allen", "football", "NFL", "Jacksonville Jaguars");
+    assert.ok(fetchedUrls.some(u => u.includes("/athletes/222/")));
+    assert.equal(fetchedUrls.some(u => u.includes("/athletes/111/")), false);
+  });
+
+  it("parseEspnPropBetDetail extracts line from current.target and odds from alternateDisplayValue", async () => {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state, ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey, normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey, parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample, buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+    const prop = await EHO.parseEspnPropBetDetail(
+      {
+        id: "101",
+        athlete: { id: "3945274", displayName: "Jayson Tatum" },
+        team: { displayName: "Boston Celtics" },
+        type: { text: "Points" },
+        current: {
+          target: { displayValue: "28.5" },
+          over: { alternateDisplayValue: "-115" },
+          under: { alternateDisplayValue: "-105" }
+        }
+      },
+      { id: "g1", away: "MIA", home: "BOS", homeFull: "Boston Celtics", league: "NBA" },
+      { sport: "basketball", label: "NBA", league: "nba" },
+      "58", "ESPN BET", 0
+    );
+    assert.ok(prop);
+    assert.equal(prop.line, 28.5);
+    assert.equal(prop.overOdds, -115);
+    assert.equal(prop.underOdds, -105);
+  });
+
+  it("buildEvaluatedProps does not build sharpAnchorMap from one-sided sharp props", () => {
+    const { QE, state } = loadQuantEngine({
+      props: [
+        { id: "dk-one", player: "Nikola Jokic", team: "Denver Nuggets", matchup: "DEN @ LAL", sport: "basketball", league: "NBA", market: "Points", line: 28.5, overOdds: -250, underOdds: null, sportsbook: "DraftKings" },
+        { id: "pp-one", player: "Nikola Jokic", team: "Denver Nuggets", matchup: "DEN @ LAL", sport: "basketball", league: "NBA", market: "Points", line: 28.5, overOdds: null, underOdds: null, sportsbook: "PrizePicks" }
+      ]
+    });
+    QE.recordPlayerStatSample({ player: "Nikola Jokic", sport: "basketball", league: "NBA", marketKey: "Points", value: 30, sampleKey: "g1" });
+    QE.recordPlayerStatSample({ player: "Nikola Jokic", sport: "basketball", league: "NBA", marketKey: "Points", value: 27, sampleKey: "g2" });
+    const out = QE.buildEvaluatedProps(state.props);
+    assert.equal(out.length, 2);
+    assert.equal(out[0].evPct, null);
+    assert.equal(out[0].playRec, "NO PRICE");
+  });
+
+  it("uses EMPIRICAL_SHRINKAGE in simulateCorrelatedPropsCopula when shared keyed game logs exist", () => {
+    const { QE } = loadQuantEngine();
+    for (let i = 1; i <= 7; i++) {
+      QE.recordPlayerStatSample({
+        player: "Player Alpha", team: "LAL", sport: "basketball", league: "NBA",
+        marketKey: "Points", value: 20 + i * 2, sampleKey: `g${i}`
+      });
+      QE.recordPlayerStatSample({
+        player: "Player Beta", team: "LAL", sport: "basketball", league: "NBA",
+        marketKey: "Assists", value: 4 + i, sampleKey: `g${i}`
+      });
+    }
+    const res = QE.simulateCorrelatedPropsCopula([
+      { player: "Player Alpha", team: "LAL", gameId: "g99", sport: "basketball", market: "Points", line: 24.5, projection: 26, sd: 5, side: "OVER" },
+      { player: "Player Beta", team: "LAL", gameId: "g99", sport: "basketball", market: "Assists", line: 6.5, projection: 7.5, sd: 2.5, side: "OVER" }
+    ], { trials: 500, seedKey: "emp-copula-test" });
+    assert.equal(res.correlationSource, "EMPIRICAL_SHRINKAGE");
+    assert.equal(res.empiricalPairs, 1);
+    assert.ok(res.jointWinProb > res.independentProb);
+  });
+
+  it("gates runEspnPropCalibration at >= 30 held-out prop samples and fits when met", () => {
+    const { QE } = loadQuantEngine();
+    // Below threshold: 1 player with 8 games => 4 held-out samples (< 30)
+    for (let i = 1; i <= 8; i++) {
+      QE.recordPlayerStatSample({
+        player: "Solo Scorer", team: "BOS", sport: "basketball", league: "NBA",
+        marketKey: "Points", value: 18 + (i % 4) * 3, sampleKey: `solo-${i}`
+      });
+    }
+    const unfitted = QE.runEspnPropCalibration({ log: false });
+    assert.ok(unfitted.sampleCount < 30);
+    assert.equal(unfitted.temp, 1.0);
+    assert.equal(QE.calibratePropProbability(0.62, "basketball"), 0.62);
+
+    // Seed 9 more players x 10 games (4 held-out each => 36+ total held-out samples)
+    for (let p = 1; p <= 9; p++) {
+      for (let g = 1; g <= 10; g++) {
+        QE.recordPlayerStatSample({
+          player: `Prop Player ${p}`, team: "BOS", sport: "basketball", league: "NBA",
+          marketKey: "Points", value: 15 + ((g + p) % 6) * 2.5, sampleKey: `pp-${p}-${g}`
+        });
+      }
+    }
+    const fitted = QE.runEspnPropCalibration({ log: false });
+    assert.ok(fitted.sampleCount >= 30);
+    assert.match(fitted.sourceLabel, /^Held-Out Props/);
+    assert.ok(Number.isFinite(fitted.brierCal));
+  });
+
+  it("models Student-t copula tail dependence by default and increases extreme joint tail probability over Gaussian", () => {
+    const { QE } = loadQuantEngine();
+    const tailLegs = [
+      { player: "Tail A", team: "LAL", gameId: "g-tail", sport: "basketball", market: "Points", line: 34.5, projection: 24, sd: 6, side: "OVER" },
+      { player: "Tail B", team: "BOS", gameId: "g-tail", sport: "basketball", market: "Points", line: 34.5, projection: 24, sd: 6, side: "OVER" }
+    ];
+    const tRes = QE.simulateCorrelatedPropsCopula(tailLegs, { trials: 12000, df: 3, seedKey: "tail-test" });
+    const gRes = QE.simulateCorrelatedPropsCopula(tailLegs, { trials: 12000, df: null, seedKey: "tail-test" });
+    assert.equal(tRes.copulaFamily, "STUDENT_T");
+    assert.equal(tRes.df, 3);
+    assert.equal(gRes.copulaFamily, "GAUSSIAN");
+    assert.ok(tRes.jointWinProb > gRes.jointWinProb, `Expected Student-t tail joint prob (${tRes.jointWinProb}) > Gaussian (${gRes.jointWinProb})`);
+    assert.ok(Math.abs(tRes.legWinProbs[0] - tRes.targetLegWinProbs[0]) < 0.015);
+  });
+});

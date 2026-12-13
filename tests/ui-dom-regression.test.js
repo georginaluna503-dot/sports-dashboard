@@ -1,0 +1,391 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function createStubElement(id = "") {
+  return {
+    id,
+    innerHTML: "",
+    textContent: "",
+    value: "ALL",
+    disabled: false,
+    options: [],
+    classList: {
+      _set: new Set(),
+      add(...cls) { cls.forEach(c => this._set.add(c)); },
+      remove(...cls) { cls.forEach(c => this._set.delete(c)); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (this._set.has(c)) this._set.delete(c); else this._set.add(c);
+        } else if (force) this._set.add(c);
+        else this._set.delete(c);
+      },
+      contains(c) { return this._set.has(c); }
+    },
+    addEventListener() {},
+    appendChild(opt) { this.options.push(opt); }
+  };
+}
+
+function loadRenderersHarness(stateOverrides = {}) {
+  const root = path.join(__dirname, "..");
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) elements.set(id, createStubElement(id));
+    return elements.get(id);
+  };
+
+  const state = {
+    sportCat: "all",
+    leagueFilter: "ALL",
+    scores: [],
+    props: [],
+    betBetterProps: [],
+    betBetterPredictions: [],
+    betBetterRankings: [],
+    futures: [],
+    providers: [],
+    propsPage: 1,
+    propsPageSize: 50,
+    showAllMarkets: false,
+    filters: { propBook: "ALL", propMarket: "ALL", bbType: "ALL", bbSignal: "ALL", bbSearch: "" },
+    tableSort: {
+      markets: { col: null, dir: "desc" },
+      props: { col: "time", dir: "asc" },
+      odds: { col: "time", dir: "asc" },
+      futures: { col: "noVigProb", dir: "desc" },
+      bbGames: { col: "time", dir: "asc" },
+      bbProps: { col: "time", dir: "asc" },
+      bbSrs: { col: "rating", dir: "desc" },
+      backtestSport: { col: "bets", dir: "desc" }
+    },
+    pregameSnapshots: {},
+    ...stateOverrides
+  };
+
+  const sandbox = {
+    window: {},
+    document: {
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      createElement: () => createStubElement()
+    },
+    console,
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    JSON,
+    isNaN,
+    isFinite,
+    parseFloat,
+    parseInt
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "app-renderers.js"), "utf8"), sandbox);
+
+  const QE = sandbox.window.QuantEngine;
+  QE.configure({
+    getState: () => state,
+    log: () => {},
+    fmtGameDateTime: (ts) => (ts ? new Date(ts).toISOString() : "Date TBD"),
+    dedupeGamesList: (l) => l
+  });
+
+  const AR = sandbox.window.AppRenderers;
+  AR.configure({
+    getState: () => state,
+    getQE: () => QE,
+    getAllEspnLeagues: () => [{ sportCat: "basketball", league: "nba", label: "NBA" }],
+    getSportConfig: () => ({ basketball: { label: "Basketball" } }),
+    escapeHtml: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+    fmtOdds: (o) => (Number(o) > 0 ? `+${o}` : `${o ?? "—"}`),
+    fmtSpread: (v) => (v === null || v === undefined ? "—" : (Number(v) > 0 ? `+${v}` : `${v}`)),
+    getGameTimeMs: (g, fb = Number.MAX_SAFE_INTEGER) => (Number(g?.startTimestamp) > 0 ? Number(g.startTimestamp) : fb),
+    fmtGameDateTime: (ts) => (ts ? new Date(ts).toISOString() : "Date TBD"),
+    parseSafeDate: (ts) => (ts ? new Date(ts) : null),
+    cmpNullableNum: (a, b, dir) => dir * ((Number(a) || 0) - (Number(b) || 0)),
+    cmpNullableOdds: (a, b, dir) => dir * ((Number(a) || 0) - (Number(b) || 0)),
+    renderAll: () => {}
+  });
+
+  return { AR, QE, state, getEl, html: fs.readFileSync(path.join(root, "index.html"), "utf8") };
+}
+
+describe("UI & HTML Regression Suite", () => {
+  it("removes score projections from moneylines/spreads while keeping Golf Proj Score", () => {
+    const { html } = loadRenderersHarness();
+    const mktHead = html.split('id="marketsThead"')[1].split("</thead>")[0];
+    const mktThs = mktHead.match(/<th\b/g) || [];
+    assert.equal(mktThs.length, 8);
+    assert.ok(!mktHead.includes("Proj Score"));
+
+    const bbHead = html.split('id="bbGamesThead"')[1].split("</thead>")[0];
+    const bbThs = bbHead.match(/<th\b/g) || [];
+    assert.equal(bbThs.length, 7);
+    assert.ok(!bbHead.includes("Projected Score"));
+
+    assert.ok(html.includes('Proj Score</th>'), "Golf Proj Score must remain");
+  });
+
+  it("defaults sortProps to TIME_ASC in index.html", () => {
+    const { html } = loadRenderersHarness();
+    assert.ok(html.includes('<option value="TIME_ASC" selected>Sort: Date &amp; Time (Earliest)</option>'));
+  });
+
+  it("renders Markets table rows with info buttons and Top Probable panels without score column", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderMarketsTable([{
+      id: "g1",
+      league: "NBA",
+      sport: "basketball",
+      away: "LAL",
+      home: "BOS",
+      awayFull: "Los Angeles Lakers",
+      homeFull: "Boston Celtics",
+      gameDateTime: "Fri, Dec 11 · 7:00 PM",
+      bookName: "ESPN BET",
+      allOdds: [{}],
+      sim: { simAwayScore: 110, simHomeScore: 115, mktTotal: 225.5, modelPct: 61.2 },
+      mlAwayProb: 0.39,
+      mlHomeProb: 0.61,
+      mlRecProb: 0.61,
+      effAwayMl: 155,
+      effHomeMl: -180,
+      effNvAway: 0.38,
+      effNvHome: 0.62,
+      effHomeSpread: -4.5,
+      spHomeCov: 0.56,
+      spAwayCov: 0.44,
+      gameOuSide: "OVER",
+      gameOuProb: 0.54,
+      awayOuSide: "OVER",
+      homeOuSide: "OVER",
+      impliedAwayTot: 110.5,
+      impliedHomeTot: 115.0,
+      awayOuProb: 0.52,
+      homeOuProb: 0.55,
+      bestEdgePct: 3.4,
+      bestEv: 4.1,
+      bestKelly: 1.25
+    }]);
+
+    const tbodyHtml = getEl("marketsTableBody").innerHTML;
+    assert.ok(tbodyHtml.includes('data-info-game-id="g1"'));
+    assert.ok(tbodyHtml.includes("btn-game-info"));
+    assert.ok(!tbodyHtml.includes("LAL 110"));
+    assert.ok(getEl("topProbableMoneylinesBody").innerHTML.includes("btn-game-info"));
+    assert.ok(getEl("topProbableSpreadsBody").innerHTML.includes("btn-game-info"));
+  });
+
+  it("renders Props table rows with prop info buttons", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderPropsTable([{
+      id: "prop_1",
+      league: "NBA",
+      sport: "basketball",
+      player: "Jayson Tatum",
+      matchup: "LAL @ BOS",
+      gameDateTime: "Fri, Dec 11 · 7:00 PM",
+      espnResolved: true,
+      gamesPlayed: 22,
+      seasonAvg: 27.4,
+      sd: 5.1,
+      recentVals: [29, 25, 31],
+      market: "Points",
+      line: 26.5,
+      overOdds: -115,
+      underOdds: -105,
+      sportsbook: "ESPN BET",
+      projection: 28.1,
+      dist: "Normal",
+      chosenProb: 0.58,
+      sideLean: "OVER",
+      confidenceLabel: "Good",
+      blendedOver: 0.58,
+      blendedUnder: 0.42,
+      hitRate: 64,
+      sampleLabel: "14/22 O",
+      signal: "OVER",
+      evPct: 4.2
+    }]);
+
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.ok(propsHtml.includes('data-info-prop-id="prop_1"'));
+    assert.ok(propsHtml.includes("btn-prop-info"));
+  });
+
+  it("renders BetBetter props safely even when optional evaluation fields are missing", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterProps: [{
+        id: "bb_p1",
+        league: "EPL",
+        sport: "soccer",
+        player: "Bukayo Saka",
+        selection: "Bukayo Saka Over 0.5 Shots on Target",
+        game: "ARS vs CHE",
+        market: "Shots on Target",
+        line: 0.5,
+        bbWinProbabilityPct: 62.5,
+        bbFairOdds: -165,
+        bbConfidence: "High",
+        bbVerdict: "PLAY"
+      }]
+    });
+    AR.renderBetBetterPage([]);
+    const bbPropsHtml = getEl("betBetterPropsBody").innerHTML;
+    assert.ok(bbPropsHtml.includes('data-info-prop-id="bb_p1"'));
+    assert.ok(bbPropsHtml.includes("btn-prop-info"));
+    assert.ok(!bbPropsHtml.includes("NaN"));
+  });
+
+  it("renders Backtest panel with ROI/CLV t-stats, p-values, and ESPN CLV records table", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 40,
+        bets: 18,
+        wins: 11,
+        winRatePct: 61.1,
+        flatRoiPct: 12.4,
+        kellyRoiPct: 18.2,
+        maxDdPct: 4.5,
+        avgClvPct: 2.35,
+        clvCount: 18,
+        clvTStat: 2.41,
+        clvPValue: 0.0159,
+        roiTStat: 1.98,
+        roiPValue: 0.0477,
+        sharpeRatio: 2.1,
+        profitFactor: 1.85,
+        brier: 0.2145,
+        logLoss: 0.618,
+        bssPct: 4.2,
+        bySport: [{ sport: "basketball", bets: 18, wins: 11, profit: 2.23 }],
+        equityCurve: [{ label: "Start", flatUnits: 0, kellyPct: 0 }]
+      },
+      pregameSnapshots: {
+        g_clv_1: {
+          league: "NBA",
+          matchup: "LAL @ BOS",
+          startTimestamp: Date.now() + 3600_000,
+          openAwayMl: 145,
+          openHomeMl: -165,
+          closeAwayMl: 160,
+          closeHomeMl: -185,
+          openSpread: -3.5,
+          closeSpread: -4.5,
+          frozen: true,
+          openSource: "ESPN Core v2"
+        }
+      }
+    });
+
+    AR.renderBacktestPanel();
+    assert.ok(getEl("btAvgClv").textContent.includes("+2.35%"));
+    assert.ok(getEl("btAvgClv").textContent.includes("t=+2.41"));
+    assert.ok(getEl("btBrierLogLoss").textContent.includes("ROI t=+1.98"));
+    const clvHtml = getEl("espnClvRecordsBody").innerHTML;
+    assert.ok(clvHtml.includes("LAL @ BOS"));
+    assert.ok(clvHtml.includes("FROZEN"));
+    assert.ok(clvHtml.includes("ESPN Core v2"));
+  });
+
+  it("does not expose standalone mobile.html or Mobile Version link in index.html", () => {
+    const root = path.resolve(__dirname, "..");
+    const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    assert.equal(fs.existsSync(path.join(root, "mobile.html")), false);
+    assert.equal(idxHtml.includes("linkMobileVersion"), false);
+    assert.equal(idxHtml.includes("./mobile.html"), false);
+  });
+
+  it("includes PaperMono webfont, light-theme switch, PWA manifest, and Bet Ledger tab", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+    assert.ok(html.includes("PaperMono"), "index.html should declare PaperMono webfont");
+    assert.ok(html.includes('id="btnToggleTheme"'), "index.html should expose theme toggle button");
+    assert.ok(html.includes('href="./manifest.webmanifest"'), "index.html should link PWA manifest");
+    assert.ok(html.includes('id="tab-ledger"'), "index.html should include Bet Ledger tab");
+    assert.ok(html.includes('id="propsVirtualScrollWrap"'), "index.html should include virtualized props scroll container");
+  });
+
+  it("renders Bet Ledger metrics and rows via renderBetLedger", () => {
+    const { AR, state, getEl } = loadRenderersHarness();
+    state.betLedger = [{
+      id: "led-test-1", createdAt: "2026-12-11T12:00:00Z", type: "MARKET",
+      sport: "basketball", league: "NBA", gameId: "g1", matchup: "LAL @ BOS",
+      selection: "BOS ML", side: "HOME", odds: -120, modelProb: 0.58, evPct: 3.8,
+      stakeUnits: 1.0, sportsbook: "DraftKings", status: "WIN", pnlUnits: 0.83, clvPct: 1.5
+    }];
+    AR.renderBetLedger();
+    assert.equal(getEl("ledgerTotalCount").textContent, "1");
+    assert.equal(getEl("ledgerRecord").textContent, "1-0-0");
+    assert.ok(getEl("ledgerTableBody").innerHTML.includes("BOS ML"));
+  });
+
+  it("toggles tab-ledger visibility in app-ui.js and renders null ledger metrics as em-dash", () => {
+    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
+    assert.ok(appUiSrc.includes('"lab", "ledger", "sources"'), "app-ui.js must toggle tab-ledger visibility");
+    const { AR, state, getEl } = loadRenderersHarness();
+    state.betLedger = [{
+      id: "led-null-1", createdAt: "2026-12-12T10:00:00Z", type: "PROP",
+      sport: "basketball", league: "NBA", gameId: "g2", matchup: "MIA @ BOS",
+      selection: "Tatum OVER 27.5 Points", side: "OVER", odds: -115, modelProb: null, evPct: null,
+      stakeUnits: 1.0, sportsbook: "ESPN BET", status: "OPEN", pnlUnits: null, clvPct: null
+    }];
+    AR.renderBetLedger();
+    assert.equal(getEl("ledgerExpectedEv").textContent, "—");
+    assert.equal(getEl("ledgerAvgClv").textContent, "—");
+    assert.ok(getEl("ledgerTableBody").innerHTML.includes("—"));
+  });
+
+  it("surfaces EST and MISSING MATCHUP DATA provenance badges in renderMarketsTable and loads LedgerController", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderMarketsTable([
+      {
+        id: "g-est", sport: "basketball", league: "NBA",
+        away: "LAL", home: "BOS", awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics",
+        gameDateTime: "Sat, Dec 12 · 7:00 PM", bookName: "ESPN BET", allOdds: [{}],
+        sim: { mktTotal: 224.5 }, totalIsEstimate: true, missingModelData: false,
+        mlRecProb: 0.55, effAwayMl: 110, effHomeMl: -130, effNvAway: 0.46, effNvHome: 0.54,
+        effHomeSpread: -2.5, spHomeCov: 0.54, spAwayCov: 0.46,
+        gameOuSide: "OVER", gameOuProb: 0.53, awayOuSide: "OVER", homeOuSide: "OVER",
+        impliedAwayTot: 111.0, impliedHomeTot: 113.5, awayOuProb: 0.52, homeOuProb: 0.53,
+        bestEdgePct: 2.1, bestEv: 2.5, bestKelly: 0.8
+      },
+      {
+        id: "g-missing", sport: "basketball", league: "NBA",
+        away: "TBD", home: "TBD", awayFull: "TBD", homeFull: "TBD",
+        gameDateTime: "Sat, Dec 12 · 9:00 PM", bookName: "ESPN BET", allOdds: [{}],
+        sim: { mktTotal: 220.0 }, totalIsEstimate: false, missingModelData: true,
+        mlRecProb: 0.5, effAwayMl: null, effHomeMl: null, effNvAway: 0.5, effNvHome: 0.5,
+        effHomeSpread: null, spHomeCov: 0.5, spAwayCov: 0.5,
+        gameOuSide: "OVER", gameOuProb: 0.5, awayOuSide: "OVER", homeOuSide: "OVER",
+        impliedAwayTot: 110.0, impliedHomeTot: 110.0, awayOuProb: 0.5, homeOuProb: 0.5,
+        bestEdgePct: -99, bestEv: -99, bestKelly: 0
+      }
+    ]);
+    const html = getEl("marketsTableBody").innerHTML;
+    assert.ok(html.includes(">EST<"), "Expected EST badge for estimated total");
+    assert.ok(html.includes("MISSING MATCHUP DATA"), "Expected MISSING MATCHUP DATA badge");
+
+    const lcSandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
+    lcSandbox.window = lcSandbox;
+    vm.createContext(lcSandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "ledger-controller.js"), "utf8"), lcSandbox);
+    assert.equal(typeof lcSandbox.window.LedgerController.autoGradeBetLedger, "function");
+  });
+});
