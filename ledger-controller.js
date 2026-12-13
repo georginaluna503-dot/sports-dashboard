@@ -1,0 +1,262 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * ledger-controller.js — Bet Ledger Logging, Auto-Grading & CSV/JSON I/O
+ *
+ * Developer Notes:
+ * - Extracted from app-ui.js. Configured via LedgerController.configure(host)
+ *   and LedgerController.init(). Grades OPEN MARKET and PROP bets against
+ *   concluded ESPN scores and playerStats, and handles CSV/JSON round-trips.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.LedgerController = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  let _host = null;
+
+  function configure(host) {
+    _host = host;
+  }
+
+  function autoGradeBetLedger() {
+    if (!_host) return 0;
+    const {
+      getState, ratingStore, isGameConcluded, impliedProb,
+      canonicalPlayerKey, canonicalPropMarketKey, saveDataCache, renderAll, logTerminal
+    } = _host;
+    const state = getState();
+    if (!Array.isArray(state.betLedger) || !state.betLedger.length) return 0;
+    const scoreById = new Map((state.scores || []).map(g => [String(g.id), g]));
+    let graded = 0;
+    for (const b of state.betLedger) {
+      if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
+      if (b.type === "MARKET" && b.gameId) {
+        const g = scoreById.get(String(b.gameId));
+        if (!g || !isGameConcluded(g) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore))) continue;
+        const hs = Number(g.homeScore), as = Number(g.awayScore);
+        const side = String(b.side || "").toUpperCase();
+        let outcome = null;
+        if (side === "HOME") outcome = hs > as ? "WIN" : (hs < as ? "LOSS" : "PUSH");
+        else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : "PUSH");
+        else if (side === "DRAW") outcome = hs === as ? "WIN" : "LOSS";
+        if (outcome) {
+          const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
+          const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
+          b.status = outcome;
+          b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
+          const snap = state.pregameSnapshots?.[g.id];
+          if (snap && Number.isFinite(Number(snap.closeHomeMl)) && Number.isFinite(Number(snap.closeAwayMl))) {
+            const cOdds = side === "HOME" ? snap.closeHomeMl : snap.closeAwayMl;
+            b.closingOdds = cOdds;
+            b.clvPct = Number(((impliedProb(Number(b.odds)) - impliedProb(cOdds)) * 100).toFixed(2));
+          }
+          graded++;
+        }
+      } else if (b.type === "PROP" && b.player && b.market && Number.isFinite(Number(b.line))) {
+        const g = b.gameId ? scoreById.get(String(b.gameId)) : null;
+        if (g && !isGameConcluded(g)) continue;
+        const pKey = `${String(b.sport || "basketball").toLowerCase()}|${canonicalPlayerKey(b.player)}`;
+        const pStat = ratingStore.playerStats.get(pKey);
+        const mktNorm = canonicalPropMarketKey(b.market);
+        const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
+        const evId = String(g?.espnEventId || b.gameId || "");
+        const matched = Array.isArray(samples) ? samples.find(s => evId && String(s?.sampleKey || "").startsWith(`${evId}|`)) : null;
+        const actual = Number(matched?.value ?? matched?.v);
+        if (Number.isFinite(actual)) {
+          const line = Number(b.line);
+          const side = String(b.side || "OVER").toUpperCase();
+          const outcome = actual === line ? "PUSH" : (side === "OVER" ? (actual > line ? "WIN" : "LOSS") : (actual < line ? "WIN" : "LOSS"));
+          const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
+          const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
+          b.status = outcome;
+          b.actualValue = actual;
+          b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
+          graded++;
+        }
+      }
+    }
+    if (graded > 0) {
+      saveDataCache();
+      renderAll();
+      logTerminal("LEDGER", `Auto-graded ${graded} completed picks against ESPN final scores.`);
+    }
+    return graded;
+  }
+
+  function init() {
+    if (!_host || typeof document === "undefined") return;
+    const {
+      getState, evaluateAllMatchups, findPropByIdAnyStore,
+      saveDataCache, renderAll, renderBetLedger, downloadJsonFile, logTerminal
+    } = _host;
+
+    document.getElementById("marketsTableBody")?.addEventListener("click", (e) => {
+      const logBtn = e.target.closest(".btn-log-market");
+      if (!logBtn) return;
+      e.stopPropagation();
+      const state = getState();
+      const gid = logBtn.dataset.logMarketId;
+      const g = (state.scores || []).find(s => String(s.id) === String(gid));
+      if (!g) return;
+      const m = evaluateAllMatchups([g])[0];
+      if (!m) return;
+      const pickHome = (m.homeEv ?? -999) >= (m.awayEv ?? -999);
+      const side = pickHome ? "HOME" : "AWAY";
+      const odds = pickHome ? (m.effHomeMl || -110) : (m.effAwayMl || -110);
+      const prob = pickHome ? (m.mlHomeProb ?? 0.5) : (m.mlAwayProb ?? 0.5);
+      const ev = pickHome ? (m.homeEv ?? m.bestEv ?? 0) : (m.awayEv ?? m.bestEv ?? 0);
+      const stake = Math.max(0.25, Number((pickHome ? m.homeKelly : m.awayKelly) ?? m.bestKelly ?? 1.0));
+      state.betLedger = state.betLedger || [];
+      state.betLedger.push({
+        id: `led-mkt-${gid}-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        type: "MARKET",
+        sport: m.sport,
+        league: m.league,
+        gameId: m.id,
+        matchup: `${m.away} @ ${m.home}`,
+        selection: `${pickHome ? m.home : m.away} ML`,
+        side,
+        line: null,
+        odds,
+        fairOdds: null,
+        modelProb: Number(prob.toFixed(4)),
+        evPct: Number((Number.isFinite(Number(ev)) ? Number(ev) : 0).toFixed(2)),
+        stakeUnits: Number(stake.toFixed(2)),
+        sportsbook: m.bookName || "ESPN BET",
+        status: "OPEN",
+        pnlUnits: null,
+        closingOdds: null,
+        clvPct: null
+      });
+      saveDataCache();
+      renderAll();
+      logTerminal("LEDGER", `Logged ${pickHome ? m.home : m.away} ML (${odds}) · ${stake.toFixed(2)}u.`);
+    });
+
+    document.getElementById("propsTableBody")?.addEventListener("click", (e) => {
+      const logBtn = e.target.closest(".btn-log-prop");
+      if (!logBtn) return;
+      e.stopPropagation();
+      const state = getState();
+      const pid = logBtn.dataset.logPropId;
+      const p = findPropByIdAnyStore(pid);
+      if (!p) return;
+      const side = p.sideLean || "OVER";
+      const rawSideOdds = side === "UNDER" ? p.underOdds : p.overOdds;
+      const odds = (rawSideOdds !== null && rawSideOdds !== undefined && rawSideOdds !== "" && Number.isFinite(Number(rawSideOdds)) && Number(rawSideOdds) !== 0) ? Number(rawSideOdds) : null;
+      if (odds === null) {
+        logTerminal("WARN", `Cannot log ${p.player} ${side} ${p.line} ${p.market}: missing book price.`, "warn");
+        return;
+      }
+      const stake = Math.max(0.25, Number(p.propKelly || 1.0));
+      state.betLedger = state.betLedger || [];
+      state.betLedger.push({
+        id: `led-prop-${pid}-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        type: "PROP",
+        sport: p.sport,
+        league: p.league,
+        gameId: p.gameId || "",
+        player: p.player || "",
+        market: p.market || "",
+        matchup: p.matchup || "",
+        selection: `${p.player} ${side} ${p.line} ${p.market}`,
+        side,
+        line: p.line,
+        odds,
+        fairOdds: p.fairOdds ?? null,
+        modelProb: Number((p.chosenProb ?? 0.5).toFixed(4)),
+        evPct: (p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct))) ? Number(Number(p.evPct).toFixed(2)) : null,
+        stakeUnits: Number(stake.toFixed(2)),
+        sportsbook: p.sportsbook || "ESPN BET",
+        status: "OPEN",
+        pnlUnits: null,
+        closingOdds: null,
+        clvPct: null
+      });
+      saveDataCache();
+      renderAll();
+      logTerminal("LEDGER", `Logged ${p.player} ${side} ${p.line} ${p.market} (${odds}) · ${stake.toFixed(2)}u.`);
+    });
+
+    document.getElementById("ledgerTableBody")?.addEventListener("click", (e) => {
+      const delBtn = e.target.closest(".btn-del-ledger");
+      if (!delBtn) return;
+      const state = getState();
+      const id = delBtn.dataset.delLedgerId;
+      state.betLedger = (state.betLedger || []).filter(b => String(b.id) !== String(id));
+      saveDataCache();
+      renderBetLedger();
+    });
+
+    document.getElementById("btnAutoGradeLedger")?.addEventListener("click", () => {
+      const cnt = autoGradeBetLedger();
+      if (cnt === 0) logTerminal("LEDGER", "No open market picks matched newly completed ESPN games.");
+    });
+
+    document.getElementById("btnExportLedgerCsv")?.addEventListener("click", () => {
+      const state = getState();
+      const ie = (typeof window !== "undefined" && window.ImportExportUtils) ? window.ImportExportUtils : null;
+      const csv = ie ? ie.formatLedgerCsv(state.betLedger || []) : JSON.stringify(state.betLedger || []);
+      const dayTag = new Date().toISOString().slice(0, 10);
+      if (ie) ie.downloadTextFile(`bet-ledger-${dayTag}.csv`, csv, "text/csv;charset=utf-8");
+      logTerminal("EXPORT", `Exported ${(state.betLedger || []).length} ledger picks to CSV.`);
+    });
+
+    document.getElementById("btnExportLedgerJson")?.addEventListener("click", () => {
+      const state = getState();
+      const dayTag = new Date().toISOString().slice(0, 10);
+      downloadJsonFile(`bet-ledger-${dayTag}.json`, state.betLedger || []);
+      logTerminal("EXPORT", `Exported ${(state.betLedger || []).length} ledger picks to JSON.`);
+    });
+
+    document.getElementById("btnImportLedger")?.addEventListener("click", () => {
+      document.getElementById("ledgerFileInput")?.click();
+    });
+
+    document.getElementById("ledgerFileInput")?.addEventListener("change", async (e) => {
+      const state = getState();
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const txt = await file.text();
+        let imported = [];
+        if (file.name.toLowerCase().endsWith(".csv") || !txt.trim().startsWith("[") && !txt.trim().startsWith("{")) {
+          const ie = (typeof window !== "undefined" && window.ImportExportUtils) ? window.ImportExportUtils : null;
+          imported = ie ? ie.parseLedgerCsv(txt) : [];
+        } else {
+          const raw = JSON.parse(txt);
+          imported = Array.isArray(raw) ? raw : (Array.isArray(raw?.betLedger) ? raw.betLedger : []);
+        }
+        if (!imported.length) {
+          logTerminal("WARN", `${file.name}: no ledger entries found.`, "warn");
+          return;
+        }
+        const byId = new Map((state.betLedger || []).map(b => [String(b.id), b]));
+        for (const item of imported) if (item?.id) byId.set(String(item.id), item);
+        state.betLedger = Array.from(byId.values());
+        saveDataCache();
+        renderBetLedger();
+        logTerminal("IMPORT", `Imported ${imported.length} bet ledger entries from ${file.name}.`);
+      } catch (err) {
+        logTerminal("WARN", `Ledger import error: ${err?.message || err}`, "warn");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    document.getElementById("btnClearLedger")?.addEventListener("click", () => {
+      const state = getState();
+      state.betLedger = [];
+      saveDataCache();
+      renderBetLedger();
+      logTerminal("LEDGER", "Cleared local bet ledger.");
+    });
+  }
+
+  return { configure, autoGradeBetLedger, init };
+});

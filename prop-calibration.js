@@ -1,0 +1,178 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * prop-calibration.js — Empirical Prop Copula & Held-Out Prop Calibration
+ *
+ * Developer Notes:
+ * - estimateEmpiricalLegCorrelation(): Computes Pearson r on shared game-keyed
+ *   logs (`st.keyedVals`, n >= 5) with Bayesian shrinkage n / (n + 10) toward
+ *   structural prior; falls back to structural prior when shared logs < 5.
+ * - runEspnPropCalibration(): 60%/40% chronological warm-up/held-out split on
+ *   `st.recentVals`, gated at >= 30 held-out samples (>= 20 per sport).
+ * - Known Caveat: Evaluates held-out logs against a rolling half-point mean
+ *   proxy line when historical sportsbook prop closing lines are unavailable.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.PropCalibration = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
+  function safeLogit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+
+  /**
+   * Estimate empirical Pearson correlation between two prop legs using shared
+   * game-keyed player stat residuals (st.keyedVals), shrunk toward structural prior.
+   */
+  function estimateEmpiricalLegCorrelation(a, b, deps) {
+    const {
+      ratingStore, canonicalPlayerKey, normalizePlayerStatKey,
+      structuralPrior = 0, minSharedGames = 5, shrinkageK = 10
+    } = deps;
+    if (!ratingStore?.playerStats || !a?.player || !b?.player) {
+      return { rho: structuralPrior, empirical: false, nShared: 0 };
+    }
+    const pkA = canonicalPlayerKey(a.player);
+    const pkB = canonicalPlayerKey(b.player);
+    const mkA = normalizePlayerStatKey(a.market || "", a.sport || "");
+    const mkB = normalizePlayerStatKey(b.market || "", b.sport || "");
+    const entA = ratingStore.playerStats.get(`${String(a.sport || "other").toLowerCase()}|${pkA}`) || ratingStore.playerStats.get(pkA);
+    const entB = ratingStore.playerStats.get(`${String(b.sport || "other").toLowerCase()}|${pkB}`) || ratingStore.playerStats.get(pkB);
+    const kvA = entA?.stats?.[mkA]?.keyedVals;
+    const kvB = entB?.stats?.[mkB]?.keyedVals;
+    if (!kvA || !kvB) return { rho: structuralPrior, empirical: false, nShared: 0 };
+
+    const xs = [], ys = [];
+    for (const key of Object.keys(kvA)) {
+      if (Object.prototype.hasOwnProperty.call(kvB, key)) {
+        const va = Number(kvA[key]), vb = Number(kvB[key]);
+        if (Number.isFinite(va) && Number.isFinite(vb)) { xs.push(va); ys.push(vb); }
+      }
+    }
+    const n = xs.length;
+    if (n < minSharedGames) return { rho: structuralPrior, empirical: false, nShared: n };
+
+    const meanX = xs.reduce((s, v) => s + v, 0) / n;
+    const meanY = ys.reduce((s, v) => s + v, 0) / n;
+    let num = 0, ssX = 0, ssY = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX, dy = ys[i] - meanY;
+      num += dx * dy; ssX += dx * dx; ssY += dy * dy;
+    }
+    const denom = Math.sqrt(ssX * ssY);
+    if (denom <= 1e-8) return { rho: structuralPrior, empirical: false, nShared: n };
+
+    const rEmp = clamp(num / denom, -0.95, 0.95);
+    const w = n / (n + shrinkageK);
+    return {
+      rho: clamp(w * rEmp + (1 - w) * structuralPrior, -0.95, 0.95),
+      empirical: true,
+      nShared: n,
+      rEmp: Number(rEmp.toFixed(4))
+    };
+  }
+
+  /**
+   * Build a held-out chronological prop calibration dataset from playerStats.recentVals.
+   * For each player+stat with >= 6 game logs, warm-up uses the first 60% (>=4 games)
+   * and evaluates rolling predictions on the held-out final 40% (no lookahead).
+   */
+  function runEspnPropCalibration(deps) {
+    const {
+      ratingStore, computePropOverUnderProb, getStatDispersionCV,
+      fitCalibrationTemperature, computeReliabilityBins
+    } = deps;
+    const samples = [];
+    const bySportMap = new Map();
+
+    if (ratingStore?.playerStats) {
+      for (const entry of ratingStore.playerStats.values()) {
+        const sport = String(entry?.sport || "other").toLowerCase();
+        const statsObj = entry?.stats || {};
+        for (const [mk, st] of Object.entries(statsObj)) {
+          const vals = Array.isArray(st?.recentVals) ? st.recentVals.filter(Number.isFinite) : [];
+          if (vals.length < 6) continue;
+          const splitIdx = Math.max(4, Math.floor(vals.length * 0.6));
+          const cv = getStatDispersionCV(mk, sport);
+
+          let sum = 0, sumSq = 0, cnt = 0;
+          for (let i = 0; i < splitIdx; i++) {
+            sum += vals[i]; sumSq += vals[i] * vals[i]; cnt++;
+          }
+          for (let t = splitIdx; t < vals.length; t++) {
+            const mean = sum / cnt;
+            const empVar = Math.max(0, (sumSq / cnt) - mean * mean);
+            const priorSd = Math.max(0.4, Math.abs(mean) * cv);
+            const sd = Math.max(0.35, Math.sqrt(0.6 * empVar + 0.4 * priorSd * priorSd));
+            const line = Math.round(mean * 2) / 2 + 0.5;
+            const actualVal = vals[t];
+            if (actualVal !== line && mean > 0) {
+              const res = computePropOverUnderProb({ line, projection: mean, sd, market: mk, sport });
+              const rec = { rawProb: clampProb(res.overProb), actual: actualVal > line ? 1 : 0, sport, weight: 1.0 };
+              samples.push(rec);
+              if (!bySportMap.has(sport)) bySportMap.set(sport, []);
+              bySportMap.get(sport).push(rec);
+            }
+            sum += actualVal; sumSq += actualVal * actualVal; cnt++;
+          }
+        }
+      }
+    }
+
+    if (samples.length < 30) {
+      const unfitted = {
+        temp: 1.0, bias: 0.0, brierCal: null, eceCal: null,
+        sampleCount: samples.length,
+        sourceLabel: samples.length > 0 ? `Held-Out Props (${samples.length}/30 min)` : "Unfitted (Need >=30 held-out props)",
+        bins: []
+      };
+      if (ratingStore?.calibration) {
+        ratingStore.calibration.propCal = unfitted;
+        ratingStore.calibration.propBySport = {};
+      }
+      return unfitted;
+    }
+
+    const fit = fitCalibrationTemperature(samples);
+    const metrics = computeReliabilityBins(samples, fit.temp, fit.bias, 10);
+    const propBySport = {};
+    for (const [sk, spSamples] of bySportMap.entries()) {
+      if (spSamples.length >= 20) {
+        const spFit = fitCalibrationTemperature(spSamples);
+        const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
+        propBySport[sk] = { temp: spFit.temp, bias: spFit.bias, brierCal: spMet.brierCal, eceCal: spMet.eceCal, sampleCount: spSamples.length };
+      }
+    }
+    const cal = {
+      temp: fit.temp, bias: fit.bias,
+      brierCal: metrics.brierCal, eceCal: metrics.eceCal,
+      sampleCount: samples.length,
+      sourceLabel: `Held-Out Props (${samples.length}S)`,
+      bins: metrics.bins
+    };
+    if (ratingStore?.calibration) {
+      ratingStore.calibration.propCal = cal;
+      ratingStore.calibration.propBySport = propBySport;
+    }
+    return cal;
+  }
+
+  function calibratePropProbability(rawProb, sportCat, ratingStore) {
+    const p = clampProb(rawProb);
+    const propCal = ratingStore?.calibration?.propCal;
+    if (!propCal || (propCal.sampleCount || 0) < 30) return p;
+    const sk = String(sportCat || "").toLowerCase();
+    const spCal = ratingStore?.calibration?.propBySport?.[sk];
+    const active = (spCal && spCal.sampleCount >= 20) ? spCal : propCal;
+    return clampProb(1 / (1 + Math.exp(-(active.temp * safeLogit(p) + active.bias))));
+  }
+
+  return {
+    estimateEmpiricalLegCorrelation,
+    runEspnPropCalibration,
+    calibratePropProbability
+  };
+});

@@ -1,0 +1,263 @@
+(function (root) {
+  "use strict";
+
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function clampProb(p) { return clamp(p, 0.01, 0.99); }
+  function decimalFromAmerican(odds) {
+    if (odds === null || odds === undefined || odds === "") return null;
+    const o = Number(odds);
+    if (!Number.isFinite(o) || o === 0) return null;
+    return o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+  }
+  function defaultPlayerKey(name) {
+    return String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+  }
+  function defaultTeamKey(name) {
+    return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+
+  function createKellyOptimizer(deps = {}) {
+    const canonicalPlayerKey = typeof deps.canonicalPlayerKey === "function" ? deps.canonicalPlayerKey : defaultPlayerKey;
+    const canonicalTeamKey = typeof deps.canonicalTeamKey === "function" ? deps.canonicalTeamKey : defaultTeamKey;
+    const projectCorrelationToPSD = deps.projectCorrelationToPSD;
+    const projectCappedSimplex = deps.projectCappedSimplex;
+
+    function estimateBetCorrelation(a, b) {
+      if (!a || !b) return 0.0;
+      if (a === b) return 1.0;
+      const LW_SHRINK = 0.85;
+      const spA = String(a.sport || "other").toLowerCase();
+      const spB = String(b.sport || "other").toLowerCase();
+      const sp = spA !== "other" ? spA : spB;
+      if (!a.gameId || !b.gameId || a.gameId !== b.gameId) {
+        return (spA !== "other" && spA === spB) ? Number((0.04 * LW_SHRINK).toFixed(4)) : 0.0;
+      }
+      const pKeyA = a.player ? canonicalPlayerKey(a.player) : "";
+      const pKeyB = b.player ? canonicalPlayerKey(b.player) : "";
+      const tKeyA = a.team ? canonicalTeamKey(a.team) : "";
+      const tKeyB = b.team ? canonicalTeamKey(b.team) : "";
+      const mA = String(a.market || a.stat || "").toUpperCase();
+      const mB = String(b.market || b.stat || "").toUpperCase();
+      const sA = String(a.side || "").toUpperCase();
+      const sB = String(b.side || "").toUpperCase();
+      const samePlayer = Boolean(pKeyA && pKeyB && pKeyA === pKeyB);
+      const sameTeam = Boolean(tKeyA && tKeyB && tKeyA === tKeyB);
+      const oppSide = Boolean(sA && sB && sA !== sB &&
+        ((sA === "OVER" && sB === "UNDER") || (sA === "UNDER" && sB === "OVER") ||
+         (sA === "HOME" && sB === "AWAY") || (sA === "AWAY" && sB === "HOME")));
+      let baseR = 0.12;
+      if (samePlayer) {
+        if (mA && mB && mA === mB && oppSide) return -0.95;
+        baseR = (sp === "basketball" || sp === "football") ? 0.62 : 0.52;
+      } else if (sp === "football") {
+        const qbWr = (/PASS/.test(mA) && /REC|YDS/.test(mB)) || (/PASS/.test(mB) && /REC|YDS/.test(mA));
+        if (sameTeam && qbWr) baseR = 0.48;
+        else if (sameTeam && ((/RUSH/.test(mA) && /PASS/.test(mB)) || (/RUSH/.test(mB) && /PASS/.test(mA)))) baseR = -0.12;
+        else if (/TOTAL|OU/.test(mA) || /TOTAL|OU/.test(mB)) baseR = sameTeam ? 0.28 : 0.16;
+        else if (sameTeam) baseR = 0.22;
+      } else if (sp === "basketball") {
+        if (sameTeam && /REB/.test(mA) && /REB/.test(mB)) baseR = -0.08;
+        else if (sameTeam && pKeyA && pKeyB) baseR = 0.20;
+        else if (/TOTAL|OU/.test(mA) || /TOTAL|OU/.test(mB)) baseR = 0.18;
+        else if (sameTeam) baseR = 0.22;
+      } else if (sp === "baseball") {
+        if (sameTeam && !(/K|SO|OUT/.test(mA) || /K|SO|OUT/.test(mB))) baseR = 0.24;
+        else if (!sameTeam && ((/K|SO/.test(mA) && /HIT|TB|HR/.test(mB)) || (/K|SO/.test(mB) && /HIT|TB|HR/.test(mA)))) baseR = -0.28;
+        else if (/K|SO/.test(mA) && /TOTAL|OU/.test(mB)) baseR = 0.30;
+        else if (sameTeam) baseR = 0.22;
+      } else if (sp === "soccer" || sp === "hockey") {
+        if (sameTeam && ((/GOAL|SHOT|AST/.test(mA) && /ML|SPREAD/.test(mB)) || (/GOAL|SHOT|AST/.test(mB) && /ML|SPREAD/.test(mA)))) baseR = 0.34;
+        else if (/SAVE/.test(mA) && /TOTAL|SHOT/.test(mB)) baseR = 0.26;
+        else if (sameTeam) baseR = 0.22;
+      } else if (sameTeam) {
+        baseR = 0.22;
+      }
+      return Number(((oppSide ? -baseR : baseR) * LW_SHRINK).toFixed(4));
+    }
+
+    function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = 0.25) {
+      const active = bets.filter(b => b && b.ev > 0 && b.prob > 0.01 && b.prob < 0.99 && Number.isFinite(b.odds) && b.odds !== 0);
+      if (!active.length) return [];
+      const n = active.length;
+      const mu = new Float64Array(n);
+      const varArr = new Float64Array(n);
+      const sdArr = new Float64Array(n);
+      const fMax = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = clampProb(active[i].prob);
+        const decVal = decimalFromAmerican(active[i].odds);
+        const decB = Number.isFinite(decVal) ? Math.max(0.05, decVal - 1) : 0.05;
+        mu[i] = p * decB - (1 - p);
+        varArr[i] = p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd || 0.04, 2) * decB * decB;
+        sdArr[i] = Math.sqrt(varArr[i]);
+        fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult), 0, 0.08);
+      }
+      const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
+
+      const riskScale = 1 / Math.max(0.05, Number(mult) || 0.25);
+      const maxGameExposure = Math.min(maxGrossExposure, 0.12);
+      const gameBuckets = new Map();
+      const singletonIndices = [];
+      for (let i = 0; i < n; i++) {
+        const gid = active[i].gameId;
+        if (!gid) { singletonIndices.push(i); continue; }
+        if (!gameBuckets.has(gid)) gameBuckets.set(gid, []);
+        gameBuckets.get(gid).push(i);
+      }
+
+      const psdBlocks = [];
+      let blocksProjected = 0, minEigGlobal = 1.0, globalL = 0;
+      for (const i of singletonIndices) {
+        const lVal = riskScale * varArr[i];
+        if (lVal > globalL) globalL = lVal;
+      }
+      for (const bucket of gameBuckets.values()) {
+        const m = bucket.length;
+        if (m === 1) {
+          singletonIndices.push(bucket[0]);
+          const lVal = riskScale * varArr[bucket[0]];
+          if (lVal > globalL) globalL = lVal;
+          continue;
+        }
+        const R = new Float64Array(m * m);
+        for (let r = 0; r < m; r++) {
+          R[r * m + r] = 1.0;
+          for (let c = r + 1; c < m; c++) {
+            const cv = corr(bucket[r], bucket[c]);
+            R[r * m + c] = cv;
+            R[c * m + r] = cv;
+          }
+        }
+        const proj = projectCorrelationToPSD(R, m, 1e-4);
+        if (proj.projected) blocksProjected++;
+        if (proj.minEigBefore < minEigGlobal) minEigGlobal = proj.minEigBefore;
+        const Sigma = new Float64Array(m * m);
+        for (let r = 0; r < m; r++) {
+          let rowAbsSum = 0;
+          for (let c = 0; c < m; c++) {
+            const sVal = proj.matrix[r * m + c] * sdArr[bucket[r]] * sdArr[bucket[c]];
+            Sigma[r * m + c] = sVal;
+            rowAbsSum += Math.abs(sVal);
+          }
+          const blockL = riskScale * rowAbsSum;
+          if (blockL > globalL) globalL = blockL;
+        }
+        psdBlocks.push({ bucket, m, Sigma });
+      }
+
+      const stepSize = 1 / Math.max(1e-6, globalL);
+      const allIndices = Array.from({ length: n }, (_, i) => i);
+      const f = new Float64Array(n);
+      const fPrev = new Float64Array(n);
+      const y = new Float64Array(n);
+      const z = new Float64Array(n);
+      const grad = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const init = clamp((mu[i] / Math.max(1e-6, riskScale * varArr[i])) * 0.5, 0, fMax[i]);
+        f[i] = init; fPrev[i] = init; y[i] = init;
+      }
+
+      const MACRO_SP_CORR = 0.034;
+      let tMom = 1.0;
+      for (let iter = 0; iter < 45; iter++) {
+        const spRiskSum = Object.create(null);
+        const gmRiskSum = Object.create(null);
+        for (let i = 0; i < n; i++) {
+          const sp = String(active[i].sport || "other").toLowerCase();
+          const wy = y[i] * sdArr[i];
+          if (sp !== "other") spRiskSum[sp] = (spRiskSum[sp] || 0) + wy;
+          const gid = active[i].gameId;
+          if (gid) gmRiskSum[`${sp}|${gid}`] = (gmRiskSum[`${sp}|${gid}`] || 0) + wy;
+        }
+        for (let k = 0; k < singletonIndices.length; k++) {
+          const i = singletonIndices[k];
+          const sp = String(active[i].sport || "other").toLowerCase();
+          const gid = active[i].gameId;
+          const crossSum = sp !== "other" ? ((spRiskSum[sp] || 0) - (gid ? (gmRiskSum[`${sp}|${gid}`] || 0) : y[i] * sdArr[i])) : 0;
+          grad[i] = riskScale * (varArr[i] * y[i] + MACRO_SP_CORR * sdArr[i] * crossSum) - mu[i];
+        }
+        for (let b = 0; b < psdBlocks.length; b++) {
+          const { bucket, m, Sigma } = psdBlocks[b];
+          for (let r = 0; r < m; r++) {
+            const i = bucket[r];
+            const sp = String(active[i].sport || "other").toLowerCase();
+            const gid = active[i].gameId;
+            const crossSum = sp !== "other" ? ((spRiskSum[sp] || 0) - (gid ? (gmRiskSum[`${sp}|${gid}`] || 0) : 0)) : 0;
+            let sProd = MACRO_SP_CORR * sdArr[i] * crossSum;
+            for (let c = 0; c < m; c++) sProd += Sigma[r * m + c] * y[bucket[c]];
+            grad[i] = riskScale * sProd - mu[i];
+          }
+        }
+        for (let i = 0; i < n; i++) z[i] = y[i] - stepSize * grad[i];
+
+        for (let k = 0; k < singletonIndices.length; k++) {
+          const i = singletonIndices[k];
+          f[i] = clamp(z[i], 0, fMax[i]);
+        }
+        for (let b = 0; b < psdBlocks.length; b++) {
+          projectCappedSimplex(z, psdBlocks[b].bucket, fMax, maxGameExposure, f);
+        }
+        const clamped = new Array(n).fill(0);
+        projectCappedSimplex(f, allIndices, fMax, maxGrossExposure, clamped);
+        for (let i = 0; i < n; i++) f[i] = clamped[i];
+
+        let restartDot = 0, maxDelta = 0;
+        for (let i = 0; i < n; i++) {
+          const df = f[i] - fPrev[i];
+          restartDot += (y[i] - f[i]) * df;
+          if (Math.abs(df) > maxDelta) maxDelta = Math.abs(df);
+        }
+        if (maxDelta < 1e-7) break;
+        if (restartDot > 0) {
+          tMom = 1.0;
+          for (let i = 0; i < n; i++) { y[i] = f[i]; fPrev[i] = f[i]; }
+        } else {
+          const tNext = 0.5 * (1 + Math.sqrt(1 + 4 * tMom * tMom));
+          const beta = (tMom - 1) / tNext;
+          for (let i = 0; i < n; i++) {
+            y[i] = f[i] + beta * (f[i] - fPrev[i]);
+            fPrev[i] = f[i];
+          }
+          tMom = tNext;
+        }
+      }
+
+      let portExpRet = 0, portVar = 0;
+      for (let i = 0; i < n; i++) portExpRet += f[i] * mu[i];
+      for (let k = 0; k < singletonIndices.length; k++) {
+        const i = singletonIndices[k];
+        portVar += f[i] * f[i] * varArr[i];
+      }
+      for (let b = 0; b < psdBlocks.length; b++) {
+        const { bucket, m, Sigma } = psdBlocks[b];
+        for (let r = 0; r < m; r++) {
+          const fr = f[bucket[r]];
+          if (fr <= 0) continue;
+          for (let c = 0; c < m; c++) portVar += fr * Sigma[r * m + c] * f[bucket[c]];
+        }
+      }
+      const portVol = Math.sqrt(Math.max(0, portVar));
+      const portSharpe = portVol > 1e-9 ? Number((portExpRet / portVol).toFixed(2)) : 0;
+
+      const out = active.map((b, i) => ({ ...b, portfolioKellyPct: Number((f[i] * 100).toFixed(2)) }));
+      Object.defineProperty(out, "qpMeta", {
+        enumerable: false,
+        value: {
+          solver: "FISTA-ConvexQP-PSD",
+          blocksProjected,
+          minEigBefore: Number(minEigGlobal.toFixed(4)),
+          portfolioExpectedReturnPct: Number((portExpRet * 100).toFixed(2)),
+          portfolioVolPct: Number((portVol * 100).toFixed(2)),
+          portfolioSharpe: portSharpe
+        }
+      });
+      return out;
+    }
+
+    return { estimateBetCorrelation, solvePortfolioKelly };
+  }
+
+  const api = { createKellyOptimizer };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root) root.KellyOptimizer = api;
+})(typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));

@@ -1,0 +1,15 @@
+{
+  "name": "quant-sports-analytics-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "100% Client-Side Sports Analytics Dashboard with IndexedDB CLV Snapshots and Regression Suite",
+  "scripts": {
+    "test": "node --test tests/quant-engine.test.js tests/client-snapshot-clv.test.js tests/ui-dom-regression.test.js",
+    "test:vitest": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "vitest": "^2.1.8"
+  }
+}

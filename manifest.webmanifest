@@ -1,0 +1,17 @@
+{
+  "name": "Sports Analytics — QuantEngine Dashboard",
+  "short_name": "QuantSports",
+  "description": "100% client-side quantitative sports analytics, props screener, walk-forward backtester, and paper-trade bet ledger.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121318",
+  "theme_color": "#191A20",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='24' fill='%232563eb'/%3E%3Ctext x='64' y='84' text-anchor='middle' font-size='72'%3E%F0%9F%8F%86%3C/text%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml"
+    }
+  ]
+}

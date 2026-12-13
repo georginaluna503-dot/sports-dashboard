@@ -1,0 +1,1242 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(root);
+  } else {
+    root.DataFeeds = factory(root);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
+  "use strict";
+
+  let _host = {
+    getState: () => ({ settings: {}, dataSettings: {}, filters: {}, scores: [], props: [], betLedger: [], futures: [], providers: [], pregameSnapshots: {}, betBetterFeeds: {} }),
+    CACHE_KEY: "apexquant_espn_dashboard_v3",
+    SPORT_CONFIG: {},
+    BETBETTER_BASE: "https://betbetter.world",
+    BETBETTER_LEAGUES: [],
+    BETBETTER_SPORTS: [],
+    SHORT_CACHE_TTL_MS: 30000,
+    getQE: () => root.QuantEngine || {},
+    getEHO: () => root.EspnHistoricalOdds || {},
+    log: () => {},
+    renderProviderSyncBadge: () => {},
+    renderAll: () => {},
+    setSyncStatus: () => {},
+    syncDataSettingsForm: () => {},
+    initDashboardData: () => {},
+    resetUiState: () => {}
+  };
+
+  Object.defineProperty(globalThis, "__DF_STATE_PROXY__", { configurable: true, get: () => _host.getState() });
+  const state = new Proxy({}, {
+    get: (_, p) => _host.getState()[p],
+    set: (_, p, v) => { _host.getState()[p] = v; return true; }
+  });
+
+  function configure(opts = {}) {
+    _host = { ..._host, ...opts };
+  }
+
+  const getQE = () => _host.getQE();
+  const getEHO = () => _host.getEHO();
+  const getCacheKey = () => _host.CACHE_KEY || "apexquant_espn_dashboard_v3";
+  const SPORT_CONFIG = new Proxy({}, { get: (_, p) => _host.SPORT_CONFIG[p], ownKeys: () => Object.keys(_host.SPORT_CONFIG), getOwnPropertyDescriptor: (_, p) => Object.getOwnPropertyDescriptor(_host.SPORT_CONFIG, p) });
+  const logTerminal = (tag, msg, level) => _host.log(tag, msg, level);
+  const renderProviderSyncBadge = () => _host.renderProviderSyncBadge();
+  const renderAll = () => _host.renderAll();
+  const setSyncStatus = (mode, text) => _host.setSyncStatus(mode, text);
+
+  const clamp = (...a) => getQE().clamp(...a);
+  const clampProb = (...a) => getQE().clampProb(...a);
+  const canonicalTeamKey = (...a) => getQE().canonicalTeamKey(...a);
+  const canonicalPlayerKey = (...a) => getQE().canonicalPlayerKey(...a);
+  const rebuildSpforgeAgg = (...a) => getQE().rebuildSpforgeAgg(...a);
+  const normalizePlayerStatKey = (...a) => getQE().normalizePlayerStatKey(...a);
+  const getStatDispersionCV = (...a) => getQE().getStatDispersionCV(...a);
+  const parseAmericanOdds = (...a) => getQE().parseAmericanOdds(...a);
+  const probToAmerican = (...a) => getQE().probToAmerican(...a);
+  const noVigTwoWay = (...a) => getQE().noVigTwoWay(...a);
+  const noVigMultiWay = (...a) => getQE().noVigMultiWay(...a);
+  const impliedProb = (...a) => getQE().impliedProb(...a);
+  const getPlayerStatProfile = (...a) => getQE().getPlayerStatProfile(...a);
+  const getTeamFeature = (...a) => getQE().getTeamFeature(...a);
+  const getLeagueScoringBaseline = (...a) => getQE().getLeagueScoringBaseline(...a);
+  const prepareEngine = (...a) => getQE().prepareEngine(...a);
+  const evaluateAllProps = (...a) => getQE().evaluateAllProps(...a);
+  const evaluateAllMatchups = (...a) => getQE().evaluateAllMatchups(...a);
+  const seedRatingsFromGames = (...a) => getQE().seedRatingsFromGames(...a);
+  const runEspnCalibration = (...a) => getQE().runEspnCalibration(...a);
+  const buildEvaluatedProps = (...a) => getQE().buildEvaluatedProps(...a);
+  const ratingStore = new Proxy({}, { get: (_, p) => getQE().ratingStore?.[p] });
+  const BETBETTER_BASE = "https://betbetter.world";
+  const getBetBetterBase = () => _host.BETBETTER_BASE || BETBETTER_BASE;
+  const getBetBetterLeagues = () => Array.isArray(_host.BETBETTER_LEAGUES) ? _host.BETBETTER_LEAGUES : [];
+  const getBetBetterSports = () => Array.isArray(_host.BETBETTER_SPORTS) ? _host.BETBETTER_SPORTS : [];
+  const SHORT_CACHE_TTL_MS = 30000;
+  const shortJsonCache = new Map();
+  const refreshAllTrackedPlayers = (...a) => getEHO().refreshAllTrackedPlayers(...a);
+
+  const isValidHttpUrl = (...a) => getEHO().isValidHttpUrl(...a);
+  const fetchJsonWithTimeout = (...a) => getEHO().fetchJsonWithTimeout(...a);
+  const mapWithConcurrency = (...a) => getEHO().mapWithConcurrency(...a);
+  const extractEspnScoreNumber = (...a) => getEHO().extractEspnScoreNumber(...a);
+  const rebuildTeamInjuriesFromStore = (...a) => getEHO().rebuildTeamInjuriesFromStore(...a);
+  const parseOddsSortable = (v) => {
+    const n = Number(String(v ?? "").replace(/[^0-9+\-.]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  };
+  async function fetchTextWithTimeout(url, timeoutMs = 7000) {
+    if (shortJsonCache.has(url)) {
+      const cached = shortJsonCache.get(url);
+      if (Date.now() - cached.ts < SHORT_CACHE_TTL_MS) return cached.data;
+    }
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      logTerminal("REQ", `GET ${url}`);
+      if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
+      const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
+      const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
+      let res;
+      try {
+        res = await fetch(url, { signal: ctrl.signal });
+        if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
+          res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+        }
+      } catch (netErr) {
+        if (proxy && !url.startsWith(proxy)) {
+          res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+        } else {
+          throw netErr;
+        }
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const txt = await res.text();
+      if (shortJsonCache.size >= 200) { const ok = shortJsonCache.keys().next().value; if (ok !== undefined) shortJsonCache.delete(ok); }
+      shortJsonCache.set(url, { ts: Date.now(), data: txt });
+      return txt;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function parseSimpleCsv(csvText = "") {
+    const lines = String(csvText || "").trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2) return [];
+    const splitRow = (row) => {
+      const out = []; let cur = "", inQ = false;
+      for (let i = 0; i < row.length; i++) {
+        const ch = row[i];
+        if (ch === '"' && row[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') inQ = !inQ;
+        else if (ch === "," && !inQ) { out.push(cur.trim()); cur = ""; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = splitRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+    return lines.slice(1).map(ln => {
+      const cols = splitRow(ln);
+      const obj = {};
+      headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ""; });
+      return obj;
+    });
+  }
+
+  function extractBetBetterArray(json) {
+    if (Array.isArray(json)) return json;
+    if (!json || typeof json !== "object") return [];
+    for (const k of ["picks", "best_bets", "bestBets", "prop_bets", "propBets", "props", "player_props", "playerProps", "predictions", "games", "data", "items", "results", "rows", "records"]) {
+      if (Array.isArray(json[k])) return json[k];
+    }
+    if (json.data && typeof json.data === "object" && !Array.isArray(json.data)) {
+      for (const k of ["picks", "best_bets", "bestBets", "prop_bets", "propBets", "props", "player_props", "predictions", "games", "items", "results", "rows"]) {
+        if (Array.isArray(json.data[k])) return json.data[k];
+      }
+    }
+    return [];
+  }
+
+  function parseBetBetterFairOdds(rawOdds) {
+    if (rawOdds === null || rawOdds === undefined || rawOdds === "") return null;
+    const s = String(rawOdds).trim();
+    const num = Number(s.replace(/[^0-9.+\-]/g, ""));
+    if (!Number.isFinite(num)) return null;
+    // Decimal odds (e.g. 1.65, 2.40) when not prefixed with + or - and between 1.01 and 25
+    if (!/^[+\-]/.test(s) && num > 1.01 && num < 25) {
+      return num >= 2 ? Math.round((num - 1) * 100) : Math.round(-100 / (num - 1));
+    }
+    return parseAmericanOdds(s, null);
+  }
+
+  function parseBetBetterSelection(selectionRaw, it = {}) {
+    const sel = String(selectionRaw || "").trim();
+    let player = String(it.player || it.player_name || it.athlete || it.name || "").trim();
+    let market = String(it.market || it.stat || it.stat_type || it.prop_type || it.category || "").trim();
+    let line = parseFloat(it.line ?? it.prop_line ?? it.threshold ?? it.value);
+    let side = String(it.pick ?? it.side ?? it.signal ?? "").toUpperCase();
+    if (!/^(OVER|UNDER)$/.test(side)) side = null;
+
+    if (sel) {
+      // Pattern 1: "Player Name Over/Under 25.5 Points"
+      const ouMatch = sel.match(/^(.+?)\s+(Over|Under|O|U)\s+(\d+(?:\.\d+)?)\s*(.*)$/i);
+      if (ouMatch) {
+        if (!player) player = ouMatch[1].trim();
+        if (!side) side = /^U/i.test(ouMatch[2]) ? "UNDER" : "OVER";
+        if (!Number.isFinite(line)) line = parseFloat(ouMatch[3]);
+        if (!market) market = (ouMatch[4] || "").trim() || "Prop";
+      } else {
+        // Pattern 2: "Player Name 2+ Shots on Target" or "Player Name Anytime Goalscorer"
+        const plusMatch = sel.match(/^(.+?)\s+(\d+)\+\s*(.+)$/);
+        if (plusMatch) {
+          if (!player) player = plusMatch[1].trim();
+          if (!side) side = "OVER";
+          if (!Number.isFinite(line)) line = Math.max(0.5, parseInt(plusMatch[2], 10) - 0.5);
+          if (!market) market = plusMatch[3].trim();
+        } else {
+          const binMatch = sel.match(/^(.+?)\s+(Anytime Goalscorer|To Score(?: Anytime)?|To Record .*|First Goalscorer|Yes|No)$/i);
+          if (binMatch) {
+            if (!player) player = binMatch[1].trim();
+            if (!side) side = /^no$/i.test(binMatch[2]) ? "UNDER" : "OVER";
+            if (!Number.isFinite(line)) line = 0.5;
+            if (!market) market = binMatch[2].trim();
+          } else {
+            if (!player) player = sel;
+            if (!market) market = sel;
+            if (!Number.isFinite(line)) line = 0.5;
+          }
+        }
+      }
+    }
+    if (!side && it.verdict) {
+      const vUp = String(it.verdict).toUpperCase();
+      if (/\bUNDER\b/.test(vUp)) side = "UNDER";
+      else if (/\bOVER\b/.test(vUp)) side = "OVER";
+    }
+    if (!Number.isFinite(line)) line = 0.5;
+    return { player, market: market || "Prop", line, side, selection: sel };
+  }
+
+  function parseBetBetterTimestamp(raw) {
+    if (raw === undefined || raw === null || raw === "") return null;
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      return raw < 1e12 ? raw * 1000 : raw;
+    }
+    const s = String(raw).trim();
+    if (!s) return null;
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+
+  function parseBetBetterProps(items = [], cfg) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || typeof it !== "object") continue;
+      const kindStr = String(it.type || it.bet_type || it.market_type || it.category || "").toLowerCase();
+      const hasExplicitPlayer = Boolean(it.player || it.player_name || it.athlete);
+      if (!hasExplicitPlayer && /^(game|moneyline|ml|spread|total|game_line|best_bet)$/.test(kindStr)) continue;
+      const parsedSel = parseBetBetterSelection(it.selection || it.pick_text || it.title || "", it);
+      const player = parsedSel.player;
+      const market = parsedSel.market;
+      const line = parsedSel.line;
+      if (!player || !market || !Number.isFinite(line)) continue;
+
+      const proj = parseFloat(it.projection ?? it.predicted ?? it.model_projection ?? it.proj ?? it.expected ?? it.mean ?? it.fair_value);
+      const gameStr = String(it.game || it.matchup || "").trim();
+      const team = String(it.team || it.team_abbr || "").trim();
+      const opp = String(it.opponent || it.opp || "").trim();
+      const bbSignal = parsedSel.side;
+
+      const bbFairOdds = parseBetBetterFairOdds(it.fairOdds ?? it.fair_odds);
+      const rawSingleOdds = parseAmericanOdds(it.odds ?? it.book_odds, NaN);
+      let overOdds = parseAmericanOdds(it.over_odds ?? it.overOdds, NaN);
+      let underOdds = parseAmericanOdds(it.under_odds ?? it.underOdds, NaN);
+      if (!Number.isFinite(overOdds) && !Number.isFinite(underOdds)) {
+        if (Number.isFinite(rawSingleOdds)) {
+          if (bbSignal === "UNDER") { underOdds = rawSingleOdds; overOdds = null; }
+          else { overOdds = rawSingleOdds; underOdds = null; }
+        } else {
+          overOdds = null; underOdds = null;
+        }
+      } else {
+        if (!Number.isFinite(overOdds)) overOdds = null;
+        if (!Number.isFinite(underOdds)) underOdds = null;
+      }
+
+      const rawHit = parseFloat(it.hit_rate ?? it.hitRate ?? it.l10_hit_rate ?? it.l5_hit_rate);
+      const bbHitRate = Number.isFinite(rawHit) ? (rawHit <= 1 ? Number((rawHit * 100).toFixed(1)) : Number(rawHit.toFixed(1))) : null;
+      const rawProbStr = String(it.winProbabilityPct ?? it.win_probability_pct ?? it.win_prob_pct ?? it.win_prob ?? it.prob ?? it.probability ?? "").replace(/%/g, "");
+      const rawProb = parseFloat(rawProbStr);
+      const bbWinProb = Number.isFinite(rawProb) ? clampProb(rawProb > 1 ? rawProb / 100 : rawProb) : null;
+      const bbWinProbabilityPct = Number.isFinite(bbWinProb) ? Number((bbWinProb * 100).toFixed(1)) : null;
+      const bbConfidence = it.confidence !== undefined && it.confidence !== null && String(it.confidence).trim() !== "" ? String(it.confidence).trim() : null;
+      const bbVerdict = it.verdict !== undefined && it.verdict !== null && String(it.verdict).trim() !== "" ? String(it.verdict).trim() : null;
+      const bbEdge = parseFloat(it.edge ?? it.ev ?? it.ev_pct);
+      const matchup = gameStr || (opp ? `${team || cfg.league} vs ${opp}` : (team || cfg.league));
+      const selSlug = canonicalPlayerKey(parsedSel.selection || market);
+
+      out.push({
+        id: `bb_${cfg.league}_${canonicalPlayerKey(player)}_${selSlug}_${line}_${String(bbSignal || "").toUpperCase()}`,
+        sport: cfg.sportCat,
+        league: cfg.league,
+        player,
+        team,
+        opp,
+        game: gameStr || matchup,
+        selection: parsedSel.selection || `${player} ${bbSignal || "OVER"} ${line} ${market}`,
+        matchup,
+        market,
+        line,
+        projection: Number.isFinite(proj) ? proj : line,
+        bbProjection: Number.isFinite(proj) ? proj : null,
+        bbHitRate,
+        bbWinProb,
+        bbWinProbabilityPct,
+        bbFairOdds,
+        bbConfidence,
+        bbVerdict,
+        bbEdge: Number.isFinite(bbEdge) ? bbEdge : null,
+        bbSignal: /^(OVER|UNDER)$/.test(bbSignal) ? bbSignal : null,
+        importedBb: Boolean(cfg.imported),
+        sd: Math.max(0.5, Math.abs(line) * getStatDispersionCV(market, cfg.sportCat)),
+        overOdds,
+        underOdds,
+        hasBookOdds: Number.isFinite(rawSingleOdds) || Number.isFinite(parseAmericanOdds(it.over_odds ?? it.overOdds, NaN)),
+        sportsbook: "BetBetter",
+        source: "BetBetter",
+        startTimestamp: parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date),
+        dateIso: String(it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
+        gameDateTime: it.game_time || it.commence_time || it.date || "Upcoming"
+      });
+    }
+    return out;
+  }
+
+  async function fetchBetBetterFeeds({ log = true, evaluate = true } = {}) {
+    if (!state.dataSettings.enableBetBetter) {
+      state.providerSync.betbetter = { status: "idle", detail: "Disabled" };
+      renderProviderSyncBadge();
+      return { okHits: 0, srsCount: 0, propsCount: 0, predsCount: 0 };
+    }
+    const bbBase = String(state.dataSettings.betBetterBaseUrl || getBetBetterBase()).replace(/\/+$/, "");
+    const bbConc = Math.max(2, Math.min(12, Number(state.dataSettings.maxConcurrency) || 6));
+    const bbTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings.requestTimeoutMs) || 6500));
+    state.providerSync.betbetter = { status: "syncing", detail: "Fetching..." };
+    renderProviderSyncBadge();
+    const allBbLeagues = getBetBetterLeagues();
+    const allBbSports = getBetBetterSports();
+    const targetLeagues = state.sportCat === "all" ? allBbLeagues : allBbLeagues.filter(l => l.sportCat === state.sportCat);
+    const targetSports = state.sportCat === "all" ? allBbSports : allBbSports.filter(s => s.sportCat === state.sportCat);
+
+    const bbProps = [];
+    const bbRankings = [];
+    const bbPreds = [];
+    let okHits = 0;
+    let netFails = 0;
+    let corsAborted = false;
+    const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
+
+    await mapWithConcurrency(targetLeagues, bbConc, async (cfg) => {
+      if (corsAborted) return;
+      try {
+        const onBbErr = (err) => {
+          const msg = String(err?.message || "");
+          if (err?.name === "TypeError" || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+            netFails++;
+            if (!hasProxy && okHits === 0 && netFails >= 3 && !corsAborted) {
+              corsAborted = true;
+              logTerminal("WARN", "BetBetter blocked by browser CORS (set CORS Proxy URL in Data Settings or import JSON).", "warn");
+            }
+          }
+          return null;
+        };
+        const [bestRes, propRes] = await Promise.all([
+          fetchJsonWithTimeout(`${bbBase}/${cfg.path}/best-bets?format=json&v=3.6`, bbTimeout).catch(onBbErr),
+          fetchJsonWithTimeout(`${bbBase}/${cfg.path}/prop-bets?format=json&v=3.6`, bbTimeout).catch(onBbErr)
+        ]);
+        if (corsAborted) return;
+        let gotBestForLeague = false;
+        if (bestRes) {
+          okHits++;
+          const arr = extractBetBetterArray(bestRes);
+          if (arr.length) gotBestForLeague = true;
+          for (const b of arr) bbPreds.push({ ...b, sportCat: cfg.sportCat, league: cfg.league, kind: "best-bet" });
+        }
+        let gotPropsForLeague = false;
+        if (propRes) {
+          okHits++;
+          const parsed = parseBetBetterProps(extractBetBetterArray(propRes), cfg);
+          if (parsed.length) { bbProps.push(...parsed); gotPropsForLeague = true; }
+        }
+        if (!gotPropsForLeague || !gotBestForLeague) {
+          const picksRes = await fetchJsonWithTimeout(`${bbBase}/${cfg.path}/picks?format=json&v=3.6`, bbTimeout).catch(() => null);
+          if (picksRes) {
+            okHits++;
+            const arr = extractBetBetterArray(picksRes);
+            if (!gotPropsForLeague) {
+              const parsedPicks = parseBetBetterProps(arr, cfg);
+              if (parsedPicks.length) bbProps.push(...parsedPicks);
+            }
+            if (!gotBestForLeague) {
+              for (const b of arr) {
+                const kt = String(b?.type || b?.bet_type || "").toLowerCase();
+                if (!b?.player && !b?.player_name && (!kt || /^(game|moneyline|ml|spread|total|game_line|best_bet)$/.test(kt))) {
+                  bbPreds.push({ ...b, sportCat: cfg.sportCat, league: cfg.league, kind: "best-bet" });
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    });
+
+    if (!corsAborted) await mapWithConcurrency(targetSports, bbConc, async (cfg) => {
+      if (corsAborted) return;
+      try {
+        const [predRes, srsCsv] = await Promise.all([
+          fetchJsonWithTimeout(`${bbBase}/predicted-scores/${cfg.path}?format=json&v=3.6`, bbTimeout).catch(() => null),
+          fetchTextWithTimeout(`${bbBase}/power-rankings/${cfg.path}?format=csv&v=3.6`, bbTimeout).catch(() => null)
+        ]);
+        let predArr = predRes ? extractBetBetterArray(predRes) : [];
+        if (predRes) okHits++;
+        if (!predArr.length) {
+          const predCsv = await fetchTextWithTimeout(`${bbBase}/predicted-scores/${cfg.path}?format=csv&v=3.6`, bbTimeout).catch(() => null);
+          if (predCsv && !/^<!doctype|<html/i.test(predCsv.trim())) {
+            okHits++;
+            predArr = parseSimpleCsv(predCsv);
+          }
+        }
+        for (const p of predArr) bbPreds.push({ ...p, sportCat: cfg.sportCat, league: cfg.label, kind: "predicted-score" });
+        if (srsCsv && !/^<!doctype|<html/i.test(srsCsv.trim())) {
+          okHits++;
+          const rows = parseSimpleCsv(srsCsv);
+          for (const r of rows) {
+            const team = r.team || r.team_name || r.name || "";
+            const rating = parseFloat(r.srs ?? r.rating ?? r.power_rating ?? r.score);
+            if (!team || !Number.isFinite(rating)) continue;
+            const key = `${cfg.sportCat}:${cfg.label.toUpperCase()}:${canonicalTeamKey(team)}`;
+            const fallbackKey = `${cfg.sportCat}:${canonicalTeamKey(team)}`;
+            const entry = {
+              sportCat: cfg.sportCat, league: cfg.label,
+              rank: parseInt(r.rank || r.rk || "0", 10) || (bbRankings.length + 1),
+              team, rating: Number(rating.toFixed(2)),
+              record: r.record || r.w_l || r.wl || "—",
+              pf: r.pf || r.ppg || r.pts_for || "—",
+              pa: r.pa || r.papg || r.pts_against || "—"
+            };
+            ratingStore.betBetterSrs.set(key, entry);
+            if (!ratingStore.betBetterSrs.has(fallbackKey)) ratingStore.betBetterSrs.set(fallbackKey, entry);
+            bbRankings.push(entry);
+          }
+        }
+      } catch (_) {}
+    });
+
+    const keptImportedBb = (state.betBetterProps || []).filter(p => p.importedBb);
+    if (bbProps.length || keptImportedBb.length) {
+      state.betBetterProps = dedupePropsList([...keptImportedBb, ...bbProps]).slice(0, 5000);
+      if (state.dataSettings.enableEspnStats) {
+        await refreshAllTrackedPlayers(state.betBetterProps, 40, false).catch(() => {});
+      }
+      if (evaluate) state.betBetterProps = buildEvaluatedProps(state.betBetterProps);
+      const nonBbProps = (state.props || []).filter(p => p.sportsbook !== "BetBetter");
+      state.props = dedupePropsList([...nonBbProps, ...state.betBetterProps]);
+    }
+    if (bbRankings.length) {
+      const seenSrs = new Map();
+      for (const r of bbRankings) seenSrs.set(`${r.sportCat}:${r.league}:${canonicalTeamKey(r.team)}`, r);
+      state.betBetterRankings = Array.from(seenSrs.values());
+    }
+    if (bbPreds.length) {
+      const seenPred = new Map();
+      for (const p of bbPreds) {
+        let rawA = p.away || p.away_team || p.visitor || "";
+        let rawH = p.home || p.home_team || "";
+        if ((!rawA || !rawH) && (p.game || p.matchup)) {
+          const parts = String(p.game || p.matchup).split(/\s+(?:@|vs\.?)\s+/i);
+          if (parts.length === 2) { rawA = parts[0].trim(); rawH = parts[1].trim(); }
+        }
+        const kA = canonicalTeamKey(rawA), kH = canonicalTeamKey(rawH);
+        const pairKey = (kA && kH) ? [kA, kH].sort().join("|") : canonicalTeamKey(p.matchup || p.game || p.team || "");
+        const key = `${p.sportCat}|${String(p.league || "").toUpperCase()}|${pairKey}`;
+        const ts = parseBetBetterTimestamp(p.startTimestamp ?? p.commence_time ?? p.start_time ?? p.game_time ?? p.date_time ?? p.date);
+        const enriched = ts ? { ...p, startTimestamp: ts } : p;
+        if (!seenPred.has(key)) {
+          seenPred.set(key, enriched);
+        } else {
+          const prev = seenPred.get(key);
+          seenPred.set(key, {
+            ...prev,
+            ...enriched,
+            startTimestamp: enriched.startTimestamp || prev.startTimestamp || null,
+            away_score: enriched.away_score ?? prev.away_score,
+            home_score: enriched.home_score ?? prev.home_score,
+            win_prob: enriched.win_prob ?? prev.win_prob,
+            pick: enriched.pick ?? prev.pick ?? enriched.selection ?? prev.selection,
+            edge: enriched.edge ?? prev.edge ?? enriched.ev ?? prev.ev
+          });
+        }
+      }
+      state.betBetterPredictions = Array.from(seenPred.values());
+    }
+
+    const totalBbTargets = Math.max(1, targetLeagues.length * 2 + targetSports.length * 2);
+    const bbPct = Math.min(100, Math.round((okHits / totalBbTargets) * 100));
+    const totalBbPropsCount = (state.betBetterProps || []).length;
+    state.providerSync.betbetter = okHits > 0
+      ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P)` }
+      : (totalBbPropsCount > 0
+        ? { status: "ok", detail: `Imported (${totalBbPropsCount}P · ESPN Fallback)` }
+        : { status: "warn", detail: "0% (ESPN Fallback)" });
+    if (log) logTerminal(okHits > 0 ? "RES" : "WARN", `BetBetter sync: ${okHits} feeds, ${bbRankings.length} SRS teams, ${bbProps.length} props, ${bbPreds.length} predictions.`, okHits > 0 ? "ok" : "warn");
+    renderProviderSyncBadge();
+    return { okHits, srsCount: bbRankings.length, propsCount: bbProps.length, predsCount: bbPreds.length };
+  }
+
+  /* ───────────────────────────────────────────────────────────────
+   * 6. FALLBACK DATASET (USED ONLY WHEN LIVE FEEDS RETURN 0 EVENTS)
+   * ─────────────────────────────────────────────────────────────── */
+  function localTimeAt(dayOffset, hour, minute = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + dayOffset);
+    d.setHours(hour, minute, 0, 0);
+    return d.getTime();
+  }
+  function getFallbackDataset() {
+    // Synthetic fallback data is disabled; modeling uses only live/cached ESPN & BetBetter data.
+    return { games: [], props: [], providers: [], futures: [], golfTournaments: [] };
+  }
+
+  /* ───────────────────────────────────────────────────────────────
+   * 7. EVALUATE PROPS & MARKETS (WITH TEAM OVER/UNDER RECS)
+   * ─────────────────────────────────────────────────────────────── */
+  /* ───────────────────────────────────────────────────────────────
+   * 7B. PRIZEPICKS RELAY FETCHER & PROJECTIONS PARSER
+   * ─────────────────────────────────────────────────────────────── */
+  function getPeriodScaleFactor(period = "FULL") {
+    if (period === "1Q") return 0.25;
+    if (period === "1H") return 0.5;
+    if (period === "F5") return 5 / 9;
+    return 1.0;
+  }
+
+  function mapPrizePicksLeagueToSport(lg = "") {
+    const s = String(lg || "").toLowerCase().trim();
+    if (/nba|wnba|ncaab|wcbb|cbb|basketball/.test(s)) return "basketball";
+    if (/nfl|ncaaf|cfb|football/.test(s)) return "football";
+    if (/nhl|hockey/.test(s)) return "hockey";
+    if (/mlb|baseball/.test(s)) return "baseball";
+    if (/soccer|epl|mls|ucl|la ?liga|bundesliga|serie ?a|liga ?mx|ligue ?1/.test(s)) return "soccer";
+    if (/tennis|atp|wta/.test(s)) return "tennis";
+    if (/boxing/.test(s)) return "boxing";
+    if (/ufc|mma/.test(s)) return "mma";
+    if (/pga|golf|lpga/.test(s)) return "golf";
+    if (/f1|nascar|racing/.test(s)) return "racing";
+    if (/lol|cs2|csgo|val|esports|cod/.test(s)) return "esports";
+    return "basketball";
+  }
+
+  async function parsePrizePicksProjectionsAsync(raw, period = "FULL", onProgress = null) {
+    if (!raw?.data || !Array.isArray(raw.data)) return [];
+    const scale = getPeriodScaleFactor(period);
+    const incList = Array.isArray(raw.included) ? raw.included : [];
+    if (onProgress) onProgress(12, `Indexing ${incList.length.toLocaleString()} PrizePicks entities...`);
+
+    const formatPpTeam = (mktRaw, nameRaw) => {
+      const mkt = (mktRaw && !/^(none|null)$/i.test(String(mktRaw).trim())) ? String(mktRaw).trim() : "";
+      const nm = (nameRaw && !/^(none|null)$/i.test(String(nameRaw).trim())) ? String(nameRaw).trim() : "";
+      if (!mkt && !nm) return "";
+      if (!mkt) return nm;
+      if (!nm) return mkt;
+      if (mkt.toLowerCase() === nm.toLowerCase() || mkt.toLowerCase().includes(nm.toLowerCase())) return mkt;
+      if (nm.toLowerCase().startsWith(mkt.toLowerCase() + " ")) return nm;
+      return `${mkt} ${nm}`.trim();
+    };
+    const ppidToSport = (ppid = "") => {
+      const p = String(ppid || "").toUpperCase();
+      if (p.startsWith("NFL_")) return "football";
+      if (p.startsWith("NBA_") || p.startsWith("WNBA_") || p.startsWith("NCAAB_")) return "basketball";
+      if (p.startsWith("NHL_")) return "hockey";
+      if (p.startsWith("MLB_")) return "baseball";
+      if (p.startsWith("SCR_")) return "soccer";
+      return "";
+    };
+    const playersById = new Map(), playerTeamIdByPlayerId = new Map(), leaguesById = new Map(), statTypesById = new Map(), durationsById = new Map(), teamsById = new Map(), teamsBySportAbbr = new Map(), teamsByAbbr = new Map();
+    for (let i = 0; i < incList.length; i++) {
+      const x = incList[i];
+      if (!x) continue;
+      if (x.type === "new_player") {
+        playersById.set(x.id, x.attributes);
+        const tid = x.relationships?.team_data?.data?.id;
+        if (tid) playerTeamIdByPlayerId.set(x.id, String(tid));
+      } else if (x.type === "league") leaguesById.set(x.id, x.attributes);
+      else if (x.type === "stat_type") statTypesById.set(x.id, x.attributes);
+      else if (x.type === "duration") durationsById.set(x.id, x.attributes);
+      else if (x.type === "team" && x.attributes) {
+        const full = formatPpTeam(x.attributes.market, x.attributes.name);
+        if (full) {
+          teamsById.set(String(x.id), full);
+          const abbr = String(x.attributes.abbreviation || "").toUpperCase();
+          if (abbr) {
+            const sp = ppidToSport(x.attributes.ppid);
+            if (sp) teamsBySportAbbr.set(`${sp}|${abbr}`, full);
+            if (!teamsByAbbr.has(abbr)) teamsByAbbr.set(abbr, full);
+          }
+        }
+      }
+    }
+
+    const total = raw.data.length;
+    const results = [];
+    const CHUNK = 3000;
+    let sliceStart = performance.now();
+
+    for (let i = 0; i < total; i++) {
+      const item = raw.data[i];
+      if (item && item.type === "projection") {
+        const attr = item.attributes || {};
+        const rel = item.relationships || {};
+        const pAttr = rel.new_player?.data?.id ? (playersById.get(rel.new_player.data.id) || {}) : {};
+        const lgAttr = rel.league?.data?.id ? (leaguesById.get(rel.league.data.id) || {}) : {};
+        const stAttr = rel.stat_type?.data?.id ? (statTypesById.get(rel.stat_type.data.id) || {}) : {};
+        const durAttr = rel.duration?.data?.id ? (durationsById.get(rel.duration.data.id) || {}) : {};
+
+        const leagueRaw = String(lgAttr.name || pAttr.league || attr.league_ppid || "NBA");
+        const isAlreadyScoped = /1H|2H|1Q|1P|HALF|QUARTER|MAP/i.test(leagueRaw) || /1H|2H|1Q|MAP|HALF/i.test(String(durAttr.name || attr.description || ""));
+        const effScale = (period !== "FULL" && !isAlreadyScoped) ? scale : 1.0;
+        const hasLineVal = attr.line_score !== null && attr.line_score !== undefined && attr.line_score !== "";
+        const lineScore = hasLineVal ? Number(attr.line_score) * effScale : NaN;
+        if (Number.isFinite(lineScore)) {
+          const sport = mapPrizePicksLeagueToSport(leagueRaw);
+          const startIso = attr.start_time || "";
+          const ts = startIso ? Date.parse(startIso) : 0;
+          const playerId = rel.new_player?.data?.id ? String(rel.new_player.data.id) : "";
+          const team = pAttr.team || "UNK";
+          const teamUpper = String(team).toUpperCase();
+          const teamDataId = playerId ? playerTeamIdByPlayerId.get(playerId) : "";
+          const pTeamName = (pAttr.team_name && !/^(none|null)$/i.test(String(pAttr.team_name).trim())) ? String(pAttr.team_name).trim() : "";
+          const teamFull = (teamDataId && teamsById.get(teamDataId))
+            || teamsBySportAbbr.get(`${sport}|${teamUpper}`)
+            || (pTeamName && pTeamName.toUpperCase() !== teamUpper ? pTeamName : "")
+            || teamsByAbbr.get(teamUpper)
+            || team;
+          const opp = attr.description || "";
+          const market = stAttr.name || attr.stat_display_name || attr.stat_type || "Points";
+          const oddsType = attr.odds_type || "standard";
+          results.push({
+            id: `pp:${item.id}`,
+            gameId: attr.game_id ? `ppgame:${attr.game_id}` : `ppgame:${team}`,
+            startTimestamp: Number.isFinite(ts) ? ts : 0,
+            date: startIso,
+            sport,
+            league: leagueRaw.toUpperCase(),
+            player: pAttr.display_name || pAttr.name || "Unknown Player",
+            team,
+            teamFull,
+            matchup: opp ? `${teamFull} · ${opp}` : teamFull,
+            position: pAttr.position || "",
+            market,
+            line: Number(lineScore.toFixed(2)),
+            overOdds: (() => {
+              const rawO = parseFloat(attr.odds ?? attr.payout_multiplier);
+              if (Number.isFinite(rawO) && rawO > 1 && attr.payout_multiplier) return rawO >= 2 ? Math.round((rawO - 1) * 100) : Math.round(-100 / (rawO - 1));
+              return null;
+            })(),
+            underOdds: null,
+            oddsSource: (attr.odds || attr.payout_multiplier) ? "feed" : "hardcoded",
+            isPickEmFixedPayout: true,
+            oddsType,
+            allowedWagerTypes: attr.allowed_wager_types || (oddsType === "demon" || oddsType === "goblin" ? "over" : "under_or_over"),
+            sportsbook: "PrizePicks",
+            isLiveBook: Boolean(attr.odds || attr.payout_multiplier)
+          });
+        }
+      }
+      if (i > 0 && i % CHUNK === 0 && (performance.now() - sliceStart) > 14) {
+        if (onProgress) onProgress(15 + Math.round((i / total) * 65), `Parsing projections (${i.toLocaleString()} / ${total.toLocaleString()})...`);
+        await new Promise(r => setTimeout(r, 0));
+        sliceStart = performance.now();
+      }
+    }
+    return results;
+  }
+
+  async function fetchPrizePicksLiveViaProxy(timeoutMs = 8000) {
+    if (!state.dataSettings?.enablePrizePicks) return [];
+    const proxy = String(state.dataSettings?.corsProxyUrl || "").trim();
+    if (!proxy) return [];
+    const targetUrl = "https://api.prizepicks.com/projections?per_page=1000&single_stat=true";
+    try {
+      const json = await fetchJsonWithTimeout(targetUrl, timeoutMs);
+      const parsed = await parsePrizePicksProjectionsAsync(json, "FULL");
+      if (parsed.length) {
+        logTerminal("PARSE", `PrizePicks Live (CORS Proxy): ${parsed.length} projections synced.`);
+      }
+      return parsed;
+    } catch (err) {
+      logTerminal("WARN", `PrizePicks Live Proxy skipped (${err?.message || err}).`, "warn");
+      return [];
+    }
+  }
+
+  /* ───────────────────────────────────────────────────────────────
+   * 8. CLIENT-SIDE DATABASE CACHE (IndexedDB + localStorage)
+   * ─────────────────────────────────────────────────────────────── */
+  const IDB_NAME = "SportsAnalyticsDB";
+  const IDB_STORE = "cacheStore";
+  const IDB_KEY = "dashboard_state_v1";
+
+  let _idbConn = null;
+  let _idbWriteChain = Promise.resolve(true);
+  let _idbSaveTimer = null;
+
+  function openCacheDb() {
+    if (_idbConn) return Promise.resolve(_idbConn);
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
+      const req = indexedDB.open(IDB_NAME, 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onblocked = () => {
+        if (_idbConn) { try { _idbConn.close(); } catch (_) {} _idbConn = null; }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => { try { db.close(); } catch (_) {} _idbConn = null; };
+        db.onclose = () => { _idbConn = null; };
+        _idbConn = db;
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    });
+  }
+  function sanitizeForIdb(obj) {
+    try { return JSON.parse(JSON.stringify(obj)); } catch (_) { return null; }
+  }
+  function idbWritePayload(payload) {
+    _idbWriteChain = _idbWriteChain.then(async () => {
+      try {
+        const clean = sanitizeForIdb(payload);
+        if (!clean) return false;
+        state.lastIdbBytes = JSON.stringify(clean).length;
+        const db = await openCacheDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put(clean, IDB_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error("IDB write error"));
+          tx.onabort = () => reject(tx.error || new Error("IDB write aborted"));
+        });
+        return true;
+      } catch (err) {
+        _idbConn = null;
+        logTerminal("WARN", `IndexedDB write error: ${err?.message || err}`, "warn");
+        return false;
+      }
+    });
+    return _idbWriteChain;
+  }
+  async function idbReadPayload() {
+    try {
+      const db = await openCacheDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error || new Error("IDB read error"));
+        tx.onabort = () => reject(tx.error || new Error("IDB read aborted"));
+      });
+    } catch (_) {
+      _idbConn = null;
+      return null;
+    }
+  }
+  function idbClearPayload() {
+    if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+    _idbWriteChain = _idbWriteChain.then(async () => {
+      try {
+        const db = await openCacheDb();
+        await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(IDB_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        });
+      } catch (_) { _idbConn = null; }
+      return true;
+    });
+    return _idbWriteChain;
+  }
+  function dedupeGamesList(list = []) {
+    const map = new Map();
+    for (const g of list) {
+      if (!g) continue;
+      const dateTag = String(g.date || "").slice(0, 10);
+      const key = g.id ? `id:${g.id}` : `m:${g.sport}|${canonicalTeamKey(g.away)}@${canonicalTeamKey(g.home)}|${dateTag}`;
+      const existing = map.get(key);
+      if (!existing || (g.allOdds?.length || 0) >= (existing.allOdds?.length || 0)) {
+        map.set(key, g);
+      }
+    }
+    return Array.from(map.values());
+  }
+  function dedupePropsList(list = []) {
+    const map = new Map();
+    for (const p of list) {
+      if (!p) continue;
+      const mktKey = p.source === "BetBetter" ? canonicalPlayerKey(p.selection || p.market) : normalizePlayerStatKey(p.market, p.sport);
+      const key = `${p.gameId || p.matchup}|${canonicalPlayerKey(p.player)}|${mktKey}|${p.line}|${p.sportsbook || "ESPN BET"}`;
+      if (!map.has(key)) map.set(key, p);
+    }
+    return Array.from(map.values());
+  }
+  function dedupeProvidersList(list = []) {
+    const map = new Map();
+    for (const p of list) { if (p && p.id && !map.has(String(p.id))) map.set(String(p.id), p); }
+    return Array.from(map.values());
+  }
+  function dedupeFuturesList(list = []) {
+    const map = new Map();
+    for (const f of list) { if (f && !map.has(`${f.sport}|${f.marketName}`)) map.set(`${f.sport}|${f.marketName}`, f); }
+    return Array.from(map.values());
+  }
+
+  function sanitizeCachedGame(g) {
+    if (!g || typeof g !== "object" || !g.id || !g.sport) return null;
+    return {
+      ...g,
+      homeScore: extractEspnScoreNumber(g.homeScore),
+      awayScore: extractEspnScoreNumber(g.awayScore),
+      startTimestamp: Number.isFinite(Number(g.startTimestamp)) ? Number(g.startTimestamp) : 0,
+      homeSpread: (g.homeSpread !== null && g.homeSpread !== undefined && Number.isFinite(Number(g.homeSpread))) ? Number(g.homeSpread) : null,
+      overUnder: (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder)) && Number(g.overUnder) > 0) ? Number(g.overUnder) : null
+    };
+  }
+  function sanitizeCachedProp(p) {
+    if (!p || typeof p !== "object" || !p.player || !p.market || !Number.isFinite(Number(p.line))) return null;
+    return { ...p, line: Number(p.line) };
+  }
+  function hydrateSettingsFromCache(parsed) {
+    if (parsed.settings && typeof parsed.settings === "object") {
+      Object.assign(state.settings, parsed.settings);
+      const rawBb = Number(state.settings.bbWeight);
+      state.settings.bbWeight = Number.isFinite(rawBb) ? clamp(rawBb, 0, 1) : 0.65;
+      state.settings.kellyMult = clamp(Number(state.settings.kellyMult) || 0.25, 0.05, 1.0);
+      const rawMinEdge = Number(state.settings.minEdge);
+      state.settings.minEdge = Number.isFinite(rawMinEdge) ? clamp(rawMinEdge, -100, 25) : -100;
+    }
+    if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
+      Object.assign(state.dataSettings, parsed.dataSettings);
+      _host.syncDataSettingsForm();
+    }
+  }
+  let _pendingIdbPayload = null;
+  function flushPendingIdbWrite() {
+    if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+    if (_pendingIdbPayload) {
+      const payload = _pendingIdbPayload;
+      _pendingIdbPayload = null;
+      return idbWritePayload(payload);
+    }
+    return Promise.resolve(false);
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => { flushPendingIdbWrite(); });
+  }
+
+  function saveDataCache() {
+    try {
+      state.scores = dedupeGamesList(state.scores);
+      state.props = dedupePropsList(state.props);
+      state.providers = dedupeProvidersList(state.providers);
+      state.futures = dedupeFuturesList(state.futures);
+      state.betBetterProps = dedupePropsList(state.betBetterProps || []);
+      const idbPayload = {
+        savedAt: Date.now(), dataSource: state.dataSource,
+        scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
+        betBetterProps: state.betBetterProps.slice(0, 5000),
+        betLedger: (state.betLedger || []).slice(-1000),
+        providers: state.providers.slice(0, 50), futures: state.futures.slice(0, 30),
+        golfTournaments: (state.golfTournaments || []).slice(0, 12),
+        standings: (state.standings || []).slice(0, 400),
+        news: (state.news || []).slice(0, 20),
+        betBetterRankings: (state.betBetterRankings || []).slice(0, 500),
+        betBetterPredictions: (state.betBetterPredictions || []).slice(0, 500),
+        playerStats: Array.from(ratingStore.playerStats.entries()).slice(0, 2500),
+        injuries: Array.from(ratingStore.injuries.entries()).slice(0, 1500),
+        lineups: Array.from(ratingStore.lineups.entries()).slice(0, 1500),
+        teamEfficiency: Array.from((ratingStore.teamEfficiency || new Map()).entries()).slice(0, 600),
+        teamHistory: state.teamHistory || {},
+        leagueStats: state.leagueStats || {},
+        calibration: {
+          probCal: ratingStore.calibration?.probCal || null,
+          bySport: ratingStore.calibration?.bySport || {},
+          sigmaBySport: ratingStore.calibration?.sigmaBySport || {}
+        },
+        dcParams: Object.fromEntries(
+          Object.entries(ratingStore.dcParams || {}).map(([sp, dc]) => [sp, {
+            mu0: dc.mu0,
+            homeAdv: dc.homeAdv,
+            rho: dc.rho,
+            atkMap: Array.from(dc.atkMap?.entries?.() || []),
+            defMap: Array.from(dc.defMap?.entries?.() || [])
+          }])
+        ),
+        pregameSnapshots: state.pregameSnapshots,
+        backtestResults: state.backtestResults,
+        settings: state.settings,
+        dataSettings: state.dataSettings
+      };
+      const lsPayload = {
+        ...idbPayload,
+        scores: state.scores.slice(-250),
+        props: state.props.slice(0, 140),
+        betBetterProps: state.betBetterProps.slice(0, 80),
+        betLedger: (state.betLedger || []).slice(-200),
+        playerStats: idbPayload.playerStats.slice(0, 400),
+        leagueStats: {}
+      };
+      _pendingIdbPayload = idbPayload;
+      if (_idbSaveTimer) clearTimeout(_idbSaveTimer);
+      _idbSaveTimer = setTimeout(() => {
+        try { localStorage.setItem(getCacheKey(), JSON.stringify(lsPayload)); } catch (_) {}
+        flushPendingIdbWrite().then(ok => {
+          if (ok) {
+            updateCacheUi();
+            logTerminal("CACHE", `IndexedDB synced (${idbPayload.scores.length}G, ${idbPayload.props.length}P, ${idbPayload.betBetterProps.length}BB, ${idbPayload.playerStats.length} players).`);
+          }
+        });
+      }, 450);
+    } catch (e) { logTerminal("WARN", `Cache write skipped: ${e.message}`, "warn"); }
+  }
+
+  function loadDataCache() {
+    try {
+      const raw = localStorage.getItem(getCacheKey()); if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.scores) || !parsed.scores.length) return false;
+      state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
+      if (!state.scores.length) return false;
+      state.lastUpdated = parsed.savedAt || Date.now();
+      state.dataSource = (parsed.dataSource || "Cached").replace(/\s*\(Cached\)$/, "") + " (Cached)";
+      hydrateSettingsFromCache(parsed);
+      if (Array.isArray(parsed.playerStats)) { ratingStore.playerStats.clear(); for (const kv of parsed.playerStats) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.playerStats.set(kv[0], kv[1]); rebuildSpforgeAgg(); }
+      if (Array.isArray(parsed.injuries)) { ratingStore.injuries.clear(); for (const kv of parsed.injuries) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.injuries.set(kv[0], kv[1]); rebuildTeamInjuriesFromStore(); }
+      if (Array.isArray(parsed.lineups)) { ratingStore.lineups.clear(); for (const kv of parsed.lineups) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.lineups.set(kv[0], kv[1]); }
+      if (Array.isArray(parsed.teamEfficiency)) { if (!ratingStore.teamEfficiency) ratingStore.teamEfficiency = new Map(); ratingStore.teamEfficiency.clear(); for (const kv of parsed.teamEfficiency) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.teamEfficiency.set(kv[0], kv[1]); }
+      if (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object") state.pregameSnapshots = parsed.pregameSnapshots;
+      if (Array.isArray(parsed.betLedger)) state.betLedger = parsed.betLedger;
+      if (parsed.backtestResults) state.backtestResults = parsed.backtestResults;
+      if (Array.isArray(parsed.props)) state.props = dedupePropsList(parsed.props.map(sanitizeCachedProp).filter(Boolean));
+      if (Array.isArray(parsed.betBetterProps)) state.betBetterProps = dedupePropsList(parsed.betBetterProps.map(sanitizeCachedProp).filter(Boolean));
+      if (state.betBetterProps.length) state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter"), ...state.betBetterProps]);
+      if (Array.isArray(parsed.providers)) state.providers = parsed.providers;
+      if (Array.isArray(parsed.futures)) state.futures = parsed.futures;
+      if (Array.isArray(parsed.golfTournaments)) state.golfTournaments = parsed.golfTournaments;
+      if (Array.isArray(parsed.standings)) state.standings = parsed.standings;
+      if (Array.isArray(parsed.news)) state.news = parsed.news;
+      if (Array.isArray(parsed.betBetterRankings)) {
+        state.betBetterRankings = parsed.betBetterRankings;
+        for (const r of state.betBetterRankings) {
+          if (r?.sportCat && r?.team && Number.isFinite(r.rating)) {
+            ratingStore.betBetterSrs.set(`${r.sportCat}:${String(r.league || "").toUpperCase()}:${canonicalTeamKey(r.team)}`, r);
+            if (!ratingStore.betBetterSrs.has(`${r.sportCat}:${canonicalTeamKey(r.team)}`)) ratingStore.betBetterSrs.set(`${r.sportCat}:${canonicalTeamKey(r.team)}`, r);
+          }
+        }
+      }
+      if (Array.isArray(parsed.betBetterPredictions)) state.betBetterPredictions = parsed.betBetterPredictions;
+      if (parsed.teamHistory && typeof parsed.teamHistory === "object") state.teamHistory = parsed.teamHistory;
+      if (parsed.leagueStats && typeof parsed.leagueStats === "object") state.leagueStats = parsed.leagueStats;
+      if (parsed.calibration && typeof parsed.calibration === "object") {
+        if (parsed.calibration.probCal) ratingStore.calibration.probCal = parsed.calibration.probCal;
+        if (parsed.calibration.bySport) ratingStore.calibration.bySport = parsed.calibration.bySport;
+        if (parsed.calibration.sigmaBySport) ratingStore.calibration.sigmaBySport = parsed.calibration.sigmaBySport;
+      }
+      if (parsed.dcParams && typeof parsed.dcParams === "object") {
+        ratingStore.dcParams = {};
+        for (const [sp, dc] of Object.entries(parsed.dcParams)) {
+          if (!dc) continue;
+          ratingStore.dcParams[sp] = {
+            mu0: dc.mu0,
+            homeAdv: dc.homeAdv,
+            rho: dc.rho,
+            atkMap: new Map(Array.isArray(dc.atkMap) ? dc.atkMap : []),
+            defMap: new Map(Array.isArray(dc.defMap) ? dc.defMap : [])
+          };
+        }
+      }
+      logTerminal("WARN", `IndexedDB unavailable; hydrated truncated localStorage fallback (${state.scores.length}G, ${state.props.length}P).`, "warn");
+      return true;
+    } catch (_) { return false; }
+  }
+
+  async function clearDataCache() {
+    if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+    _pendingIdbPayload = null;
+    try { localStorage.removeItem(getCacheKey()); } catch (_) {}
+    await idbClearPayload();
+    if (typeof getQE().resetEngine === "function") {
+      getQE().resetEngine();
+    } else {
+      ratingStore.elo.clear(); ratingStore.glicko2.clear(); ratingStore.teamStats.clear();
+      ratingStore.propTeamSignals.clear(); ratingStore.spforgeAgg.clear();
+      ratingStore.betBetterSrs.clear(); ratingStore.dcParams = {};
+      ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null;
+      ratingStore.playerStats.clear(); ratingStore.processedGames.clear();
+      ratingStore.injuries.clear(); ratingStore.lineups.clear(); ratingStore.teamInjuries.clear(); ratingStore.teamEfficiency?.clear?.(); ratingStore.espnPredictor?.clear?.();
+    }
+    if (getEHO().espnRefCache && typeof getEHO().espnRefCache.clear === "function") {
+      getEHO().espnRefCache.clear();
+    }
+    state.scores = []; state.props = []; state.betBetterProps = []; state.betLedger = []; state.providers = []; state.futures = [];
+    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
+    _host.resetUiState();
+    logTerminal("CACHE", "Client-side cache cleared. Fetching live ESPN data...", "warn");
+    _host.initDashboardData(true);
+  }
+
+  function updateCacheUi() {
+    try {
+      const raw = localStorage.getItem(getCacheKey()) || "", bytes = Math.max(raw.length, state.lastIdbBytes || 0), kb = (bytes / 1024).toFixed(1);
+      const ageMin = state.lastUpdated ? Math.max(0, Math.round((Date.now() - state.lastUpdated) / 60000)) : 0;
+      document.getElementById("cacheStatusText").textContent = `IndexedDB: ${kb} KB · ${ageMin}m ago`;
+      document.getElementById("cacheSizeBadge").textContent = `${kb} KB`;
+      const termSum = document.getElementById("termCacheSummary");
+      const termCnt = document.getElementById("termCacheCounts");
+      if (termSum) termSum.textContent = `IndexedDB: ${kb} KB`;
+      if (termCnt) termCnt.textContent = `${state.scores.length}G · ${state.props.length}P · ${state.providers.length}B · ${state.futures.length}F`;
+    } catch (_) {}
+  }
+
+
+  function _snapImpliedProb(american) {
+    const o = Number(american);
+    if (!Number.isFinite(o) || o === 0) return NaN;
+    return o > 0 ? 100 / (o + 100) : (-o) / (-o + 100);
+  }
+  function _snapNoVigPair(awayMl, homeMl) {
+    const pA = _snapImpliedProb(awayMl), pH = _snapImpliedProb(homeMl);
+    if (!Number.isFinite(pA) || !Number.isFinite(pH) || pA + pH <= 0) return [null, null];
+    const sum = pA + pH;
+    return [pA / sum, pH / sum];
+  }
+  function _isGameSnapshotFrozen(g, nowMs = Date.now()) {
+    if (!g) return false;
+    if (g.completed === true) return true;
+    const st = String(g.statusState || g.status || "").toLowerCase();
+    if (st === "in" || st === "post" || /\b(final|completed|live|in progress|halftime)\b/.test(st)) return true;
+    const startTs = Number(g.startTimestamp || 0);
+    return Number.isFinite(startTs) && startTs > 0 && nowMs >= startTs - 60000;
+  }
+  function computeSnapshotClv(snap) {
+    if (!snap) return null;
+    const openAwayMl = snap.openAwayMl ?? snap.open?.awayMl ?? null;
+    const openHomeMl = snap.openHomeMl ?? snap.open?.homeMl ?? null;
+    const openSpread = snap.openSpread ?? snap.open?.homeSpread ?? null;
+    const openTotal = snap.openTotal ?? snap.open?.overUnder ?? null;
+    const closeAwayMl = snap.closeAwayMl ?? snap.close?.awayMl ?? snap.latest?.awayMl ?? openAwayMl;
+    const closeHomeMl = snap.closeHomeMl ?? snap.close?.homeMl ?? snap.latest?.homeMl ?? openHomeMl;
+    const closeSpread = snap.closeSpread ?? snap.close?.homeSpread ?? snap.latest?.homeSpread ?? openSpread;
+    const closeTotal = snap.closeTotal ?? snap.close?.overUnder ?? snap.latest?.overUnder ?? openTotal;
+    const [openNvA, openNvH] = _snapNoVigPair(openAwayMl, openHomeMl);
+    const [closeNvA, closeNvH] = _snapNoVigPair(closeAwayMl, closeHomeMl);
+    return {
+      frozen: Boolean(snap.frozen || snap.close),
+      awayClvPct: (openNvA !== null && closeNvA !== null) ? Number(((closeNvA - openNvA) * 100).toFixed(2)) : null,
+      homeClvPct: (openNvH !== null && closeNvH !== null) ? Number(((closeNvH - openNvH) * 100).toFixed(2)) : null,
+      spreadMove: (openSpread !== null && closeSpread !== null && Number.isFinite(Number(openSpread)) && Number.isFinite(Number(closeSpread)))
+        ? Number((Number(closeSpread) - Number(openSpread)).toFixed(2)) : null,
+      totalMove: (openTotal !== null && closeTotal !== null && Number.isFinite(Number(openTotal)) && Number.isFinite(Number(closeTotal)))
+        ? Number((Number(closeTotal) - Number(openTotal)).toFixed(2)) : null
+    };
+  }
+  function recordClientOddsSnapshots(games = null, nowMs = Date.now()) {
+    const state = _host.getState();
+    if (!state.pregameSnapshots || typeof state.pregameSnapshots !== "object") state.pregameSnapshots = {};
+    const list = Array.isArray(games) ? games : (state.scores || []);
+    let recorded = 0;
+    for (const g of list) {
+      if (!g || !g.id) continue;
+      const primaryBook = Array.isArray(g.allOdds) && g.allOdds.length ? (g.allOdds.find(b => b.providerId === "58") || g.allOdds[0]) : null;
+      const awayMl = Number.isFinite(Number(g.awayMl)) && Number(g.awayMl) !== 0 ? Number(g.awayMl) : null;
+      const homeMl = Number.isFinite(Number(g.homeMl)) && Number(g.homeMl) !== 0 ? Number(g.homeMl) : null;
+      const spread = (g.homeSpread !== null && g.homeSpread !== undefined && Number.isFinite(Number(g.homeSpread))) ? Number(g.homeSpread) : null;
+      const total = (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder))) ? Number(g.overUnder) : null;
+      const espnOpenAwayMl = Number.isFinite(Number(g.openAwayMl ?? primaryBook?.openAwayMl)) && Number(g.openAwayMl ?? primaryBook?.openAwayMl) !== 0 ? Number(g.openAwayMl ?? primaryBook?.openAwayMl) : null;
+      const espnOpenHomeMl = Number.isFinite(Number(g.openHomeMl ?? primaryBook?.openHomeMl)) && Number(g.openHomeMl ?? primaryBook?.openHomeMl) !== 0 ? Number(g.openHomeMl ?? primaryBook?.openHomeMl) : null;
+      const espnOpenSpread = (g.openSpread ?? primaryBook?.openSpread) !== null && (g.openSpread ?? primaryBook?.openSpread) !== undefined && Number.isFinite(Number(g.openSpread ?? primaryBook?.openSpread)) ? Number(g.openSpread ?? primaryBook?.openSpread) : null;
+      const espnOpenTotal = (g.openTotal ?? primaryBook?.openTotal) !== null && (g.openTotal ?? primaryBook?.openTotal) !== undefined && Number.isFinite(Number(g.openTotal ?? primaryBook?.openTotal)) ? Number(g.openTotal ?? primaryBook?.openTotal) : null;
+      const espnCloseAwayMl = Number.isFinite(Number(g.closeAwayMl ?? primaryBook?.closeAwayMl)) && Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) !== 0 ? Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) : awayMl;
+      const espnCloseHomeMl = Number.isFinite(Number(g.closeHomeMl ?? primaryBook?.closeHomeMl)) && Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) !== 0 ? Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) : homeMl;
+      const espnCloseSpread = (g.closeSpread ?? primaryBook?.closeSpread) !== null && (g.closeSpread ?? primaryBook?.closeSpread) !== undefined && Number.isFinite(Number(g.closeSpread ?? primaryBook?.closeSpread)) ? Number(g.closeSpread ?? primaryBook?.closeSpread) : spread;
+      const espnCloseTotal = (g.closeTotal ?? primaryBook?.closeTotal) !== null && (g.closeTotal ?? primaryBook?.closeTotal) !== undefined && Number.isFinite(Number(g.closeTotal ?? primaryBook?.closeTotal)) ? Number(g.closeTotal ?? primaryBook?.closeTotal) : total;
+
+      if (awayMl === null && homeMl === null && spread === null && total === null && espnOpenHomeMl === null) continue;
+      const frozen = _isGameSnapshotFrozen(g, nowMs);
+      const matchupName = (g.awayFull || g.away || g.homeFull || g.home) ? `${g.awayFull || g.away || "AWAY"} @ ${g.homeFull || g.home || "HOME"}` : "";
+      const hasEspnOpen = espnOpenHomeMl !== null && espnOpenAwayMl !== null;
+      let snap = state.pregameSnapshots[g.id];
+      if (!snap) {
+        snap = {
+          league: g.league || "",
+          sport: g.sport || "",
+          matchup: matchupName,
+          startTimestamp: Number(g.startTimestamp || 0) || 0,
+          openAwayMl: espnOpenAwayMl ?? awayMl, openHomeMl: espnOpenHomeMl ?? homeMl,
+          openSpread: espnOpenSpread ?? spread, openTotal: espnOpenTotal ?? total, openTs: nowMs,
+          openSource: hasEspnOpen ? "ESPN Core v2" : "ESPN Live Poll",
+          closeAwayMl: frozen ? espnCloseAwayMl : awayMl, closeHomeMl: frozen ? espnCloseHomeMl : homeMl,
+          closeSpread: frozen ? espnCloseSpread : spread, closeTotal: frozen ? espnCloseTotal : total, closeTs: nowMs,
+          frozen,
+          ticks: !frozen ? [{ ts: nowMs, awayMl, homeMl, spread, total }] : [],
+          capturedAt: nowMs
+        };
+        state.pregameSnapshots[g.id] = snap;
+      } else {
+        if (!Array.isArray(snap.ticks)) snap.ticks = [];
+        if (matchupName && !snap.matchup) snap.matchup = matchupName;
+        if (!snap.league && g.league) snap.league = g.league;
+        if (!snap.sport && g.sport) snap.sport = g.sport;
+        if (!snap.startTimestamp && Number(g.startTimestamp) > 0) snap.startTimestamp = Number(g.startTimestamp);
+        if (hasEspnOpen && snap.openSource !== "ESPN Core v2") {
+          snap.openAwayMl = espnOpenAwayMl; snap.openHomeMl = espnOpenHomeMl;
+          if (espnOpenSpread !== null) snap.openSpread = espnOpenSpread;
+          if (espnOpenTotal !== null) snap.openTotal = espnOpenTotal;
+          snap.openSource = "ESPN Core v2";
+        } else {
+          if (snap.openAwayMl === undefined || snap.openAwayMl === null) snap.openAwayMl = awayMl;
+          if (snap.openHomeMl === undefined || snap.openHomeMl === null) snap.openHomeMl = homeMl;
+          if (snap.openSpread === undefined || snap.openSpread === null) snap.openSpread = spread;
+          if (snap.openTotal === undefined || snap.openTotal === null) snap.openTotal = total;
+        }
+        if (!snap.openTs) snap.openTs = snap.capturedAt || nowMs;
+        if (!snap.frozen && !frozen) {
+          const changed = snap.closeAwayMl !== awayMl || snap.closeHomeMl !== homeMl || snap.closeSpread !== spread || snap.closeTotal !== total;
+          snap.closeAwayMl = awayMl; snap.closeHomeMl = homeMl; snap.closeSpread = spread; snap.closeTotal = total; snap.closeTs = nowMs;
+          if (changed) {
+            snap.ticks.push({ ts: nowMs, awayMl, homeMl, spread, total });
+            if (snap.ticks.length > 40) snap.ticks.splice(0, snap.ticks.length - 40);
+          }
+        } else if (frozen && (!snap.frozen || (hasEspnOpen && snap.closeSource !== "ESPN Core v2"))) {
+          snap.frozen = true;
+          const explicitCloseAway = Number.isFinite(Number(g.closeAwayMl ?? primaryBook?.closeAwayMl)) && Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) !== 0 ? Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) : null;
+          const explicitCloseHome = Number.isFinite(Number(g.closeHomeMl ?? primaryBook?.closeHomeMl)) && Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) !== 0 ? Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) : null;
+          const explicitCloseSpread = (g.closeSpread ?? primaryBook?.closeSpread) !== null && (g.closeSpread ?? primaryBook?.closeSpread) !== undefined && Number.isFinite(Number(g.closeSpread ?? primaryBook?.closeSpread)) ? Number(g.closeSpread ?? primaryBook?.closeSpread) : null;
+          const explicitCloseTotal = (g.closeTotal ?? primaryBook?.closeTotal) !== null && (g.closeTotal ?? primaryBook?.closeTotal) !== undefined && Number.isFinite(Number(g.closeTotal ?? primaryBook?.closeTotal)) ? Number(g.closeTotal ?? primaryBook?.closeTotal) : null;
+          if (explicitCloseAway !== null) snap.closeAwayMl = explicitCloseAway;
+          if (explicitCloseHome !== null) snap.closeHomeMl = explicitCloseHome;
+          if (explicitCloseSpread !== null) snap.closeSpread = explicitCloseSpread;
+          if (explicitCloseTotal !== null) snap.closeTotal = explicitCloseTotal;
+          if (hasEspnOpen) snap.closeSource = "ESPN Core v2";
+          snap.closeTs = snap.closeTs || nowMs;
+        }
+      }
+      snap.clv = computeSnapshotClv(snap);
+      recorded++;
+    }
+    const snapEntries = Object.entries(state.pregameSnapshots);
+    if (snapEntries.length > 400) {
+      const cutoff = nowMs - 30 * 86400_000;
+      const kept = snapEntries
+        .filter(([, s]) => Number(s?.closeTs || s?.capturedAt || nowMs) >= cutoff)
+        .sort((a, b) => Number(b[1]?.closeTs || b[1]?.capturedAt || 0) - Number(a[1]?.closeTs || a[1]?.capturedAt || 0))
+        .slice(0, 600);
+      state.pregameSnapshots = Object.fromEntries(kept);
+    }
+    return recorded;
+  }
+  function getClientClvRecords() {
+    const state = _host.getState();
+    const scoreMap = new Map((state.scores || []).map(s => [String(s.id), s]));
+    return Object.entries(state.pregameSnapshots || {}).map(([id, s]) => {
+      const g = scoreMap.get(String(id));
+      const clv = s.clv || computeSnapshotClv(s) || {};
+      return {
+        gameId: id,
+        league: s.league || g?.league || "ESPN",
+        sport: s.sport || g?.sport || "",
+        matchup: s.matchup || (g ? `${g.awayFull || g.away} @ ${g.homeFull || g.home}` : `Game #${id}`),
+        startTimestamp: Number(s.startTimestamp || g?.startTimestamp || 0),
+        openAwayMl: s.openAwayMl ?? null,
+        openHomeMl: s.openHomeMl ?? null,
+        openSpread: s.openSpread ?? null,
+        openTotal: s.openTotal ?? null,
+        closeAwayMl: s.closeAwayMl ?? null,
+        closeHomeMl: s.closeHomeMl ?? null,
+        closeSpread: s.closeSpread ?? null,
+        closeTotal: s.closeTotal ?? null,
+        frozen: Boolean(s.frozen),
+        openSource: s.openSource || "ESPN Live Poll",
+        ticksCount: Array.isArray(s.ticks) ? s.ticks.length : 0,
+        awayClvPct: clv.awayClvPct ?? null,
+        homeClvPct: clv.homeClvPct ?? null,
+        spreadMove: clv.spreadMove ?? null,
+        totalMove: clv.totalMove ?? null
+      };
+    }).sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+  }
+  function getClientClvSummary() {
+    const state = _host.getState();
+    const snaps = Object.values(state.pregameSnapshots || {});
+    let totalGames = 0, frozenClosingLines = 0, gamesWithLineMovement = 0, absMoveSum = 0;
+    for (const s of snaps) {
+      totalGames++;
+      if (s.frozen) frozenClosingLines++;
+      const clv = s.clv || computeSnapshotClv(s);
+      const maxAbs = clv ? Math.max(Math.abs(clv.awayClvPct || 0), Math.abs(clv.homeClvPct || 0)) : 0;
+      if (maxAbs > 0) { gamesWithLineMovement++; absMoveSum += maxAbs; }
+    }
+    return {
+      totalGames,
+      frozenClosingLines,
+      gamesWithLineMovement,
+      avgAbsMlMovePct: gamesWithLineMovement ? Number((absMoveSum / gamesWithLineMovement).toFixed(2)) : 0
+    };
+  }
+
+  return Object.freeze({
+    configure,
+    recordClientOddsSnapshots,
+    computeSnapshotClv,
+    getClientClvSummary,
+    getClientClvRecords,
+    fetchTextWithTimeout,
+    parseSimpleCsv,
+    extractBetBetterArray,
+    parseBetBetterFairOdds,
+    parseBetBetterSelection,
+    parseBetBetterProps,
+    fetchBetBetterFeeds,
+    localTimeAt,
+    getFallbackDataset,
+    getPeriodScaleFactor,
+    mapPrizePicksLeagueToSport,
+    parsePrizePicksProjectionsAsync,
+    fetchPrizePicksLiveViaProxy,
+    openCacheDb,
+    sanitizeForIdb,
+    idbWritePayload,
+    idbReadPayload,
+    idbClearPayload,
+    dedupeGamesList,
+    dedupePropsList,
+    dedupeProvidersList,
+    dedupeFuturesList,
+    sanitizeCachedGame,
+    sanitizeCachedProp,
+    hydrateSettingsFromCache,
+    flushPendingIdbWrite,
+    saveDataCache,
+    loadDataCache,
+    clearDataCache,
+    updateCacheUi
+  });
+});
