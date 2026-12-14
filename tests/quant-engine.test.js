@@ -678,7 +678,21 @@ describe("QuantEngine Regression Suite", () => {
       awayName: "Player A", homeName: "Player B", sportCat: "tennis", leagueCode: "Wimbledon",
       baseProbHome: 0.6, gameObj: { id: "t2", name: "Wimbledon Men", bestOf: 5 }
     });
-    assert.ok(tBo5.probHome > tBo3.probHome);
+    // Both series lengths must preserve the same match-level input probability.
+    // The old code mapped a fixed point probability, so Bo5 always amplified the edge.
+    assert.ok(Math.abs(tBo5.probHome - tBo3.probHome) < 0.02, `Expected Bo3 and Bo5 to agree, got ${tBo3.probHome} vs ${tBo5.probHome}`);
+    assert.ok(tBo3.probHome > 0.5, `Expected the 0.60 tennis input to stay a favorite, got ${tBo3.probHome}`);
+    // Prove the Bo5 path uses its own chain. For one target match probability,
+    // Bo3 and Bo5 need different point probabilities, and each inverse must
+    // round-trip through its own chain only.
+    const SIM = require(path.join(__dirname, "..", "sim-models.js"));
+    const target = 0.75;
+    const pPoint3 = SIM.tennisPointProbFromMatch(target, false);
+    const pPoint5 = SIM.tennisPointProbFromMatch(target, true);
+    assert.ok(Math.abs(pPoint5 - pPoint3) > 1e-3, `Bo5 must use a different point probability, got ${pPoint3} vs ${pPoint5}`);
+    assert.ok(Math.abs(SIM.tennisMatchProbFromPoint(pPoint3, false) - target) < 1e-3, "Bo3 inverse must round-trip through the Bo3 chain");
+    assert.ok(Math.abs(SIM.tennisMatchProbFromPoint(pPoint5, true) - target) < 1e-3, "Bo5 inverse must round-trip through the Bo5 chain");
+    assert.ok(Math.abs(SIM.tennisMatchProbFromPoint(pPoint5, false) - target) > 5e-3, "Bo5 point probability must not be reused with the Bo3 chain");
   });
 
   it("fits Dixon-Coles soccer model via MlRatings without ReferenceError on canonicalTeamKey or getLeagueScoringBaseline", () => {

@@ -242,7 +242,8 @@
       const portVol = Math.sqrt(Math.max(0, portVar));
       const portSharpe = portVol > 1e-9 ? Number((portExpRet / portVol).toFixed(2)) : 0;
 
-      const out = active.map((b, i) => ({ ...b, portfolioKellyPct: Number((f[i] * 100).toFixed(2)) }));
+      // Round down so the displayed sum can never exceed the gross-exposure cap.
+      const out = active.map((b, i) => ({ ...b, portfolioKellyPct: Math.floor(f[i] * 10000 + 1e-9) / 100 }));
       Object.defineProperty(out, "qpMeta", {
         enumerable: false,
         value: {

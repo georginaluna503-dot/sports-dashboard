@@ -193,7 +193,7 @@
       elo: { logLossSum: 0, correct: 0, count: 0 },
       glicko2: { logLossSum: 0, correct: 0, count: 0 },
       lightgbm: { logLossSum: 0, correct: 0, count: 0 },
-      probCal: { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", bins: [] },
+      probCal: { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, brierInSample: null, eceInSample: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", evaluationScope: "baseline", target: "home-win-or-expected-points-share", holdoutCount: 0, bins: [] },
       propCal: { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, sourceLabel: "Unfitted (Need >=30 held-out props)", bins: [] },
       propBySport: {},
       bySport: {},
@@ -1178,6 +1178,11 @@
     const pMod = clampProb(modProb), wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.65));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
   }
+  // Convert a win probability to an expected-points share (win=1, draw=0.5, loss=0).
+  function toPointsShare(winProb, drawProb) {
+    const d = Number.isFinite(Number(drawProb)) ? clamp(Number(drawProb), 0, 0.9985) : 0;
+    return clampProb((1 - d) * clampProb(winProb) + 0.5 * d);
+  }
   function spreadCoverProb(teamSpread, sportCat, expectedMargin = 0, totalPts = null) {
     if (teamSpread === null || teamSpread === undefined || teamSpread === "") return null;
     const num = parseFloat(String(teamSpread).replace(/[^+\-0-9.]/g, ""));
@@ -1307,6 +1312,22 @@
           P[j * n + i] = val;
         }
       }
+      // Unit-diagonal renormalization can move the minimum eigenvalue below the
+      // requested floor. Blend toward the identity to restore it exactly.
+      const eigAfter = jacobiEigenSymmetric(P, n, 24);
+      let minAfter = Infinity;
+      for (let i = 0; i < n; i++) if (eigAfter.values[i] < minAfter) minAfter = eigAfter.values[i];
+      if (minAfter < minEig) {
+        const alpha = Math.min(1, Math.max(0, (minEig - minAfter) / Math.max(1e-9, 1 - minAfter)));
+        for (let i = 0; i < n; i++) {
+          P[i * n + i] = 1.0;
+          for (let j = i + 1; j < n; j++) {
+            const val = P[i * n + j] * (1 - alpha);
+            P[i * n + j] = val;
+            P[j * n + i] = val;
+          }
+        }
+      }
       return { matrix: P, minEigBefore, projected: true };
     }
     // Gershgorin diagonal-dominance projection for oversized blocks (n > 64)
@@ -1392,7 +1413,7 @@
     const gBias = wG * Number(pc.bias ?? 0.0);
     const spKey = sportCat ? String(sportCat).toLowerCase() : null;
     const spCal = spKey ? ratingStore.calibration.bySport?.[spKey] : null;
-    if (spCal && spCal.sampleCount >= 4) {
+    if (spCal && spCal.sampleCount >= 12) {
       const nS = Number(spCal.sampleCount), wS = nS / (nS + 15);
       return {
         applied: true,
@@ -1436,6 +1457,18 @@
   function computeReliabilityBins(samples, temp = 1.0, bias = 0.0, numBins = 10) { return _ML.computeReliabilityBins(samples, temp, bias, numBins); }
   function getEmpiricalBinConfidence(prob) { return _ML.getEmpiricalBinConfidence(prob, ratingStore); }
 
+  function estimateSoccerDrawProb(hStats, aStats, leagueAvg) {
+    // Crude walk-forward Poisson draw estimate. It uses each side's scoring
+    // rate before the match, so the calibration does not need a fixed prior.
+    const avg = Math.max(0.2, Number(leagueAvg) || 1.35);
+    const rate = (stats, key) => stats?.n > 0 ? stats[key] / stats.n : avg;
+    const lamH = clamp((rate(hStats, "pf") * rate(aStats, "pa")) / avg, 0.2, 4.2);
+    const lamA = clamp((rate(aStats, "pf") * rate(hStats, "pa")) / avg, 0.2, 4.2);
+    let draw = 0;
+    for (let k = 0; k <= 8; k++) draw += poissonPMF(k, lamH) * poissonPMF(k, lamA);
+    return clampProb(draw);
+  }
+
   function runEspnCalibration({ log = true } = {}) {
     const allCompleted = dedupeGamesList(state.scores || []).filter(
       g => isGameConcluded(g) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore))
@@ -1454,7 +1487,7 @@
       const eloH = walkElo.get(hKey) ?? 1500, eloA = walkElo.get(aKey) ?? 1500;
       const gH = walkGlicko.get(hKey) || { r: 1500, rd: 220, vol: 0.06 }, gA = walkGlicko.get(aKey) || { r: 1500, rd: 220, vol: 0.06 };
       const hStats = walkStats.get(hKey) || { pf: 0, pa: 0, n: 0 }, aStats = walkStats.get(aKey) || { pf: 0, pa: 0, n: 0 };
-      const hfaElo = getSportHfa(sport);
+      const hfaElo = g.neutralSite ? 0 : getSportHfa(sport);
       const eloProb = clampProb(1 / (1 + Math.pow(10, -((eloH + hfaElo) - eloA) / 400)));
       const SCALE = 173.7178, phiA = gA.rd / SCALE, phiH = gH.rd / SCALE;
       const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
@@ -1464,7 +1497,14 @@
       const pythH = hStats.n > 0 ? Math.pow(Math.max(1, hStats.pf), gamma) / (Math.pow(Math.max(1, hStats.pf), gamma) + Math.pow(Math.max(1, hStats.pa), gamma)) : 0.5;
       const pythA = aStats.n > 0 ? Math.pow(Math.max(1, aStats.pf), gamma) / (Math.pow(Math.max(1, aStats.pf), gamma) + Math.pow(Math.max(1, aStats.pa), gamma)) : 0.5;
       const pythProb = clampProb((pythH - pythH * pythA) / Math.max(1e-6, pythH + pythA - 2 * pythH * pythA));
-      const rawProb = clampProb(1 / (1 + Math.exp(-(0.45 * safeLogit(eloProb) + 0.45 * safeLogit(glickoProb) + 0.10 * safeLogit(pythProb)))));
+      // Soccer is fitted on the expected points share (win=1, draw=0.5, loss=0).
+      // Elo/Glicko are already score expectations; convert the Pythagorean win
+      // probability with the walk-forward scoring draw estimate.
+      const lgBase = getLeagueScoringBaseline(sport, g.league || "");
+      const pythForCal = String(sport).toLowerCase() === "soccer"
+        ? toPointsShare(pythProb, estimateSoccerDrawProb(hStats, aStats, lgBase.avg))
+        : pythProb;
+      const rawProb = clampProb(1 / (1 + Math.exp(-(0.45 * safeLogit(eloProb) + 0.45 * safeLogit(glickoProb) + 0.10 * safeLogit(pythForCal)))));
       const hSc = Number(g.homeScore), aSc = Number(g.awayScore);
       const actual = hSc > aSc ? 1 : (hSc < aSc ? 0 : 0.5);
       const tsMs = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
@@ -1472,8 +1512,10 @@
       const recencyW = Number.isFinite(tsMs) ? clamp(Math.exp(-Math.LN2 * daysOld / 35), 0.25, 1.0) : 1.0;
       const skLow = String(sport || "other").toLowerCase();
       if (!marginBuckets.has(skLow)) marginBuckets.set(skLow, []);
-      marginBuckets.get(skLow).push(hSc - aSc);
-      if (actual !== 0.5) samples.push({ rawProb, actual, sport, weight: recencyW });
+      const ptsPerElo = hfaElo > 0 ? (lgBase.homeAdv / Math.max(1, hfaElo)) : 0;
+      const expectedMargin = (eloH + hfaElo - eloA) * ptsPerElo;
+      marginBuckets.get(skLow).push({ margin: hSc - aSc, expected: expectedMargin });
+      samples.push({ rawProb, actual, sport, weight: recencyW });
       const shift = 20 * (actual - eloProb);
       walkElo.set(hKey, eloH + shift); walkElo.set(aKey, eloA - shift);
       walkGlicko.set(hKey, glicko2Step(gH, gA, actual)); walkGlicko.set(aKey, glicko2Step(gA, gH, 1 - actual));
@@ -1481,6 +1523,15 @@
       walkStats.set(aKey, { pf: aStats.pf + aSc, pa: aStats.pa + hSc, n: aStats.n + 1 });
     }
     const fit = fitCalibrationTemperature(samples), metrics = computeReliabilityBins(samples, fit.temp, fit.bias, 10);
+    const splitIdx = Math.floor(samples.length * 0.7);
+    const fitSamples = splitIdx >= 20 ? samples.slice(0, splitIdx) : [];
+    const holdSamples = splitIdx >= 20 ? samples.slice(splitIdx) : [];
+    let evalMetrics = metrics, evaluationScope = "in-sample-not-held-out";
+    if (fitSamples.length >= 20 && holdSamples.length >= 10) {
+      const holdFit = fitCalibrationTemperature(fitSamples);
+      evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
+      evaluationScope = "out-of-sample-chronological-holdout";
+    }
     const bySport = {};
     const sportBuckets = new Map();
     for (const s of samples) {
@@ -1489,7 +1540,7 @@
       sportBuckets.get(sk).push(s);
     }
     for (const [sk, spSamples] of sportBuckets.entries()) {
-      if (spSamples.length >= 4) {
+      if (spSamples.length >= 12) {
         const spFit = fitCalibrationTemperature(spSamples);
         const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
         bySport[sk] = { temp: spFit.temp, bias: spFit.bias, brierCal: spMet.brierCal, eceCal: spMet.eceCal, sampleCount: spSamples.length };
@@ -1497,20 +1548,32 @@
     }
     const sigmaBySport = {};
     for (const [sk, rawMargins] of marginBuckets.entries()) {
-      const margins = rawMargins.filter(Number.isFinite);
-      if (margins.length >= 4) {
-        const meanM = margins.reduce((a, b) => a + b, 0) / margins.length;
-        const varM = margins.reduce((a, m) => a + Math.pow(m - meanM, 2), 0) / Math.max(1, margins.length - 1);
-        sigmaBySport[sk] = { sigma: Number(Math.sqrt(varM).toFixed(3)), sampleCount: margins.length };
+      const rows = rawMargins.filter(x => x && Number.isFinite(x.margin) && Number.isFinite(x.expected));
+      if (rows.length >= 4) {
+        // Spread cover needs the residual around the model's expected margin.
+        // The raw margin variance also contains team-strength and HFA effects.
+        const residuals = rows.map(x => x.margin - x.expected);
+        const meanR = residuals.reduce((a, b) => a + b, 0) / residuals.length;
+        const varR = residuals.reduce((a, r) => a + Math.pow(r - meanR, 2), 0) / Math.max(1, residuals.length - 1);
+        sigmaBySport[sk] = { sigma: Number(Math.sqrt(varR).toFixed(3)), meanResidual: Number(meanR.toFixed(3)), sampleCount: residuals.length };
       }
     }
     ratingStore.calibration.bySport = bySport;
     ratingStore.calibration.sigmaBySport = sigmaBySport;
     const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
     _engineVersion++;
-    ratingStore.calibration.probCal = { evaluationScope: "in-sample-not-held-out", temp: fit.temp, bias: fit.bias, brierCal: metrics.brierCal, eceCal: metrics.eceCal, sampleCount: samples.length, espnCount, sourceLabel, bins: metrics.bins };
+    ratingStore.calibration.probCal = {
+      evaluationScope,
+      target: "home-win-or-expected-points-share",
+      temp: fit.temp, bias: fit.bias,
+      brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal,
+      brierInSample: metrics.brierCal, eceInSample: metrics.eceCal,
+      sampleCount: samples.length, espnCount, sourceLabel,
+      fitCount: fitSamples.length, holdoutCount: holdSamples.length,
+      bins: metrics.bins
+    };
     runEspnPropCalibration({ log: false });
-    if (log) logMath(`Calibrated via ${sourceLabel}: T=${fit.temp.toFixed(3)}, Brier=${metrics.brierCal !== null ? metrics.brierCal.toFixed(4) : "--"}`, "ok");
+    if (log) logMath(`Calibrated via ${sourceLabel} [${evaluationScope}]: T=${fit.temp.toFixed(3)}, Brier=${evalMetrics.brierCal !== null ? evalMetrics.brierCal.toFixed(4) : "--"}`, "ok");
     return ratingStore.calibration.probCal;
   }
 
@@ -1615,6 +1678,7 @@
   function tennisTiebreakProb(p) { return _SIM.tennisTiebreakProb(p); }
   function tennisGameToSetProb(pG, pTb) { return _SIM.tennisGameToSetProb(pG, pTb); }
   function tennisMatchProbFromPoint(pPoint, bestOf5 = false) { return _SIM.tennisMatchProbFromPoint(pPoint, bestOf5); }
+  function tennisPointProbFromMatch(targetProb, bestOf5 = false) { return _SIM.tennisPointProbFromMatch(targetProb, bestOf5); }
   function log5WinProb(pA, pB) { return _SIM.log5WinProb(pA, pB); }
   function simulateFootballSim(opts) { return _SIM.simulateFootballSim(opts, { fitDixonColesForSport, normalizeTeamKey }); }
   function simulateFbSimCore(opts) { return _SIM.simulateFbSimCore(opts); }
@@ -1708,7 +1772,7 @@
     };
   }
 
-  function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj }) {
+  function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj, baseProbIsWinProb = false }) {
     const base = getLeagueScoringBaseline(sportCat, leagueCode);
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
     const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
@@ -1718,7 +1782,7 @@
     const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
     const isNeutral = Boolean(gameObj?.neutralSite);
-    const simCacheKey = `${_engineVersion}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${state.dataSettings?.mcTrials || 450}|${gameObj?.id || ""}`;
+    const simCacheKey = `${_engineVersion}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${state.dataSettings?.mcTrials || 450}|${gameObj?.id || ""}`;
     if (matchupSimCache.has(simCacheKey)) {
       _cacheStats.hits++;
       return matchupSimCache.get(simCacheKey);
@@ -1806,9 +1870,13 @@
     let sportModelProbHome, dcLamH = null, dcLamA = null, dcOverProb = null, dcUnderProb = null, dcDrawProb = null, soccerModels = null, effSimMargin = expectedMargin;
     if (sportCat === "tennis") {
       // Markov Chain: Points -> Games -> Sets -> Match (alanakil/tennis_as_a_markov_chain)
-      const pPointH = clampProb(0.5 + (0.55 * (effBaseProbHome - 0.5) + 0.45 * (glickoProbHome - 0.5) + spforgeLogitAdj * 0.18) * 0.14);
-      const bestOf5 = Number(gameObj?.bestOf) === 5;
-      sportModelProbHome = tennisMatchProbFromPoint(pPointH, bestOf5);
+      // Invert the chain so a 60% match-level input stays 60%, not ~70%. The old
+      // fixed 0.14 point-probability compression amplified every favorite.
+      const bestOf5Tennis = Number(gameObj?.bestOf) === 5;
+      const targetMatchLogit = 0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18;
+      const targetMatchProb = clampProb(sigmoid(targetMatchLogit));
+      const pPointH = tennisPointProbFromMatch(targetMatchProb, bestOf5Tennis);
+      sportModelProbHome = tennisMatchProbFromPoint(pPointH, bestOf5Tennis);
     } else if (sportCat === "racing") {
       // Plackett-Luce pairwise logistic strength (RoPillay / Yamauchi)
       const thH = (eloH - 1500) / 173.7178, thA = (eloA - 1500) / 173.7178;
@@ -1909,18 +1977,23 @@
           seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
         });
         const dcShareH = pTot > 0 ? ((pWinH + 0.5 * pTie) / pTot) : 0.5;
-        const dcDraw = pTot > 0 ? (pTie / pTot) : 0.26;
+        const dcDraw = pTot > 0 ? (pTie / pTot) : clampProb((mPD + d3PD + (fbSimSoc.pDraw ?? 0)) / 3);
         dcDrawProb = clampProb(0.38 * dcDraw + 0.24 * mPD + 0.20 * d3PD + 0.18 * fbSimSoc.pDraw);
         const soccerWinShareH = clampProb(0.38 * dcShareH + 0.24 * (mPH + 0.5 * mPD) + 0.20 * (d3PH + 0.5 * d3PD) + 0.18 * fbSimSoc.winShareHome);
-        sportModelProbHome = clampProb(0.72 * soccerWinShareH + 0.28 * pythOrLog5);
+        // Pyth is a win probability. Convert it to the same expected-points-share
+        // scale as the other soccer components before blending.
+        const pythShare = toPointsShare(pythOrLog5, dcDrawProb);
+        sportModelProbHome = clampProb(0.72 * soccerWinShareH + 0.28 * pythShare);
         soccerModels = {
+          homeMetric: "EXPECTED_POINTS_SHARE",
+          dcHome: Number((dcShareH * 100).toFixed(1)),
           dcDraw: Number((dcDraw * 100).toFixed(1)),
+          marbHome: Number(((mPH + 0.5 * mPD) * 100).toFixed(1)),
           marbDraw: Number((mPD * 100).toFixed(1)),
+          d3Home: Number(((d3PH + 0.5 * d3PD) * 100).toFixed(1)),
           d3Draw: Number((d3PD * 100).toFixed(1)),
+          footballsimHome: Number((fbSimSoc.winShareHome * 100).toFixed(1)),
           footballsimDraw: Number((fbSimSoc.pDraw * 100).toFixed(1)),
-          marbHome: Number((mPH * 100).toFixed(1)),
-          d3Home: Number((d3PH * 100).toFixed(1)),
-          footballsimHome: Number((fbSimSoc.pHome * 100).toFixed(1)),
           xG: `${fbSimSoc.xGAway}-${fbSimSoc.xGHome}`
         };
       } else if (sportCat === "hockey") {
@@ -1981,7 +2054,11 @@
     }
 
     const empW = getEmpiricalWeights();
-    const ratingComposite = clampProb(1 / (1 + Math.exp(-(empW.wElo * safeLogit(eloProbHome) + empW.wGlicko * safeLogit(glickoProbHome) + empW.wLgb * safeLogit(lgbProbHome)))));
+    // Soccer uses an expected-points-share target. Elo/Glicko are score
+    // expectations; convert the LGB win probability to the same scale.
+    const soccerDrawForShare = sportCat === "soccer" && Number.isFinite(dcDrawProb) ? dcDrawProb : 0;
+    const lgbShareHome = sportCat === "soccer" ? toPointsShare(lgbProbHome, soccerDrawForShare) : lgbProbHome;
+    const ratingComposite = clampProb(1 / (1 + Math.exp(-(empW.wElo * safeLogit(eloProbHome) + empW.wGlicko * safeLogit(glickoProbHome) + empW.wLgb * safeLogit(lgbShareHome)))));
     let bbPredLogitAdj = 0, bbModelUsed = Boolean(srsH || srsA);
     let bbPredSwapped = false;
     const bbPredMatch = (state.betBetterPredictions || []).find(p => {
@@ -2026,10 +2103,12 @@
     const modelWeightSum = Math.max(1e-6, outerW.wRating + outerW.wSport);
     const modelOnlyRaw = clampProb(1 / (1 + Math.exp(-((outerW.wRating / modelWeightSum) * safeLogit(ratingComposite) + (outerW.wSport / modelWeightSum) * safeLogit(sportModelProbHome) + 0.15 * srsLogitAdj + bbPredLogitAdj + sitMod.logitAdj))));
     const modelCalibrated = calibrateProbability(modelOnlyRaw, sportCat);
-    const ensembleHome = clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(effBaseProbHome) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))));
+    const baseForEnsemble = sportCat === "soccer" && baseProbIsWinProb ? toPointsShare(effBaseProbHome, dcDrawProb) : effBaseProbHome;
+    const ensembleHome = clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))));
     const ensembleAway = clampProb(1 - ensembleHome);
 
-    // Lock expectedMargin & projected scores to final calibrated ensemble probability + spread anchor
+    // Lock expectedMargin & projected scores to final calibrated ensemble probability + spread anchor.
+    // For soccer, ensembleHome is an expected points share; probit is a strength-to-margin link here.
     const probImpliedMargin = probit(ensembleHome) * baseSigma;
     const lockedMargin = Number((Number.isFinite(parsedSpreadNum) ? (0.55 * probImpliedMargin + 0.45 * expectedMargin) : probImpliedMargin).toFixed(2));
     let rawHome, rawAway, simHomeScore, simAwayScore;
@@ -2118,7 +2197,7 @@
     const modelPct = Number(clamp(0.65 * empConf + 0.35 * ((aligned / subModels.length) * 100 - dispersion * 30), 50, 99).toFixed(1));
     const favoredSide = ensembleHome >= 0.5 ? "home" : "away";
 
-    const simResult = { hasLivePointTotal, totalSource: hasLivePointTotal ? "BOOK" : "BASELINE_ESTIMATE", simAwayScore, simHomeScore, rawAway, rawHome, expectedMargin: lockedMargin, mktTotal, totalSigma: base.totalSigma, probHome: ensembleHome, probAway: ensembleAway, dcOverProb, dcUnderProb, dcDrawProb, soccerModels, bbModelUsed, mcGameSim, situational: sitMod, modelPct, favoredSide, modelFamily: (SPORT_MODELS[sportCat] || SPORT_MODELS.other).family };
+    const simResult = { hasLivePointTotal, totalSource: hasLivePointTotal ? "BOOK" : "BASELINE_ESTIMATE", simAwayScore, simHomeScore, rawAway, rawHome, expectedMargin: lockedMargin, mktTotal, totalSigma: base.totalSigma, probHome: ensembleHome, probAway: ensembleAway, probHomeSemantics: sportCat === "soccer" ? "EXPECTED_POINTS_SHARE" : "WIN_PROBABILITY", dcOverProb, dcUnderProb, dcDrawProb, soccerModels, bbModelUsed, mcGameSim, situational: sitMod, modelPct, favoredSide, modelFamily: (SPORT_MODELS[sportCat] || SPORT_MODELS.other).family };
     matchupSimCache.set(simCacheKey, simResult);
     return simResult;
   }
@@ -2133,7 +2212,7 @@
     ratingStore.calibration.lightgbm = { logLossSum: 0, correct: 0, count: 0 };
     ratingStore.calibration.bySport = {};
     ratingStore.calibration.sigmaBySport = {};
-    ratingStore.calibration.probCal = { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", bins: [] };
+    ratingStore.calibration.probCal = { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, brierInSample: null, eceInSample: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", evaluationScope: "baseline", target: "home-win-or-expected-points-share", holdoutCount: 0, bins: [] };
     ratingStore.calibration.propCal = { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, sourceLabel: "Unfitted (Need >=30 held-out props)", bins: [] };
     ratingStore.calibration.propBySport = {};
     ratingStore.lgbSamples = [];
@@ -2722,28 +2801,38 @@
           const [, pwrH] = noVigTwoWay(bA, bH);
           const [, shnH] = shinNoVig([bA, bH]);
           const pCons = clampProb(0.5 * (pwrH + shnH));
+          const pConsShare = g.sport === "soccer" && soccer3Way ? toPointsShare(pCons, soccer3Way.pD3) : pCons;
           wSum += w;
-          logitSum += w * safeLogit(pCons);
+          logitSum += w * safeLogit(pConsShare);
         }
         if (wSum > 0) sharpBaseProbHome = clampProb(sigmoid(logitSum / wSum));
       }
       const sim = runEnsembleSimulationForMatchup({
         awayName: g.awayFull || g.away, homeName: g.homeFull || g.home,
-        sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread, gameObj: { ...g, overUnder: line.overUnder }
+        sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread,
+        baseProbIsWinProb: g.sport === "soccer" && !soccer3Way,
+        gameObj: { ...g, overUnder: line.overUnder }
       });
-      const mlHomeShare = blendLogitProbability(nvHome, sim.probHome, state.settings.bbWeight);
-      const mlAwayShare = clampProb(1 - mlHomeShare);
       // Soccer 3-way draw probability integration (Dixon-Coles + marb0r0/app1 + footballd3 + MC + 3-way Shin market)
       const isSoccer = g.sport === "soccer";
       const modelDrawProb = isSoccer
-        ? clampProb(0.65 * (sim.dcDrawProb ?? 0.26) + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb ?? 0.26))
+        ? clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb))
         : 0;
       const mlDrawProb = isSoccer
         ? (soccer3Way ? blendLogitProbability(soccer3Way.pD3, modelDrawProb, state.settings.bbWeight) : modelDrawProb)
         : 0;
-      const rawSoccerRatio = soccer3Way ? Math.max(1e-4, Math.min(1 - 1e-4, (mlHomeShare - 0.5 * mlDrawProb) / Math.max(1e-6, 1 - mlDrawProb))) : mlHomeShare;
-      let mlHomeProb = soccer3Way ? clampProb((1 - mlDrawProb) * rawSoccerRatio) : (isSoccer ? clampProb((1 - mlDrawProb) * mlHomeShare) : mlHomeShare);
-      let mlAwayProb = soccer3Way ? clampProb((1 - mlDrawProb) * (1 - rawSoccerRatio)) : (isSoccer ? clampProb((1 - mlDrawProb) * mlAwayShare) : mlAwayShare);
+      // A two-way soccer price is conditional on no draw. Convert it with the
+      // model draw estimate before blending it with the points-share model.
+      const nvHomeShare = isSoccer ? (soccer3Way ? nvHome : toPointsShare(nvHome, mlDrawProb)) : nvHome;
+      const nvAwayShare = isSoccer ? (soccer3Way ? nvAway : toPointsShare(nvAway, mlDrawProb)) : nvAway;
+      const mlHomeShare = blendLogitProbability(nvHomeShare, sim.probHome, state.settings.bbWeight);
+      const mlAwayShare = clampProb(1 - mlHomeShare);
+      let mlHomeProb = mlHomeShare, mlAwayProb = mlAwayShare;
+      if (isSoccer) {
+        const ratio = clamp((mlHomeShare - 0.5 * mlDrawProb) / Math.max(1e-6, 1 - mlDrawProb), 1e-4, 1 - 1e-4);
+        mlHomeProb = clampProb((1 - mlDrawProb) * ratio);
+        mlAwayProb = clampProb((1 - mlDrawProb) * (1 - ratio));
+      }
       if (isSoccer) {
         const s3 = mlHomeProb + mlAwayProb + mlDrawProb;
         if (s3 > 0) {
@@ -2751,8 +2840,8 @@
           mlAwayProb = clampProb(mlAwayProb / s3);
         }
       }
-      const effNvHome = soccer3Way ? soccer3Way.pH3 : nvHome;
-      const effNvAway = soccer3Way ? soccer3Way.pA3 : nvAway;
+      const effNvHome = soccer3Way ? soccer3Way.pH3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvHome) : nvHome);
+      const effNvAway = soccer3Way ? soccer3Way.pA3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvAway) : nvAway);
       const effNvDraw = soccer3Way ? soccer3Way.pD3 : mlDrawProb;
       const mlHomeEv = hasMlLine ? expectedValue(mlHomeProb, effHomeMl) * 100 : -99;
       const mlAwayEv = hasMlLine ? expectedValue(mlAwayProb, effAwayMl) * 100 : -99;
