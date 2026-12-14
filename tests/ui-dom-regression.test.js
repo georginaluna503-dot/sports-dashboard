@@ -305,6 +305,33 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(clvHtml.includes("ESPN Core v2"));
   });
 
+  it("hides legacy CLV records captured after kickoff", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 0, bets: 0, winRatePct: 0, flatRoiPct: 0, kellyRoiPct: 0, maxDdPct: 0,
+        avgClvPct: null, clvCount: 0, clvTStat: null, clvPValue: null, roiTStat: null, roiPValue: null,
+        brier: null, logLoss: null, bssPct: null, sharpeRatio: null, profitFactor: null,
+        bySport: [], equityCurve: []
+      },
+      pregameSnapshots: {
+        bad: {
+          league: "NBA", matchup: "BAD @ GAME", startTimestamp: 1000000, openTs: 2000000,
+          capturedAt: 2000000, frozen: true, openSource: "ESPN Live Poll",
+          openAwayMl: 550, openHomeMl: -800, closeAwayMl: 550, closeHomeMl: -800
+        },
+        good: {
+          league: "NBA", matchup: "GOOD @ GAME", startTimestamp: 1000000, openTs: 500000,
+          capturedAt: 500000, frozen: true, openSource: "ESPN Live Poll",
+          openAwayMl: 145, openHomeMl: -165, closeAwayMl: 160, closeHomeMl: -185
+        }
+      }
+    });
+    AR.renderBacktestPanel();
+    const html = getEl("espnClvRecordsBody").innerHTML;
+    assert.ok(html.includes("GOOD @ GAME"));
+    assert.ok(!html.includes("BAD @ GAME"));
+  });
+
   it("does not expose standalone mobile.html or Mobile Version link in index.html", () => {
     const root = path.resolve(__dirname, "..");
     const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");

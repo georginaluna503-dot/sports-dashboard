@@ -1377,22 +1377,28 @@
           if (uPnl > 0) grossWinU += uPnl; else grossLossU += Math.abs(uPnl);
           const kFrac = clamp(kellyFraction(pickProb, pickOdds, state.settings.kellyMult), 0, 0.05);
           kellyBankroll *= (1 + kFrac * uPnl);
-          if (snap && snap.openHomeMl && snap.closeHomeMl && snap.openAwayMl && snap.closeAwayMl) {
-            const [openNvA, openNvH] = noVigTwoWay(snap.openAwayMl, snap.openHomeMl);
-            const [closeNvA, closeNvH] = noVigTwoWay(snap.closeAwayMl, snap.closeHomeMl);
-            const betClvPct = (pickHome ? (closeNvH - openNvH) : (closeNvA - openNvA)) * 100;
-            clvSum += betClvPct;
-            clvCount++;
-            clvValues.push(betClvPct);
-            clvRecords.push({
-              gameId: g.id,
-              matchup: `${g.away}@${g.home}`,
-              side: pickHome ? "HOME" : "AWAY",
-              openMl: pickHome ? snap.openHomeMl : snap.openAwayMl,
-              closeMl: pickHome ? snap.closeHomeMl : snap.closeAwayMl,
-              clvPct: Number(betClvPct.toFixed(2)),
-              won
-            });
+          if (snap && snap.closeHomeMl && snap.closeAwayMl) {
+            // CLV = fair probability at the close minus fair probability at the
+            // price actually taken. Using open-vs-close alone would label line
+            // movement as CLV even when the bet was placed at a later price.
+            const [takenNvA, takenNvH] = noVigTwoWay(g.awayMl, g.homeMl);
+            const closeNv = pickHome ? refNvHome : refNvAway;
+            const takenNv = pickHome ? takenNvH : takenNvA;
+            if (Number.isFinite(closeNv) && Number.isFinite(takenNv)) {
+              const betClvPct = (closeNv - takenNv) * 100;
+              clvSum += betClvPct;
+              clvCount++;
+              clvValues.push(betClvPct);
+              clvRecords.push({
+                gameId: g.id,
+                matchup: `${g.away}@${g.home}`,
+                side: pickHome ? "HOME" : "AWAY",
+                betMl: pickOdds,
+                closeMl: pickHome ? snap.closeHomeMl : snap.closeAwayMl,
+                clvPct: Number(betClvPct.toFixed(2)),
+                won
+              });
+            }
           }
           if (kellyBankroll > peakKelly) peakKelly = kellyBankroll;
           maxDdPct = Math.max(maxDdPct, ((peakKelly - kellyBankroll) / Math.max(1e-6, peakKelly)) * 100);

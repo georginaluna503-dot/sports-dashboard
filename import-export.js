@@ -20,7 +20,10 @@
   }
 
   function escapeCsvCell(val) {
-    const s = String(val ?? "");
+    let s = String(val ?? "");
+    // Block spreadsheet formula injection without turning numeric cells
+    // such as -110 into text.
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
     if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
     return s;
   }
@@ -70,7 +73,9 @@
       for (let c = 0; c < headers.length; c++) {
         const k = headers[c];
         if (!k) continue;
-        const raw = vals[c] ?? "";
+        let raw = vals[c] ?? "";
+        // Undo the formula-injection prefix added by escapeCsvCell.
+        if (raw.startsWith("'") && /^'[=+\-@\t\r]/.test(raw) && !/^'-?\d+(\.\d+)?$/.test(raw)) raw = raw.slice(1);
         if (numFields.has(k)) {
           const n = raw === "" ? null : Number(raw);
           obj[k] = Number.isFinite(n) ? n : null;

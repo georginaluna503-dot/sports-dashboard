@@ -259,8 +259,10 @@ describe("QuantEngine Regression Suite", () => {
         homeScore: (i % 3 !== 0) ? 114 : 102,
         awayScore: (i % 3 !== 0) ? 101 : 108,
         hasRealMl: true, source: "ESPN",
-        homeMl: 130,
-        awayMl: -150
+        // Taken price must differ from the close, otherwise every CLV is 0
+        // and the t-statistic is undefined (zero variance).
+        homeMl: 130 + (i % 3) * 10,
+        awayMl: -150 - (i % 3) * 10
       });
       snaps[id] = {
         openHomeMl: 145 + (i % 3) * 10,

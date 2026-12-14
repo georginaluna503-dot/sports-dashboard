@@ -281,8 +281,10 @@
         awayFull: awayComp?.team?.displayName || awayComp?.team?.shortDisplayName || "",
         homeScore,
         awayScore,
-        openHomeOdds: Number.isFinite(openHomeOdds) ? openHomeOdds : (Number.isFinite(closeHomeOdds) ? closeHomeOdds : undefined),
-        openAwayOdds: Number.isFinite(openAwayOdds) ? openAwayOdds : (Number.isFinite(closeAwayOdds) ? closeAwayOdds : undefined),
+        // Do not substitute the closing price for a missing open: that would add
+        // CLV = 0 noise to the backtest. Games without an ESPN open are excluded.
+        openHomeOdds: Number.isFinite(openHomeOdds) && openHomeOdds !== 0 ? openHomeOdds : undefined,
+        openAwayOdds: Number.isFinite(openAwayOdds) && openAwayOdds !== 0 ? openAwayOdds : undefined,
         closeHomeOdds: Number.isFinite(closeHomeOdds) ? closeHomeOdds : undefined,
         closeAwayOdds: Number.isFinite(closeAwayOdds) ? closeAwayOdds : undefined,
         dateMs: Date.parse(ev.date || comp.date || "") || Date.now(),
@@ -417,6 +419,7 @@
   }
 
   const api = {
+    parseEspnScoreboardGames,
     brierScore,
     logLoss,
     expectedCalibrationError,

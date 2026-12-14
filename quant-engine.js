@@ -1140,7 +1140,11 @@
   }
   function probToAmerican(p) { const c = clampProb(p); return c >= 0.5 ? Math.round((-100 * c) / (1 - c)) : Math.round((100 * (1 - c)) / c); }
   function noVigMultiWay(oddsArray) {
-    const raw = oddsArray.map(o => { const ip = impliedProb(o); return Number.isFinite(ip) ? Math.max(1e-6, ip) : 0.5; }), n = raw.length;
+    if (!Array.isArray(oddsArray) || !oddsArray.length) return [];
+    const implied = oddsArray.map(impliedProb);
+    // A missing price must never be treated as a 50/50 market.
+    if (implied.some(p => !Number.isFinite(p))) return oddsArray.map(() => null);
+    const raw = implied.map(ip => Math.max(1e-6, ip)), n = raw.length;
     if (n <= 1) return raw.map(clampProb);
     const overround = raw.reduce((a, b) => a + b, 0);
     if (Math.abs(overround - 1) < 1e-7) return raw.map(clampProb);
@@ -1155,7 +1159,10 @@
   }
   function noVigTwoWay(a, b) { return noVigMultiWay([a, b]); }
   function shinNoVig(oddsArray) {
-    const imp = oddsArray.map(o => { const ip = impliedProb(o); return clampProb(Number.isFinite(ip) ? ip : 0.5); });
+    if (!Array.isArray(oddsArray) || !oddsArray.length) return [];
+    const implied = oddsArray.map(impliedProb);
+    if (implied.some(p => !Number.isFinite(p))) return oddsArray.map(() => null);
+    const imp = implied.map(clampProb);
     const sumImp = imp.reduce((a, b) => a + b, 0);
     if (sumImp <= 1.0001) return imp.map(p => p / sumImp);
     let lo = 0, hi = 0.95;
@@ -1397,6 +1404,22 @@
     }
     return { applied: true, temp: Number(gTemp.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, sport: "global" };
   }
+  // Cache keys must change when injury or efficiency CONTENT changes, not only
+  // when the collection size changes.
+  function _cacheContentSignature() {
+    const hashMap = (map, fields) => {
+      if (!map || !map.size) return "0";
+      let h = 2166136261 >>> 0;
+      for (const [k, v] of map) {
+        const s = `${k}|${fields.map(f => v?.[f] ?? "").join(",")}`;
+        for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+      }
+      return `${map.size}:${h >>> 0}`;
+    };
+    return `${hashMap(ratingStore.injuries, ["statusCode", "injuryType", "team", "position"])}`
+      + `|${hashMap(ratingStore.teamInjuries, ["outCount", "doubtfulCount", "questionableCount", "probableCount"])}`
+      + `|${hashMap(ratingStore.teamEfficiency, ["fgPct", "threePct", "turnovers", "rebounds", "yardsPerPlay", "totalYards", "shotsOnGoal", "possessionPct"])}`;
+  }
   function getCalibratedMarginSigma(sportCat, staticSigma) {
     const sk = String(sportCat || "other").toLowerCase();
     const rec = ratingStore.calibration?.sigmaBySport?.[sk];
@@ -1407,17 +1430,7 @@
   }
   function calibrateProbability(rawProb, sportCat = null) {
     const p = clampProb(rawProb), cal = getActiveCalibrationParams(sportCat);
-    const pPlatt = clampProb(1 / (1 + Math.exp(-(cal.temp * safeLogit(p) + cal.bias))));
-    const bins = []; // DEVELOPER: no in-sample bin correction in production.
-    if (bins.length) {
-      const bIdx = Math.min(bins.length - 1, Math.max(0, Math.floor(pPlatt * bins.length)));
-      const b = bins[bIdx];
-      if (b && b.count >= 8 && Number.isFinite(b.actualWinRate)) {
-        const empAdj = clampProb(0.85 * pPlatt + 0.15 * clampProb(b.actualWinRate));
-        return clampProb(pPlatt + clamp(empAdj - pPlatt, -0.06, 0.06));
-      }
-    }
-    return pPlatt;
+    return clampProb(1 / (1 + Math.exp(-(cal.temp * safeLogit(p) + cal.bias))));
   }
   function fitCalibrationTemperature(samples) { return _ML.fitCalibrationTemperature(samples); }
   function computeReliabilityBins(samples, temp = 1.0, bias = 0.0, numBins = 10) { return _ML.computeReliabilityBins(samples, temp, bias, numBins); }
@@ -1705,7 +1718,7 @@
     const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
     const isNeutral = Boolean(gameObj?.neutralSite);
-    const simCacheKey = `${_engineVersion}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${ratingStore.injuries.size}|${ratingStore.teamEfficiency?.size || 0}|${(state.betBetterPredictions || []).length}|${state.dataSettings?.mcTrials || 450}|${gameObj?.id || ""}`;
+    const simCacheKey = `${_engineVersion}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${state.dataSettings?.mcTrials || 450}|${gameObj?.id || ""}`;
     if (matchupSimCache.has(simCacheKey)) {
       _cacheStats.hits++;
       return matchupSimCache.get(simCacheKey);
@@ -2409,15 +2422,18 @@
         }
       }
 
+      // The calibration temperature is fitted on computePropOverUnderProb output
+      // (prop-calibration.js), so calibrate that analytic probability first.
+      // Applying it to the full ensemble would use a mapping never fitted.
+      const calibratedAnalyticOver = calibratePropProbability(probRes.overProb, p.sport);
       const hasBbProb = p.source === "BetBetter" && Number.isFinite(Number(p.bbWinProb));
       let rawEnsembleOver = hasProfile
-        ? blendLogitProbability(probRes.overProb, blendLogitProbability(mcOverProb, mcmcOverProb, 0.45), 0.50)
-        : blendLogitProbability(probRes.overProb, mcOverProb, 0.35);
+        ? blendLogitProbability(calibratedAnalyticOver, blendLogitProbability(mcOverProb, mcmcOverProb, 0.45), 0.50)
+        : blendLogitProbability(calibratedAnalyticOver, mcOverProb, 0.35);
       if (hasBbProb) {
         const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - Number(p.bbWinProb)) : clampProb(Number(p.bbWinProb));
         rawEnsembleOver = hasProfile ? blendLogitProbability(rawEnsembleOver, bbOverP, 0.40) : bbOverP;
       }
-      rawEnsembleOver = calibratePropProbability(rawEnsembleOver, p.sport);
 
       const hasOverOdds = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
       const hasUnderOdds = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
@@ -2675,7 +2691,7 @@
   function evaluateAllMatchups(gamesList = state.scores) {
     const isDefaultList = gamesList === state.scores;
     const cal = ratingStore.calibration.probCal || {};
-    const cacheKey = isDefaultList ? `${_engineVersion}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings.mcTrials}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ratingStore.teamInjuries.size}` : "";
+    const cacheKey = isDefaultList ? `${_engineVersion}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings.mcTrials}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${_cacheContentSignature()}` : "";
     if (isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
       return _matchupsEvalCache.rows;
     }
@@ -2689,7 +2705,7 @@
       let [nvAway, nvHome] = hasMlLine ? noVigTwoWay(effAwayMl, effHomeMl) : [0.5, 0.5];
       let soccer3Way = null;
       const drawMlVal = parseFloat(line.drawMl ?? g.drawMl);
-      if (g.sport === "soccer" && Number.isFinite(drawMlVal) && drawMlVal !== 0) {
+      if (g.sport === "soccer" && hasMlLine && Number.isFinite(drawMlVal) && drawMlVal !== 0) {
         const [pA3, pD3, pH3] = noVigMultiWay([effAwayMl, drawMlVal, effHomeMl]);
         nvHome = clampProb(pH3 + 0.5 * pD3);
         nvAway = clampProb(pA3 + 0.5 * pD3);
@@ -2808,6 +2824,7 @@
       const gameOuSide = gameOverProb >= 0.5 ? "OVER" : "UNDER";
       const gameOuProb = gameOuSide === "OVER" ? gameOverProb : gameUnderProb;
 
+      const mlKelly = (hasMlLine && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, 0.035, state.settings.kellyMult).kellyPct : 0;
       const bestIsSpread = hasSpreadLine && (!hasMlLine || spEv > mlEv);
       const bestEdgePct = bestIsSpread ? (spRecProb - spRecNoVig) * 100 : (hasMlLine ? (mlRecProb - mlNoVig) * 100 : -99);
       const bestEv = hasSpreadLine ? (hasMlLine ? Math.max(mlEv, spEv) : spEv) : (hasMlLine ? mlEv : -99);
@@ -2836,7 +2853,7 @@
         sim, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw,
         effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spEv,
         impliedHomeTot, impliedAwayTot, homeOuSide, awayOuSide, homeOuProb, awayOuProb, projGameTotal, gameOverProb, gameUnderProb, gameOuSide, gameOuProb,
-        bestEdgePct, bestEv, singleKelly: bestKelly, bestKelly
+        bestEdgePct, bestEv, singleKelly: bestKelly, bestKelly, mlKelly, mlRecSide
       };
     });
     for (const m of evaluated) {

@@ -1010,14 +1010,15 @@
       tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">No futures markets available for this filter.</td></tr>`;
       return;
     }
+    const fmtProbPct = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v))) ? `${(Number(v) * 100).toFixed(1)}%` : "—";
     tbody.innerHTML = rows.map(r => `
       <tr class="hover:bg-slate-800/40 transition">
         <td class="px-4 py-2.5"><span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400 mr-1.5">${escapeHtml(r.league)}</span><span class="text-slate-300">${escapeHtml(r.marketName)}</span></td>
         <td class="px-3 py-2.5 text-sky-300 font-medium">${escapeHtml(r.sportsbook || "ESPN BET")}</td>
         <td class="px-3 py-2.5 font-semibold text-white">${escapeHtml(r.name)}</td>
         <td class="px-3 py-2.5 text-right font-semibold text-indigo-300 tabular-nums">${fmtOdds(r.odds)}</td>
-        <td class="px-3 py-2.5 text-right text-slate-400 tabular-nums">${(r.rawProb * 100).toFixed(1)}%</td>
-        <td class="px-4 py-2.5 text-right font-bold text-emerald-400 tabular-nums">${(r.noVigProb * 100).toFixed(1)}%</td>
+        <td class="px-3 py-2.5 text-right text-slate-400 tabular-nums">${fmtProbPct(r.rawProb)}</td>
+        <td class="px-4 py-2.5 text-right font-bold text-emerald-400 tabular-nums">${fmtProbPct(r.noVigProb)}</td>
       </tr>
     `).join("");
   }
@@ -1592,7 +1593,14 @@
     const clvBadge = document.getElementById("espnClvRecordsBadge");
     if (clvBody) {
       const scoreMap = new Map((state.scores || []).map(s => [String(s.id), s]));
-      const clvRecs = Object.entries(state.pregameSnapshots || {}).map(([id, s]) => {
+      const clvRecs = Object.entries(state.pregameSnapshots || {}).filter(([, s]) => {
+        // Exclude legacy records whose "open" was captured at or after kickoff.
+        if (!s || !s.frozen) return true;
+        if (s.openSource === "ESPN Core v2") return true;
+        const openTs = Number(s.openTs || s.capturedAt || 0);
+        const startTs = Number(s.startTimestamp || 0);
+        return !(startTs > 0 && openTs >= startTs - 60000);
+      }).map(([id, s]) => {
         const g = scoreMap.get(String(id));
         const oA = s.openAwayMl ?? null, oH = s.openHomeMl ?? null;
         const cA = s.closeAwayMl ?? null, cH = s.closeHomeMl ?? null;

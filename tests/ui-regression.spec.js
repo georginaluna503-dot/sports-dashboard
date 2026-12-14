@@ -18,7 +18,8 @@ test.describe("Dashboard End-to-End Regression", () => {
     await expect(page.locator("#bbGamesThead th")).toHaveCount(7);
 
     // Switch to Golf tab and verify Proj Score column is preserved
-    await page.click('[data-tab="golf"]');
+    await page.click('[data-sport="golf"]');
+    await page.click("#btnSubbarGolfStats");
     await expect(page.locator("#tab-golf th", { hasText: "Proj Score" })).toBeVisible();
 
     expect(errors).toEqual([]);

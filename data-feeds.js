@@ -26,7 +26,6 @@
     resetUiState: () => {}
   };
 
-  Object.defineProperty(globalThis, "__DF_STATE_PROXY__", { configurable: true, get: () => _host.getState() });
   const state = new Proxy({}, {
     get: (_, p) => _host.getState()[p],
     set: (_, p, v) => { _host.getState()[p] = v; return true; }
@@ -501,16 +500,6 @@
   /* ───────────────────────────────────────────────────────────────
    * 6. FALLBACK DATASET (USED ONLY WHEN LIVE FEEDS RETURN 0 EVENTS)
    * ─────────────────────────────────────────────────────────────── */
-  function localTimeAt(dayOffset, hour, minute = 0) {
-    const d = new Date();
-    d.setDate(d.getDate() + dayOffset);
-    d.setHours(hour, minute, 0, 0);
-    return d.getTime();
-  }
-  function getFallbackDataset() {
-    // Synthetic fallback data is disabled; modeling uses only live/cached ESPN & BetBetter data.
-    return { games: [], props: [], providers: [], futures: [], golfTournaments: [] };
-  }
 
   /* ───────────────────────────────────────────────────────────────
    * 7. EVALUATE PROPS & MARKETS (WITH TEAM OVER/UNDER RECS)
@@ -1036,6 +1025,16 @@
     const startTs = Number(g.startTimestamp || 0);
     return Number.isFinite(startTs) && startTs > 0 && nowMs >= startTs - 60000;
   }
+  // A snapshot first captured at or after kickoff cannot have a pregame open,
+  // unless ESPN reported the open explicitly. Such legacy records are excluded.
+  function _isSnapshotUsable(s) {
+    if (!s) return false;
+    if (!s.frozen) return true;
+    if (s.openSource === "ESPN Core v2") return true;
+    const openTs = Number(s.openTs || s.capturedAt || 0);
+    const startTs = Number(s.startTimestamp || 0);
+    return !(startTs > 0 && openTs >= startTs - 60000);
+  }
   function computeSnapshotClv(snap) {
     if (!snap) return null;
     const openAwayMl = snap.openAwayMl ?? snap.open?.awayMl ?? null;
@@ -1083,7 +1082,15 @@
       const frozen = _isGameSnapshotFrozen(g, nowMs);
       const matchupName = (g.awayFull || g.away || g.homeFull || g.home) ? `${g.awayFull || g.away || "AWAY"} @ ${g.homeFull || g.home || "HOME"}` : "";
       const hasEspnOpen = espnOpenHomeMl !== null && espnOpenAwayMl !== null;
+      const explicitCloseAway = Number(g.closeAwayMl ?? primaryBook?.closeAwayMl);
+      const explicitCloseHome = Number(g.closeHomeMl ?? primaryBook?.closeHomeMl);
+      const hasExplicitEspnClose = (g.closeAwayMl ?? primaryBook?.closeAwayMl) !== null && (g.closeAwayMl ?? primaryBook?.closeAwayMl) !== undefined
+        && (g.closeHomeMl ?? primaryBook?.closeHomeMl) !== null && (g.closeHomeMl ?? primaryBook?.closeHomeMl) !== undefined
+        && Number.isFinite(explicitCloseAway) && explicitCloseAway !== 0 && Number.isFinite(explicitCloseHome) && explicitCloseHome !== 0;
       let snap = state.pregameSnapshots[g.id];
+      // A game first seen after the start has no pregame open. Do not write the
+      // in-play price as both open and close; skip it unless ESPN has both.
+      if (!snap && frozen && !(hasEspnOpen && hasExplicitEspnClose)) continue;
       if (!snap) {
         snap = {
           league: g.league || "",
@@ -1156,7 +1163,7 @@
   function getClientClvRecords() {
     const state = _host.getState();
     const scoreMap = new Map((state.scores || []).map(s => [String(s.id), s]));
-    return Object.entries(state.pregameSnapshots || {}).map(([id, s]) => {
+    return Object.entries(state.pregameSnapshots || {}).filter(([, s]) => _isSnapshotUsable(s)).map(([id, s]) => {
       const g = scoreMap.get(String(id));
       const clv = s.clv || computeSnapshotClv(s) || {};
       return {
@@ -1188,6 +1195,7 @@
     const snaps = Object.values(state.pregameSnapshots || {});
     let totalGames = 0, frozenClosingLines = 0, gamesWithLineMovement = 0, absMoveSum = 0;
     for (const s of snaps) {
+      if (!_isSnapshotUsable(s)) continue;
       totalGames++;
       if (s.frozen) frozenClosingLines++;
       const clv = s.clv || computeSnapshotClv(s);
@@ -1215,8 +1223,6 @@
     parseBetBetterSelection,
     parseBetBetterProps,
     fetchBetBetterFeeds,
-    localTimeAt,
-    getFallbackDataset,
     getPeriodScaleFactor,
     mapPrizePicksLeagueToSport,
     parsePrizePicksProjectionsAsync,

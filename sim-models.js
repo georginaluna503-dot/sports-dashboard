@@ -36,11 +36,16 @@
     const u1 = Math.max(1e-7, rng()), u2 = rng();
     return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
   }
+  // Same numeric range as QuantEngine.samplePoisson (0..100000). The previous
+  // 40 clamp silently changed the distribution for high-mean counts.
   function samplePoisson(rng, lam) {
-    const l = Math.max(0.05, Math.min(40, lam)), L = Math.exp(-l);
-    let k = 0, p = 1;
-    do { k++; p *= rng(); } while (p > L && k < 120);
-    return k - 1;
+    const n = Number(lam);
+    const l = Number.isFinite(n) ? Math.max(0, Math.min(100000, n)) : 0;
+    if (l === 0) return 0;
+    const pieces = Math.ceil(l / 20), rate = l / pieces;
+    let total = 0;
+    for (let i = 0; i < pieces; i++) { const limit = Math.exp(-rate); let p = 1, k = 0; do { k++; p *= rng(); } while (p > limit); total += k - 1; }
+    return total;
   }
 
   function tennisPointToGameProb(p) {
@@ -115,9 +120,9 @@
     }
   }
   function sampleNegBin(rng, mu, variance) {
-    const m = Math.max(0.05, Number(mu) || 0.05);
-    const v = Math.max(m * 1.05, Number(variance) || m * 1.2);
-    const r = (m * m) / Math.max(1e-6, v - m);
+    const m = Math.max(1e-4, Number(mu) || 1e-4);
+    const v = Math.max(m * 1.15, Number(variance) || m * 1.25);
+    const r = Math.max(0.05, (m * m) / (v - m));
     return samplePoisson(rng, sampleGamma(rng, r, m / r));
   }
 

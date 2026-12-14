@@ -456,8 +456,8 @@
 
   const {
     fetchTextWithTimeout, parseSimpleCsv, extractBetBetterArray, parseBetBetterFairOdds,
-    parseBetBetterSelection, parseBetBetterProps, fetchBetBetterFeeds, localTimeAt,
-    getFallbackDataset, getPeriodScaleFactor, mapPrizePicksLeagueToSport,
+    parseBetBetterSelection, parseBetBetterProps, fetchBetBetterFeeds,
+    getPeriodScaleFactor, mapPrizePicksLeagueToSport,
     parsePrizePicksProjectionsAsync, fetchPrizePicksLiveViaProxy, openCacheDb, sanitizeForIdb, idbWritePayload,
     idbReadPayload, idbClearPayload, dedupeGamesList, dedupePropsList, dedupeProvidersList,
     dedupeFuturesList, sanitizeCachedGame, sanitizeCachedProp, hydrateSettingsFromCache,
@@ -1740,16 +1740,6 @@
     });
     if (typeof applyDashboardLanguage === "function") applyDashboardLanguage(state.lang);
   }
-  document.getElementById("mobileBottomNav")?.addEventListener("click", e => {
-    const tabBtn = e.target.closest("[data-mobile-tab]");
-    if (tabBtn) {
-      state.activeTab = tabBtn.dataset.mobileTab;
-      applyMobileViewState();
-      renderAll();
-      return;
-    }
-    if (e.target.closest("#btnMobileBottomSync")) refreshFromEspn();
-  });
   applyMobileViewState();
   document.getElementById("btnToggleMobileView")?.addEventListener("click", () => {
     state.mobileView = !state.mobileView;

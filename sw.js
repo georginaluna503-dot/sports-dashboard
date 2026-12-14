@@ -1,9 +1,11 @@
-/* Lightweight PWA Service Worker — Offline Shell & Font Cache */
-const CACHE_NAME = "quant-sports-v1.6.8";
+/* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
+const CACHE_NAME = "quant-sports-v1.7.0";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
+  "./vendor/tailwind-3.4.17.js",
+  "./vendor/chart.umd.min.js",
   "./kelly-optimizer.js",
   "./import-export.js",
   "./sport-models.js",
@@ -53,19 +55,18 @@ self.addEventListener("fetch", (event) => {
   } catch (_) {
     return;
   }
-  // Never intercept external live sports/odds APIs
+  // Live sports/odds APIs are never cached.
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req).then((res) => {
+    fetch(req)
+      .then((res) => {
         if (res && res.ok && res.type === "basic") {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
         }
         return res;
-      }).catch(() => cached);
-      return networkFetch.then((res) => res || cached || new Response("Offline: resource unavailable", { status: 503 }));
-    })
+      })
+      .catch(() => caches.match(req).then((cached) => cached || new Response("Offline: resource unavailable", { status: 503 })))
   );
 });

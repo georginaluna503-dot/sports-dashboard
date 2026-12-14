@@ -38,9 +38,11 @@
         if (!g || !isGameConcluded(g) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore))) continue;
         const hs = Number(g.homeScore), as = Number(g.awayScore);
         const side = String(b.side || "").toUpperCase();
+        // Soccer moneyline is a 3-way market: a draw is a LOSS, not a PUSH.
+        const threeWay = String(b.sport || g.sport || "").toLowerCase() === "soccer";
         let outcome = null;
-        if (side === "HOME") outcome = hs > as ? "WIN" : (hs < as ? "LOSS" : "PUSH");
-        else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : "PUSH");
+        if (side === "HOME") outcome = hs > as ? "WIN" : (hs < as ? "LOSS" : (threeWay ? "LOSS" : "PUSH"));
+        else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : (threeWay ? "LOSS" : "PUSH"));
         else if (side === "DRAW") outcome = hs === as ? "WIN" : "LOSS";
         if (outcome) {
           const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
@@ -48,10 +50,15 @@
           b.status = outcome;
           b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
           const snap = state.pregameSnapshots?.[g.id];
-          if (snap && Number.isFinite(Number(snap.closeHomeMl)) && Number.isFinite(Number(snap.closeAwayMl))) {
+          if (snap && (side === "HOME" || side === "AWAY") && typeof impliedProb === "function") {
             const cOdds = side === "HOME" ? snap.closeHomeMl : snap.closeAwayMl;
-            b.closingOdds = cOdds;
-            b.clvPct = Number(((impliedProb(Number(b.odds)) - impliedProb(cOdds)) * 100).toFixed(2));
+            const betP = impliedProb(Number(b.odds));
+            const closeP = impliedProb(cOdds);
+            if (Number.isFinite(betP) && Number.isFinite(closeP)) {
+              b.closingOdds = Number(cOdds);
+              // Positive CLV = the closing price is better than the price taken.
+              b.clvPct = Number(((closeP - betP) * 100).toFixed(2));
+            }
           }
           graded++;
         }
@@ -106,12 +113,21 @@
       if (!g) return;
       const m = evaluateAllMatchups([g])[0];
       if (!m) return;
-      const pickHome = (m.homeEv ?? -999) >= (m.awayEv ?? -999);
-      const side = pickHome ? "HOME" : "AWAY";
-      const odds = pickHome ? (m.effHomeMl || -110) : (m.effAwayMl || -110);
-      const prob = pickHome ? (m.mlHomeProb ?? 0.5) : (m.mlAwayProb ?? 0.5);
-      const ev = pickHome ? (m.homeEv ?? m.bestEv ?? 0) : (m.awayEv ?? m.bestEv ?? 0);
-      const stake = Math.max(0.25, Number((pickHome ? m.homeKelly : m.awayKelly) ?? m.bestKelly ?? 1.0));
+      if (m.missingModelData) {
+        logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: missing matchup data.`, "warn");
+        return;
+      }
+      const side = String(m.mlRecSide || "").toUpperCase();
+      const odds = Number(m.mlRecOdds);
+      const prob = Number(m.mlRecProb);
+      if (!side || !Number.isFinite(odds) || odds === 0 || !Number.isFinite(prob)) {
+        logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: no valid moneyline price.`, "warn");
+        return;
+      }
+      const teamName = side === "HOME" ? m.home : (side === "AWAY" ? m.away : "Draw");
+      const kellyPct = Number(m.mlKelly);
+      const stake = Number.isFinite(kellyPct) && kellyPct > 0 ? Math.max(0.25, kellyPct) : 0.25;
+      const ev = Number(m.mlEv);
       state.betLedger = state.betLedger || [];
       state.betLedger.push({
         id: `led-mkt-${gid}-${Date.now()}`,
@@ -121,13 +137,13 @@
         league: m.league,
         gameId: m.id,
         matchup: `${m.away} @ ${m.home}`,
-        selection: `${pickHome ? m.home : m.away} ML`,
+        selection: `${teamName} ML`,
         side,
         line: null,
         odds,
         fairOdds: null,
         modelProb: Number(prob.toFixed(4)),
-        evPct: Number((Number.isFinite(Number(ev)) ? Number(ev) : 0).toFixed(2)),
+        evPct: Number((Number.isFinite(ev) ? ev : 0).toFixed(2)),
         stakeUnits: Number(stake.toFixed(2)),
         sportsbook: m.bookName || "ESPN BET",
         status: "OPEN",
@@ -137,7 +153,7 @@
       });
       saveDataCache();
       renderAll();
-      logTerminal("LEDGER", `Logged ${pickHome ? m.home : m.away} ML (${odds}) · ${stake.toFixed(2)}u.`);
+      logTerminal("LEDGER", `Logged ${teamName} ML (${odds}) · ${stake.toFixed(2)}u.`);
     });
 
     document.getElementById("propsTableBody")?.addEventListener("click", (e) => {
