@@ -227,7 +227,9 @@
           </td>
           <td class="px-3 py-3 tabular-nums">
             ${/^(basketball|football|baseball|hockey|soccer)$/.test(m.sport) ? `
-            <div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%${m.totalIsEstimate ? ' <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30" title="Estimated team/game total (no sportsbook O/U line)">EST</span>' : ""}</div>
+            ${m.totalIsEstimate
+              ? `<div class="text-[11px] font-semibold text-slate-400">No O/U (${m.sim.mktTotal}) <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30" title="Estimated team/game total (no sportsbook O/U line)">EST</span></div>`
+              : `<div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%</div>`}
             <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide} ${m.impliedAwayTot} (${(m.awayOuProb * 100).toFixed(0)}%) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide} ${m.impliedHomeTot} (${(m.homeOuProb * 100).toFixed(0)}%)</span></div>` : '<span class="text-xs text-slate-500">—</span>'}
           </td>
           <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${m.bestEdgePct.toFixed(1)}% <span class="text-[10px] text-slate-400">(${m.bestEv >= 0 ? "+" : ""}${m.bestEv.toFixed(1)}% EV)</span>`}</td>
@@ -1121,7 +1123,7 @@
         totalVal: linked?.sim?.mktTotal ?? (parseFloat(p.total) || null),
         ouSide: linked?.gameOuSide || null,
         ouProb: linked?.gameOuProb ?? null,
-        totalTxt: linked?.sim?.mktTotal ? `O/U ${linked.sim.mktTotal}: ${linked.gameOuSide} ${(linked.gameOuProb * 100).toFixed(1)}%` : (p.total ? `O/U ${p.total}` : "—"),
+        totalTxt: linked?.sim?.mktTotal ? (linked.totalIsEstimate ? `No O/U (EST ${linked.sim.mktTotal})` : `O/U ${linked.sim.mktTotal}: ${linked.gameOuSide} ${(linked.gameOuProb * 100).toFixed(1)}%`) : (p.total ? `O/U ${p.total}` : "—"),
         pickTxt: linked ? `Win: ${(linked.mlHomeProb ?? 0.5) >= (linked.mlAwayProb ?? 0.5) ? linked.home : linked.away} (${(Math.max(linked.mlHomeProb ?? 0.5, linked.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${linked.sport === "soccer" && Number.isFinite(linked.mlDrawProb) ? ` · Draw ${(linked.mlDrawProb * 100).toFixed(1)}%` : ""}` : `Win: ${home} (${(normProb * 100).toFixed(1)}%)`,
         hitRate,
         edgePct: effEdge,
@@ -1163,7 +1165,7 @@
           totalVal: m.sim.mktTotal,
           ouSide: m.gameOuSide,
           ouProb: m.gameOuProb,
-          totalTxt: m.sim.mktTotal ? `O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%` : "—",
+          totalTxt: m.sim.mktTotal ? (m.totalIsEstimate ? `No O/U (EST ${m.sim.mktTotal})` : `O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%`) : "—",
           pickTxt: `Win: ${(m.mlHomeProb ?? 0.5) >= (m.mlAwayProb ?? 0.5) ? m.home : m.away} (${(Math.max(m.mlHomeProb ?? 0.5, m.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? ` · Draw ${(m.mlDrawProb * 100).toFixed(1)}%` : ""}`,
           hitRate: m.sim.modelPct,
           edgePct: m.bestEdgePct,

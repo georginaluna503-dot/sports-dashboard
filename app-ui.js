@@ -512,6 +512,30 @@
   const renderCharts = (...a) => AR.renderCharts(...a);
 
   let isRefreshing = false;
+  function selectGamesForOddsEnrichment(scoresList) {
+    const nowMs = Date.now();
+    const activeUpcoming = (Array.isArray(scoresList) ? scoresList : [])
+      .filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || "")))
+      .sort((a, b) => {
+        const la = isGameLive(a) ? 0 : 1, lb = isGameLive(b) ? 0 : 1;
+        if (la !== lb) return la - lb;
+        const ta = a.startTimestamp || Number.MAX_SAFE_INTEGER;
+        const tb = b.startTimestamp || Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+    const perLeagueCount = new Map();
+    const selected = [];
+    for (const g of activeUpcoming) {
+      const lgKey = `${g.sport}:${g.espnLeague || g.league}`;
+      const isWithin24h = isGameLive(g) || (g.startTimestamp && (g.startTimestamp - nowMs) <= 24 * 3600 * 1000);
+      const baseMax = /^(basketball|football|hockey|baseball)$/.test(g.sport) ? 24 : (g.sport === "soccer" ? 18 : 10);
+      const maxPerLeague = isWithin24h ? Math.max(baseMax, 30) : (g.sport === "soccer" ? 18 : Math.min(baseMax, 10));
+      const cnt = perLeagueCount.get(lgKey) || 0;
+      if (cnt < maxPerLeague) { selected.push(g); perLeagueCount.set(lgKey, cnt + 1); }
+    }
+    return selected;
+  }
+
   async function refreshFromEspn() {
     if (isRefreshing) return;
     isRefreshing = true;
@@ -693,27 +717,7 @@
       ? `Live ESPN (${liveHits} feeds)`
       : (state.scores.length > 0 ? state.dataSource : "ESPN Offline (0 Live Events)");
 
-    // Prioritize live + earliest upcoming games per league so future slates never starve today's games
-    const nowMs = Date.now();
-    const activeUpcoming = state.scores
-      .filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || "")))
-      .sort((a, b) => {
-        const la = isGameLive(a) ? 0 : 1, lb = isGameLive(b) ? 0 : 1;
-        if (la !== lb) return la - lb;
-        const ta = a.startTimestamp || Number.MAX_SAFE_INTEGER;
-        const tb = b.startTimestamp || Number.MAX_SAFE_INTEGER;
-        return ta - tb;
-      });
-    const perLeagueCount = new Map();
-    const gamesToEnrich = [];
-    for (const g of activeUpcoming) {
-      const lgKey = `${g.sport}:${g.espnLeague || g.league}`;
-      const isWithin24h = isGameLive(g) || (g.startTimestamp && (g.startTimestamp - nowMs) <= 24 * 3600 * 1000);
-      const baseMax = /^(basketball|football|hockey|baseball)$/.test(g.sport) ? 24 : (g.sport === "soccer" ? 18 : 10);
-      const maxPerLeague = isWithin24h ? Math.max(baseMax, 30) : (g.sport === "soccer" ? 18 : Math.min(baseMax, 10));
-      const cnt = perLeagueCount.get(lgKey) || 0;
-      if (cnt < maxPerLeague) { gamesToEnrich.push(g); perLeagueCount.set(lgKey, cnt + 1); }
-    }
+    const gamesToEnrich = selectGamesForOddsEnrichment(state.scores);
 
     setTerminalProgress(45, "Fetching Core v2 moneylines, spreads & propBets...", true);
     const liveProps = [];
@@ -899,6 +903,7 @@
     recordClientOddsSnapshots(state.scores);
     const clvSum = getClientClvSummary();
     if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`);
+    if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
     saveDataCache();
     renderAll();
 
@@ -923,7 +928,7 @@
     setSyncStatus("syncing", "Refreshing ML & Odds...");
     setTerminalProgress(15, "Refreshing ESPN Scoreboard & Core v2 ML/Odds...", true);
     try {
-      const espnTargets = state.sportCat === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === state.sportCat);
+      const espnTargets = ALL_ESPN_LEAGUES;
       const freshGames = [];
       let liveHits = 0;
       const roUpDays = Math.max(1, Math.min(14, Number(state.dataSettings?.espnUpcomingDays) || 7));
@@ -969,11 +974,11 @@
         state.golfTournaments = Array.from(byTour.values());
       }
       if (freshGames.length) {
-        const preserved = state.scores.filter(g => isGameConcluded(g) || (state.sportCat !== "all" && g.sport !== state.sportCat));
+        const preserved = state.scores.filter(g => isGameConcluded(g));
         state.scores = dedupeGamesList([...freshGames, ...preserved]);
       }
       setTerminalProgress(55, "Pulling multi-sportsbook lines (Core v2 /odds)...", true);
-      const upcoming = state.scores.filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || ""))).slice(0, 100);
+      const upcoming = selectGamesForOddsEnrichment(state.scores);
       let updatedBooks = 0;
       await mapWithConcurrency(upcoming, 6, async (g) => {
         const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
@@ -1005,6 +1010,7 @@
       seedRatingsFromGames(state.scores);
       runEspnCalibration({ log: true });
       recordClientOddsSnapshots(state.scores);
+      if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
       renderProviderSyncBadge();
       saveDataCache();
       renderAll();
@@ -1119,9 +1125,8 @@
       }
     }
     renderAll();
-    const ttlMs = Math.max(60000, (Number(state.dataSettings?.cacheTtlMin) || 15) * 60000);
-    const hasUpcomingUcl = (state.scores || []).some(g => !isGameConcluded(g) && (g.espnLeague === "uefa.champions" || g.league === "UCL"));
-    if (Date.now() - state.lastUpdated > ttlMs || !hasUpcomingUcl) refreshFromEspn();
+    // Always sync live ESPN APIs at launch after hydrating cache for instant first paint
+    refreshFromEspn();
   }
 
   /* ───────────────────────────────────────────────────────────────
@@ -1382,6 +1387,8 @@
           }
         }
         state.scores = Array.from(byId.values());
+        recordClientOddsSnapshots(state.scores);
+        if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         if (!silent) logTerminal("LIVE", `Live ESPN scoreboard refreshed (${fresh.filter(isGameLive).length} live games).`, "ok");
       }
       state.liveLastUpdated = Date.now();
@@ -2151,7 +2158,7 @@
       isGameConcluded,
       impliedProb,
       canonicalPlayerKey,
-      canonicalPropMarketKey,
+      canonicalPropMarketKey: normalizePlayerStatKey,
       evaluateAllMatchups,
       findPropByIdAnyStore,
       saveDataCache,

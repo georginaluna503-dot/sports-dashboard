@@ -239,14 +239,10 @@
       if (oddsObj?.awayTeamOdds?.favorite === true && spreadVal < 0) return Math.abs(spreadVal);
       return spreadVal;
     }
+    const nestedLine = Number(String(oddsObj?.pointSpread?.home?.close?.line ?? oddsObj?.pointSpread?.home?.open?.line ?? "").trim().replace(/^\+/, ""));
+    if (Number.isFinite(nestedLine) && Math.abs(nestedLine) <= maxValidSpread) return nestedLine;
     if (Number.isFinite(fallbackSpread) && Math.abs(fallbackSpread) <= maxValidSpread) return fallbackSpread;
-    if (!Number.isFinite(Number(homeMl)) || !Number.isFinite(Number(awayMl))) return null;
-    if (sc === "soccer") {
-      return Math.abs(Number(homeMl) - Number(awayMl)) < 35 ? 0 : (Number(homeMl) < Number(awayMl) ? -0.5 : 0.5);
-    }
-    if (/^(hockey|baseball)$/.test(sc)) return Number(homeMl) < Number(awayMl) ? -1.5 : 1.5;
-    if (/^(tennis|mma|boxing|golf|esports|racing)$/.test(sc)) return null;
-    return Number(homeMl) < Number(awayMl) ? -2.5 : 2.5;
+    return null;
   }
 
   const espnRefCache = new LruMap(2000);
@@ -309,17 +305,18 @@
         const closeHomeMl = Number.isFinite(explicitCloseHomeMl) ? explicitCloseHomeMl : (Number.isFinite(extractEspnMlOdds(o, "home")) ? extractEspnMlOdds(o, "home") : game.homeMl);
         const closeAwayMl = Number.isFinite(explicitCloseAwayMl) ? explicitCloseAwayMl : (Number.isFinite(extractEspnMlOdds(o, "away")) ? extractEspnMlOdds(o, "away") : game.awayMl);
         const resolvedSpread = resolveHomeSpreadFromEspnOdds(o, game.home, game.away, o.homeTeamOdds?.moneyLine, o.awayTeamOdds?.moneyLine, game.homeSpread, game.sport);
-        const resolvedTotal = Number.isFinite(Number(o.overUnder)) ? Number(o.overUnder) : game.overUnder;
         const parseLineNum = (v) => {
           if (v === null || v === undefined || v === "") return null;
           if (typeof v === "string" && /\bPK\b/i.test(v)) return 0;
           const n = Number(String(v).trim().replace(/^\+/, ""));
           return Number.isFinite(n) ? n : null;
         };
+        const openTotal = parseLineNum(o.total?.over?.open?.line ?? o.open?.overUnder);
+        const nestedCloseTotal = parseLineNum(o.total?.over?.close?.line ?? o.close?.overUnder);
+        const resolvedTotal = parseLineNum(o.overUnder) ?? nestedCloseTotal ?? openTotal ?? game.overUnder;
         const openSpread = parseLineNum(o.pointSpread?.home?.open?.line ?? o.pointSpread?.home?.open?.alternateDisplayValue ?? o.open?.spread ?? o.homeTeamOdds?.open?.pointSpread?.line);
         const closeSpread = parseLineNum(o.pointSpread?.home?.close?.line ?? o.pointSpread?.home?.close?.alternateDisplayValue ?? o.close?.spread) ?? resolvedSpread;
-        const openTotal = parseLineNum(o.total?.over?.open?.line ?? o.open?.overUnder);
-        const closeTotal = parseLineNum(o.total?.over?.close?.line ?? o.close?.overUnder) ?? resolvedTotal;
+        const closeTotal = nestedCloseTotal ?? resolvedTotal;
         return {
           providerId: pid,
           providerName: pname,
@@ -337,8 +334,8 @@
           openTotal,
           closeTotal,
           drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : game.drawMl,
-          homeSpreadOdds: Number.isFinite(Number(o.homeTeamOdds?.spreadOdds)) ? Number(o.homeTeamOdds.spreadOdds) : -110,
-          awaySpreadOdds: Number.isFinite(Number(o.awayTeamOdds?.spreadOdds)) ? Number(o.awayTeamOdds.spreadOdds) : -110
+          homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : -110; })(),
+          awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : -110; })()
         };
       });
       if (parsed.length) {

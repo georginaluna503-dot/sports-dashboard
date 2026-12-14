@@ -662,7 +662,7 @@
   function evalLgbTree(node, feats) { return _ML.evalLgbTree(node, feats); }
   function trainXGBoostModel(samples = [], nEstimators = 18, lr = 0.14, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null) { return _ML.trainXGBoostModel(samples, nEstimators, lr, lambdaReg, alphaReg, gamma, valSamples); }
   function trainLightGBMModel(samples = [], nEstimators = 16, lr = 0.16, lambdaReg = 1.2, valSamples = null) { return _ML.trainLightGBMModel(samples, nEstimators, lr, lambdaReg, valSamples); }
-  function fitDixonColesForSport(sportCat, games = state.scores) { return _ML.fitDixonColesForSport(sportCat, games, { ratingStore, normalizeTeamKey, isGameConcluded }); }
+  function fitDixonColesForSport(sportCat, games = state.scores) { return _ML.fitDixonColesForSport(sportCat, games, { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline }); }
 
   function computePlayerCompositeValue(entry) {
     const st = entry?.stats || {};
@@ -936,7 +936,11 @@
     } else {
       st.sum += val; st.sumSq += val * val; st.count += 1;
       st.recentVals.push(val); if (st.recentVals.length > 24) st.recentVals.shift();
-      if (sampleKey) { st.keyedVals = st.keyedVals || {}; st.keyedVals[sampleKey] = val; }
+      if (sampleKey && !isSeasonAvg && !String(sampleKey).startsWith("season-summary")) {
+        const parts = String(sampleKey).split("|");
+        const evKey = (parts[0] === "gl" && parts.length >= 3) ? parts[2] : parts[0];
+        if (evKey) { st.keyedVals = st.keyedVals || {}; st.keyedVals[evKey] = val; }
+      }
       if (!isPrevSeason && (!entry.gamesPlayed || entry.gamesPlayed < st.recentVals.length)) entry.gamesPlayed = st.recentVals.length;
     }
     const mean = st.sum / st.count;
@@ -1178,7 +1182,7 @@
       : (spCfg.baseSigma || 6.0);
     let marginSigma = getCalibratedMarginSigma(sportCat, baseSigma);
     if (Number.isFinite(Number(totalPts)) && Number(totalPts) > 0 && spCfg.refTotal) {
-      marginSigma = baseSigma * clamp(Math.sqrt(Number(totalPts) / spCfg.refTotal), 0.88, 1.15);
+      marginSigma = marginSigma * clamp(Math.sqrt(Number(totalPts) / spCfg.refTotal), 0.88, 1.15);
     }
     const isIntSpread = Math.abs(num - Math.round(num)) < 1e-6;
     let contProb;

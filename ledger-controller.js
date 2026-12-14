@@ -58,13 +58,16 @@
       } else if (b.type === "PROP" && b.player && b.market && Number.isFinite(Number(b.line))) {
         const g = b.gameId ? scoreById.get(String(b.gameId)) : null;
         if (g && !isGameConcluded(g)) continue;
-        const pKey = `${String(b.sport || "basketball").toLowerCase()}|${canonicalPlayerKey(b.player)}`;
-        const pStat = ratingStore.playerStats.get(pKey);
+        const pkBare = canonicalPlayerKey(b.player);
+        const pKey = `${String(b.sport || "basketball").toLowerCase()}|${pkBare}`;
+        const pStat = ratingStore.playerStats.get(pKey) || ratingStore.playerStats.get(pkBare);
         const mktNorm = canonicalPropMarketKey(b.market);
-        const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
         const evId = String(g?.espnEventId || b.gameId || "");
+        const stObj = pStat?.stats?.[mktNorm] || Object.entries(pStat?.stats || {}).find(([k]) => canonicalPropMarketKey(k) === mktNorm)?.[1];
+        const kvVal = (evId && stObj?.keyedVals && Object.prototype.hasOwnProperty.call(stObj.keyedVals, evId)) ? stObj.keyedVals[evId] : undefined;
+        const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
         const matched = Array.isArray(samples) ? samples.find(s => evId && String(s?.sampleKey || "").startsWith(`${evId}|`)) : null;
-        const actual = Number(matched?.value ?? matched?.v);
+        const actual = Number(kvVal !== undefined ? kvVal : (matched?.value ?? matched?.v));
         if (Number.isFinite(actual)) {
           const line = Number(b.line);
           const side = String(b.side || "OVER").toUpperCase();

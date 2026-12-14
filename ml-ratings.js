@@ -189,14 +189,15 @@
   }
 
   function fitDixonColesForSport(sportCat, games = [], deps = {}) {
-    const { ratingStore, normalizeTeamKey, isGameConcluded } = deps;
+    const { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline } = deps;
+    const teamKeyFn = canonicalTeamKey || normalizeTeamKey;
     if (sportCat !== "soccer" && sportCat !== "hockey") return null;
     const nowMs = Date.now(), xi = 0.004, valid = [], teamSet = new Set();
     for (const g of games) {
       if (!isGameConcluded(g) || (g.sport || "other") !== sportCat) continue;
       const hG = Number(g.homeScore), aG = Number(g.awayScore);
       if (!Number.isFinite(hG) || !Number.isFinite(aG) || hG < 0 || aG < 0 || hG > 25 || aG > 25) continue;
-      const hK = canonicalTeamKey(g.homeFull || g.home), aK = canonicalTeamKey(g.awayFull || g.away);
+      const hK = teamKeyFn(g.homeFull || g.home), aK = teamKeyFn(g.awayFull || g.away);
       if (!hK || !aK || hK === aK) continue;
       const daysAgo = g.startTimestamp > 0 ? Math.max(0, Math.min(365, (nowMs - g.startTimestamp) / 86400000)) : 7;
       valid.push({ hK, aK, hG: Math.round(hG), aG: Math.round(aG), w: Math.exp(-xi * daysAgo), ts: g.startTimestamp || 0 });
@@ -216,7 +217,7 @@
     if (ratingStore.dcParams?.[sportCat]?.cacheKey === cacheKey) return ratingStore.dcParams[sportCat];
 
     const sample = filteredValid.slice(-220), teams = Array.from(teamSet), idx = new Map(teams.map((t, i) => [t, i])), nT = teams.length;
-    const mu0 = Math.log(Math.max(0.5, getLeagueScoringBaseline(sportCat, "").avg));
+    const mu0 = Math.log(Math.max(0.5, getLeagueScoringBaseline ? getLeagueScoringBaseline(sportCat, "").avg : 1.35));
     const paramCap = sportCat === "soccer" ? 0.85 : 1.1;
     const P = nT * 2 + 2, theta = new Float64Array(P);
     theta[nT * 2] = sportCat === "soccer" ? 0.16 : 0.12; theta[nT * 2 + 1] = -0.05;
