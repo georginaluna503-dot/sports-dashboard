@@ -1673,14 +1673,18 @@
   function renderLab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = _host.getAllEspnLeagues(), SPORT_CONFIG = _host.getSportConfig();
     renderBacktestPanel();
-    const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal;
+    const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal || {};
     const calTargetLabel = cal.target === "home-win-or-expected-points-share" ? "Home win | Soccer points share" : (cal.target === "expected-points-share" ? "Soccer points share" : "Home win");
     const calScopeLabel = cal.evaluationScope === "out-of-sample-chronological-holdout" ? "Out-of-sample (70/30)" : (cal.evaluationScope === "in-sample-not-held-out" ? "In-sample" : "Baseline");
+    const calTemp = cal.temp === null || cal.temp === undefined ? null : Number(cal.temp);
+    const calBias = cal.bias === null || cal.bias === undefined ? null : Number(cal.bias);
+    const calTempText = Number.isFinite(calTemp) ? calTemp.toFixed(3) : "1.000";
+    const calBiasText = Number.isFinite(calBias) ? `${calBias >= 0 ? "+" : ""}${calBias.toFixed(3)}` : "+0.000";
     document.getElementById("labWeightsBox").innerHTML = `
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>MOV-Elo Weight</span><span class="font-semibold text-sky-400 tabular-nums">${(empW.wElo * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Glicko-2 Weight</span><span class="font-semibold text-indigo-400 tabular-nums">${(empW.wGlicko * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>GBDT + XGBoost Weight</span><span class="font-semibold text-emerald-400 tabular-nums">${(empW.wLgb * 100).toFixed(1)}%</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Temp / Bias</span><span class="font-semibold text-amber-400 tabular-nums">T=${cal.temp.toFixed(3)} / b=${cal.bias >= 0 ? "+" : ""}${cal.bias.toFixed(3)}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Temp / Bias</span><span class="font-semibold text-amber-400 tabular-nums">T=${calTempText} / b=${calBiasText}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Source</span><span class="font-semibold text-slate-200 tabular-nums">${escapeHtml(cal.sourceLabel || "Baseline")} (IRLS)</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Target</span><span class="font-semibold text-amber-300 tabular-nums">${escapeHtml(calTargetLabel)}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${cal.evaluationScope === "out-of-sample-chronological-holdout" ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>

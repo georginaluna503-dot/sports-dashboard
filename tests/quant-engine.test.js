@@ -805,6 +805,38 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Math.abs(row.mlDrawProb - expectedDraw) < 1e-9, `Expected the blended draw ${expectedDraw}, got ${row.mlDrawProb}`);
   });
 
+  it("sets the soccer calibration target and out-of-sample scope used by the UI labels", () => {
+    const now = Date.now();
+    const teams = ["ARS", "CHE", "MCI", "LIV", "TOT", "MUN"];
+    const scores = [];
+    for (let i = 0; i < 60; i++) {
+      const home = teams[i % teams.length], away = teams[(i + 1 + (i % 3)) % teams.length];
+      scores.push({
+        id: `cal_s${i}`, sport: "soccer", league: "EPL",
+        home, away, homeFull: home, awayFull: away,
+        homeScore: (i * 7) % 4, awayScore: (i * 3) % 3,
+        status: "Final", completed: true,
+        startTimestamp: now - 86400000 * (60 - i), source: "ESPN"
+      });
+    }
+    const { QE } = loadQuantEngine({ scores });
+    const cal = QE.runEspnCalibration({ log: false });
+    assert.equal(cal.target, "home-win-or-expected-points-share");
+    assert.equal(cal.evaluationScope, "out-of-sample-chronological-holdout");
+    assert.ok(cal.fitCount >= 20 && cal.holdoutCount >= 10, `Expected a 70/30 split, got fit ${cal.fitCount} / holdout ${cal.holdoutCount}`);
+    assert.ok(Number.isFinite(cal.brierCal) && Number.isFinite(cal.eceCal));
+    assert.ok(!/OOS/.test(cal.sourceLabel), "The source label must not repeat the scope");
+
+    // The out-of-sample label must match the bins and the fitted temperature.
+    assert.ok(Number.isFinite(cal.temp) && Number.isFinite(cal.bias), "Temp and bias must be finite");
+    assert.ok(Number.isFinite(cal.brierInSample) && Number.isFinite(cal.eceInSample), "In-sample metrics must be finite");
+    const binCount = (cal.bins || []).reduce((acc, b) => acc + (Number(b.count) || 0), 0);
+    assert.equal(binCount, cal.holdoutCount, `Expected bins to cover the ${cal.holdoutCount} holdout samples, got ${binCount}`);
+    const bySport = QE.ratingStore.calibration.bySport;
+    assert.ok(bySport?.soccer, "Expected per-sport soccer calibration");
+    assert.equal(bySport.soccer.evaluationScope, "out-of-sample-chronological-holdout");
+  });
+
   it("normalizes ESPN Box and GameLog sampleKeys into shared keyedVals eventIds for empirical copula", () => {
     const { QE } = loadQuantEngine();
     for (let i = 1; i <= 6; i++) {
