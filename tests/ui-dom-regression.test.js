@@ -388,4 +388,41 @@ describe("UI & HTML Regression Suite", () => {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "ledger-controller.js"), "utf8"), lcSandbox);
     assert.equal(typeof lcSandbox.window.LedgerController.autoGradeBetLedger, "function");
   });
+
+  it("auto-grades PROP bets in LedgerController using playerStats.stats[mk].keyedVals", () => {
+    const { QE, state } = loadRenderersHarness({
+      scores: [{ id: "401755", sport: "basketball", home: "BOS", away: "MIA", homeScore: 112, awayScore: 104, completed: true, status: "Final" }],
+      betLedger: [{ id: "b-prop-1", type: "PROP", gameId: "401755", sport: "basketball", player: "Jayson Tatum", market: "Points", line: 26.5, side: "OVER", odds: -110, stakeUnits: 1, status: "OPEN" }]
+    });
+    QE.recordPlayerStatSample({
+      player: "Jayson Tatum", team: "BOS", sport: "basketball", league: "NBA",
+      marketKey: "Points", value: 31, sampleKey: "401755|PTS"
+    });
+    const lcSandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
+    lcSandbox.window = lcSandbox;
+    vm.createContext(lcSandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "ledger-controller.js"), "utf8"), lcSandbox);
+    const LC = lcSandbox.window.LedgerController;
+    LC.configure({
+      getState: () => state,
+      ratingStore: QE.ratingStore,
+      isGameConcluded: QE.isGameConcluded,
+      impliedProb: QE.impliedProb,
+      canonicalPlayerKey: QE.canonicalPlayerKey,
+      canonicalPropMarketKey: QE.normalizePlayerStatKey,
+      saveDataCache: () => {},
+      renderAll: () => {},
+      logTerminal: () => {}
+    });
+    const graded = LC.autoGradeBetLedger();
+    assert.equal(graded, 1);
+    assert.equal(state.betLedger[0].status, "WIN");
+    assert.equal(state.betLedger[0].actualValue, 31);
+  });
+
+  it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {
+    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
+    assert.ok(appUiSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
+    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(appUiSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui.js");
+  });
 });

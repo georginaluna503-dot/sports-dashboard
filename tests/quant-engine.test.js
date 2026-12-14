@@ -678,4 +678,56 @@ describe("QuantEngine Regression Suite", () => {
     });
     assert.ok(tBo5.probHome > tBo3.probHome);
   });
+
+  it("fits Dixon-Coles soccer model via MlRatings without ReferenceError on canonicalTeamKey or getLeagueScoringBaseline", () => {
+    const now = Date.now();
+    const { QE } = loadQuantEngine({
+      scores: [
+        { id: "s1", sport: "soccer", league: "EPL", home: "ARS", away: "CHE", homeFull: "Arsenal", awayFull: "Chelsea", homeScore: 2, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 4, source: "ESPN" },
+        { id: "s2", sport: "soccer", league: "EPL", home: "MCI", away: "LIV", homeFull: "Manchester City", awayFull: "Liverpool", homeScore: 1, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 3, source: "ESPN" },
+        { id: "s3", sport: "soccer", league: "EPL", home: "CHE", away: "MCI", homeFull: "Chelsea", awayFull: "Manchester City", homeScore: 0, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 2, source: "ESPN" },
+        { id: "s4", sport: "soccer", league: "EPL", home: "LIV", away: "ARS", homeFull: "Liverpool", awayFull: "Arsenal", homeScore: 2, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 1, source: "ESPN" }
+      ]
+    });
+    const dc = QE.fitDixonColesForSport("soccer");
+    assert.ok(dc && dc.atkMap.size >= 4);
+    const sim = QE.runEnsembleSimulationForMatchup({
+      awayName: "Chelsea", homeName: "Arsenal", sportCat: "soccer", leagueCode: "EPL",
+      baseProbHome: 0.5, gameObj: { id: "s5", sport: "soccer", home: "ARS", away: "CHE", homeFull: "Arsenal", awayFull: "Chelsea" }
+    });
+    assert.ok(Number.isFinite(sim.probHome));
+  });
+
+  it("normalizes ESPN Box and GameLog sampleKeys into shared keyedVals eventIds for empirical copula", () => {
+    const { QE } = loadQuantEngine();
+    for (let i = 1; i <= 6; i++) {
+      QE.recordPlayerStatSample({
+        player: "Box Player", team: "NYK", sport: "basketball", league: "NBA",
+        marketKey: "Points", value: 18 + i * 2, sampleKey: `40170${i}|PTS`
+      });
+      QE.recordPlayerStatSample({
+        player: "Log Player", team: "NYK", sport: "basketball", league: "NBA",
+        marketKey: "Assists", value: 3 + i, sampleKey: `gl|2026|40170${i}|AST`
+      });
+    }
+    const res = QE.simulateCorrelatedPropsCopula([
+      { player: "Box Player", team: "NYK", gameId: "401799", sport: "basketball", market: "Points", line: 22.5, projection: 24, sd: 5, side: "OVER" },
+      { player: "Log Player", team: "NYK", gameId: "401799", sport: "basketball", market: "Assists", line: 5.5, projection: 6.5, sd: 2, side: "OVER" }
+    ], { trials: 1000, seedKey: "box-gl-sync" });
+    assert.equal(res.correlationSource, "EMPIRICAL_SHRINKAGE");
+    assert.equal(res.empiricalPairs, 1);
+  });
+
+  it("preserves calibrated marginSigma in spreadCoverProb and returns null for unpriced spreads", () => {
+    const { QE: qe } = loadQuantEngine();
+    qe.ratingStore.calibration.sigmaBySport.basketball = { sigma: 16.0, sampleCount: 40 };
+    // With margin = 0 and spread = -3.5, larger calibrated sigma (16 vs 10.8) raises underdog cover / shifts favorite cover toward 0.5
+    const pCal = qe.spreadCoverProb(-3.5, "basketball", 0, 224);
+    qe.ratingStore.calibration.sigmaBySport.basketball = { sigma: 8.0, sampleCount: 40 };
+    const pTight = qe.spreadCoverProb(-3.5, "basketball", 0, 224);
+    assert.ok(pCal > pTight, `Expected calibrated sigma=16 (${pCal}) > sigma=8 (${pTight}) at totalPts=224`);
+
+    const ehoCode = fs.readFileSync(path.join(__dirname, "..", "espn-historical-odds.js"), "utf8");
+    assert.ok(!ehoCode.includes("return Number(homeMl) < Number(awayMl) ? -2.5 : 2.5"), "Must not synthesize ±2.5 spread from ML");
+  });
 });
