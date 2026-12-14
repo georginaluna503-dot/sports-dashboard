@@ -1311,8 +1311,9 @@
     document.getElementById("kpiPropSplit").textContent = `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
 
     const cal = ratingStore.calibration.probCal;
+    const calScopeLabel = cal.evaluationScope === "out-of-sample-chronological-holdout" ? "OOS" : (cal.evaluationScope === "in-sample-not-held-out" ? "In-sample" : "Baseline");
     document.getElementById("kpiBrier").textContent = cal.brierCal !== null ? cal.brierCal.toFixed(4) : "—";
-    document.getElementById("kpiEce").textContent = cal.eceCal !== null ? `${cal.sourceLabel} · ECE ${(cal.eceCal * 100).toFixed(1)}%` : "ECE: —";
+    document.getElementById("kpiEce").textContent = cal.eceCal !== null ? `${cal.sourceLabel || "Baseline"} · ${calScopeLabel} · ECE ${(cal.eceCal * 100).toFixed(1)}%` : "ECE: —";
 
     // Update Live tab nav badge cheaply; only render full DOM for the active tab
     const liveNavCount = (state.scores || []).filter(g => isGameLive(g)).length;

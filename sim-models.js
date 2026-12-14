@@ -95,6 +95,17 @@
       ? clampProb(Math.pow(pSet, 3) * (1 + 3 * qSet + 6 * qSet * qSet))
       : clampProb(pSet * pSet * (1 + 2 * qSet));
   }
+  function tennisPointProbFromMatch(targetProb, bestOf5 = false) {
+    // Invert the point -> game -> set -> match chain. The match-level input is
+    // preserved instead of being amplified by the steep tennis curve.
+    const target = clampProb(targetProb);
+    let lo = 0.20, hi = 0.80;
+    for (let i = 0; i < 48; i++) {
+      const mid = 0.5 * (lo + hi);
+      if (tennisMatchProbFromPoint(mid, bestOf5) < target) lo = mid; else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
   function log5WinProb(pA, pB) {
     const a = clampProb(pA), b = clampProb(pB);
     return clampProb((a * (1 - b)) / Math.max(1e-9, a * (1 - b) + b * (1 - a)));
@@ -136,7 +147,7 @@
     const eloEdge = clamp((eloH - eloA) / 400, -0.45, 0.45);
     const possShareH = clamp(0.515 + 0.08 * (atkH - atkA) + 0.06 * eloEdge, 0.34, 0.68);
     const totScale = clamp((Number(mktTotal) || 2.65) / 2.65, 0.72, 1.45);
-    let hWins = 0, draws = 0, aWins = 0, sumXgH = 0, sumXgA = 0, overHits = 0;
+    let hWins = 0, draws = 0, aWins = 0, sumXgH = 0, sumXgA = 0, overHits = 0, pushes = 0;
     for (let t = 0; t < nTrials; t++) {
       let gH = 0, gA = 0, xgH = 0, xgA = 0;
       for (let min = 1; min <= 90; min += 3) {
@@ -164,7 +175,10 @@
       }
       sumXgH += xgH; sumXgA += xgA;
       if (gH > gA) hWins++; else if (gH === gA) draws++; else aWins++;
-      if (Number.isFinite(mktTotal) && (gH + gA) > mktTotal) overHits++;
+      if (Number.isFinite(mktTotal)) {
+        const tot = gH + gA;
+        if (tot > mktTotal) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) pushes++;
+      }
     }
     return {
       engine: "footballsim",
@@ -174,7 +188,8 @@
       winShareHome: clampProb((hWins + 0.5 * draws) / nTrials),
       xGHome: Number((sumXgH / nTrials).toFixed(2)),
       xGAway: Number((sumXgA / nTrials).toFixed(2)),
-      overProb: clampProb(overHits / nTrials)
+      overProb: clampProb(overHits / Math.max(1, nTrials - pushes)),
+      pushProb: clampProb(pushes / nTrials)
     };
   }
 
@@ -193,7 +208,7 @@
     const targetA = Math.max(7, (projTotal - expectedMargin) * 0.5);
     const edgeH = clamp((offH - defA) / 100, -0.35, 0.35);
     const edgeA = clamp((offA - defH) / 100, -0.35, 0.35);
-    let hWins = 0, ties = 0, sumH = 0, sumA = 0, overHits = 0;
+    let hWins = 0, ties = 0, sumH = 0, sumA = 0, overHits = 0, ouPushes = 0;
 
     const simDrive = (targetPts, edge) => {
       const basePpd = clamp(targetPts / nDrives, 0.75, 3.8);
@@ -222,14 +237,16 @@
       }
       sumH += h; sumA += a;
       if (h > a) hWins++; else if (h === a) ties++;
-      if ((h + a) > projTotal) overHits++;
+      const tot = h + a;
+      if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
     }
     return {
       engine: "fbsimcore",
       pHome: clampProb((hWins + 0.5 * ties) / nTrials),
       avgHome: Number((sumH / nTrials).toFixed(1)),
       avgAway: Number((sumA / nTrials).toFixed(1)),
-      overProb: clampProb(overHits / nTrials)
+      overProb: clampProb(overHits / Math.max(1, nTrials - ouPushes)),
+      pushProb: clampProb(ouPushes / nTrials)
     };
   }
 
@@ -247,7 +264,7 @@
     const pppA = clamp((meanA / basePoss) + b2bAdjA, 0.72, 1.38);
     const pTovH = clamp(0.132 - 0.015 * ((featH?.atk ?? 1) - 1), 0.09, 0.18);
     const pTovA = clamp(0.132 - 0.015 * ((featA?.atk ?? 1) - 1), 0.09, 0.18);
-    let hWins = 0, sumH = 0, sumA = 0, overHits = 0;
+    let hWins = 0, sumH = 0, sumA = 0, overHits = 0, ouPushes = 0;
 
     const simHalfPoss = (nP, ppp, pTov) => {
       let pts = 0;
@@ -281,14 +298,16 @@
       }
       sumH += h; sumA += a;
       if (h > a) hWins++;
-      if ((h + a) > projTotal) overHits++;
+      const tot = h + a;
+      if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
     }
     return {
       engine: "basket-simulation",
       pHome: clampProb(hWins / nTrials),
       avgHome: Number((sumH / nTrials).toFixed(1)),
       avgAway: Number((sumA / nTrials).toFixed(1)),
-      overProb: clampProb(overHits / nTrials)
+      overProb: clampProb(overHits / Math.max(1, nTrials - ouPushes)),
+      pushProb: clampProb(ouPushes / nTrials)
     };
   }
 
@@ -303,12 +322,16 @@
     const ovrH = clamp(55 + (0.6 * (eloH - 1500) + 0.4 * (g2rH - 1500)) * 0.08 + ((featH?.pyth ?? 0.5) - 0.5) * 30 + (hfaElo * 0.06), 25, 95);
     const ovrA = clamp(55 + (0.6 * (eloA - 1500) + 0.4 * (g2rA - 1500)) * 0.08 + ((featA?.pyth ?? 0.5) - 0.5) * 30, 25, 95);
     const diff = (ovrH - ovrA) / 18;
-    const sdMap = { basketball: 11.2, football: 12.8, baseball: 2.95, hockey: 1.85 };
+    // Match real final-margin dispersion. Keep the strength term at its old
+    // scale so the simulator widens noise without doubling the strength edge.
+    const sdMap = { basketball: 11.5, football: 13.5, baseball: 4.2, hockey: 2.4 };
+    const strengthMap = { basketball: 11.2 * 0.42, football: 12.8 * 0.42, baseball: 2.95 * 0.42, hockey: 1.85 * 0.42 };
     const sd = sdMap[sportCat] || 6.0;
+    const strength = strengthMap[sportCat] || (sd * 0.42);
     let hWins = 0, ties = 0;
     for (let t = 0; t < nTrials; t++) {
       const marginNoise = sampleStandardNormal(rng) * sd;
-      const simMargin = diff * (sd * 0.42) + marginNoise;
+      const simMargin = diff * strength + marginNoise;
       if (sportCat === "soccer") {
         if (simMargin > 0.25) hWins++;
         else if (simMargin >= -0.25) ties++;
@@ -458,6 +481,7 @@
     tennisTiebreakProb,
     tennisGameToSetProb,
     tennisMatchProbFromPoint,
+    tennisPointProbFromMatch,
     log5WinProb,
     simulateFootballSim,
     simulateFbSimCore,

@@ -18,6 +18,7 @@
   "use strict";
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function softOutcome(v) { const n = Number(v); return Number.isFinite(n) ? clamp(n, 0, 1) : 0; }
   function sigmoid(z) { if (z > 35) return 1 - 1e-15; if (z < -35) return 1e-15; return 1 / (1 + Math.exp(-z)); }
   function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
   function safeLogit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
@@ -293,7 +294,7 @@
       let hTT = regT, hBB = regB, hTB = 0;
       for (const s of samples) {
         const sw = Number.isFinite(s.weight) && s.weight > 0 ? s.weight : 1.0;
-        const x = safeLogit(s.rawProb), y = s.actual ? 1 : 0;
+        const x = safeLogit(s.rawProb), y = softOutcome(s.actual);
         const pHat = clampProb(1 / (1 + Math.exp(-(temp * x + bias))));
         const w = Math.max(1e-5, pHat * (1 - pHat)) * sw;
         gT += (sw * (pHat - y) * x) / wSum; gB += (sw * (pHat - y)) / wSum;
@@ -310,23 +311,30 @@
     return { temp: Number(temp.toFixed(4)), bias: Number(bias.toFixed(4)) };
   }
   function computeReliabilityBins(samples, temp = 1.0, bias = 0.0, numBins = 10) {
-    const buckets = Array.from({ length: numBins }, (_, idx) => ({ idx, rangeLabel: `${idx * 10}-${(idx + 1) * 10}%`, count: 0, sumCal: 0, sumActual: 0 }));
-    let brierCalSum = 0, logLossSum = 0, n = samples.length;
+    // Use the same recency weights as the calibration fit. Fractional outcomes
+    // (0.5 for a soccer draw) are valid soft labels for Brier and log-loss.
+    const buckets = Array.from({ length: numBins }, (_, idx) => ({ idx, rangeLabel: `${idx * 10}-${(idx + 1) * 10}%`, count: 0, sumW: 0, sumCalW: 0, sumActualW: 0 }));
+    let brierCalSum = 0, logLossSum = 0, wSum = 0, n = samples.length;
     for (const s of samples) {
-      const pCal = clampProb(sigmoid(temp * safeLogit(s.rawProb) + bias)), y = s.actual ? 1 : 0;
-      brierCalSum += Math.pow(pCal - y, 2);
-      logLossSum += -(y * Math.log(pCal) + (1 - y) * Math.log(1 - pCal));
+      const sw = Number.isFinite(s.weight) && s.weight > 0 ? Number(s.weight) : 1.0;
+      const pCal = clampProb(sigmoid(temp * safeLogit(s.rawProb) + bias));
+      const y = softOutcome(s.actual);
+      brierCalSum += sw * Math.pow(pCal - y, 2);
+      logLossSum += sw * -(y * Math.log(pCal) + (1 - y) * Math.log(1 - pCal));
+      wSum += sw;
       const bIdx = Math.min(numBins - 1, Math.max(0, Math.floor(pCal * numBins)));
-      buckets[bIdx].count += 1; buckets[bIdx].sumCal += pCal; buckets[bIdx].sumActual += y;
+      const b = buckets[bIdx];
+      b.count += 1; b.sumW += sw; b.sumCalW += sw * pCal; b.sumActualW += sw * y;
     }
     let eceCal = 0;
     const bins = buckets.map(b => {
       if (!b.count) return { ...b, avgCal: null, actualWinRate: null };
-      const avgCal = b.sumCal / b.count, actualWinRate = b.sumActual / b.count;
-      if (n > 0) eceCal += (b.count / n) * Math.abs(avgCal - actualWinRate);
+      const avgCal = b.sumCalW / b.sumW;
+      const actualWinRate = b.sumActualW / b.sumW;
+      if (wSum > 0) eceCal += (b.sumW / wSum) * Math.abs(avgCal - actualWinRate);
       return { ...b, avgCal, actualWinRate };
     });
-    return { bins, brierCal: n ? brierCalSum / n : null, logLossCal: n ? logLossSum / n : null, eceCal: n ? eceCal : null };
+    return { bins, brierCal: wSum > 0 ? brierCalSum / wSum : null, logLossCal: wSum > 0 ? logLossSum / wSum : null, eceCal: wSum > 0 ? eceCal : null };
   }
 
   function getEmpiricalBinConfidence(prob, ratingStore) {
@@ -335,8 +343,10 @@
     const idx = Math.min(bins.length - 1, Math.max(0, Math.floor(p * bins.length)));
     const b = bins[idx];
     if (b && b.count >= 3 && Number.isFinite(b.actualWinRate)) {
+      const shrink = b.count / (b.count + 10);
       const emp = clampProb(b.actualWinRate);
-      return Number(clamp(0.5 * (p * 100) + 0.5 * (emp * 100), 1, 99).toFixed(1));
+      const blended = shrink * emp + (1 - shrink) * p;
+      return Number(clamp(0.5 * (p * 100) + 0.5 * (blended * 100), 1, 99).toFixed(1));
     }
     return Number(clamp(p * 100, 1, 99).toFixed(1));
   }
