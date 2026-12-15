@@ -21,6 +21,7 @@
       propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable, runEspnCalibration,
       saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
+    const defaultMcTrials = Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450;
 
     function bindEvents() {
       syncDataSettingsForm();
@@ -43,7 +44,7 @@
           minEvPct: clamp(numVal("dsMinEvPct", 1.5), 0, 20),
           minWinProbPct: clamp(numVal("dsMinProbPct", 52.5), 50, 80),
           strongHitRatePct: clamp(numVal("dsStrongHitPct", 60), 50, 90),
-          mcTrials: clamp(numVal("dsMcTrials", 450), 100, 2000),
+          mcTrials: clamp(numVal("dsMcTrials", defaultMcTrials), 100, 2000),
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
           corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim()
         });
@@ -59,7 +60,7 @@
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 8,
-          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 450, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
+          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
         });
         syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();

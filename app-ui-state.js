@@ -171,7 +171,7 @@
         minEvPct: 1.5,
         minWinProbPct: 52.5,
         strongHitRatePct: 60,
-        mcTrials: 450,
+        mcTrials: Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450,
         betBetterBaseUrl: "https://betbetter.world",
         corsProxyUrl: ""
       },
