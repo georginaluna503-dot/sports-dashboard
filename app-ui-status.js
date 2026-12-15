@@ -109,8 +109,6 @@
         renderTerminal();
       }
     }
-    function logMath(msg, level = "info") { logTerminal("ENGINE", msg, level); }
-
     function setTerminalProgress(pct, label = "", active = true) {
       const wrap = document.getElementById("terminalProgressWrap");
       const bar = document.getElementById("terminalProgressBar");
@@ -128,7 +126,6 @@
 
     return Object.freeze({
       logTerminal,
-      logMath,
       setTerminalProgress,
       renderTerminal,
       renderProviderSyncBadge,

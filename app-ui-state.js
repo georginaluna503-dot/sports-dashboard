@@ -17,8 +17,6 @@
 
   const CACHE_KEY = "apexquant_espn_dashboard_v3";
   const SHORT_CACHE_TTL_MS = 30000;
-  const ESPN_PAGE_LIMIT = 50;
-  const ESPN_CORE_PER_PAGE = 100;
   const ESPN_SCOREBOARD_LIMIT = 200;
 
   const SPORT_CONFIG = {
@@ -294,8 +292,6 @@
       state: createInitialState(),
       CACHE_KEY,
       SHORT_CACHE_TTL_MS,
-      ESPN_PAGE_LIMIT,
-      ESPN_CORE_PER_PAGE,
       ESPN_SCOREBOARD_LIMIT,
       SPORT_CONFIG,
       ALL_ESPN_LEAGUES,
@@ -318,5 +314,5 @@
     });
   }
 
-  return Object.freeze({ createStateTools, createInitialState });
+  return Object.freeze({ createStateTools });
 });

@@ -975,6 +975,12 @@ describe("App UI listeners (DOM stub)", () => {
         declaredKeys.slice().sort(),
         `${file} dependency object must contain exactly the keys the module declares`
       );
+      const moduleBody = src
+        .replace(destructure[0], " ")
+        .replace(/\/\*[\s\S]*?\*\//g, " ")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1 ");
+      const unusedKeys = declaredKeys.filter(key => !new RegExp(`\\b${key}\\b`).test(moduleBody));
+      assert.deepEqual(unusedKeys, [], `${file} declares unused dependencies: ${unusedKeys.join(", ")}`);
     }
     for (const factory of Object.keys(factories)) {
       assert.ok(seen.has(factory), `${factory} must be wired in app-ui.js`);

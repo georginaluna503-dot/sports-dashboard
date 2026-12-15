@@ -224,7 +224,7 @@
   ledgerTools.init();
 
   const eventsData = window.AppUiEventsData.createDataBindings(wire({
-    applyDashboardLanguage, clamp, evaluateAllProps, findPropByIdAnyStore, getActiveOddsModalGameId,
+    applyDashboardLanguage, clamp, evaluateAllProps, getActiveOddsModalGameId,
     ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal,
     propModal, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable,
     runEspnCalibration, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state,
