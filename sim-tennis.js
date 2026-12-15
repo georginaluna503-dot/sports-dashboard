@@ -101,18 +101,31 @@
       ? clampProb(Math.pow(pSet, 3) * (1 + 3 * qSet + 6 * qSet * qSet))
       : clampProb(pSet * pSet * (1 + 2 * qSet));
   }
-  function tennisTwoServerMatchProb(pPoint, bestOf5 = false, finalSetSuperTb = false, serveEdge = 0.07) {
+  function tennisTwoServerMatchDetail(pPoint, bestOf5 = false, finalSetSuperTb = false, serveEdge = 0.07) {
     const p = clampProb(pPoint);
     const edge = Math.max(0, Number(serveEdge) || 0);
     // Both arguments are each player's OWN serve point-win probability.
     const pHoldA = clampProb(p + edge), pHoldB = clampProb((1 - p) + edge);
-    const pSetH = tennisTwoServerSetProb(pHoldA, pHoldB, false);
-    const pFinalH = finalSetSuperTb ? tennisTwoServerSetProb(pHoldA, pHoldB, true) : pSetH;
-    const qSet = 1 - pSetH;
-    if (bestOf5) {
-      return clampProb(Math.pow(pSetH, 3) * (1 + 3 * qSet + 6 * qSet * qSet) + 6 * pSetH * pSetH * qSet * qSet * (pFinalH - pSetH));
-    }
-    return clampProb(pSetH * pSetH * (1 + 2 * qSet) + 2 * pSetH * qSet * (pFinalH - pSetH));
+    const pSetHome = tennisTwoServerSetProb(pHoldA, pHoldB, false);
+    const pFinalSetHome = finalSetSuperTb ? tennisTwoServerSetProb(pHoldA, pHoldB, true) : pSetHome;
+    const pTiebreakHome = finalSetSuperTb ? tennisSuperTiebreakProb(p, 10) : tennisTiebreakProb(p);
+    const qSet = 1 - pSetHome;
+    const pMatchHome = bestOf5
+      ? clampProb(Math.pow(pSetHome, 3) * (1 + 3 * qSet + 6 * qSet * qSet) + 6 * pSetHome * pSetHome * qSet * qSet * (pFinalSetHome - pSetHome))
+      : clampProb(pSetHome * pSetHome * (1 + 2 * qSet) + 2 * pSetHome * qSet * (pFinalSetHome - pSetHome));
+    return Object.freeze({
+      pPointHome: p,
+      pSetHome,
+      pFinalSetHome,
+      pTiebreakHome,
+      pMatchHome,
+      finalSetSuperTiebreak: Boolean(finalSetSuperTb),
+      bestOf5: Boolean(bestOf5),
+      serveEdge: edge
+    });
+  }
+  function tennisTwoServerMatchProb(pPoint, bestOf5 = false, finalSetSuperTb = false, serveEdge = 0.07) {
+    return tennisTwoServerMatchDetail(pPoint, bestOf5, finalSetSuperTb, serveEdge).pMatchHome;
   }
   function tennisPointProbFromMatch(targetProb, bestOf5 = false) {
     // Invert the point -> game -> set -> match chain. The match-level input is
@@ -126,6 +139,68 @@
     return 0.5 * (lo + hi);
   }
 
+  function tennisMatchSetScoreProb(pSetHome, pFinalSetHome, bestOf5, homeSets, awaySets) {
+    const p = clampProb(pSetHome), pf = clampProb(pFinalSetHome);
+    const q = 1 - p, qf = 1 - pf;
+    const hs = Number(homeSets), as = Number(awaySets);
+    const key = `${Math.round(hs)}-${Math.round(as)}`;
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) return 0;
+    if (!bestOf5) {
+      if (key === "2-0") return p * p;
+      if (key === "0-2") return q * q;
+      if (key === "2-1") return 2 * p * q * pf;
+      if (key === "1-2") return 2 * p * q * qf;
+      return 0;
+    }
+    if (key === "3-0") return p * p * p;
+    if (key === "0-3") return q * q * q;
+    if (key === "3-1") return 3 * p * p * p * q;
+    if (key === "1-3") return 3 * q * q * q * p;
+    if (key === "3-2") return 6 * p * p * q * q * pf;
+    if (key === "2-3") return 6 * p * p * q * q * qf;
+    return 0;
+  }
+
+  function detectMajorTennisName(text = "") {
+    const t = String(text || "");
+    if (/wimbledon/i.test(t)) return "wimbledon";
+    if (/roland\s*garros|french\s*open/i.test(t)) return "french_open";
+    if (/australian\s*open/i.test(t)) return "australian_open";
+    if (/us\s*open|u\.s\.\s*open/i.test(t)) return "us_open";
+    if (/grand\s*slam/i.test(t)) return "grand_slam";
+    return "";
+  }
+
+  function inferTennisFormat({ league = "", name = "", bestOf = null, calibration = null } = {}) {
+    const text = `${league || ""} ${name || ""}`;
+    const majorName = detectMajorTennisName(text);
+    const isMajor = Boolean(majorName);
+    const isWomen = /women|wta/i.test(text);
+    const explicitBestOf = Number(bestOf);
+    const grandSlamMap = calibration && calibration.grandSlam && typeof calibration.grandSlam === "object"
+      ? calibration.grandSlam : null;
+    const ranked = majorName && majorName !== "grand_slam" ? majorName : (majorName || "");
+    const calEntry = grandSlamMap && ranked
+      ? (grandSlamMap[ranked] || grandSlamMap.grand_slam || null)
+      : null;
+    let bestOf5;
+    if (explicitBestOf === 5) bestOf5 = true;
+    else if (explicitBestOf === 3) bestOf5 = false;
+    else if (calEntry && typeof calEntry.bestOf5 === "boolean" && !isWomen) bestOf5 = calEntry.bestOf5;
+    else bestOf5 = isMajor && !isWomen;
+    const finalSetSuperTiebreak = calEntry && typeof calEntry.finalSetSuperTiebreak === "boolean"
+      ? calEntry.finalSetSuperTiebreak
+      : !isMajor;
+    const serveEdge = calibration && Number.isFinite(Number(calibration.serveEdge))
+      ? Math.max(0.02, Math.min(0.14, Number(calibration.serveEdge)))
+      : 0.07;
+    return {
+      isMajor, isWomen, majorName, bestOf5, finalSetSuperTiebreak, serveEdge,
+      calibratedFormat: Boolean(calEntry),
+      calibratedServeEdge: Boolean(calibration && calibration.sampleGate && calibration.sampleGate.passed)
+    };
+  }
+
   return Object.freeze({
     tennisPointToGameProb,
     tennisTiebreakProb,
@@ -134,6 +209,10 @@
     tennisGameToSetProb,
     tennisMatchProbFromPoint,
     tennisTwoServerMatchProb,
-    tennisPointProbFromMatch
+    tennisTwoServerMatchDetail,
+    tennisPointProbFromMatch,
+    tennisMatchSetScoreProb,
+    detectMajorTennisName,
+    inferTennisFormat
   });
 });

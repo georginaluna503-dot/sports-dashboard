@@ -215,7 +215,7 @@
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback"}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.5.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.5.2-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
     `;
   }
 

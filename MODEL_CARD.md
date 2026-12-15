@@ -23,8 +23,17 @@ the dashboard already reads:
 - Dixon-Coles goal model for soccer and hockey; negative-binomial for baseball.
 - Dedicated football drive simulator, basketball pace/efficiency simulator,
   ZenGM engine, tennis Markov chain, and golf antithetic Monte Carlo.
-- Split modules: `sim-tennis.js` (tennis Markov math), `engine-golf.js`
-  (golf Monte Carlo evaluation), and `engine-props.js` (prop evaluation).
+- Split modules: `engine-math.js` (shared RNG, samplers, and probability math),
+  `engine-soccer.js` (single owner of soccer team lambdas, draw/win
+  probabilities, and expected points share from team features, `mktTotal`, and
+  `rho`), `sim-tennis.js` (tennis Markov math, major detection, format
+  inference), `engine-golf.js` (golf Monte Carlo evaluation), and
+  `engine-props.js` (prop evaluation). `sim-models.js` reuses `engine-math.js`
+  random/sampling helpers and `engine-soccer.js` soccer rates instead of
+  keeping duplicate implementations. Soccer outputs use one name for expected
+  points share (`pointsShareHome`/`pointsShareAway`) and keep win probability
+  (`pHome`/`mcWinProbHome`) separate; the duplicate `winShareHome` field is
+  removed.
 - Market consensus: `computeSyntheticPinnacleConsensus` builds a **synthetic**
   sharp-weighted consensus from the public ESPN book quotes. There is no live
   Pinnacle feed; labels say "synthetic consensus" or "single book".
@@ -48,8 +57,21 @@ the dashboard already reads:
   and draw-no-bet derivatives; first-half margin uses mean M/2 and SD sigma/2
   from the regulation score, and team-total probabilities use the reported
   rounded line. Soccer and hockey game Monte Carlo reuses Dixon-Coles
-  low-score weights. Tennis uses two-server set probabilities and a 10-point
-  super tiebreak in tour deciding sets.
+  low-score weights. FootballSim anchors total team xG to the match total and
+  applies opponent defense once, so weak defenses raise xG without quadratic
+  growth. Soccer game Monte Carlo returns win probabilities (`mcWinProbHome`,
+  `mcWinProbAway`, `mcDrawProb`) separately from expected points share
+  (`mcPointsShareHome`, `mcPointsShareAway`); the ensemble blends and soccer
+  metadata use expected points share, while win/draw UI uses win probability.
+  Tennis uses two-server set probabilities, a 10-point super tiebreak in tour
+  deciding sets (advantage in Grand Slams), and exposes set, deciding-set
+  tiebreak, and match probabilities in the simulation output and odds modal.
+  `runTennisCalibration` fits the serve-edge estimate (prior 0.07, bounds
+  0.02-0.14) from stored local match odds, winners, and set scores on a
+  chronological 70/30 split, applies a shrunk edge only when at least 12 matches
+  and 5 holdout matches pass the gate, and stores observed Grand Slam format
+  overrides per tournament from stored results. `inferTennisFormat` uses those
+  overrides before falling back to the major/women heuristics.
 
 ## Evaluation protocol and gates
 
@@ -63,14 +85,22 @@ the dashboard already reads:
   (minimum 10 evaluations). Below that it is labelled `in-sample-not-held-out`.
 - Matchup backtest: strictly walk-forward. Prior games must be available before
   kickoff (`availableAt`/`endTimestamp`), and a missing open price is never
-  replaced with the close price.
+  replaced with the close price. `backtest-harness.js` accepts local stored
+  games, `pregameSnapshots`, and `betLedger` history, attaches snapshot or
+  ledger moneyline odds when a game lacks them, and enriches ESPN scoreboard
+  days with Core v2 open/close odds. It falls back from `site.api.espn.com` to
+  `site.web.api.espn.com` when the primary host is unavailable and fetches
+  scoreboards one day per request.
 - Sample gates: matchup backtests flag samples under 200 games or 30 bets.
   Matchup calibration needs 30 games plus 10 holdout games; prop calibration
-  needs 30 held-out props plus 10 holdout evaluations. Records that fail a gate
-  are labelled `in-sample-not-held-out` and are not applied: the active
-  temperature stays 1.0 and bias stays 0.0.
+  needs 30 held-out props plus 10 holdout evaluations; tennis calibration needs
+  12 matches plus 5 holdout matches. Records that fail a gate are labelled
+  `in-sample-not-held-out` and are not applied: the active temperature stays
+  1.0, bias stays 0.0, and the tennis serve edge stays at the prior 0.07.
 - Calibration metrics recorded: Brier score, log-loss, and ECE for the fitted
-  window and the holdout window.
+  window and the holdout window. Local snapshot, ledger, and backtest fixtures
+  cover Brier, log-loss, ECE, market baseline, and calibration gating without
+  network access.
 - Backtest metrics recorded: Brier score, log-loss, and ECE for the model over
   all evaluated games; the de-vigged ESPN closing market baseline is computed
   over games with valid closing odds, and BSS uses only games present in both.
@@ -99,8 +129,8 @@ scope above.
 
 ## Versioning and compliance
 
-- Engine version: `1.5.0-quant`.
-- Cache version: `quant-sports-v1.9.9`.
+- Engine version: `1.5.2-quant`.
+- Cache version: `quant-sports-v1.11.0`.
 - Informational-only disclaimer and responsible-gambling resources are shown in
   the footer and compliance panel.
 - This file is the model card for audit reviews.

@@ -211,8 +211,8 @@ function loadAppUi(options = {}) {
 
   const files = [
     "kelly-optimizer.js", "import-export.js", "sport-models.js", "calibration.js",
-    "prop-calibration.js", "ml-ratings.js", "sim-tennis.js", "sim-models.js",
-    "engine-math.js", "betting-math.js", "engine-features.js",
+    "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
+    "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js",
     "quant-engine.js", "espn-historical-odds.js", "data-feeds.js",
     "compliance-credits.js", "backtest-harness.js",

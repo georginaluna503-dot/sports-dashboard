@@ -285,57 +285,96 @@
 
   async function fetchJsonSafe(url, timeoutMs = 6500) {
     if (typeof fetch !== "function") throw new Error("Global fetch unavailable");
-    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const urls = [url];
     try {
-      const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } finally {
-      if (timer) clearTimeout(timer);
+      const u = new URL(url);
+      if (u.hostname === "site.api.espn.com") urls.push(url.replace("site.api.espn.com", "site.web.api.espn.com"));
+    } catch (_) {}
+    let lastErr = null;
+    for (const candidate of urls) {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        const res = await fetch(candidate, ctrl ? { signal: ctrl.signal } : undefined);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        lastErr = err;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
+    throw lastErr || new Error("ESPN fetch failed");
   }
 
   function parseEspnScoreboardGames(json, sportCat, leagueSlug) {
     const events = Array.isArray(json?.events) ? json.events : [];
     const out = [];
+    const isTennis = String(sportCat || "").toLowerCase() === "tennis";
+    const compName = (c, fallback) => c?.athlete?.shortName || c?.athlete?.displayName || c?.team?.abbreviation || c?.team?.displayName || c?.team?.shortDisplayName || fallback;
     for (const ev of events) {
-      const comp = ev?.competitions?.[0];
-      if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) continue;
-      const completed = Boolean(comp.status?.type?.completed || ev?.status?.type?.completed);
-      if (!completed) continue;
-      const homeComp = comp.competitors.find(c => c.homeAway === "home") || comp.competitors[0];
-      const awayComp = comp.competitors.find(c => c.homeAway === "away") || comp.competitors[1];
-      const homeScore = Number(homeComp?.score?.value ?? homeComp?.score);
-      const awayScore = Number(awayComp?.score?.value ?? awayComp?.score);
-      if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) continue;
-      const odds0 = Array.isArray(comp.odds) && comp.odds[0] ? comp.odds[0] : null;
-      const closeHomeOdds = Number(odds0?.homeTeamOdds?.moneyLine);
-      const closeAwayOdds = Number(odds0?.awayTeamOdds?.moneyLine);
-      const openHomeOdds = Number(odds0?.homeTeamOdds?.open?.moneyLine);
-      const openAwayOdds = Number(odds0?.awayTeamOdds?.open?.moneyLine);
-      out.push({
-        id: String(ev.id || `${leagueSlug}_${out.length}`),
-        sport: sportCat,
-        league: leagueSlug,
-        homeTeam: homeComp?.team?.abbreviation || homeComp?.team?.displayName || "",
-        homeFull: homeComp?.team?.displayName || homeComp?.team?.shortDisplayName || "",
-        awayTeam: awayComp?.team?.abbreviation || awayComp?.team?.displayName || "",
-        awayFull: awayComp?.team?.displayName || awayComp?.team?.shortDisplayName || "",
-        homeScore,
-        awayScore,
-        // Do not substitute the closing price for a missing open: that would add
-        // CLV = 0 noise to the backtest. Games without an ESPN open are excluded.
-        openHomeOdds: Number.isFinite(openHomeOdds) && openHomeOdds !== 0 ? openHomeOdds : undefined,
-        openAwayOdds: Number.isFinite(openAwayOdds) && openAwayOdds !== 0 ? openAwayOdds : undefined,
-        closeHomeOdds: Number.isFinite(closeHomeOdds) ? closeHomeOdds : undefined,
-        closeAwayOdds: Number.isFinite(closeAwayOdds) ? closeAwayOdds : undefined,
-        dateMs: Date.parse(ev.date || comp.date || "") || Date.now(),
-        startTimestamp: Date.parse(ev.date || comp.date || "") || Date.now(),
-        completed: true,
-        status: "Final",
-        source: "ESPN"
-      });
+      // Tennis scoreboards nest match competitions under groupings[].
+      let compList = [];
+      if (isTennis && Array.isArray(ev?.groupings) && ev.groupings.length) {
+        for (const grp of ev.groupings) {
+          if (Array.isArray(grp?.competitions)) compList.push(...grp.competitions);
+        }
+      }
+      if (!compList.length && Array.isArray(ev?.competitions)) compList = [ev.competitions[0]];
+      for (const comp of compList) {
+        if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) continue;
+        const completed = Boolean(comp.status?.type?.completed || ev?.status?.type?.completed);
+        if (!completed) continue;
+        const homeComp = comp.competitors.find(c => c.homeAway === "home") || comp.competitors[0];
+        const awayComp = comp.competitors.find(c => c.homeAway === "away") || comp.competitors[1];
+        let homeScore = Number(homeComp?.score?.value ?? homeComp?.score);
+        let awayScore = Number(awayComp?.score?.value ?? awayComp?.score);
+        if (isTennis && Array.isArray(homeComp?.linescores) && Array.isArray(awayComp?.linescores)
+          && homeComp.linescores.length && awayComp.linescores.length) {
+          let hSets = 0, aSets = 0;
+          const nSets = Math.max(homeComp.linescores.length, awayComp.linescores.length);
+          for (let s = 0; s < nSets; s++) {
+            const hl = homeComp.linescores[s], al = awayComp.linescores[s];
+            const hv = Number(hl?.value), av = Number(al?.value);
+            if (hl?.winner === true || (Number.isFinite(hv) && Number.isFinite(av) && hv > av)) hSets++;
+            else if (al?.winner === true || (Number.isFinite(hv) && Number.isFinite(av) && av > hv)) aSets++;
+          }
+          if (hSets !== aSets) { homeScore = hSets; awayScore = aSets; }
+        }
+        if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) continue;
+        const odds0 = Array.isArray(comp.odds) && comp.odds[0] ? comp.odds[0] : null;
+        const closeHomeOdds = parseEspnAmericanOdds(odds0?.homeTeamOdds?.moneyLine);
+        const closeAwayOdds = parseEspnAmericanOdds(odds0?.awayTeamOdds?.moneyLine);
+        const openHomeOdds = parseEspnAmericanOdds(odds0?.homeTeamOdds?.open?.moneyLine);
+        const openAwayOdds = parseEspnAmericanOdds(odds0?.awayTeamOdds?.open?.moneyLine);
+        const compDate = comp.date || ev.date || "";
+        const dateMs = Date.parse(compDate) || Date.now();
+        out.push({
+          id: compList.length > 1 && comp.id ? `${ev.id}_${comp.id}` : String(ev.id || `${leagueSlug}_${out.length}`),
+          espnEventId: String(ev.id || ""), espnCompId: String(comp.id || ev.id || ""),
+          name: ev.shortName || ev.name || "",
+          sport: sportCat,
+          league: leagueSlug,
+          tour: leagueSlug,
+          homeTeam: compName(homeComp, "HOME"),
+          homeFull: homeComp?.athlete?.displayName || homeComp?.team?.displayName || homeComp?.team?.shortDisplayName || compName(homeComp, "HOME"),
+          awayTeam: compName(awayComp, "AWAY"),
+          awayFull: awayComp?.athlete?.displayName || awayComp?.team?.displayName || awayComp?.team?.shortDisplayName || compName(awayComp, "AWAY"),
+          homeScore,
+          awayScore,
+          // Do not substitute the closing price for a missing open: that would add
+          // CLV = 0 noise to the backtest. Games without an ESPN open are excluded.
+          openHomeOdds: Number.isFinite(openHomeOdds) && openHomeOdds !== 0 ? openHomeOdds : undefined,
+          openAwayOdds: Number.isFinite(openAwayOdds) && openAwayOdds !== 0 ? openAwayOdds : undefined,
+          closeHomeOdds: Number.isFinite(closeHomeOdds) ? closeHomeOdds : undefined,
+          closeAwayOdds: Number.isFinite(closeAwayOdds) ? closeAwayOdds : undefined,
+          dateMs,
+          startTimestamp: dateMs,
+          completed: true,
+          status: "Final",
+          source: "ESPN"
+        });
+      }
     }
     return out;
   }
@@ -371,24 +410,96 @@
     return rows.filter(r => r.team);
   }
 
+  function parseEspnAmericanOdds(v) {
+    if (v === null || v === undefined || v === "") return null;
+    if (typeof v === "object") {
+      const nested = v.alternateDisplayValue ?? v.american ?? v.moneyLine?.alternateDisplayValue ?? v.moneyLine?.american;
+      if (nested === undefined || nested === null || nested === v) return null;
+      return parseEspnAmericanOdds(nested);
+    }
+    const n = Number(String(v).replace(/\+/g, ""));
+    return Number.isFinite(n) && n !== 0 ? n : null;
+  }
+  async function fetchEspnCoreOddsForGame(game, sport, league, timeoutMs = 8000) {
+    const eventId = String(game.espnEventId || String(game.id || "").split("_")[0]);
+    if (!/^\d+$/.test(eventId)) return null;
+    const compId = String(game.espnCompId || eventId);
+    const listUrl = `https://sports.core.api.espn.com/v2/sports/${sport}/leagues/${league}/events/${eventId}/competitions/${compId}/odds?limit=20`;
+    const list = await fetchJsonSafe(listUrl, timeoutMs);
+    const items = Array.isArray(list?.items) ? list.items : [];
+    const item = items.find(it => String(it?.provider?.id || "") === "58") || items[0];
+    if (!item) return null;
+    const ref = String(item.$ref || "").replace(/^http:/, "https:");
+    if (!ref) return null;
+    const odds = await fetchJsonSafe(ref, timeoutMs);
+    const home = odds?.homeTeamOdds || {};
+    const away = odds?.awayTeamOdds || {};
+    const openHome = parseEspnAmericanOdds(home.open?.moneyLine) ?? parseEspnAmericanOdds(odds.open?.homeTeamOdds?.moneyLine);
+    const openAway = parseEspnAmericanOdds(away.open?.moneyLine) ?? parseEspnAmericanOdds(odds.open?.awayTeamOdds?.moneyLine);
+    const closeHome = parseEspnAmericanOdds(home.moneyLine) ?? parseEspnAmericanOdds(home.close?.moneyLine);
+    const closeAway = parseEspnAmericanOdds(away.moneyLine) ?? parseEspnAmericanOdds(away.close?.moneyLine);
+    return {
+      openHomeOdds: openHome, openAwayOdds: openAway,
+      closeHomeOdds: closeHome, closeAwayOdds: closeAway
+    };
+  }
+
   async function fetchEspnBacktestDataset({
     sport = "basketball",
     league = "nba",
     daysBack = 14,
+    dates = null,
     timeoutMs = 6500,
     season = null,
-    athleteIds = []
+    athleteIds = [],
+    enrichOdds = true,
+    maxOddsGames = 120
   } = {}) {
-    const startYmd = formatEspnDateYmd(-Math.max(1, Number(daysBack) || 14));
-    const endYmd = formatEspnDateYmd(-1);
-    const sbUrl = `https://site.api.espn.com/apis/site/v2/sports/${sport}/${league}/scoreboard?dates=${startYmd}-${endYmd}&limit=100`;
+    // site.web.api.espn.com rejects wide date ranges, so fetch one day per call.
+    const dayList = Array.isArray(dates) && dates.length
+      ? dates.map(d => String(d).replace(/[^0-9]/g, "")).filter(d => d.length === 8)
+      : Array.from({ length: Math.max(1, Number(daysBack) || 14) }, (_, i) => formatEspnDateYmd(-(i + 1)));
+    const uniqueDays = [...new Set(dayList)];
     const stSeason = season ? `?season=${encodeURIComponent(season)}` : "";
     const stUrl = `https://site.api.espn.com/apis/v2/sports/${sport}/${league}/standings${stSeason}`;
-    const [sbRes, stRes] = await Promise.allSettled([
-      fetchJsonSafe(sbUrl, timeoutMs),
-      fetchJsonSafe(stUrl, timeoutMs)
-    ]);
-    const games = sbRes.status === "fulfilled" ? parseEspnScoreboardGames(sbRes.value, sport, league) : [];
+    const requests = uniqueDays.map(day => {
+      const sbUrl = `https://site.api.espn.com/apis/site/v2/sports/${sport}/${league}/scoreboard?dates=${day}&limit=100`;
+      return fetchJsonSafe(sbUrl, timeoutMs);
+    });
+    requests.push(fetchJsonSafe(stUrl, timeoutMs));
+    const settled = await Promise.allSettled(requests);
+    const stRes = settled.pop();
+    const games = [];
+    const seenIds = new Set();
+    for (const res of settled) {
+      if (res.status !== "fulfilled") continue;
+      for (const g of parseEspnScoreboardGames(res.value, sport, league)) {
+        if (seenIds.has(g.id)) continue;
+        seenIds.add(g.id);
+        games.push(g);
+      }
+    }
+    games.sort((a, b) => Number(a.startTimestamp || 0) - Number(b.startTimestamp || 0));
+    if (enrichOdds && games.length) {
+      const needOdds = games.filter(g => !(Number.isFinite(g.openHomeOdds) && Number.isFinite(g.openAwayOdds))).slice(0, Math.max(0, Number(maxOddsGames) || 120));
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(8, needOdds.length) }, async () => {
+        while (cursor < needOdds.length) {
+          const g = needOdds[cursor++];
+          try {
+            const odds = await fetchEspnCoreOddsForGame(g, sport, league, Math.max(timeoutMs, 8000));
+            if (!odds) continue;
+            if (odds.openHomeOdds !== null && odds.openAwayOdds !== null) {
+              g.openHomeOdds = odds.openHomeOdds; g.openAwayOdds = odds.openAwayOdds;
+            }
+            if (odds.closeHomeOdds !== null && odds.closeAwayOdds !== null) {
+              g.closeHomeOdds = odds.closeHomeOdds; g.closeAwayOdds = odds.closeAwayOdds;
+            }
+          } catch (_) {}
+        }
+      });
+      await Promise.all(workers);
+    }
     const standings = stRes.status === "fulfilled" ? parseEspnStandingsRows(stRes.value) : [];
     const props = [];
     for (const athId of (athleteIds || []).slice(0, 12)) {
@@ -415,7 +526,7 @@
         }
       } catch (_) {}
     }
-    return { games, standings, props, source: "ESPN", fetchedAt: Date.now() };
+    return { games, standings, props, dates: uniqueDays, source: "ESPN", fetchedAt: Date.now() };
   }
 
   function loadEspnDatasetFromFile(filePath) {
@@ -431,8 +542,116 @@
       games: Array.isArray(raw?.games) ? raw.games : (Array.isArray(raw?.scores) ? raw.scores : []),
       standings: Array.isArray(raw?.standings) ? raw.standings : [],
       props: Array.isArray(raw?.props) ? raw.props : [],
+      pregameSnapshots: raw?.pregameSnapshots && typeof raw.pregameSnapshots === "object" ? raw.pregameSnapshots : {},
+      betLedger: Array.isArray(raw?.betLedger) ? raw.betLedger : [],
       source: raw?.source || "ESPN Cached Snapshot"
     };
+  }
+
+  function attachLocalSnapshotOdds(games = [], pregameSnapshots = {}, betLedger = []) {
+    const snaps = pregameSnapshots && typeof pregameSnapshots === "object" ? pregameSnapshots : {};
+    const ledgerByGame = new Map();
+    for (const entry of (Array.isArray(betLedger) ? betLedger : [])) {
+      if (!entry || !entry.gameId) continue;
+      const key = String(entry.gameId);
+      if (!ledgerByGame.has(key)) ledgerByGame.set(key, []);
+      ledgerByGame.get(key).push(entry);
+    }
+    let snapshotOddsMatched = 0, ledgerOddsMatched = 0;
+    const augmented = (Array.isArray(games) ? games : []).map(g => {
+      if (!g) return g;
+      const row = {
+        ...g,
+        id: g.id ?? g.gameId,
+        homeTeam: g.homeTeam || g.home || g.homeFull || "",
+        awayTeam: g.awayTeam || g.away || g.awayFull || "",
+        dateMs: Number(g.dateMs ?? g.startTimestamp ?? g.timestamp) || (Date.parse(g.date || "") || 0),
+        startTimestamp: Number(g.startTimestamp ?? g.dateMs ?? g.timestamp) || (Date.parse(g.date || "") || 0),
+        sport: g.sport || "basketball",
+        league: g.league || ""
+      };
+      const snap = g.id !== undefined ? (snaps[g.id] || snaps[String(g.id)]) : null;
+      if (snap) {
+        const openH = snap.openHomeMl ?? snap.open?.homeMl;
+        const openA = snap.openAwayMl ?? snap.open?.awayMl;
+        const closeH = snap.closeHomeMl ?? snap.close?.homeMl ?? snap.latest?.homeMl;
+        const closeA = snap.closeAwayMl ?? snap.close?.awayMl ?? snap.latest?.awayMl;
+        if (!Number.isFinite(toDecimal(row.openHomeOdds)) && Number.isFinite(toDecimal(openH)) && Number.isFinite(toDecimal(openA))) {
+          row.openHomeOdds = Number(openH); row.openAwayOdds = Number(openA);
+          snapshotOddsMatched++;
+        }
+        if (!Number.isFinite(toDecimal(row.closeHomeOdds)) && Number.isFinite(toDecimal(closeH)) && Number.isFinite(toDecimal(closeA))) {
+          row.closeHomeOdds = Number(closeH); row.closeAwayOdds = Number(closeA);
+        }
+      }
+      if (!Number.isFinite(toDecimal(row.openHomeOdds)) || !Number.isFinite(toDecimal(row.openAwayOdds))) {
+        const rows = ledgerByGame.get(String(g.id)) || [];
+        let homeMl = null, awayMl = null, closeHome = null, closeAway = null;
+        for (const b of rows) {
+          const side = String(b.side || b.selection || "").toUpperCase();
+          const odds = Number(b.odds);
+          if (!Number.isFinite(odds) || odds === 0) continue;
+          if (side === "HOME") { homeMl = odds; if (Number.isFinite(toDecimal(b.closingOdds))) closeHome = Number(b.closingOdds); }
+          else if (side === "AWAY") { awayMl = odds; if (Number.isFinite(toDecimal(b.closingOdds))) closeAway = Number(b.closingOdds); }
+        }
+        if (Number.isFinite(toDecimal(homeMl)) && Number.isFinite(toDecimal(awayMl))) {
+          row.openHomeOdds = homeMl; row.openAwayOdds = awayMl;
+          ledgerOddsMatched++;
+          if (!Number.isFinite(toDecimal(row.closeHomeOdds)) && Number.isFinite(toDecimal(closeHome)) && Number.isFinite(toDecimal(closeAway))) {
+            row.closeHomeOdds = closeHome; row.closeAwayOdds = closeAway;
+          }
+        }
+      }
+      return row;
+    });
+    return { games: augmented, snapshotOddsMatched, ledgerOddsMatched, ledgerEntries: Array.isArray(betLedger) ? betLedger.length : 0 };
+  }
+
+  function summarizeLedger(betLedger = []) {
+    const rows = Array.isArray(betLedger) ? betLedger : [];
+    let settled = 0, wins = 0, losses = 0, pushes = 0, profitUnits = 0, stakedUnits = 0, clvSum = 0, clvCount = 0;
+    for (const b of rows) {
+      if (!b) continue;
+      const status = String(b.status || "").toUpperCase();
+      if (/^(WIN|LOSS|PUSH|VOID|CANCEL)/.test(status)) {
+        settled++;
+        if (status === "WIN") wins++; else if (status === "LOSS") losses++; else if (status === "PUSH") pushes++;
+        const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
+        stakedUnits += stake;
+        const pnl = Number(b.pnlUnits);
+        if (Number.isFinite(pnl)) profitUnits += pnl;
+        else if (status === "WIN" && Number.isFinite(Number(b.odds)) && Number(b.odds) !== 0) {
+          const o = Number(b.odds);
+          profitUnits += stake * (o > 0 ? o / 100 : 100 / Math.abs(o));
+        } else if (status === "LOSS") profitUnits -= stake;
+      }
+      const clv = Number(b.clvPct);
+      if (Number.isFinite(clv)) { clvSum += clv; clvCount++; }
+    }
+    return {
+      entries: rows.length, settled, wins, losses, pushes,
+      profitUnits: Number(profitUnits.toFixed(2)), stakedUnits: Number(stakedUnits.toFixed(2)),
+      roiPct: stakedUnits > 0 ? Number(((profitUnits / stakedUnits) * 100).toFixed(2)) : null,
+      avgClvPct: clvCount ? Number((clvSum / clvCount).toFixed(2)) : null,
+      clvCount
+    };
+  }
+
+  function runLocalStoredBacktest(data = {}) {
+    const games = Array.isArray(data.games) ? data.games : (Array.isArray(data.scores) ? data.scores : []);
+    const attached = attachLocalSnapshotOdds(games, data.pregameSnapshots || {}, data.betLedger || []);
+    const suite = runFullSuite({
+      ...data, games: attached.games,
+      pregameSnapshots: data.pregameSnapshots || {}, betLedger: data.betLedger || []
+    });
+    suite.localCoverage = {
+      games: games.length,
+      snapshotOddsMatched: attached.snapshotOddsMatched,
+      ledgerOddsMatched: attached.ledgerOddsMatched,
+      ledgerEntries: attached.ledgerEntries
+    };
+    suite.ledger = summarizeLedger(data.betLedger || []);
+    return suite;
   }
 
   function runFullSuite(customData = null) {
@@ -443,22 +662,46 @@
         props: null
       };
     }
-    const games = Array.isArray(customData.games) ? customData.games : [];
+    const rawGames = Array.isArray(customData.games) ? customData.games : [];
+    const attached = attachLocalSnapshotOdds(rawGames, customData.pregameSnapshots || {}, customData.betLedger || []);
+    const games = attached.games;
     const standings = Array.isArray(customData.standings) ? customData.standings : [];
     const props = Array.isArray(customData.props) ? customData.props : [];
     const matchupRes = games.length ? runMatchupBacktest(games, { standings }) : { count: 0, note: "No completed ESPN games" };
     const propRes = props.length ? runPropBacktest(props) : { count: 0, note: "No ESPN prop logs" };
-    const cal = (typeof QE.runEspnCalibration === "function" && games.length)
-      ? QE.prepareEngine({ scores: games, props, reset: true, recalibrate: true, log: false })
-      : null;
-    return { source: customData.source || "ESPN", matchups: matchupRes, props: propRes, calibration: cal?.calibration || null };
+    let cal = null;
+    if (typeof QE.runEspnCalibration === "function" && games.length) {
+      const calState = {
+        scores: games, props: [], pregameSnapshots: customData.pregameSnapshots || {},
+        betLedger: customData.betLedger || [], standings,
+        teamHistory: {}, leagueStats: {}, betBetterPredictions: [], betBetterRankings: [],
+        filters: { sportsbook: "PRIMARY" },
+        settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+        dataSettings: { mcTrials: 250, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 }
+      };
+      if (typeof QE.configure === "function") QE.configure({ getState: () => calState });
+      cal = QE.prepareEngine({ scores: games, props, reset: true, recalibrate: true, log: false });
+    }
+    const result = {
+      source: customData.source || "ESPN", matchups: matchupRes, props: propRes,
+      calibration: cal?.calibration || null,
+      tennisCalibration: cal && QE.ratingStore?.calibration?.tennis ? QE.ratingStore.calibration.tennis : null,
+      localCoverage: {
+        games: rawGames.length,
+        snapshotOddsMatched: attached.snapshotOddsMatched,
+        ledgerOddsMatched: attached.ledgerOddsMatched,
+        ledgerEntries: attached.ledgerEntries
+      },
+      ledger: summarizeLedger(customData.betLedger || [])
+    };
+    return result;
   }
 
   async function runEspnBacktest(options = {}) {
     const data = options.cacheFile
       ? loadEspnDatasetFromFile(options.cacheFile)
       : await fetchEspnBacktestDataset(options);
-    return runFullSuite(data);
+    return runLocalStoredBacktest(data);
   }
 
   const api = {
@@ -469,7 +712,11 @@
     runMatchupBacktest,
     runPropBacktest,
     fetchEspnBacktestDataset,
+    fetchEspnCoreOddsForGame,
     loadEspnDatasetFromFile,
+    attachLocalSnapshotOdds,
+    summarizeLedger,
+    runLocalStoredBacktest,
     runEspnBacktest,
     runFullSuite
   };

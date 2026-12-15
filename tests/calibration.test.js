@@ -243,6 +243,67 @@ describe("Calibration module", () => {
     assert.equal(kept.probCal, result.probCal);
   });
 
+  it("calibrates the tennis serve edge and infers Grand Slam formats from local stored odds and set scores", () => {
+    const tennis = require("../sim-tennis.js");
+    const sim = require("../sim-models.js");
+    function mulberry32(seed) {
+      let a = seed;
+      return () => {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rng = mulberry32(42), trueEdge = 0.12;
+    const amFromProb = (p) => p >= 0.5 ? -Math.round(100 * p / (1 - p)) : Math.round(100 * (1 - p) / p);
+    const games = [], snaps = {};
+    for (let i = 0; i < 160; i++) {
+      const major = i % 3 === 0, bestOf5 = major;
+      const target = 0.28 + 0.44 * ((i * 37) % 100) / 100;
+      const pPoint = tennis.tennisPointProbFromMatch(target, bestOf5);
+      const detail = tennis.tennisTwoServerMatchDetail(pPoint, bestOf5, !major, trueEdge);
+      const homeWon = rng() < detail.pMatchHome;
+      const opts = bestOf5 ? [[3, 0], [0, 3], [3, 1], [1, 3], [3, 2], [2, 3]] : [[2, 0], [0, 2], [2, 1], [1, 2]];
+      const probs = opts.map(([h, a]) => tennis.tennisMatchSetScoreProb(detail.pSetHome, detail.pFinalSetHome, bestOf5, h, a));
+      let u = rng() * probs.reduce((x, y) => x + y, 0), idx = 0;
+      for (; idx < opts.length - 1; idx++) { u -= probs[idx]; if (u <= 0) break; }
+      let [h, a] = opts[idx];
+      if ((h > a) !== homeWon) [h, a] = [a, h];
+      const id = `tennis_${i}`;
+      games.push({
+        id, sport: "tennis", league: major ? "ATP" : (i % 2 ? "ATP" : "WTA"),
+        name: major ? "Wimbledon" : "ATP Tour", home: "Player A", away: "Player B",
+        homeScore: h, awayScore: a, status: "Final", completed: true,
+        startTimestamp: 1700000000000 + i * 86400000, source: "ESPN"
+      });
+      snaps[id] = { openHomeMl: amFromProb(target), openAwayMl: amFromProb(1 - target) };
+    }
+    const rec = C.runTennisCalibration({
+      scores: games, pregameSnapshots: snaps, tennis: sim,
+      dedupeGamesList: (x) => x, isGameConcluded: (g) => g.completed, normalizeTeamKey: (s) => s
+    });
+    assert.equal(rec.sampleCount, 160);
+    assert.equal(rec.setScoreCount, 160);
+    assert.equal(rec.evaluationScope, C.EVALUATION_SCOPES.OUT_OF_SAMPLE);
+    assert.equal(rec.sampleGate.passed, true);
+    assert.ok(Math.abs(rec.serveEdge - trueEdge) < 0.015, `Recovered serve edge ${rec.serveEdge} should be near ${trueEdge}`);
+    assert.ok(rec.logLossHoldout <= rec.priorLogLossHoldout);
+    assert.equal(rec.grandSlam.wimbledon.bestOf5, true);
+    assert.equal(rec.grandSlam.wimbledon.finalSetSuperTiebreak, false);
+
+    const storeCal = { tennis: rec };
+    const active = C.getActiveTennisCalibration(storeCal);
+    assert.equal(active.applied, true);
+    assert.ok(Math.abs(active.serveEdge - rec.serveEdge) < 1e-9);
+    const menFormat = tennis.inferTennisFormat({ league: "ATP", name: "Wimbledon", calibration: rec });
+    assert.equal(menFormat.bestOf5, true);
+    assert.equal(menFormat.calibratedFormat, true);
+    const womenFormat = tennis.inferTennisFormat({ league: "WTA", name: "Wimbledon Women", calibration: rec });
+    assert.equal(womenFormat.bestOf5, false);
+    assert.ok(Math.abs(womenFormat.serveEdge - rec.serveEdge) < 1e-9);
+  });
+
   it("loads as a browser global and by require", () => {
     const sandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
     sandbox.window = sandbox;
