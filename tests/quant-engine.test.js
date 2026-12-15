@@ -954,4 +954,55 @@ describe("QuantEngine Regression Suite", () => {
     const ehoCode = fs.readFileSync(path.join(__dirname, "..", "espn-historical-odds.js"), "utf8");
     assert.ok(!ehoCode.includes("return Number(homeMl) < Number(awayMl) ? -2.5 : 2.5"), "Must not synthesize ±2.5 spread from ML");
   });
+
+  it("improves sport simulators with DC low-score weights, Poisson ZenGM soccer, and OT resolution", () => {
+    const { QE } = loadQuantEngine();
+    const SM = require(path.join(__dirname, "..", "sport-models.js"));
+    assert.equal(SM.DEFAULT_MC_TRIALS, 450);
+    assert.equal(SM.SPORT_MODELS.basketball.mcTrialCap, 300);
+    assert.equal(SM.SPORT_MODELS.hockey.otDecisionProb, 0.60);
+    assert.equal(QE.DEFAULT_MC_TRIALS, 450);
+    const featH = { atk: 1.15, def: 0.95, pyth: 0.56 };
+    const featA = { atk: 0.95, def: 1.10, pyth: 0.46 };
+
+    const simRho0 = QE.simulateFootballSim({ featH, featA, eloH: 1550, eloA: 1450, mktTotal: 2.65, rho: 0, trials: 1500, seedKey: "dc-check" });
+    const simRhoNeg = QE.simulateFootballSim({ featH, featA, eloH: 1550, eloA: 1450, mktTotal: 2.65, rho: -0.18, trials: 1500, seedKey: "dc-check" });
+    assert.ok(simRhoNeg.pDraw > simRho0.pDraw, `Negative rho must raise draw weight (${simRhoNeg.pDraw} vs ${simRho0.pDraw})`);
+    assert.ok(Math.abs(simRhoNeg.pHome + simRhoNeg.pDraw + simRhoNeg.pAway - 1) < 0.01, "Weighted footballsim outcomes must sum to 1");
+
+    const zen = QE.simulateZenGM({
+      sportCat: "soccer", featH, featA, eloH: 1550, eloA: 1450,
+      g2H: { r: 1550 }, g2A: { r: 1450 }, hfaElo: 45, trials: 1200, seedKey: "zen-soccer-check"
+    });
+    assert.ok(zen && zen.sport === "soccer");
+    assert.ok(zen.pDraw > 0.15 && zen.pDraw < 0.40, `Expected soccer draw rate, got ${zen.pDraw}`);
+    assert.ok(zen.pHome > zen.pAway, "Stronger home side must have higher win probability");
+    assert.ok(Math.abs(zen.pHome + zen.pDraw + zen.pAway - 1) < 0.01, "ZenGM soccer outcomes must sum to 1");
+    assert.ok(zen.avgHome > zen.avgAway, "Stronger home side must score more goals");
+
+    const hockey = QE.runGameMonteCarloSimulator({
+      awayName: "A", homeName: "B", sportCat: "hockey", leagueCode: "NHL",
+      projTotal: 6, expectedMargin: 0.2, baseSigma: 1.85, lamH: 3, lamA: 3,
+      trials: 1200, seedKey: "hockey-ot-check"
+    });
+    assert.ok(hockey.mcOtPct > 8, `Expected hockey OT games, got ${hockey.mcOtPct}%`);
+    assert.ok(hockey.mcDrawProb < 0.01, "Hockey ties must be resolved in OT/shootout");
+    assert.ok(hockey.mcWinProbHome > 0.45 && hockey.mcWinProbHome < 0.55);
+    assert.ok(hockey.mcHome + hockey.mcAway > 5.5 && hockey.mcHome + hockey.mcAway < 6.5, "Hockey averages must exclude shootout-only goals");
+
+    const baseball = QE.runGameMonteCarloSimulator({
+      awayName: "A", homeName: "B", sportCat: "baseball", leagueCode: "MLB",
+      projTotal: 8.8, expectedMargin: 0.2, baseSigma: 2.95, lamH: 4.5, lamA: 4.5,
+      trials: 1200, seedKey: "baseball-extras-check"
+    });
+    assert.ok(baseball.mcOtPct > 4, `Expected baseball extra-inning games, got ${baseball.mcOtPct}%`);
+    assert.ok(baseball.mcDrawProb < 0.01, "Baseball ties must be resolved in extra innings");
+
+    const soccer = QE.runGameMonteCarloSimulator({
+      awayName: "A", homeName: "B", sportCat: "soccer", leagueCode: "EPL",
+      projTotal: 2.65, expectedMargin: 0.2, baseSigma: 1.3, lamH: 1.5, lamA: 1.15,
+      trials: 1200, seedKey: "soccer-draw-check"
+    });
+    assert.ok(soccer.mcDrawProb > 0.15, "Soccer must keep draws");
+  });
 });

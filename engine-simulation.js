@@ -16,6 +16,7 @@
 
   function createSimulation(ctx) {
   const {
+    DEFAULT_MC_TRIALS,
     SPORT_MODELS,
     _SIM,
     _cacheContentSignature,
@@ -155,6 +156,12 @@
 
   function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj, baseProbIsWinProb = false }) {
     const base = getLeagueScoringBaseline(sportCat, leagueCode);
+    const configuredMcTrials = Number(state.dataSettings?.mcTrials);
+    const defaultMcTrials = clamp(Math.round(Number(DEFAULT_MC_TRIALS)) || 450, 100, 1500);
+    const trialBudget = clamp(Math.round(Number.isFinite(configuredMcTrials) ? configuredMcTrials : defaultMcTrials) || defaultMcTrials, 120, 1500);
+    const basketballCap = clamp(Number(SPORT_MODELS?.basketball?.mcTrialCap) || 300, 120, trialBudget);
+    const simTrials = sportCat === "basketball" ? Math.min(trialBudget, basketballCap) : trialBudget;
+    const mcTrials = clamp(trialBudget, 150, 2000);
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
     const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
     const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
@@ -163,7 +170,7 @@
     const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
     const isNeutral = Boolean(gameObj?.neutralSite);
-    const simCacheKey = `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${state.dataSettings?.mcTrials || 450}|${gameObj?.id || ""}`;
+    const simCacheKey = `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}`;
     if (matchupSimCache.has(simCacheKey)) {
       _cacheStats.hits++;
       return matchupSimCache.get(simCacheKey);
@@ -299,13 +306,7 @@
       for (let h = 0; h <= cap; h++) {
         const ph = sportCat === "baseball" ? negBinPMF(h, lamH, varH) : poissonPMF(h, lamH);
         for (let a = 0; a <= cap; a++) {
-          let tau = 1;
-          if (sportCat !== "baseball") {
-            if (h === 0 && a === 0) tau = Math.max(0.1, 1 - lamH * lamA * rhoDC);
-            else if (h === 1 && a === 0) tau = Math.max(0.1, 1 + lamA * rhoDC);
-            else if (h === 0 && a === 1) tau = Math.max(0.1, 1 + lamH * rhoDC);
-            else if (h === 1 && a === 1) tau = Math.max(0.1, 1 - rhoDC);
-          }
+          const tau = sportCat !== "baseball" ? _SIM.dcLowScoreWeight(h, a, lamH, lamA, rhoDC) : 1;
           const pa = sportCat === "baseball" ? negBinPMF(a, lamA, varA) : poissonPMF(a, lamA);
           const cellP = ph * pa * tau;
           pTot += cellP;
@@ -354,13 +355,15 @@
         const fbSimSoc = simulateFootballSim({
           featH, featA, eloH, eloA, baseAvg: base.avg,
           mktTotal: Number.isFinite(mktTotal) ? mktTotal : 2.65,
-          trials: Math.min(400, Number(state.dataSettings?.mcTrials) || 350),
+          rho: rhoDC,
+          trials: simTrials,
           seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
         });
+        const zenSoc = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
         const dcShareH = pTot > 0 ? ((pWinH + 0.5 * pTie) / pTot) : 0.5;
         const dcDraw = pTot > 0 ? (pTie / pTot) : clampProb((mPD + d3PD + (fbSimSoc.pDraw ?? 0)) / 3);
-        dcDrawProb = clampProb(0.38 * dcDraw + 0.24 * mPD + 0.20 * d3PD + 0.18 * fbSimSoc.pDraw);
-        const soccerWinShareH = clampProb(0.38 * dcShareH + 0.24 * (mPH + 0.5 * mPD) + 0.20 * (d3PH + 0.5 * d3PD) + 0.18 * fbSimSoc.winShareHome);
+        dcDrawProb = clampProb(0.34 * dcDraw + 0.22 * mPD + 0.18 * d3PD + 0.16 * fbSimSoc.pDraw + 0.10 * (zenSoc?.pDraw ?? fbSimSoc.pDraw));
+        const soccerWinShareH = clampProb(0.34 * dcShareH + 0.22 * (mPH + 0.5 * mPD) + 0.18 * (d3PH + 0.5 * d3PD) + 0.16 * fbSimSoc.winShareHome + 0.10 * (zenSoc?.winShareHome ?? fbSimSoc.winShareHome));
         // Pyth is a win probability. Convert it to the same expected-points-share
         // scale as the other soccer components before blending.
         const pythShare = toPointsShare(pythOrLog5, dcDrawProb);
@@ -375,6 +378,8 @@
           d3Draw: Number((d3PD * 100).toFixed(1)),
           footballsimHome: Number((fbSimSoc.winShareHome * 100).toFixed(1)),
           footballsimDraw: Number((fbSimSoc.pDraw * 100).toFixed(1)),
+          zenHome: Number(((zenSoc?.winShareHome ?? fbSimSoc.winShareHome) * 100).toFixed(1)),
+          zenDraw: Number(((zenSoc?.pDraw ?? fbSimSoc.pDraw) * 100).toFixed(1)),
           xG: `${fbSimSoc.xGAway}-${fbSimSoc.xGHome}`
         };
       } else if (sportCat === "hockey") {
@@ -394,27 +399,27 @@
       projTotal = hasLivePointTotal ? (0.76 * mktTotal + 0.24 * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
       const bSim = simulateBasketSim({
         featH, featA, leagueCode, projTotal, expectedMargin: effSimMargin, restH, restA,
-        trials: Math.min(400, Number(state.dataSettings?.mcTrials) || 350),
+        trials: simTrials,
         seedKey: `${gameObj?.id || ""}|basketsim|${awayName}@${homeName}`
       });
-      const zenB = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: 300, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+      const zenB = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
       const baseBballP = clampProb(0.60 * normalCDF(effSimMargin, 0, baseSigma) + 0.40 * log5WinProb(pH, pA));
       sportModelProbHome = clampProb(0.55 * baseBballP + 0.28 * bSim.pHome + 0.17 * (zenB ? zenB.pHome : baseBballP));
     } else if (sportCat === "football") {
       // fbsimcore drive/play state-machine + ZenGM + Gaussian margin
       const fbCore = simulateFbSimCore({
         featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin,
-        trials: Math.min(400, Number(state.dataSettings?.mcTrials) || 350),
+        trials: simTrials,
         seedKey: `${gameObj?.id || ""}|fbsimcore|${awayName}@${homeName}`
       });
-      const zenF = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: 300, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+      const zenF = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
       const baseFbP = clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
       sportModelProbHome = clampProb(0.50 * baseFbP + 0.32 * fbCore.pHome + 0.18 * (zenF ? zenF.pHome : baseFbP));
     } else {
       sportModelProbHome = clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
     }
     if (sportCat === "baseball" || sportCat === "hockey") {
-      const zenOther = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: 300, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+      const zenOther = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
       if (zenOther) sportModelProbHome = clampProb(0.82 * sportModelProbHome + 0.18 * zenOther.pHome);
     }
 
@@ -423,7 +428,7 @@
       projTotal, expectedMargin: effSimMargin, baseSigma,
       lamH: dcLamH, lamA: dcLamA,
       spreadNum: parsedSpreadNum, mktTotal,
-      trials: Math.min(800, Number(state.dataSettings?.mcTrials) || 450),
+      trials: mcTrials,
       seedKey: `${gameObj?.id || ""}|${sportCat}|${awayName}@${homeName}`
     });
     if (mcGameSim) {

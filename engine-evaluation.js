@@ -16,6 +16,7 @@
 
   function createEvaluation(ctx) {
   const {
+    DEFAULT_MC_TRIALS,
     _CAL,
     _cacheContentSignature,
     bayesianPropShrinkage,
@@ -209,7 +210,7 @@
         }
       }
 
-      const mcCount = Math.max(100, Math.min(2000, Number(state.dataSettings?.mcTrials) || 450));
+      const mcCount = Math.max(100, Math.min(2000, Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450));
       const probRes = computePropOverUnderProb({ line, projection, sd, market: p.market, sport: p.sport, rSpecific });
       const seedKey = `${p.player}|${p.market}|${line}|${p.sport}`;
       let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [projection - sd, projection + sd], mcmcRhat = 1.000;
@@ -494,7 +495,7 @@
   function evaluateAllMatchups(gamesList = state.scores) {
     const isDefaultList = gamesList === state.scores;
     const cal = ratingStore.calibration.probCal || {};
-    const cacheKey = isDefaultList ? `${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings.mcTrials}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${_cacheContentSignature()}` : "";
+    const cacheKey = isDefaultList ? `${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${_cacheContentSignature()}` : "";
     if (isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
       return _matchupsEvalCache.rows;
     }

@@ -15,11 +15,13 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
+  const DEFAULT_MC_TRIALS = 450;
+
   const SPORT_MODELS = Object.freeze({
     basketball: {
       family: "pace_efficiency_mc",
       hfaElo: 58, pythExp: 13.91, collegePythExp: 11.5,
-      baseSigma: 10.8, refTotal: 226.5, b2bPenaltyElo: -24, b2bMarginPts: -1.8
+      baseSigma: 10.8, refTotal: 226.5, b2bPenaltyElo: -24, b2bMarginPts: -1.8, mcTrialCap: 300
     },
     football: {
       family: "drive_state_key_numbers",
@@ -40,7 +42,7 @@
     hockey: {
       family: "dixon_coles_ot_shootout",
       hfaElo: 38, pythExp: 2.05,
-      baseSigma: 1.85, refTotal: 6.0, rhoDefault: -0.06, otHomeEdge: 0.515
+      baseSigma: 1.85, refTotal: 6.0, rhoDefault: -0.06, otHomeEdge: 0.515, otDecisionProb: 0.60
     },
     baseball: {
       family: "negbin_pythagorean_log5",
@@ -120,6 +122,7 @@
   }
 
   return {
+    DEFAULT_MC_TRIALS,
     SPORT_MODELS,
     SPORT_PYTH_EXP,
     SHARP_BOOK_RANK,
