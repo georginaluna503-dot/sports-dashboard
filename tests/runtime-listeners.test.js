@@ -87,6 +87,7 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.ok(sw.added.includes("./app-ui-events-io.js"));
     assert.ok(sw.added.includes("./app-ui.js"));
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
+    assert.ok(!sw.added.some(u => /PaperMono-(Regular|Medium|SemiBold|Bold|ExtraBold|Light|ExtraLight|Thin)\.woff2/.test(u)), "install must not preload static PaperMono weights");
     assert.ok(sw.added.length > 20, "install must request every shell asset");
   });
 

@@ -47,6 +47,9 @@
         if (txt) txt.textContent = "Syncing...";
         try {
           await fetchBetBetterFeeds({ log: true, evaluate: false });
+          if (state.dataSettings?.enableEspnStats) {
+            await refreshAllTrackedPlayers(state.betBetterProps, 40, false).catch(() => {});
+          }
           evaluateAllProps();
           buildTeamAndPropFeatureStore(state.scores, state.props);
           saveDataCache();

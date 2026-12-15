@@ -1,5 +1,5 @@
 /* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
-const CACHE_NAME = "quant-sports-v1.11.0";
+const CACHE_NAME = "quant-sports-v1.12.0";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -57,15 +57,7 @@ const SHELL_ASSETS = [
   "./app-ui.js",
   "./compliance-credits.js",
   "./backtest-harness.js",
-  "./fonts/PaperMono[wght].woff2",
-  "./fonts/PaperMono-Regular.woff2",
-  "./fonts/PaperMono-Medium.woff2",
-  "./fonts/PaperMono-SemiBold.woff2",
-  "./fonts/PaperMono-Bold.woff2",
-  "./fonts/PaperMono-ExtraBold.woff2",
-  "./fonts/PaperMono-Light.woff2",
-  "./fonts/PaperMono-ExtraLight.woff2",
-  "./fonts/PaperMono-Thin.woff2"
+  "./fonts/PaperMono[wght].woff2"
 ];
 
 self.addEventListener("install", (event) => {

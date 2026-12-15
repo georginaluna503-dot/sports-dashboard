@@ -45,7 +45,19 @@ the dashboard already reads:
 - Props: Bayesian shrinkage, teammate usage redistribution after injuries
   (applied once; role-specific QB effects are separate), Monte Carlo, MCMC,
   Student-t copula for correlated legs, and asymmetric Kelly haircuts for stale
-  or illiquid quotes.
+  or illiquid quotes. Normal-Normal props use a closed-form conjugate posterior
+  (posterior and predictive SD); discrete and lognormal props keep the MCMC
+  sampler. `bayesianPropShrinkage` exposes the same posterior mean plus
+  `posteriorSd` and `predictiveSd`.
+- De-vigging: `noVigMultiWay` fits a power-probability model with Newton-Raphson;
+  `noVigTwoWay` uses the same method. Asymmetric odds keep the overround without
+  the equal-margin shortcut.
+- Antithetic Monte Carlo: game simulators pair each normal draw z with -z for
+  the same RNG; prop Monte Carlo also uses antithetic pairs for normal and
+  lognormal outcomes.
+- Rating seeding: chronological seeding builds prior team features from
+  same-sport past games in one pass, instead of rescanning all past games for
+  each game.
 - Kelly sizing: fractional Kelly with portfolio correlation and exposure cap.
   Quote age haircuts reduce expected edge; prop book count scales liquidity and
   the position cap. Both fields are passed from live matchup and prop rows.
@@ -131,8 +143,12 @@ scope above.
 
 ## Versioning and compliance
 
-- Engine version: `1.5.2-quant`.
-- Cache version: `quant-sports-v1.11.0`.
+- Engine version: `1.6.0-quant`.
+- Cache version: `quant-sports-v1.12.0`.
+- Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
+  gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
+  IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports
+  0x (no stake).
 - Informational-only disclaimer and responsible-gambling resources are shown in
   the footer and compliance panel.
 - This file is the model card for audit reviews.

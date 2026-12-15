@@ -72,11 +72,21 @@
   const inflightJsonRequests = new Map();
   const shortJsonCache = new LruMap(600);
   const SHORT_CACHE_TTL_MS = 30000;
+  function resolveCacheTtlForUrl(url, fallbackTtlMs) {
+    if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
+    const u = String(url || "").toLowerCase();
+    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return 1800000;
+    if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
+    if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
+    if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
+    return fallbackTtlMs || SHORT_CACHE_TTL_MS;
+  }
 
   async function fetchJsonWithTimeout(url, timeoutMs = Number(state.dataSettings?.requestTimeoutMs) || 8000, useCache = true) {
+    const cacheTtlMs = resolveCacheTtlForUrl(url, SHORT_CACHE_TTL_MS);
     if (useCache && shortJsonCache.has(url)) {
       const cached = shortJsonCache.get(url);
-      if (Date.now() - cached.ts < SHORT_CACHE_TTL_MS) return cached.data;
+      if (Date.now() - cached.ts < cacheTtlMs) return cached.data;
       shortJsonCache.delete(url);
     }
     if (inflightJsonRequests.has(url)) return inflightJsonRequests.get(url);

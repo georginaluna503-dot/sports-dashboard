@@ -143,6 +143,24 @@
     return ewma;
   }
 
+  function computeConjugatePropPosterior(priorMean, priorSd, obsMean, obsVar, effectiveN) {
+    const mu0 = Number(priorMean) || 0;
+    const tau2 = Math.max(1e-4, Math.pow(Number(priorSd) || 1, 2));
+    const nEff = Math.max(0, Number(effectiveN) || 0);
+    if (nEff <= 0 || !Number.isFinite(obsMean)) {
+      return { mean: mu0, sd: Math.sqrt(tau2), predictiveSd: Math.sqrt(tau2) };
+    }
+    const sig2 = Math.max(1e-3, Number(obsVar) || tau2);
+    const postPrec = (1 / tau2) + (nEff / sig2);
+    const postVar = 1 / postPrec;
+    const postMean = postVar * ((mu0 / tau2) + ((nEff * obsMean) / sig2));
+    return {
+      mean: postMean,
+      sd: Math.sqrt(postVar),
+      predictiveSd: Math.sqrt(postVar + sig2)
+    };
+  }
+
   function bayesianPropShrinkage({ line, profile, sport, market }) {
     const kappa = SPORT_BAYES_KAPPA[sport] || 4.5;
     if (!profile || profile.count < 1) {
@@ -153,14 +171,33 @@
     const obsMean = recent.length ? (0.65 * ewma + 0.35 * profile.avg) : profile.avg;
     const nEff = Math.min(24, Math.max(profile.count, recent.length));
     const obsWeight = nEff / (nEff + kappa);
-    const bayesMean = obsWeight * obsMean + (1 - obsWeight) * line;
-    return { bayesMean, priorWeight: 1 - obsWeight, obsWeight };
+    const posterior = computeConjugatePropPosterior(line, 1, obsMean, kappa, nEff);
+    const bayesMean = posterior.mean;
+    return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }
 
   function runMcmcPropPosterior({ line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "" }) {
     if (dist === "POISSON_BINOMIAL") {
       const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market: "", sport, distOverride: dist });
       return { postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd, mcmcOverProb: analytic.overProb, rHat: null, converged: false, disabledReason: "Poisson-binomial posterior requires explicit trial likelihood" };
+    }
+    if (dist === "NORMAL") {
+      const normalPriorMean = Math.max(0.05, bayesMean);
+      const normalPriorSd = Math.max(0.5, sd * 1.5);
+      const normalObs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
+      const normalObsSd = Math.max(0.35, sd);
+      const normalObsMean = normalObs.reduce((a, b) => a + Number(b), 0) / Math.max(1, normalObs.length);
+      const post = computeConjugatePropPosterior(normalPriorMean, normalPriorSd, normalObsMean, normalObsSd * normalObsSd, normalObs.length);
+      const z90 = 1.6448536269514722;
+      return {
+        postMean: post.mean,
+        ciLow: post.mean - z90 * post.sd,
+        ciHigh: post.mean + z90 * post.sd,
+        mcmcOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
+        rHat: 1,
+        converged: true,
+        method: "conjugate"
+      };
     }
     const priorMean = Math.max(0.05, bayesMean);
     const priorSd = Math.max(0.5, sd * 1.5);
@@ -385,6 +422,7 @@
       applyTeammateUsageRedistribution,
       computePropOverUnderProb,
       bayesianPropShrinkage,
+      computeConjugatePropPosterior,
       runMcmcPropPosterior,
       runPropMonteCarlo,
       simulateCorrelatedPropsCopula,

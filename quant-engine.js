@@ -344,18 +344,21 @@
     ratingStore.elo.clear(); ratingStore.glicko2.clear(); ratingStore.processedGames.clear();
     ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null;
     for (const key of ["elo", "glicko2", "lightgbm"]) ratingStore.calibration[key] = {logLossSum:0, correct:0, count:0};
-    const auditPast = [];
+    const auditBySport = new Map();
     const ordered = [...games].sort((a, b) => (Number(a.startTimestamp) || 0) - (Number(b.startTimestamp) || 0));
     for (const g of ordered) {
       if (!isGameConcluded(g)) continue;
       const ts = Number(g.startTimestamp) || Date.parse(g.date || "");
       if (!Number.isFinite(ts) || ts <= 0) continue;
+      const sportKey = String(g.sport || "other").toLowerCase();
+      const sportPast = auditBySport.get(sportKey) || [];
       const savedStandings = state.standings, savedLeagueStats = state.leagueStats;
       try {
         state.standings = []; state.leagueStats = {};
-        buildTeamAndPropFeatureStore(auditPast.filter(p => (Number(p.startTimestamp) || Date.parse(p.date || "")) < ts), [], []);
+        buildTeamAndPropFeatureStore(sportPast.filter(p => (Number(p.startTimestamp) || Date.parse(p.date || "")) < ts), [], []);
       } finally { state.standings = savedStandings; state.leagueStats = savedLeagueStats; }
-      auditPast.push(g);
+      sportPast.push(g);
+      auditBySport.set(sportKey, sportPast);
       const sportTag = g.sport || "other";
       const aNorm = normalizeTeamKey(g.awayFull || g.away), hNorm = normalizeTeamKey(g.homeFull || g.home);
       const aKey = `${sportTag}:${aNorm}`, hKey = `${sportTag}:${hNorm}`;
@@ -577,7 +580,7 @@
   });
   const {
     selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, bayesianPropShrinkage,
-    runMcmcPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula
+    runMcmcPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula, computeConjugatePropPosterior
   } = _propsModule;
 
   const _simModule = _SIMD.createSimulation({
@@ -615,7 +618,7 @@
   } = _evalModule;
 
   return Object.freeze({
-    version: "1.5.2-quant",
+    version: "1.6.0-quant",
     configure,
     ratingStore,
     DEFAULT_MC_TRIALS,
@@ -676,6 +679,7 @@
     selectPropDistribution,
     computePropOverUnderProb,
     bayesianPropShrinkage,
+    computeConjugatePropPosterior,
     runMcmcPropPosterior,
     runPropMonteCarlo,
     runGameMonteCarloSimulator,

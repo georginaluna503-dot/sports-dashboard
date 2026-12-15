@@ -17,7 +17,25 @@
   if (!_MATH) throw new Error("sim-models.js requires engine-math.js to load first");
   if (!_TENNIS) throw new Error("sim-models.js requires sim-tennis.js to load first");
   if (!_SOCCER) throw new Error("sim-models.js requires engine-soccer.js to load first");
-  const { clamp, clampProb, seededHash, mulberry32, sampleStandardNormal, samplePoisson, sampleNegBin } = _MATH;
+  const { clamp, clampProb, seededHash, mulberry32, samplePoisson, sampleNegBin } = _MATH;
+  const _rawSampleStandardNormal = _MATH.sampleStandardNormal;
+  /* Antithetic variates: pair every normal draw z with -z for the same RNG. */
+  let _avLastRng = null;
+  let _avToggle = false;
+  let _avCachedZ = 0;
+  function sampleStandardNormal(rng) {
+    if (rng !== _avLastRng) {
+      _avLastRng = rng;
+      _avToggle = false;
+    }
+    if (_avToggle) {
+      _avToggle = false;
+      return -_avCachedZ;
+    }
+    _avCachedZ = _rawSampleStandardNormal(rng);
+    _avToggle = true;
+    return _avCachedZ;
+  }
   const { footballSimSoccerRates, zengmSoccerRates, dcLowScoreWeight, pointsShareFromWinProb } = _SOCCER;
 
   /* Tennis Markov math lives in sim-tennis.js and is re-exported here. */

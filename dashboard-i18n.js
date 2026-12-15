@@ -21,7 +21,7 @@
   const I18N_DICT = {
     es: {
       "Top Recommended Moneyline & Spread Plays": "Mejores Jugadas de Moneyline y Hándicap",
-      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.4.0-quant and quarter-Kelly sizing.": "Mejores jugadas +EV de moneyline y hándicap ordenadas por QuantEngine v1.4.0-quant y Kelly.",
+      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.6.0-quant and quarter-Kelly sizing.": "Mejores jugadas +EV de moneyline y hándicap ordenadas por QuantEngine v1.6.0-quant y Kelly.",
       "Sports Analytics": "Analítica Deportiva",
       "Sync: Idle": "Sincronización: Inactiva",
       "Auto: Off": "Auto: Apagado",
@@ -173,7 +173,7 @@
     },
     fr: {
       "Top Recommended Moneyline & Spread Plays": "Meilleurs Paris Moneyline & Écart",
-      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.4.0-quant and quarter-Kelly sizing.": "Meilleurs paris +EV moneyline et écart classés par QuantEngine v1.4.0-quant et Kelly.",
+      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.6.0-quant and quarter-Kelly sizing.": "Meilleurs paris +EV moneyline et écart classés par QuantEngine v1.6.0-quant et Kelly.",
       "Sports Analytics": "Analytique Sportive",
       "Sync: Idle": "Synchro : Inactif",
       "Auto: Off": "Auto : Désactivé",
@@ -324,7 +324,7 @@
     },
     pt: {
       "Top Recommended Moneyline & Spread Plays": "Melhores Jogadas Moneyline e Handicap",
-      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.4.0-quant and quarter-Kelly sizing.": "Melhores jogadas +EV de moneyline e handicap ranqueadas por QuantEngine v1.4.0-quant e Kelly.",
+      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.6.0-quant and quarter-Kelly sizing.": "Melhores jogadas +EV de moneyline e handicap ranqueadas por QuantEngine v1.6.0-quant e Kelly.",
       "Sports Analytics": "Análise Esportiva",
       "Sync: Idle": "Sincronia: Ociosa",
       "Auto: Off": "Auto: Desligado",
@@ -475,7 +475,7 @@
     },
     de: {
       "Top Recommended Moneyline & Spread Plays": "Top Moneyline- & Handicap-Empfehlungen",
-      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.4.0-quant and quarter-Kelly sizing.": "Beste +EV Moneyline- & Handicap-Tipps nach QuantEngine v1.4.0-quant und Kelly-Größe.",
+      "Highest +EV moneyline & spread plays ranked by QuantEngine v1.6.0-quant and quarter-Kelly sizing.": "Beste +EV Moneyline- & Handicap-Tipps nach QuantEngine v1.6.0-quant und Kelly-Größe.",
       "Sports Analytics": "Sportanalytik",
       "Sync: Idle": "Sync: Bereit",
       "Auto: Off": "Auto: Aus",

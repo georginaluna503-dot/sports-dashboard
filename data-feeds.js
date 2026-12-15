@@ -90,8 +90,16 @@
   const getBetBetterLeagues = () => Array.isArray(_host.BETBETTER_LEAGUES) ? _host.BETBETTER_LEAGUES : [];
   const getBetBetterSports = () => Array.isArray(_host.BETBETTER_SPORTS) ? _host.BETBETTER_SPORTS : [];
   const SHORT_CACHE_TTL_MS = 30000;
+  function resolveCacheTtlForUrl(url, fallbackTtlMs) {
+    if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
+    const u = String(url || "").toLowerCase();
+    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return 1800000;
+    if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
+    if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
+    if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
+    return fallbackTtlMs || SHORT_CACHE_TTL_MS;
+  }
   const shortJsonCache = new Map();
-  const refreshAllTrackedPlayers = (...a) => getEHO().refreshAllTrackedPlayers(...a);
 
   const isValidHttpUrl = (...a) => getEHO().isValidHttpUrl(...a);
   const fetchJsonWithTimeout = (...a) => getEHO().fetchJsonWithTimeout(...a);
@@ -103,9 +111,10 @@
     return Number.isFinite(n) ? n : 0;
   };
   async function fetchTextWithTimeout(url, timeoutMs = 7000) {
+    const ttlMs = resolveCacheTtlForUrl(url, SHORT_CACHE_TTL_MS);
     if (shortJsonCache.has(url)) {
       const cached = shortJsonCache.get(url);
-      if (Date.now() - cached.ts < SHORT_CACHE_TTL_MS) return cached.data;
+      if (Date.now() - cached.ts < ttlMs) return cached.data;
     }
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -459,9 +468,6 @@
     const keptImportedBb = (state.betBetterProps || []).filter(p => p.importedBb);
     if (bbProps.length || keptImportedBb.length) {
       state.betBetterProps = dedupePropsList([...keptImportedBb, ...bbProps]).slice(0, 5000);
-      if (state.dataSettings.enableEspnStats) {
-        await refreshAllTrackedPlayers(state.betBetterProps, 40, false).catch(() => {});
-      }
       if (evaluate) state.betBetterProps = buildEvaluatedProps(state.betBetterProps);
       const nonBbProps = (state.props || []).filter(p => p.sportsbook !== "BetBetter");
       state.props = dedupePropsList([...nonBbProps, ...state.betBetterProps]);
@@ -703,6 +709,7 @@
   let _idbConn = null;
   let _idbWriteChain = Promise.resolve(true);
   let _idbSaveTimer = null;
+  let _lastIdbWrittenRaw = "";
 
   function openCacheDb() {
     if (_idbConn) return Promise.resolve(_idbConn);
@@ -732,9 +739,12 @@
   function idbWritePayload(payload) {
     _idbWriteChain = _idbWriteChain.then(async () => {
       try {
-        const clean = sanitizeForIdb(payload);
+        const raw = JSON.stringify(payload);
+        if (!raw) return false;
+        if (raw === _lastIdbWrittenRaw) return true;
+        const clean = JSON.parse(raw);
         if (!clean) return false;
-        state.lastIdbBytes = JSON.stringify(clean).length;
+        state.lastIdbBytes = raw.length;
         const db = await openCacheDb();
         await new Promise((resolve, reject) => {
           const tx = db.transaction(IDB_STORE, "readwrite");
@@ -743,6 +753,7 @@
           tx.onerror = () => reject(tx.error || new Error("IDB write error"));
           tx.onabort = () => reject(tx.error || new Error("IDB write aborted"));
         });
+        _lastIdbWrittenRaw = raw;
         return true;
       } catch (err) {
         _idbConn = null;
@@ -769,6 +780,7 @@
   }
   function idbClearPayload() {
     if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+    _lastIdbWrittenRaw = "";
     _idbWriteChain = _idbWriteChain.then(async () => {
       try {
         const db = await openCacheDb();
@@ -838,7 +850,8 @@
       Object.assign(state.settings, parsed.settings);
       const rawBb = Number(state.settings.bbWeight);
       state.settings.bbWeight = Number.isFinite(rawBb) ? clamp(rawBb, 0, 1) : 0.65;
-      state.settings.kellyMult = clamp(Number(state.settings.kellyMult) || 0.25, 0.05, 1.0);
+      const _rawKelly = Number(state.settings.kellyMult);
+      state.settings.kellyMult = clamp(Number.isFinite(_rawKelly) ? _rawKelly : 0.25, 0.0, 1.0);
       const rawMinEdge = Number(state.settings.minEdge);
       state.settings.minEdge = Number.isFinite(rawMinEdge) ? clamp(rawMinEdge, -100, 25) : -100;
     }
@@ -1242,6 +1255,7 @@
     getClientClvSummary,
     getClientClvRecords,
     fetchTextWithTimeout,
+    resolveCacheTtlForUrl,
     parseSimpleCsv,
     extractBetBetterArray,
     parseBetBetterFairOdds,

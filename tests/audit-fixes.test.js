@@ -66,8 +66,34 @@ function loadDataFeeds(customState = {}) {
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "data-feeds.js"), "utf8"), sandbox);
   const DF = sandbox.window.DataFeeds;
-  DF.configure({ getState: () => state, log: () => {} });
-  return { DF, state };
+  DF.configure({
+    getState: () => state,
+    log: () => {},
+    getQE: () => ({ clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) })
+  });
+  return { DF, state, sandbox };
+}
+
+function makeIdbMock() {
+  let puts = 0;
+  let tx = null;
+  const store = {
+    put: () => { puts += 1; queueMicrotask(() => tx?.oncomplete?.()); },
+    delete: () => { queueMicrotask(() => tx?.oncomplete?.()); }
+  };
+  const db = {
+    objectStoreNames: { contains: () => true },
+    createObjectStore: () => store,
+    transaction: () => { tx = { objectStore: () => store }; return tx; }
+  };
+  const indexedDB = {
+    open: () => {
+      const req = { result: db };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    }
+  };
+  return { indexedDB, getPuts: () => puts };
 }
 
 function makeDocument() {
@@ -108,6 +134,77 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.equal(shin[1], null);
     const nv = QE.noVigTwoWay(-110, -110);
     assert.ok(Math.abs(nv[0] - 0.5) < 1e-9 && Math.abs(nv[1] - 0.5) < 1e-9);
+  });
+
+  it("de-vigs asymmetric two-way odds with the power method", () => {
+    const { QE } = loadEngine();
+    const [fav, dog] = QE.noVigTwoWay(-150, 130);
+    assert.ok(Math.abs(fav + dog - 1) < 1e-9, "No-vig probabilities must sum to 1");
+    assert.ok(fav > dog, "The -150 favorite must stay above the +130 underdog");
+    const qFav = impliedProb(-150), qDog = impliedProb(130);
+    const naiveFav = qFav / (qFav + qDog);
+    assert.ok(Math.abs(fav - naiveFav) > 1e-4, "Power de-vig must differ from proportional de-vig");
+  });
+
+  it("computes the Normal-Normal conjugate posterior and uses it for normal props", () => {
+    const { QE } = loadEngine();
+    const post = QE.computeConjugatePropPosterior(10, 2, 12, 4, 4);
+    assert.ok(Math.abs(post.mean - 11.6) < 1e-12);
+    assert.ok(Math.abs(post.sd - Math.sqrt(0.8)) < 1e-12);
+    assert.ok(Math.abs(post.predictiveSd - Math.sqrt(4.8)) < 1e-12);
+
+    const profile = { count: 4, avg: 22, recentVals: [22] };
+    const shrink = QE.bayesianPropShrinkage({ line: 18, profile, sport: "basketball", market: "Points" });
+    const kappa = 5.0;
+    const obsWeight = 4 / (4 + kappa);
+    const oldMean = obsWeight * 22 + (1 - obsWeight) * 18;
+    assert.ok(Math.abs(shrink.bayesMean - oldMean) < 1e-12, "Conjugate mean must equal the weighted shrinkage mean");
+    assert.ok(Math.abs(shrink.posteriorSd - Math.sqrt(1 / (1 + 4 / kappa))) < 1e-12);
+    assert.ok(Math.abs(shrink.predictiveSd - Math.sqrt(1 / (1 + 4 / kappa) + kappa)) < 1e-12);
+
+    const mcmc = QE.runMcmcPropPosterior({
+      line: 20, bayesMean: 21, sd: 4, dist: "NORMAL", recentVals: [19, 22, 21, 20], sport: "basketball", seedKey: "conj-test"
+    });
+    assert.equal(mcmc.method, "conjugate");
+    assert.equal(mcmc.converged, true);
+    assert.equal(mcmc.rHat, 1);
+    const priorMean = Math.max(0.05, 21), priorSd = Math.max(0.5, 4 * 1.5);
+    const obsSd = Math.max(0.35, 4), obsMean = (19 + 22 + 21 + 20) / 4;
+    const expected = QE.computeConjugatePropPosterior(priorMean, priorSd, obsMean, obsSd * obsSd, 4);
+    const expectedOver = QE.clampProb(1 - QE.normalCDF(20, expected.mean, expected.predictiveSd));
+    assert.ok(Math.abs(mcmc.postMean - expected.mean) < 1e-12);
+    assert.ok(Math.abs(mcmc.mcmcOverProb - expectedOver) < 1e-12);
+  });
+
+  it("preserves a zero Kelly multiplier when hydrating cached settings", () => {
+    const zero = loadDataFeeds({ settings: { kellyMult: 0 } });
+    zero.DF.hydrateSettingsFromCache({ settings: { kellyMult: 0 } });
+    assert.equal(zero.state.settings.kellyMult, 0, "A zero Kelly multiplier must survive hydration");
+    const fresh = loadDataFeeds({ settings: {} });
+    fresh.DF.hydrateSettingsFromCache({ settings: {} });
+    assert.equal(fresh.state.settings.kellyMult, 0.25, "A missing Kelly multiplier must use the 0.25 default");
+  });
+
+  it("uses URL-tiered cache TTLs for feed fetches", () => {
+    const { DF } = loadDataFeeds();
+    assert.equal(DF.resolveCacheTtlForUrl("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries", 30000), 1800000);
+    assert.equal(DF.resolveCacheTtlForUrl("https://site.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/1/gamelog", 30000), 600000);
+    assert.equal(DF.resolveCacheTtlForUrl("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/odds", 30000), 90000);
+    assert.equal(DF.resolveCacheTtlForUrl("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard", 30000), 25000);
+    assert.equal(DF.resolveCacheTtlForUrl("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/other", 30000), 30000);
+    assert.equal(DF.resolveCacheTtlForUrl("https://example.com/injuries", 120000), 120000, "A custom TTL must pass through");
+  });
+
+  it("skips unchanged IndexedDB payloads and writes changed ones", async () => {
+    const { DF, sandbox } = loadDataFeeds();
+    const idb = makeIdbMock();
+    sandbox.indexedDB = idb.indexedDB;
+    await DF.idbWritePayload({ a: 1 });
+    await DF.idbWritePayload({ a: 1 });
+    assert.equal(idb.getPuts(), 1, "An unchanged payload must skip the IndexedDB put");
+    await DF.idbWritePayload({ a: 2 });
+    await DF.idbWritePayload({ a: 2 });
+    assert.equal(idb.getPuts(), 2, "A changed payload must be written once");
   });
 
   it("invalidates the simulation cache when injury content changes at the same size", () => {
