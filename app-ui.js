@@ -10,6 +10,9 @@
  *   app-ui-render.js, app-ui-refresh.js, app-ui-actions.js, app-ui-settings.js,
  *   app-ui-modals.js, app-ui-events-core.js, and app-ui-events-data.js;
  *   this file keeps state setup, live refresh and module orchestration.
+ * - Dependency wiring: every domain module receives the shared `uiCtx`
+ *   object and destructures only the keys it declares; module results are
+ *   added to `uiCtx` after creation.
  * - Invariants: Never wipe cached ESPN props when liveProps.length === 0;
  *   preserve null EV/edge/odds (render as "—", never "+0.0%").
  * ═══════════════════════════════════════════════════════════════════════ */
@@ -515,6 +518,9 @@
   const renderLab = (...a) => AR.renderLab(...a);
   const renderCharts = (...a) => AR.renderCharts(...a);
   let isRefreshing = false;
+  let liveCountdownSec = 60;
+  const getLiveCountdownSec = () => liveCountdownSec;
+  const setLiveCountdownSec = (v) => { liveCountdownSec = v; };
   let _LC = null;
   const setLedgerController = (v) => { _LC = v; };
   function autoGradeBetLedger() { return _LC ? _LC.autoGradeBetLedger() : 0; }
@@ -523,50 +529,69 @@
   const oddsModal = document.getElementById("oddsModal");
   const propModal = document.getElementById("propModal");
   const ppModal = document.getElementById("ppModal");
-  /* Domain modules receive the live UI state and helpers through ctx. Event
-     bindings live in app-ui-events-core.js and app-ui-events-data.js. */
-  const _renderTools = window.AppUiRender.createRenderTools({
-    ALL_ESPN_LEAGUES, CAL, SPORT_CONFIG, buildScoreLookupIndex, cmpNullableNum, cmpNullableOdds,
-    escapeHtml, evaluateAllMatchups, getGameTimeMs, getSportEmoji, isGameLive, isGamePlayingSoon,
-    isPropGameConcluded, ratingStore, renderBetBetterPage, renderBetLedger, renderCalendarTab,
-    renderCharts, renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLab,
-    renderLiveScoresTab, renderMarketsTable, renderPropMarketPills, renderPropsTable,
-    renderProviderSyncBadge, renderRecapAndStandingsTab, state, updateCacheUi
-  });
-  const { applyDashboardLanguage, renderCalibrationKpis, renderAll } = _renderTools;
-
-  const _actionTools = window.AppUiActions.createActionTools({ applyDashboardLanguage, state });
-  const { downloadJsonFile, mergeImportedGamesIntoScores, applyTheme, applyMobileViewState } = _actionTools;
-
-  const _refreshTools = window.AppUiRefresh.createRefreshTools({
-    ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, SPORT_CONFIG, autoGradeBetLedger, buildTeamAndPropFeatureStore,
-    canonicalTeamKey, dedupeFuturesList, dedupeGamesList, dedupePropsList, dedupeProvidersList,
-    evaluateAllProps, fetchBetBetterFeeds, fetchEspnCoreCalendar, fetchEspnEventOdds, fetchEspnFutures,
+  /* Shared module context: every domain module receives this one object and
+     reads only the keys it declares. Values produced by a module are added as
+     soon as that module exists, so dependency lists are not duplicated here. */
+  const uiCtx = {
+    ALL_ESPN_LEAGUES, CAL, SPORT_CONFIG, buildScoreLookupIndex, cmpNullableNum, cmpNullableOdds, escapeHtml,
+    evaluateAllMatchups, getGameTimeMs, getSportEmoji, isGameLive, isGamePlayingSoon, isPropGameConcluded,
+    ratingStore, renderBetBetterPage, renderBetLedger, renderCalendarTab, renderCharts, renderDataSourcesTab,
+    renderFuturesTab, renderGolfTab, renderLab, renderLiveScoresTab, renderMarketsTable, renderPropMarketPills,
+    renderPropsTable, renderProviderSyncBadge, renderRecapAndStandingsTab, state, updateCacheUi,
+    ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, buildTeamAndPropFeatureStore, canonicalTeamKey,
+    dedupeFuturesList, dedupeGamesList, dedupePropsList, dedupeProvidersList, evaluateAllProps,
+    fetchBetBetterFeeds, fetchEspnCoreCalendar, fetchEspnEventOdds, fetchEspnFutures,
     fetchEspnGameSummaryWithFallback, fetchEspnLeagueStatistics, fetchEspnNowNews, fetchEspnPropBets,
     fetchEspnProviders, fetchEspnScoreboardWithFallback, fetchEspnStandings, fetchEspnTeamHistory,
     fetchJsonWithTimeout, fetchPrizePicksLiveViaProxy, getClientClvSummary, getIsRefreshing: () => isRefreshing,
-    hydrateSettingsFromCache, idbReadPayload, isGameConcluded, isGameLive, loadDataCache, logTerminal,
-    mapWithConcurrency, parseEspnBoxScoreJson, parseEspnGolfTournaments, parseEspnLeagueInjuriesJson,
-    parseEspnScoreboard, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, ratingStore,
-    rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
-    renderAll, renderProviderSyncBadge, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp,
-    saveDataCache, seedRatingsFromGames, setIsRefreshing: (v) => { isRefreshing = v; }, setSyncStatus,
-    setTerminalProgress, state, yyyymmddOffset
-  });
+    hydrateSettingsFromCache, idbReadPayload, isGameConcluded, loadDataCache, logTerminal, mapWithConcurrency,
+    parseEspnBoxScoreJson, parseEspnGolfTournaments, parseEspnLeagueInjuriesJson, parseEspnScoreboard,
+    parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, rebuildSpforgeAgg,
+    rebuildTeamInjuriesFromStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, runEspnCalibration,
+    sanitizeCachedGame, sanitizeCachedProp, saveDataCache, seedRatingsFromGames,
+    setIsRefreshing: (v) => { isRefreshing = v; }, setSyncStatus, setTerminalProgress, yyyymmddOffset,
+    fmtGameDateTime, fmtOdds, fmtSpread, scheduleAutoRefresh, oddsModal, ppModal, propModal, setActiveOddsModalGameId, noVigTwoWay,
+    parsePrizePicksProjectionsAsync, BETBETTER_LEAGUES, clearDataCache, debounce, extractBetBetterArray,
+    fetchEspnHistoricalBacktest, getLiveCountdownSec, getLiveRefreshIntervalSec, parseBetBetterProps,
+    refreshLiveScoresFromEspn, renderBacktestPanel, renderTerminal, runEspnWalkForwardBacktest,
+    setLiveCountdownSec, canonicalPlayerKey, clamp, getActiveOddsModalGameId, impliedProb,
+    normalizePlayerStatKey, refreshEspnSinglePlayer, setLedgerController,
+  };
+
+  const _renderTools = window.AppUiRender.createRenderTools(uiCtx);
+  const { applyDashboardLanguage, renderCalibrationKpis, renderAll } = _renderTools;
+  Object.assign(uiCtx, { applyDashboardLanguage, renderAll });
+
+  const _actionTools = window.AppUiActions.createActionTools(uiCtx);
+  const { downloadJsonFile, mergeImportedGamesIntoScores, applyTheme, applyMobileViewState } = _actionTools;
+  Object.assign(uiCtx, { downloadJsonFile, mergeImportedGamesIntoScores, applyTheme, applyMobileViewState });
+
+  const _refreshTools = window.AppUiRefresh.createRefreshTools(uiCtx);
   const { refreshFromEspn, refreshOddsOnly, initDashboardData } = _refreshTools;
+  Object.assign(uiCtx, { refreshFromEspn, refreshOddsOnly });
 
-  const _settingsTools = window.AppUiSettings.createSettingsTools({ state });
+  function scheduleAutoRefresh() {
+    if (state.autoRefreshTimer) { clearInterval(state.autoRefreshTimer); state.autoRefreshTimer = null; }
+    const dot = document.getElementById("autoRefreshDot");
+    const lbl = document.getElementById("autoRefreshLabel");
+    if (state.autoRefreshOn) {
+      const sec = Math.max(15, Math.min(600, Number(state.dataSettings?.autoRefreshSec) || 60));
+      if (dot) dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+      if (lbl) lbl.textContent = `Auto: ${sec}s`;
+      state.autoRefreshTimer = setInterval(() => refreshFromEspn(), sec * 1000);
+    } else {
+      if (dot) dot.className = "h-2 w-2 rounded-full bg-slate-500";
+      if (lbl) lbl.textContent = "Auto: Off";
+    }
+  }
+
+  const _settingsTools = window.AppUiSettings.createSettingsTools(uiCtx);
   const { findPropByIdAnyStore, syncDataSettingsForm } = _settingsTools;
+  Object.assign(uiCtx, { findPropByIdAnyStore, syncDataSettingsForm });
 
-  const _modalTools = window.AppUiModals.createModalTools({
-    applyDashboardLanguage, buildTeamAndPropFeatureStore, cmpNullableNum, cmpNullableOdds, dedupePropsList,
-    escapeHtml, evaluateAllMatchups, evaluateAllProps, findPropByIdAnyStore, fmtGameDateTime, fmtOdds,
-    fmtSpread, oddsModal, ppModal, propModal,
-    setActiveOddsModalGameId,
-    logTerminal, noVigTwoWay, parsePrizePicksProjectionsAsync, refreshAllTrackedPlayers, renderAll,
-    saveDataCache, state
-  });
+  const _modalTools = window.AppUiModals.createModalTools(uiCtx);
   const { openOddsModalForGameId, openPropModalById, ingestPrizePicksRaw } = _modalTools;
+  Object.assign(uiCtx, { openOddsModalForGameId, openPropModalById, ingestPrizePicksRaw });
 
   /* ───────────────────────────────────────────────────────────────
    * 10. RENDERING
@@ -579,9 +604,6 @@
     return Math.max(15, Math.min(300, Number(state.dataSettings?.autoRefreshSec) || 60));
   }
   let liveRefreshInFlight = false;
-  let liveCountdownSec = 60;
-  const getLiveCountdownSec = () => liveCountdownSec;
-  const setLiveCountdownSec = (v) => { liveCountdownSec = v; };
   async function refreshLiveScoresFromEspn({ silent = false } = {}) {
     if (liveRefreshInFlight || isRefreshing || state.dataSettings?.enableEspnSite === false) return;
     liveRefreshInFlight = true;
@@ -647,26 +669,10 @@
   /* ───────────────────────────────────────────────────────────────
    * 11. EVENT LISTENERS
    * ─────────────────────────────────────────────────────────────── */
-  const _eventsCore = window.AppUiEventsCore.createCoreBindings({
-    BETBETTER_LEAGUES, applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
-    clearDataCache, debounce, dedupePropsList, downloadJsonFile, evaluateAllProps, extractBetBetterArray,
-    fetchBetBetterFeeds, fetchEspnHistoricalBacktest, getLiveCountdownSec, getLiveRefreshIntervalSec, logTerminal,
-    mergeImportedGamesIntoScores, openOddsModalForGameId, openPropModalById, parseBetBetterProps,
-    refreshAllTrackedPlayers, refreshFromEspn, refreshLiveScoresFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel, renderCalendarTab,
-    renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLiveScoresTab, renderProviderSyncBadge,
-    renderRecapAndStandingsTab, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache,
-    setLiveCountdownSec, state, syncDataSettingsForm,
-  });
+  const _eventsCore = window.AppUiEventsCore.createCoreBindings(uiCtx);
   _eventsCore.bindEvents();
 
-  const _eventsData = window.AppUiEventsData.createDataBindings({
-    applyDashboardLanguage, canonicalPlayerKey, clamp, downloadJsonFile, evaluateAllMatchups, evaluateAllProps,
-    findPropByIdAnyStore, getActiveOddsModalGameId, impliedProb, ingestPrizePicksRaw, isGameConcluded,
-    logTerminal, normalizePlayerStatKey, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
-    ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, refreshFromEspn, renderAll, renderBetLedger,
-    renderPropsTable, runEspnCalibration, saveDataCache, setActiveOddsModalGameId, setLedgerController, state,
-    syncDataSettingsForm,
-  });
+  const _eventsData = window.AppUiEventsData.createDataBindings(uiCtx);
   _eventsData.bindEvents();
 
 

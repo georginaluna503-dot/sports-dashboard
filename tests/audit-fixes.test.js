@@ -252,6 +252,12 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     click();
     assert.equal(state.betLedger.length, 1, "A missing price must not create a bet");
     assert.ok(logs.some(l => l.level === "warn" && /no valid moneyline price/i.test(l.msg)));
+
+    logs.length = 0;
+    matchup = { ...matchup, mlRecOdds: 165, missingModelData: true };
+    click();
+    assert.equal(state.betLedger.length, 1, "Missing model data must not create a bet");
+    assert.ok(logs.some(l => l.level === "warn" && /missing matchup data/i.test(l.msg)));
   });
 
   it("does not create a CLV record for a game first seen in play", () => {

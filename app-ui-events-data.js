@@ -20,9 +20,9 @@
       applyDashboardLanguage, canonicalPlayerKey, clamp, downloadJsonFile, evaluateAllMatchups, evaluateAllProps,
       findPropByIdAnyStore, getActiveOddsModalGameId, impliedProb, ingestPrizePicksRaw, isGameConcluded,
       logTerminal, normalizePlayerStatKey, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
-      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, refreshFromEspn, renderAll, renderBetLedger,
-      renderPropsTable, runEspnCalibration, saveDataCache, setActiveOddsModalGameId, setLedgerController, state,
-      syncDataSettingsForm,
+      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderBetLedger,
+      renderPropsTable, runEspnCalibration, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId,
+      setLedgerController, state, syncDataSettingsForm,
     } = ctx;
 
     function bindEvents() {
@@ -50,13 +50,7 @@
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
           corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim()
         });
-        if (state.autoRefreshOn) {
-          if (state.autoRefreshTimer) clearInterval(state.autoRefreshTimer);
-          const sec = state.dataSettings.autoRefreshSec;
-          state.autoRefreshTimer = setInterval(() => refreshFromEspn(), sec * 1000);
-          const lbl = document.getElementById("autoRefreshLabel");
-          if (lbl) lbl.textContent = `Auto: ${sec}s`;
-        }
+        if (state.autoRefreshOn) scheduleAutoRefresh();
         evaluateAllProps();
         saveDataCache();
         renderAll();
@@ -71,6 +65,7 @@
           requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 450, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
         });
         syncDataSettingsForm();
+        if (state.autoRefreshOn) scheduleAutoRefresh();
         evaluateAllProps();
         saveDataCache();
         renderAll();

@@ -50,7 +50,16 @@
   });
   const ratingStore = QE.ratingStore;
   const SPORT_CONFIG = new Proxy({}, { get(_, p) { return _host.SPORT_CONFIG[p]; } });
-  const ALL_ESPN_LEAGUES = new Proxy([], { get(_, p) { return _host.ALL_ESPN_LEAGUES[p]; } });
+  const ALL_ESPN_LEAGUES = new Proxy([], {
+    get(_, p) { return _host.ALL_ESPN_LEAGUES[p]; },
+    has(_, p) { return p in _host.ALL_ESPN_LEAGUES; },
+    ownKeys() { return Reflect.ownKeys(_host.ALL_ESPN_LEAGUES); },
+    getOwnPropertyDescriptor(_, p) {
+      const d = Object.getOwnPropertyDescriptor(_host.ALL_ESPN_LEAGUES, p);
+      if (d) d.configurable = true;
+      return d;
+    }
+  });
   const KNOWN_ESPN_ATHLETE_IDS = new Proxy({}, { get(_, p) { return _host.KNOWN_ESPN_ATHLETE_IDS[p]; } });
   const SPORT_PYTH_EXP = new Proxy({}, { get(_, p) { return _host.SPORT_PYTH_EXP[p]; } });
 

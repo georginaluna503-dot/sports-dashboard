@@ -25,7 +25,7 @@
       renderBacktestPanel, renderCalendarTab,
       renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLiveScoresTab, renderProviderSyncBadge,
       renderRecapAndStandingsTab, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache,
-      setLiveCountdownSec, state, syncDataSettingsForm,
+      scheduleAutoRefresh, setLiveCountdownSec, state, syncDataSettingsForm,
     } = ctx;
 
     function bindEvents() {
@@ -321,13 +321,7 @@
 
       document.getElementById("btnAutoRefresh").addEventListener("click", () => {
         state.autoRefreshOn = !state.autoRefreshOn;
-        const dot = document.getElementById("autoRefreshDot"), lbl = document.getElementById("autoRefreshLabel");
-        if (state.autoRefreshTimer) { clearInterval(state.autoRefreshTimer); state.autoRefreshTimer = null; }
-        if (state.autoRefreshOn) {
-          const sec = Math.max(15, Math.min(600, Number(state.dataSettings?.autoRefreshSec) || 60));
-          dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse"; lbl.textContent = `Auto: ${sec}s`;
-          state.autoRefreshTimer = setInterval(() => refreshFromEspn(), sec * 1000);
-        } else { dot.className = "h-2 w-2 rounded-full bg-slate-500"; lbl.textContent = "Auto: Off"; }
+        scheduleAutoRefresh();
       });
 
       const debouncedSliderUpdate = debounce(() => { saveDataCache(); renderAll(); }, 90);
