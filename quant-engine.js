@@ -46,6 +46,9 @@
   const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
     || (typeof window !== "undefined" && window.EngineMath)
     || (typeof require === "function" ? require("./engine-math.js") : null);
+  const _SOCCER = (typeof globalThis !== "undefined" && globalThis.EngineSoccer)
+    || (typeof window !== "undefined" && window.EngineSoccer)
+    || (typeof require === "function" ? require("./engine-soccer.js") : null);
   const _BET = (typeof globalThis !== "undefined" && globalThis.EngineBettingMath)
     || (typeof window !== "undefined" && window.EngineBettingMath)
     || (typeof require === "function" ? require("./betting-math.js") : null);
@@ -273,6 +276,19 @@
   function getEmpiricalBinConfidence(prob) { return _ML.getEmpiricalBinConfidence(prob, ratingStore); }
 
   function runEspnCalibration({ log = true } = {}) {
+    const prevTennisCal = ratingStore.calibration.tennis;
+    let tennisCal = prevTennisCal;
+    if (_CAL.runTennisCalibration) {
+      tennisCal = _CAL.runTennisCalibration({
+        scores: state.scores || [],
+        pregameSnapshots: state.pregameSnapshots || {},
+        betLedger: state.betLedger || [],
+        dedupeGamesList, isGameConcluded, normalizeTeamKey,
+        tennis: _SIM || null, existing: prevTennisCal
+      });
+      ratingStore.calibration.tennis = tennisCal;
+    }
+    const tennisCalChanged = JSON.stringify(tennisCal) !== JSON.stringify(prevTennisCal);
     const result = _CAL.runEspnCalibration({
       scores: state.scores || [],
       ratingStore,
@@ -283,12 +299,19 @@
       sportPythExp: SPORT_PYTH_EXP,
       getLeagueScoringBaseline,
       toPointsShare,
+      pointsShareFromWinProb: _SOCCER ? _SOCCER.pointsShareFromWinProb : null,
       poissonPMF,
       glicko2Step,
       fitCalibrationTemperature,
-      computeReliabilityBins
+      computeReliabilityBins,
+      pregameSnapshots: state.pregameSnapshots || {},
+      betLedger: state.betLedger || [],
+      tennis: _SIM || null
     });
-    if (!result.changed) return result.probCal;
+    if (!result.changed) {
+      if (tennisCalChanged) _engineVersion++;
+      return result.probCal;
+    }
     _engineVersion++;
     runEspnPropCalibration({ log: false });
     const probCal = result.probCal;
@@ -558,7 +581,7 @@
   } = _propsModule;
 
   const _simModule = _SIMD.createSimulation({
-    DEFAULT_MC_TRIALS, resolveMcTrialBudget, SPORT_MODELS, _SIM, _cacheContentSignature, _cacheStats, blendLogitProbability, calibrateProbability,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, SPORT_MODELS, _SIM, _SOCCER, _cacheContentSignature, _cacheStats, blendLogitProbability, calibrateProbability,
     canonicalTeamKey, clamp, clampProb, findLastRestHours, fitDixonColesForSport, getCalibratedMarginSigma,
     teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus, computeRosterScratchEloDelta,
     getEloState, getEmpiricalBinConfidence, getEmpiricalWeights, getEngineVersion: () => _engineVersion,
@@ -573,7 +596,7 @@
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
-    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
@@ -592,7 +615,7 @@
   } = _evalModule;
 
   return Object.freeze({
-    version: "1.5.0-quant",
+    version: "1.5.2-quant",
     configure,
     ratingStore,
     DEFAULT_MC_TRIALS,

@@ -79,14 +79,25 @@
     const simForModal = evaluateAllMatchups([g])[0];
     const sitFlags = simForModal?.sim?.situational?.flags || [];
     const sitBox = sitFlags.length ? `<div class="mb-3 rounded-xl border border-cyan-500/30 bg-slate-950/70 px-3 py-2 text-[11px] text-cyan-200"><span class="font-bold uppercase tracking-wider text-cyan-400">Situational Modifiers:</span> ${sitFlags.map(f => `<span class="ml-1.5 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold">${escapeHtml(f)}</span>`).join("")} (Total ${simForModal.sim.situational.totalMult}x)</div>` : "";
+    const isFiniteNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const pctOrDash = (v) => isFiniteNum(v) ? `${(Number(v) * 100).toFixed(1)}%` : "—";
     const mcModal = simForModal?.sim?.mcGameSim;
-    const mcDrawFallback = mcModal && Number.isFinite(Number(mcModal.mcDrawProb)) ? Number(mcModal.mcDrawProb) : 0;
+    const mcDrawFallback = mcModal && isFiniteNum(mcModal.mcDrawProb) ? Number(mcModal.mcDrawProb) : 0;
     const mcHomeWinFallback = mcModal
-      ? (g.sport === "soccer" ? Math.max(0, mcModal.mcWinProbHome - 0.5 * mcDrawFallback) : mcModal.mcWinProbHome)
-      : 0;
+      ? (isFiniteNum(mcModal.mcWinProbHome)
+        ? Number(mcModal.mcWinProbHome)
+        : (g.sport === "soccer" && isFiniteNum(mcModal.mcPointsShareHome)
+          ? Math.max(0, Number(mcModal.mcPointsShareHome) - 0.5 * mcDrawFallback) : null))
+      : null;
     const mcAwayWinFallback = mcModal
-      ? (g.sport === "soccer" ? Math.max(0, 1 - mcDrawFallback - mcHomeWinFallback) : 1 - mcModal.mcWinProbHome)
-      : 0;
+      ? (isFiniteNum(mcModal.mcWinProbAway)
+        ? Number(mcModal.mcWinProbAway)
+        : (isFiniteNum(mcHomeWinFallback) ? Math.max(0, 1 - mcDrawFallback - mcHomeWinFallback) : null))
+      : null;
+    const mcWinHomePct = isFiniteNum(simForModal?.mlHomeProb) ? Number(simForModal.mlHomeProb) : mcHomeWinFallback;
+    const mcWinAwayPct = isFiniteNum(simForModal?.mlAwayProb) ? Number(simForModal.mlAwayProb) : mcAwayWinFallback;
+    const mcDrawTxt = g.sport === "soccer" && mcModal && isFiniteNum(mcModal.mcDrawProb)
+      ? ` · Draw ${(Number(mcModal.mcDrawProb) * 100).toFixed(1)}%` : "";
     const mcBox = mcModal ? `
       <div class="mb-3 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3">
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -94,12 +105,25 @@
           <span class="text-slate-300 tabular-nums">Sim Avg Score: <strong class="text-white">${escapeHtml(g.away)} ${simForModal.sim.mcGameSim.mcAway} - ${escapeHtml(g.home)} ${simForModal.sim.mcGameSim.mcHome}</strong>${simForModal.sim.mcGameSim.mcOtPct > 0 ? ` · OT ${simForModal.sim.mcGameSim.mcOtPct}%` : ""}</span>
         </div>
         <div class="mt-2 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Win Prob:</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${((simForModal.mlAwayProb ?? mcAwayWinFallback) * 100).toFixed(1)}% · ${escapeHtml(g.home)} ${((simForModal.mlHomeProb ?? mcHomeWinFallback) * 100).toFixed(1)}%</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Win Prob:</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${pctOrDash(mcWinAwayPct)} · ${escapeHtml(g.home)} ${pctOrDash(mcWinHomePct)}${mcDrawTxt}</strong></div>
           <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Spread Cover:</span> <strong class="text-indigo-300">${simForModal.sim.mcGameSim.mcSpreadCoverHome !== null ? (simForModal.sim.mcGameSim.mcSpreadCoverHome * 100).toFixed(1) + "%" : "—"}</strong></div>
           <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Total Over:</span> <strong class="text-amber-300">${simForModal.sim.mcGameSim.mcOverProb !== null ? (simForModal.sim.mcGameSim.mcOverProb * 100).toFixed(1) + "%" : "—"}</strong></div>
         </div>
       </div>` : "";
-    document.getElementById("oddsModalBody").innerHTML = `${clvBox}${sitBox}${mcBox}
+    const tennisDetail = simForModal?.sim?.tennis;
+    const tennisBox = tennisDetail ? `
+      <div class="mb-3 rounded-xl border border-lime-500/30 bg-slate-950/70 p-3 text-[11px] tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-bold uppercase tracking-wider text-lime-400">Tennis Markov Model (${tennisDetail.bestOf5 ? "Best of 5" : "Best of 3"}${tennisDetail.finalSetSuperTiebreak ? " · Super Tiebreak" : " · Advantage Final Set"})</span>
+          <span class="text-slate-300">Serve edge ${pctOrDash(tennisDetail.serveEdge)}</span>
+        </div>
+        <div class="mt-2 grid grid-cols-3 gap-2">
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Set Win:</span> <strong class="text-lime-300">${escapeHtml(g.away)} ${pctOrDash(isFiniteNum(tennisDetail.pSetHome) ? 1 - Number(tennisDetail.pSetHome) : null)} · ${escapeHtml(g.home)} ${pctOrDash(tennisDetail.pSetHome)}</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Deciding-Set Tiebreak:</span> <strong class="text-sky-300">${escapeHtml(g.away)} ${pctOrDash(isFiniteNum(tennisDetail.pTiebreakHome) ? 1 - Number(tennisDetail.pTiebreakHome) : null)} · ${escapeHtml(g.home)} ${pctOrDash(tennisDetail.pTiebreakHome)}</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Match Win (model):</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${pctOrDash(isFiniteNum(tennisDetail.pMatchHome) ? 1 - Number(tennisDetail.pMatchHome) : null)} · ${escapeHtml(g.home)} ${pctOrDash(tennisDetail.pMatchHome)}</strong></div>
+        </div>
+      </div>` : "";
+    document.getElementById("oddsModalBody").innerHTML = `${clvBox}${sitBox}${mcBox}${tennisBox}
       <table class="w-full text-left text-xs">
         <thead id="oddsModalThead" class="border-b border-[#2F3139] text-[11px] uppercase text-slate-400">
           <tr><th data-sort-col="book" class="cursor-pointer select-none py-2 hover:text-white">Sportsbook <span class="sort-ind">${ind("book")}</span></th><th data-sort-col="awayMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.away)} ML <span class="sort-ind">${ind("awayMl")}</span></th><th data-sort-col="homeMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.home)} ML <span class="sort-ind">${ind("homeMl")}</span></th><th data-sort-col="spread" class="cursor-pointer select-none py-2 text-right hover:text-white">Home Spread <span class="sort-ind">${ind("spread")}</span></th><th data-sort-col="total" class="cursor-pointer select-none py-2 text-right hover:text-white">Total O/U <span class="sort-ind">${ind("total")}</span></th></tr>

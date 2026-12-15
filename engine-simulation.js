@@ -4,6 +4,7 @@
  * Developer Notes:
  * - Extracted from quant-engine.js. Shares the engine LruMap cache and cache stats via ctx.
  * - Reads the live engine version via ctx.getEngineVersion() for cache keys.
+ * - Soccer model math lives in engine-soccer.js; this module only blends it.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -20,6 +21,7 @@
     resolveMcTrialBudget,
     SPORT_MODELS,
     _SIM,
+    _SOCCER,
     _cacheContentSignature,
     _cacheStats,
     blendLogitProbability,
@@ -60,6 +62,18 @@
     state,
     toPointsShare
   } = ctx;
+  if (!_SOCCER || typeof _SOCCER.dcProbabilities !== "function") {
+    throw new Error("engine-simulation.js requires engine-soccer.js via ctx._SOCCER");
+  }
+  const {
+    dcLowScoreWeight, dcTeamLambdas, dcProbabilities,
+    marb0r0Lambdas, marb0r0Probabilities, footballd3Lambdas, footballd3Probabilities,
+    blendSoccerDraw, blendSoccerPointsShare,
+    pointsShareFromWinProb, pointsShareFromTwoWayProb
+  } = _SOCCER;
+  const soccerPointsFromWin = pointsShareFromWinProb || toPointsShare;
+  const soccerPointsFromTwoWay = pointsShareFromTwoWayProb || toPointsShare;
+
   function tennisPointToGameProb(p) { return _SIM.tennisPointToGameProb(p); }
   function tennisTiebreakProb(p) { return _SIM.tennisTiebreakProb(p); }
   function tennisGameToSetProb(pG, pTb) { return _SIM.tennisGameToSetProb(pG, pTb); }
@@ -167,30 +181,18 @@
     };
   }
 
-  function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj, baseProbIsWinProb = false }) {
-    const base = getLeagueScoringBaseline(sportCat, leagueCode);
-    const trialPlan = typeof resolveMcTrialBudget === "function"
-      ? resolveMcTrialBudget(state.dataSettings?.mcTrials, sportCat, SPORT_MODELS)
-      : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 120, 1500), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 150, 2000) };
-    const simTrials = trialPlan.simTrials;
-    const mcTrials = trialPlan.mcTrials;
-    const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
-    const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
-    const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
-    const effBaseProbHome = Number.isFinite(parsedBaseProb) ? clampProb(parsedBaseProb) : 0.53;
-    const aNorm = normalizeTeamKey(awayName), hNorm = normalizeTeamKey(homeName);
-    const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
+  function buildMatchupCacheKey({
+    sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
+    parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch
+  }) {
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
-    const isNeutral = Boolean(gameObj?.neutralSite);
-    const rosterScratch = typeof computeRosterScratchEloDelta === "function"
-      ? computeRosterScratchEloDelta(sportCat, awayName, homeName)
-      : { eloDeltaHome: 0, spreadDeltaHome: 0, awayScratches: 0, homeScratches: 0 };
-    const simCacheKey = `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}|${Number(rosterScratch.eloDeltaHome) || 0}`;
-    if (matchupSimCache.has(simCacheKey)) {
-      _cacheStats.hits++;
-      return matchupSimCache.get(simCacheKey);
-    }
-    _cacheStats.misses++;
+    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}|${Number(rosterScratch.eloDeltaHome) || 0}`;
+  }
+
+  function resolveTeamStrengthContext({
+    awayName, homeName, sportCat, leagueCode, gameObj, recA, recH, aNorm, hNorm,
+    aKey, hKey, isNeutral, rosterScratch, base
+  }) {
     const stA = ratingStore.standingsMap.get(`${sportCat}|${canonicalTeamKey(awayName)}`);
     const stH = ratingStore.standingsMap.get(`${sportCat}|${canonicalTeamKey(homeName)}`);
     const histA = state.teamHistory?.[`${sportCat}:${canonicalTeamKey(awayName)}`];
@@ -244,7 +246,7 @@
       : (sportCat === "football" && /NCAAF|CFB|COLLEGE/.test(lgUpper)) ? 14.2
       : ((SPORT_MODELS[sportCat] || SPORT_MODELS.other).baseSigma || 6.0);
     const baseSigma = getCalibratedMarginSigma(sportCat, staticSigma);
-    const spreadMargin = Number.isFinite(parsedSpreadNum) ? -parsedSpreadNum : probit(effBaseProbHome) * baseSigma;
+
     const rawOu = Number(gameObj?.overUnder);
     const isRoundOrGamesOu = (sportCat === "mma" && rawOu <= 8) || (sportCat === "boxing" && rawOu <= 15) || (sportCat === "tennis" && rawOu > 5.5) || (sportCat === "golf") || (sportCat === "soccer" && (rawOu > 5.5 || rawOu < 1.2));
     const hasLivePointTotal = Number.isFinite(rawOu) && rawOu > 0 && !isRoundOrGamesOu;
@@ -270,212 +272,241 @@
     const injMarginAdj = clamp((outWeightA - outWeightH) * base.avg * 0.04, -0.5 * base.marginScale, 0.5 * base.marginScale);
     const envHomeAdv = isNeutral ? 0 : base.homeAdv * 0.65;
     const envMargin = ((featH.atk - featA.atk) * base.avg * 0.55) + envHomeAdv + (glickoProbHome - 0.5) * base.marginScale + spforgeAdj + propMarginAdj + injMarginAdj + sitMod.marginAdj;
-    const expectedMargin = Number((Number.isFinite(parsedSpreadNum) ? (0.62 * spreadMargin + 0.38 * envMargin) : envMargin).toFixed(2));
+    const spreadMargin = NaN;
+    return {
+      stA, stH, histA, histH, wpA, wpH, eloA, eloH, g2A, g2H, g2rA, g2rH,
+      rawFeatA, rawFeatH, featA, featH, hfaElo, restH, restA, restAdj, splitH, splitA,
+      splitAdj, l10Adj, streakAdj, effAdj, eloProbHome, glickoProbHome, pH, pA, pythProbHome,
+      injNetH, injNetA, outWeightH, outWeightA, treeFeats, lgbProbHome, spforgeAdj, spforgeLogitAdj,
+      srsH, srsA, srsLogitAdj, staticSigma, baseSigma, rawOu, isRoundOrGamesOu,
+      hasLivePointTotal, mktTotal, envTotal, sitMod, projTotal, propSig, propMarginAdj,
+      injMarginAdj, envMargin, spreadMargin
+    };
+  }
 
-    const preHome = Math.max(base.minTeam, (projTotal + expectedMargin) * 0.5);
-    const preAway = Math.max(base.minTeam, (projTotal - expectedMargin) * 0.5);
-
-    let sportModelProbHome, dcLamH = null, dcLamA = null, mcRho = null, dcOverProb = null, dcUnderProb = null, dcDrawProb = null, soccerModels = null, effSimMargin = expectedMargin;
-    if (sportCat === "tennis") {
-      // Markov Chain: Points -> Games -> Sets -> Match (alanakil/tennis_as_a_markov_chain)
-      // Invert the chain so a 60% match-level input stays 60%, not ~70%. The old
-      // fixed 0.14 point-probability compression amplified every favorite.
-      const bestOf5Tennis = Number(gameObj?.bestOf) === 5;
-      const targetMatchLogit = 0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18;
-      const targetMatchProb = clampProb(sigmoid(targetMatchLogit));
-      const leagueTxt = String(gameObj?.league || leagueCode || "");
-      const finalSetSuperTb = !/wimbledon|roland garros|french open|australian open|us open|grand slam/i.test(leagueTxt);
-      const tennisChain = (p) => (typeof _SIM.tennisTwoServerMatchProb === "function"
-        ? _SIM.tennisTwoServerMatchProb(p, bestOf5Tennis, finalSetSuperTb)
-        : tennisMatchProbFromPoint(p, bestOf5Tennis));
-      let tLo = 0.001, tHi = 0.999;
-      for (let ti = 0; ti < 64; ti++) {
-        const mid = 0.5 * (tLo + tHi);
-        if (tennisChain(mid) < targetMatchProb) tLo = mid; else tHi = mid;
+  function resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj }) {
+    const leagueTxt = `${gameObj?.league || leagueCode || ""} ${gameObj?.name || ""}`;
+    const calTennis = ratingStore.calibration?.tennis || null;
+    const inferred = typeof _SIM.inferTennisFormat === "function"
+      ? _SIM.inferTennisFormat({ league: gameObj?.league || leagueCode || "", name: gameObj?.name || "", bestOf: gameObj?.bestOf, calibration: calTennis })
+      : null;
+    const explicitBestOf = Number(gameObj?.bestOf);
+    const isMajorTennis = inferred ? inferred.isMajor : /wimbledon|roland garros|french open|australian open|us open|grand slam/i.test(leagueTxt);
+    const isWomenTennis = inferred ? inferred.isWomen : /women|wta/i.test(leagueTxt);
+    // Grand Slam men's matches are Best of 5 when the feed omits bestOf.
+    const bestOf5Tennis = inferred ? inferred.bestOf5 : (explicitBestOf === 5 || (explicitBestOf !== 3 && isMajorTennis && !isWomenTennis));
+    const finalSetSuperTb = inferred ? inferred.finalSetSuperTiebreak : !isMajorTennis;
+    const serveEdge = inferred && Number.isFinite(Number(inferred.serveEdge)) ? Number(inferred.serveEdge) : 0.07;
+    const targetMatchLogit = 0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18;
+    const targetMatchProb = clampProb(sigmoid(targetMatchLogit));
+    const tennisChain = (p) => (typeof _SIM.tennisTwoServerMatchProb === "function"
+      ? _SIM.tennisTwoServerMatchProb(p, bestOf5Tennis, finalSetSuperTb, serveEdge)
+      : tennisMatchProbFromPoint(p, bestOf5Tennis));
+    let tLo = 0.001, tHi = 0.999;
+    for (let ti = 0; ti < 64; ti++) {
+      const mid = 0.5 * (tLo + tHi);
+      if (tennisChain(mid) < targetMatchProb) tLo = mid; else tHi = mid;
+    }
+    const pPointH = 0.5 * (tLo + tHi);
+    const tennisDetail = typeof _SIM.tennisTwoServerMatchDetail === "function"
+      ? _SIM.tennisTwoServerMatchDetail(pPointH, bestOf5Tennis, finalSetSuperTb, serveEdge)
+      : Object.freeze({ pPointHome: pPointH, pSetHome: null, pFinalSetHome: null, pTiebreakHome: null, pMatchHome: tennisChain(pPointH), finalSetSuperTiebreak: finalSetSuperTb, bestOf5: bestOf5Tennis, serveEdge });
+    return {
+      sportModelProbHome: tennisDetail.pMatchHome,
+      tennisDetail,
+      formatMeta: {
+        isMajor: isMajorTennis, isWomen: isWomenTennis,
+        bestOf5: bestOf5Tennis, finalSetSuperTiebreak: finalSetSuperTb,
+        serveEdge
       }
-      const pPointH = 0.5 * (tLo + tHi);
-      sportModelProbHome = tennisChain(pPointH);
-    } else if (sportCat === "racing") {
+    };
+  }
+
+  function resolveDcGrid({ sportCat, lamH, lamA, rhoDC, mktTotal, varH, varA, totLine, baseAvg }) {
+    if (sportCat === "soccer" || sportCat === "hockey") {
+      return dcProbabilities(lamH, lamA, rhoDC, { maxGoals: 9, mktTotal: totLine });
+    }
+    // Baseball keeps the negative-binomial run grid.
+    let pWinH = 0, pTie = 0, pTot = 0, pOverGrid = 0, pPushGrid = 0;
+    const cap = 16;
+    for (let h = 0; h <= cap; h++) {
+      const ph = negBinPMF(h, lamH, varH);
+      for (let a = 0; a <= cap; a++) {
+        const pa = negBinPMF(a, lamA, varA);
+        const cellP = ph * pa;
+        pTot += cellP;
+        if (h > a) pWinH += cellP; else if (h === a) pTie += cellP;
+        if ((h + a) > totLine + 1e-6) pOverGrid += cellP;
+        else if (Math.abs((h + a) - totLine) < 1e-6) pPushGrid += cellP;
+      }
+    }
+    const denom = Math.max(1e-9, pTot);
+    const overProb = pTot > 0 ? clampProb(pOverGrid / Math.max(1e-6, pTot - pPushGrid)) : null;
+    return {
+      pWinHome: pWinH / denom, pWinAway: 1 - (pWinH + pTie) / denom, pDraw: pTie / denom,
+      pTot, pointsShareHome: clampProb((pWinH + 0.5 * pTie) / denom),
+      overProb, underProb: overProb !== null ? clampProb(1 - overProb) : null
+    };
+  }
+
+  function resolveHockeyBaseballModel({
+    sportCat, dcFit, base, hNorm, aNorm, preHome, preAway, isNeutral,
+    projTotal, mktTotal, pythProbHome, pH, pA, eloProbHome, spModelCfg
+  }) {
+    const lambs = dcTeamLambdas({ dcFit, hNorm, aNorm, preHome, preAway, base, isNeutral, sportCat });
+    const lamH = lambs.lamH, lamA = lambs.lamA;
+    const rhoDC = dcFit?.rho ?? spModelCfg.rhoDefault ?? (sportCat === "soccer" ? -0.11 : -0.06);
+    const mcRho = (sportCat === "soccer" || sportCat === "hockey") ? rhoDC : null;
+    const nbAlpha = spModelCfg.overdispersionAlpha || 0.14;
+    const varH = lamH * (1 + nbAlpha * lamH);
+    const varA = lamA * (1 + nbAlpha * lamA);
+    const totLine = Number.isFinite(Number(mktTotal)) && Number(mktTotal) > 0 ? Number(mktTotal) : base.avg * 2;
+    const grid = resolveDcGrid({ sportCat, lamH, lamA, rhoDC, mktTotal, varH, varA, totLine, baseAvg: base.avg });
+    const dcOverProb = Number.isFinite(grid.overProb) ? grid.overProb : null;
+    const dcUnderProb = Number.isFinite(grid.underProb) ? grid.underProb : null;
+    const pythOrLog5 = sportCat === "baseball" ? log5WinProb(pH, pA) : pythProbHome;
+    let sportModelProbHome;
+    if (sportCat === "hockey") {
+      // NHL 3-on-3 OT + shootout edge tilted by Elo differential and slight home-ice last-change edge
+      const otWinHome = clampProb(0.515 + 0.32 * (eloProbHome - 0.5));
+      const regOtProb = grid.pWinHome + otWinHome * grid.pDraw;
+      sportModelProbHome = clampProb(0.65 * regOtProb + 0.35 * pythOrLog5);
+    } else {
+      sportModelProbHome = grid.pTot > 0 ? clampProb(0.65 * grid.pointsShareHome + 0.35 * pythOrLog5) : 0.5;
+    }
+    return { sportModelProbHome, dcLamH: lamH, dcLamA: lamA, mcRho, dcOverProb, dcUnderProb, dcDrawProb: null };
+  }
+
+  function resolveSoccerModel({
+    gameObj, awayName, homeName, base, simTrials, featH, featA, eloH, eloA,
+    g2H, g2A, hfaElo, glickoProbHome, pythProbHome, lamH, lamA, rhoDC,
+    mktTotal, projTotal, pythOrLog5
+  }) {
+    const totLine = Number.isFinite(Number(mktTotal)) && Number(mktTotal) > 0 ? Number(mktTotal) : base.avg * 2;
+    const dc = dcProbabilities(lamH, lamA, rhoDC, { maxGoals: 9, mktTotal: totLine });
+    const { marbLamH, marbLamA } = marb0r0Lambdas({ featH, featA, baseAvg: base.avg });
+    const marb = marb0r0Probabilities(marbLamH, marbLamA);
+    const d3Rates = footballd3Lambdas({ pythProbHome, glickoProbHome, projTotal, marbLamH, marbLamA });
+    const d3 = footballd3Probabilities(d3Rates.d3LamH, d3Rates.d3LamA);
+    const fbSimSoc = simulateFootballSim({
+      featH, featA, eloH, eloA, baseAvg: base.avg,
+      mktTotal: Number.isFinite(Number(mktTotal)) ? Number(mktTotal) : 2.65,
+      rho: rhoDC, lamH, lamA,
+      trials: simTrials,
+      seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
+    });
+    const zenSoc = simulateZenGM({
+      sportCat: "soccer", featH, featA, eloH, eloA, g2H, g2A, hfaElo,
+      mktTotal: Number.isFinite(Number(mktTotal)) ? Number(mktTotal) : null,
+      rho: rhoDC, lamH, lamA, trials: simTrials,
+      seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}`
+    });
+    const dcDraw = dc.pTot > 0 ? dc.pDraw : clampProb((marb.pDraw + d3.pDraw + (fbSimSoc.pDraw ?? 0)) / 3);
+    const dcDrawProb = blendSoccerDraw({
+      dcDraw, marbDraw: marb.pDraw, d3Draw: d3.pDraw,
+      footballsimDraw: fbSimSoc.pDraw, zenDraw: zenSoc?.pDraw ?? fbSimSoc.pDraw
+    });
+    const fbSocShare = fbSimSoc.pointsShareHome;
+    const zenSocShare = zenSoc?.pointsShareHome ?? fbSocShare;
+    const shareBlend = blendSoccerPointsShare({
+      dcShareHome: dc.pointsShareHome,
+      marbShareHome: marb.pointsShareHome,
+      d3ShareHome: d3.pointsShareHome,
+      footballsimShareHome: fbSocShare,
+      zenShareHome: zenSocShare,
+      pythWinProbHome: pythOrLog5,
+      drawProb: dcDrawProb
+    });
+    const soccerModels = {
+      homeMetric: "EXPECTED_POINTS_SHARE",
+      dcHome: Number((dc.pointsShareHome * 100).toFixed(1)),
+      dcDraw: Number((dcDraw * 100).toFixed(1)),
+      marbHome: Number((marb.pointsShareHome * 100).toFixed(1)),
+      marbDraw: Number((marb.pDraw * 100).toFixed(1)),
+      d3Home: Number((d3.pointsShareHome * 100).toFixed(1)),
+      d3Draw: Number((d3.pDraw * 100).toFixed(1)),
+      footballsimHome: Number((fbSocShare * 100).toFixed(1)),
+      footballsimDraw: Number((fbSimSoc.pDraw * 100).toFixed(1)),
+      zenHome: Number((zenSocShare * 100).toFixed(1)),
+      zenDraw: Number(((zenSoc?.pDraw ?? fbSimSoc.pDraw) * 100).toFixed(1)),
+      blendWinHome: Number((shareBlend.winProbHome * 100).toFixed(1)),
+      xG: `${fbSimSoc.xGAway}-${fbSimSoc.xGHome}`
+    };
+    return {
+      sportModelProbHome: shareBlend.pointsShareHome,
+      soccerModels, dcOverProb: dc.overProb, dcUnderProb: dc.underProb, dcDrawProb
+    };
+  }
+
+  function resolveBasketballModel({
+    featH, featA, base, expectedMargin, isNeutral, restH, restA, hasLivePointTotal,
+    mktTotal, envTotal, projTotal, leagueCode, simTrials, gameObj, awayName, homeName,
+    eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA
+  }) {
+    // Pace-adjusted Net Efficiency + basket-simulation + ZenGM + Pythagorean Log5
+    const b2bPts = (restH <= 30 ? -1.8 : 0) - (restA <= 30 ? -1.8 : 0);
+    const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + (isNeutral ? 0 : base.homeAdv) + b2bPts;
+    const effSimMargin = 0.65 * expectedMargin + 0.35 * netEffMargin;
+    const paceFactor = clamp(0.25 * (featH.atk + featH.def + featA.atk + featA.def), 0.90, 1.10);
+    const nextProjTotal = hasLivePointTotal ? (0.76 * mktTotal + 0.24 * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
+    const bSim = simulateBasketSim({
+      featH, featA, leagueCode, projTotal: nextProjTotal, expectedMargin: effSimMargin, restH, restA,
+      trials: simTrials,
+      seedKey: `${gameObj?.id || ""}|basketsim|${awayName}@${homeName}`
+    });
+    const zenB = simulateZenGM({ sportCat: "basketball", featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+    const baseBballP = clampProb(0.60 * normalCDF(effSimMargin, 0, baseSigma) + 0.40 * log5WinProb(pH, pA));
+    return {
+      sportModelProbHome: clampProb(0.55 * baseBballP + 0.28 * bSim.pHome + 0.17 * (zenB ? zenB.pHome : baseBballP)),
+      effSimMargin, projTotal: nextProjTotal
+    };
+  }
+
+  function resolveFootballModel({
+    featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin, simTrials,
+    gameObj, awayName, homeName, g2H, g2A, hfaElo, baseSigma, pythProbHome
+  }) {
+    // fbsimcore drive/play state-machine + ZenGM + Gaussian margin
+    const fbCore = simulateFbSimCore({
+      featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin,
+      trials: simTrials,
+      seedKey: `${gameObj?.id || ""}|fbsimcore|${awayName}@${homeName}`
+    });
+    const zenF = simulateZenGM({ sportCat: "football", featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+    const baseFbP = clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
+    return clampProb(0.50 * baseFbP + 0.32 * fbCore.pHome + 0.18 * (zenF ? zenF.pHome : baseFbP));
+  }
+
+  function resolveOtherModel({
+    sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
+    eloH, eloA, expectedMargin, baseSigma, pythProbHome
+  }) {
+    if (sportCat === "racing") {
       // Plackett-Luce pairwise logistic strength (RoPillay / Yamauchi)
       const thH = (eloH - 1500) / 173.7178, thA = (eloA - 1500) / 173.7178;
-      sportModelProbHome = blendLogitProbability(effBaseProbHome, sigmoid((thH - thA) + spforgeLogitAdj), 0.50);
-    } else if (sportCat === "esports") {
+      return blendLogitProbability(effBaseProbHome, sigmoid((thH - thA) + spforgeLogitAdj), 0.50);
+    }
+    if (sportCat === "esports") {
       // Bradley-Terry map win prob -> Bo3 / Bo5 series (Downey112/mpl-my-s18-ml-predictor)
       const pMapH = clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj) * 0.85 + 0.075);
       const isBo5 = Number(gameObj?.bestOf) === 5;
-      sportModelProbHome = Number(gameObj?.bestOf) === 1 ? pMapH : isBo5
+      return Number(gameObj?.bestOf) === 1 ? pMapH : isBo5
         ? clampProb(Math.pow(pMapH, 3) * (1 + 3 * (1 - pMapH) + 6 * Math.pow(1 - pMapH, 2)))
         : clampProb(pMapH * pMapH * (3 - 2 * pMapH));
-    } else if (sportCat === "mma" || sportCat === "boxing") {
+    }
+    if (sportCat === "mma" || sportCat === "boxing") {
       // Symmetric logit differential (tobioj/UFC-MMA-Predictor)
-      sportModelProbHome = clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj));
-    } else if (sportCat === "golf") {
+      return clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj));
+    }
+    if (sportCat === "golf") {
       // Strokes-Gained normal round differential (abodesy14/stRokes_gained)
       const sgDiff = (safeLogit(effBaseProbHome) * 0.9 + safeLogit(glickoProbHome) * 1.1 + spforgeAdj * 0.65);
-      sportModelProbHome = clampProb(normalCDF(sgDiff, 0, 2.75));
-    } else if (sportCat === "soccer" || sportCat === "hockey" || sportCat === "baseball") {
-      const dcFit = (sportCat === "soccer" || sportCat === "hockey") ? (ratingStore.dcParams?.[sportCat] || fitDixonColesForSport(sportCat, state.scores)) : null;
-      let lamH = preHome, lamA = preAway;
-      if (dcFit && dcFit.atkMap.has(hNorm) && dcFit.atkMap.has(aNorm)) {
-        const dcMu0 = Number.isFinite(dcFit.mu0) ? dcFit.mu0 : Math.log(base.avg);
-        const maxLam = sportCat === "soccer" ? 4.2 : 6.5;
-        const rawDcH = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(hNorm) + dcFit.defMap.get(aNorm) + (isNeutral ? 0 : dcFit.homeAdv)), base.minTeam, maxLam);
-        const rawDcA = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(aNorm) + dcFit.defMap.get(hNorm)), base.minTeam, maxLam);
-        lamH = clamp(0.55 * rawDcH + 0.45 * preHome, base.minTeam, maxLam);
-        lamA = clamp(0.55 * rawDcA + 0.45 * preAway, base.minTeam, maxLam);
-      }
-      dcLamH = lamH; dcLamA = lamA;
-      const spModelCfg = SPORT_MODELS[sportCat] || {};
-      const rhoDC = dcFit?.rho ?? spModelCfg.rhoDefault ?? (sportCat === "soccer" ? -0.11 : -0.06);
-      mcRho = (sportCat === "soccer" || sportCat === "hockey") ? rhoDC : null;
-      const nbAlpha = spModelCfg.overdispersionAlpha || 0.14;
-      const varH = lamH * (1 + nbAlpha * lamH);
-      const varA = lamA * (1 + nbAlpha * lamA);
-      let pWinH = 0, pTie = 0, pTot = 0, pOverGrid = 0, pPushGrid = 0;
-      const cap = sportCat === "baseball" ? 16 : 9;
-      const totLine = Number.isFinite(mktTotal) ? mktTotal : base.avg * 2;
-      for (let h = 0; h <= cap; h++) {
-        const ph = sportCat === "baseball" ? negBinPMF(h, lamH, varH) : poissonPMF(h, lamH);
-        for (let a = 0; a <= cap; a++) {
-          const tau = sportCat !== "baseball" ? _SIM.dcLowScoreWeight(h, a, lamH, lamA, rhoDC) : 1;
-          const pa = sportCat === "baseball" ? negBinPMF(a, lamA, varA) : poissonPMF(a, lamA);
-          const cellP = ph * pa * tau;
-          pTot += cellP;
-          if (h > a) pWinH += cellP; else if (h === a) pTie += cellP;
-          if ((h + a) > totLine + 1e-6) pOverGrid += cellP;
-          else if (Math.abs((h + a) - totLine) < 1e-6) pPushGrid += cellP;
-        }
-      }
-      if (pTot > 0) {
-        const denomOu = Math.max(1e-6, pTot - pPushGrid);
-        dcOverProb = clampProb(pOverGrid / denomOu);
-        dcUnderProb = clampProb(1 - dcOverProb);
-      }
-      const pythOrLog5 = sportCat === "baseball" ? log5WinProb(pH, pA) : pythProbHome;
-      if (sportCat === "soccer") {
-        // marb0r0/app1: Venue-split & form-weighted Poisson soccer model from ESPN team stats
-        const marbLamH = clamp(base.avg * Math.pow(featH.atk, 0.72) * Math.pow(featA.def, 0.72) * 1.12, 0.25, 4.2);
-        const marbLamA = clamp(base.avg * Math.pow(featA.atk, 0.72) * Math.pow(featH.def, 0.72) * 0.92, 0.25, 4.2);
-        let mPH = 0, mPD = 0, mPA = 0;
-        for (let h = 0; h <= 8; h++) {
-          const ph = poissonPMF(h, marbLamH);
-          for (let a = 0; a <= 8; a++) {
-            const cp = ph * poissonPMF(a, marbLamA);
-            if (h > a) mPH += cp; else if (h === a) mPD += cp; else mPA += cp;
-          }
-        }
-        const mTot = Math.max(1e-6, mPH + mPD + mPA);
-        mPH /= mTot; mPD /= mTot; mPA /= mTot;
-
-        // footballd3: Goal-share + Pythagorean + Glicko-2 form Poisson predictor
-        const d3ShareH = clampProb(0.55 * pythProbHome + 0.45 * glickoProbHome);
-        const d3Total = clamp(0.6 * projTotal + 0.4 * (marbLamH + marbLamA), 1.4, 4.4);
-        const d3LamH = clamp(d3Total * d3ShareH, 0.25, 4.2);
-        const d3LamA = clamp(d3Total * (1 - d3ShareH), 0.25, 4.2);
-        let d3PH = 0, d3PD = 0, d3PA = 0;
-        for (let h = 0; h <= 8; h++) {
-          const ph = poissonPMF(h, d3LamH);
-          for (let a = 0; a <= 8; a++) {
-            const cp = ph * poissonPMF(a, d3LamA) * (h === a ? (1 + 0.08 * Math.exp(-Math.abs(d3LamH - d3LamA))) : 1);
-            if (h > a) d3PH += cp; else if (h === a) d3PD += cp; else d3PA += cp;
-          }
-        }
-        const d3Tot = Math.max(1e-6, d3PH + d3PD + d3PA);
-        d3PH /= d3Tot; d3PD /= d3Tot; d3PA /= d3Tot;
-
-        const fbSimSoc = simulateFootballSim({
-          featH, featA, eloH, eloA, baseAvg: base.avg,
-          mktTotal: Number.isFinite(mktTotal) ? mktTotal : 2.65,
-          rho: rhoDC, lamH, lamA,
-          trials: simTrials,
-          seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
-        });
-        const zenSoc = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, rho: rhoDC, lamH, lamA, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
-        const dcShareH = pTot > 0 ? ((pWinH + 0.5 * pTie) / pTot) : 0.5;
-        const dcDraw = pTot > 0 ? (pTie / pTot) : clampProb((mPD + d3PD + (fbSimSoc.pDraw ?? 0)) / 3);
-        dcDrawProb = clampProb(0.34 * dcDraw + 0.22 * mPD + 0.18 * d3PD + 0.16 * fbSimSoc.pDraw + 0.10 * (zenSoc?.pDraw ?? fbSimSoc.pDraw));
-        const soccerWinShareH = clampProb(0.34 * dcShareH + 0.22 * (mPH + 0.5 * mPD) + 0.18 * (d3PH + 0.5 * d3PD) + 0.16 * fbSimSoc.winShareHome + 0.10 * (zenSoc?.winShareHome ?? fbSimSoc.winShareHome));
-        // Pyth is a win probability. Convert it to the same expected-points-share
-        // scale as the other soccer components before blending.
-        const pythShare = toPointsShare(pythOrLog5, dcDrawProb);
-        sportModelProbHome = clampProb(0.72 * soccerWinShareH + 0.28 * pythShare);
-        soccerModels = {
-          homeMetric: "EXPECTED_POINTS_SHARE",
-          dcHome: Number((dcShareH * 100).toFixed(1)),
-          dcDraw: Number((dcDraw * 100).toFixed(1)),
-          marbHome: Number(((mPH + 0.5 * mPD) * 100).toFixed(1)),
-          marbDraw: Number((mPD * 100).toFixed(1)),
-          d3Home: Number(((d3PH + 0.5 * d3PD) * 100).toFixed(1)),
-          d3Draw: Number((d3PD * 100).toFixed(1)),
-          footballsimHome: Number((fbSimSoc.winShareHome * 100).toFixed(1)),
-          footballsimDraw: Number((fbSimSoc.pDraw * 100).toFixed(1)),
-          zenHome: Number(((zenSoc?.winShareHome ?? fbSimSoc.winShareHome) * 100).toFixed(1)),
-          zenDraw: Number(((zenSoc?.pDraw ?? fbSimSoc.pDraw) * 100).toFixed(1)),
-          xG: `${fbSimSoc.xGAway}-${fbSimSoc.xGHome}`
-        };
-      } else if (sportCat === "hockey") {
-        // NHL 3-on-3 OT + shootout edge tilted by Elo differential and slight home-ice last-change edge
-        const otWinHome = clampProb(0.515 + 0.32 * (eloProbHome - 0.5));
-        const regOtProb = pTot > 0 ? ((pWinH + otWinHome * pTie) / pTot) : 0.5;
-        sportModelProbHome = clampProb(0.65 * regOtProb + 0.35 * pythOrLog5);
-      } else {
-        sportModelProbHome = pTot > 0 ? clampProb(0.65 * ((pWinH + 0.5 * pTie) / pTot) + 0.35 * pythOrLog5) : 0.5;
-      }
-    } else if (sportCat === "basketball") {
-      // Pace-adjusted Net Efficiency + basket-simulation + ZenGM + Pythagorean Log5
-      const b2bPts = (restH <= 30 ? -1.8 : 0) - (restA <= 30 ? -1.8 : 0);
-      const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + (isNeutral ? 0 : base.homeAdv) + b2bPts;
-      effSimMargin = 0.65 * expectedMargin + 0.35 * netEffMargin;
-      const paceFactor = clamp(0.25 * (featH.atk + featH.def + featA.atk + featA.def), 0.90, 1.10);
-      projTotal = hasLivePointTotal ? (0.76 * mktTotal + 0.24 * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
-      const bSim = simulateBasketSim({
-        featH, featA, leagueCode, projTotal, expectedMargin: effSimMargin, restH, restA,
-        trials: simTrials,
-        seedKey: `${gameObj?.id || ""}|basketsim|${awayName}@${homeName}`
-      });
-      const zenB = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
-      const baseBballP = clampProb(0.60 * normalCDF(effSimMargin, 0, baseSigma) + 0.40 * log5WinProb(pH, pA));
-      sportModelProbHome = clampProb(0.55 * baseBballP + 0.28 * bSim.pHome + 0.17 * (zenB ? zenB.pHome : baseBballP));
-    } else if (sportCat === "football") {
-      // fbsimcore drive/play state-machine + ZenGM + Gaussian margin
-      const fbCore = simulateFbSimCore({
-        featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin,
-        trials: simTrials,
-        seedKey: `${gameObj?.id || ""}|fbsimcore|${awayName}@${homeName}`
-      });
-      const zenF = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
-      const baseFbP = clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
-      sportModelProbHome = clampProb(0.50 * baseFbP + 0.32 * fbCore.pHome + 0.18 * (zenF ? zenF.pHome : baseFbP));
-    } else {
-      sportModelProbHome = clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
+      return clampProb(normalCDF(sgDiff, 0, 2.75));
     }
-    if (sportCat === "baseball" || sportCat === "hockey") {
-      const zenOther = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
-      if (zenOther) sportModelProbHome = clampProb(0.82 * sportModelProbHome + 0.18 * zenOther.pHome);
-    }
+    return clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
+  }
 
-    const mcGameSim = runGameMonteCarloSimulator({
-      awayName, homeName, sportCat, leagueCode,
-      projTotal, expectedMargin: effSimMargin, baseSigma,
-      lamH: dcLamH, lamA: dcLamA, rho: mcRho,
-      spreadNum: parsedSpreadNum, mktTotal,
-      trials: mcTrials,
-      seedKey: `${gameObj?.id || ""}|${sportCat}|${awayName}@${homeName}`
-    });
-    if (mcGameSim) {
-      sportModelProbHome = blendLogitProbability(sportModelProbHome, mcGameSim.mcWinProbHome, 0.35);
-      if (dcOverProb === null && Number.isFinite(mcGameSim.mcOverProb)) {
-        dcOverProb = mcGameSim.mcOverProb;
-        dcUnderProb = clampProb(1 - dcOverProb);
-      }
-    }
-
-    const empW = getEmpiricalWeights();
-    // Soccer uses an expected-points-share target. Elo/Glicko are score
-    // expectations; convert the LGB win probability to the same scale.
-    const soccerDrawForShare = sportCat === "soccer" && Number.isFinite(dcDrawProb) ? dcDrawProb : 0;
-    const lgbShareHome = sportCat === "soccer" ? toPointsShare(lgbProbHome, soccerDrawForShare) : lgbProbHome;
-    const ratingComposite = clampProb(1 / (1 + Math.exp(-(empW.wElo * safeLogit(eloProbHome) + empW.wGlicko * safeLogit(glickoProbHome) + empW.wLgb * safeLogit(lgbShareHome)))));
+  function computeBetBetterAdjustment({ sportCat, aNorm, hNorm, dcDrawProb, sportModelProbHome, baseSigma, srsH, srsA }) {
     let bbPredLogitAdj = 0, bbModelUsed = Boolean(srsH || srsA);
     let bbPredSwapped = false;
     const bbPredMatch = (state.betBetterPredictions || []).find(p => {
@@ -490,48 +521,45 @@
       if (pA && pH && pA === hNorm && pH === aNorm) { bbPredSwapped = true; return true; }
       return false;
     });
-    if (bbPredMatch) {
-      const explicitHomeProb = bbPredMatch.home_win_prob ?? bbPredMatch.prob_home;
-      const bbProbRawNum = Number(String(explicitHomeProb ?? bbPredMatch.win_prob ?? bbPredMatch.winProbabilityPct ?? "").replace(/%/g, ""));
-      let bbProbNorm = Number.isFinite(bbProbRawNum) ? (bbProbRawNum > 1 ? bbProbRawNum / 100 : bbProbRawNum) : NaN;
-      if (Number.isFinite(bbProbNorm)) {
-        if (explicitHomeProb !== undefined && explicitHomeProb !== null) {
-          if (bbPredSwapped) bbProbNorm = 1 - bbProbNorm;
-        } else if (bbPredMatch.team) {
-          const pickNorm = normalizeTeamKey(bbPredMatch.team);
-          if (pickNorm && pickNorm === aNorm) bbProbNorm = 1 - bbProbNorm;
-        } else if (bbPredSwapped) {
-          bbProbNorm = 1 - bbProbNorm;
-        }
-      }
-      let bbAwaySc = Number(bbPredMatch.away_score ?? bbPredMatch.pred_away ?? bbPredMatch.predicted_away ?? bbPredMatch.away_proj);
-      let bbHomeSc = Number(bbPredMatch.home_score ?? bbPredMatch.pred_home ?? bbPredMatch.predicted_home ?? bbPredMatch.home_proj);
-      if (bbPredSwapped) { const tmp = bbAwaySc; bbAwaySc = bbHomeSc; bbHomeSc = tmp; }
-      if (Number.isFinite(bbProbNorm) && bbProbNorm > 0.01 && bbProbNorm < 0.99) {
-        bbPredLogitAdj = clamp(0.18 * (safeLogit(bbProbNorm) - safeLogit(sportModelProbHome)), -0.35, 0.35);
-        bbModelUsed = true;
-      } else if (Number.isFinite(bbAwaySc) && Number.isFinite(bbHomeSc) && (bbAwaySc + bbHomeSc) > 0) {
-        const bbScoreProbH = clampProb(normalCDF(bbHomeSc - bbAwaySc, 0, baseSigma));
-        bbPredLogitAdj = clamp(0.18 * (safeLogit(bbScoreProbH) - safeLogit(sportModelProbHome)), -0.35, 0.35);
-        bbModelUsed = true;
+    if (!bbPredMatch) return { bbPredLogitAdj, bbModelUsed };
+    const explicitHomeProb = bbPredMatch.home_win_prob ?? bbPredMatch.prob_home;
+    const bbProbRawNum = Number(String(explicitHomeProb ?? bbPredMatch.win_prob ?? bbPredMatch.winProbabilityPct ?? "").replace(/%/g, ""));
+    let bbProbNorm = Number.isFinite(bbProbRawNum) ? (bbProbRawNum > 1 ? bbProbRawNum / 100 : bbProbRawNum) : NaN;
+    if (Number.isFinite(bbProbNorm)) {
+      if (explicitHomeProb !== undefined && explicitHomeProb !== null) {
+        if (bbPredSwapped) bbProbNorm = 1 - bbProbNorm;
+      } else if (bbPredMatch.team) {
+        const pickNorm = normalizeTeamKey(bbPredMatch.team);
+        if (pickNorm && pickNorm === aNorm) bbProbNorm = 1 - bbProbNorm;
+      } else if (bbPredSwapped) {
+        bbProbNorm = 1 - bbProbNorm;
       }
     }
-    const outerW = getOuterBlendWeights(sportCat, Number.isFinite(parsedSpreadNum) || Number.isFinite(parsedBaseProb));
-    const modelWeightSum = Math.max(1e-6, outerW.wRating + outerW.wSport);
-    const modelOnlyRaw = clampProb(1 / (1 + Math.exp(-((outerW.wRating / modelWeightSum) * safeLogit(ratingComposite) + (outerW.wSport / modelWeightSum) * safeLogit(sportModelProbHome) + 0.15 * srsLogitAdj + bbPredLogitAdj + sitMod.logitAdj))));
-    const modelCalibrated = calibrateProbability(modelOnlyRaw, sportCat);
-    const baseForEnsemble = sportCat === "soccer" && baseProbIsWinProb ? toPointsShare(effBaseProbHome, dcDrawProb) : effBaseProbHome;
-    const ensembleHome = clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))));
-    const ensembleAway = clampProb(1 - ensembleHome);
+    let bbAwaySc = Number(bbPredMatch.away_score ?? bbPredMatch.pred_away ?? bbPredMatch.predicted_away ?? bbPredMatch.away_proj);
+    let bbHomeSc = Number(bbPredMatch.home_score ?? bbPredMatch.pred_home ?? bbPredMatch.predicted_home ?? bbPredMatch.home_proj);
+    if (bbPredSwapped) { const tmp = bbAwaySc; bbAwaySc = bbHomeSc; bbHomeSc = tmp; }
+    if (Number.isFinite(bbProbNorm) && bbProbNorm > 0.01 && bbProbNorm < 0.99) {
+      // BetBetter win probability is converted to points share for soccer.
+      const bbTargetShare = sportCat === "soccer" ? soccerPointsFromTwoWay(bbProbNorm, dcDrawProb) : bbProbNorm;
+      bbPredLogitAdj = clamp(0.18 * (safeLogit(bbTargetShare) - safeLogit(sportModelProbHome)), -0.35, 0.35);
+      bbModelUsed = true;
+    } else if (Number.isFinite(bbAwaySc) && Number.isFinite(bbHomeSc) && (bbAwaySc + bbHomeSc) > 0) {
+      const bbScoreProbH = clampProb(normalCDF(bbHomeSc - bbAwaySc, 0, baseSigma));
+      const bbScoreShare = sportCat === "soccer" ? soccerPointsFromTwoWay(bbScoreProbH, dcDrawProb) : bbScoreProbH;
+      bbPredLogitAdj = clamp(0.18 * (safeLogit(bbScoreShare) - safeLogit(sportModelProbHome)), -0.35, 0.35);
+      bbModelUsed = true;
+    }
+    return { bbPredLogitAdj, bbModelUsed };
+  }
 
-    // Lock expectedMargin & projected scores to final calibrated ensemble probability + spread anchor.
-    // For soccer, ensembleHome is an expected points share; probit is a strength-to-margin link here.
-    const probImpliedMargin = probit(ensembleHome) * baseSigma;
-    const lockedMargin = Number((Number.isFinite(parsedSpreadNum) ? (0.55 * probImpliedMargin + 0.45 * expectedMargin) : probImpliedMargin).toFixed(2));
+  function computeProjectedScores({
+    sportCat, ensembleHome, ensembleAway, lockedMargin, base, projTotal, rawOu, dcLamH, dcLamA,
+    gameObj = null, tennisFormat = null
+  }) {
     let rawHome, rawAway, simHomeScore, simAwayScore;
     if (sportCat === "tennis" || sportCat === "esports") {
-      const bestOf5 = sportCat === "tennis"
-        ? Number(gameObj?.bestOf) === 5
+      const bestOf5 = sportCat === "tennis" && tennisFormat
+        ? Boolean(tennisFormat.bestOf5)
         : Number(gameObj?.bestOf) === 5;
       const maxWin = bestOf5 ? 3 : 2;
       const pFav = Math.max(ensembleHome, ensembleAway);
@@ -605,6 +633,167 @@
         else simAwayScore += 1;
       }
     }
+    return { rawHome, rawAway, simHomeScore, simAwayScore };
+  }
+
+  function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj, baseProbIsWinProb = false }) {
+    const base = getLeagueScoringBaseline(sportCat, leagueCode);
+    const trialPlan = typeof resolveMcTrialBudget === "function"
+      ? resolveMcTrialBudget(state.dataSettings?.mcTrials, sportCat, SPORT_MODELS)
+      : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 120, 1500), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 150, 2000) };
+    const simTrials = trialPlan.simTrials;
+    const mcTrials = trialPlan.mcTrials;
+    const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
+    const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
+    const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
+    const effBaseProbHome = Number.isFinite(parsedBaseProb) ? clampProb(parsedBaseProb) : 0.53;
+    const aNorm = normalizeTeamKey(awayName), hNorm = normalizeTeamKey(homeName);
+    const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
+    const isNeutral = Boolean(gameObj?.neutralSite);
+    const rosterScratch = typeof computeRosterScratchEloDelta === "function"
+      ? computeRosterScratchEloDelta(sportCat, awayName, homeName)
+      : { eloDeltaHome: 0, spreadDeltaHome: 0, awayScratches: 0, homeScratches: 0 };
+    const simCacheKey = buildMatchupCacheKey({
+      sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
+      parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch
+    });
+    if (matchupSimCache.has(simCacheKey)) {
+      _cacheStats.hits++;
+      return matchupSimCache.get(simCacheKey);
+    }
+    _cacheStats.misses++;
+
+    const teamCtx = resolveTeamStrengthContext({
+      awayName, homeName, sportCat, leagueCode, gameObj, recA, recH, aNorm, hNorm,
+      aKey, hKey, isNeutral, rosterScratch, base
+    });
+    const {
+      featH, featA, eloH, eloA, g2H, g2A, hfaElo, restH, restA, eloProbHome, glickoProbHome,
+      pH, pA, pythProbHome, lgbProbHome, spforgeAdj, spforgeLogitAdj, srsH, srsA, srsLogitAdj,
+      baseSigma, rawOu, hasLivePointTotal, mktTotal, envTotal, sitMod, projTotal
+    } = teamCtx;
+    // Margin with the parsed spread anchor.
+    const spreadAnchorMargin = Number.isFinite(parsedSpreadNum) ? -parsedSpreadNum : probit(effBaseProbHome) * baseSigma;
+    const lockedExpectedMargin = Number((Number.isFinite(parsedSpreadNum) ? (0.62 * spreadAnchorMargin + 0.38 * teamCtx.envMargin) : teamCtx.envMargin).toFixed(2));
+    const preHome = Math.max(base.minTeam, (projTotal + lockedExpectedMargin) * 0.5);
+    const preAway = Math.max(base.minTeam, (projTotal - lockedExpectedMargin) * 0.5);
+
+    let sportModelProbHome, dcLamH = null, dcLamA = null, mcRho = null, dcOverProb = null, dcUnderProb = null, dcDrawProb = null, soccerModels = null, tennisDetail = null;
+    let effSimMargin = lockedExpectedMargin, simProjTotal = projTotal, tennisFormat = null;
+
+    if (sportCat === "tennis") {
+      const tennis = resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj });
+      sportModelProbHome = tennis.sportModelProbHome;
+      tennisDetail = tennis.tennisDetail;
+      tennisFormat = tennis.formatMeta;
+    } else if (sportCat === "racing" || sportCat === "esports" || sportCat === "mma" || sportCat === "boxing" || sportCat === "golf") {
+      sportModelProbHome = resolveOtherModel({
+        sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
+        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome
+      });
+    } else if (sportCat === "soccer" || sportCat === "hockey" || sportCat === "baseball") {
+      const dcFit = (sportCat === "soccer" || sportCat === "hockey") ? (ratingStore.dcParams?.[sportCat] || fitDixonColesForSport(sportCat, state.scores)) : null;
+      const spModelCfg = SPORT_MODELS[sportCat] || {};
+      if (sportCat === "soccer") {
+        const lambs = dcTeamLambdas({ dcFit, hNorm, aNorm, preHome, preAway, base, isNeutral, sportCat });
+        dcLamH = lambs.lamH; dcLamA = lambs.lamA;
+        const rhoDC = dcFit?.rho ?? spModelCfg.rhoDefault ?? -0.11;
+        mcRho = rhoDC;
+        const pythOrLog5 = pythProbHome;
+        const soccer = resolveSoccerModel({
+          gameObj, awayName, homeName, base, simTrials, featH, featA, eloH, eloA,
+          g2H, g2A, hfaElo, glickoProbHome, pythProbHome,
+          lamH: dcLamH, lamA: dcLamA, rhoDC, mktTotal, projTotal, pythOrLog5
+        });
+        sportModelProbHome = soccer.sportModelProbHome;
+        soccerModels = soccer.soccerModels;
+        dcOverProb = soccer.dcOverProb;
+        dcUnderProb = soccer.dcUnderProb;
+        dcDrawProb = soccer.dcDrawProb;
+      } else {
+        const hb = resolveHockeyBaseballModel({
+          sportCat, dcFit, base, hNorm, aNorm, preHome, preAway, isNeutral,
+          projTotal, mktTotal, pythProbHome, pH, pA, eloProbHome, spModelCfg
+        });
+        sportModelProbHome = hb.sportModelProbHome;
+        dcLamH = hb.dcLamH; dcLamA = hb.dcLamA; mcRho = hb.mcRho;
+        dcOverProb = hb.dcOverProb; dcUnderProb = hb.dcUnderProb; dcDrawProb = hb.dcDrawProb;
+      }
+    } else if (sportCat === "basketball") {
+      const bb = resolveBasketballModel({
+        featH, featA, base, expectedMargin: lockedExpectedMargin, isNeutral, restH, restA,
+        hasLivePointTotal, mktTotal, envTotal, projTotal, leagueCode, simTrials, gameObj,
+        awayName, homeName, eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA
+      });
+      sportModelProbHome = bb.sportModelProbHome;
+      effSimMargin = bb.effSimMargin;
+      simProjTotal = bb.projTotal;
+    } else if (sportCat === "football") {
+      sportModelProbHome = resolveFootballModel({
+        featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin: lockedExpectedMargin,
+        simTrials, gameObj, awayName, homeName, g2H, g2A, hfaElo, baseSigma, pythProbHome
+      });
+    } else {
+      sportModelProbHome = resolveOtherModel({
+        sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
+        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome
+      });
+    }
+    if (sportCat === "baseball" || sportCat === "hockey") {
+      const zenOther = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+      if (zenOther) sportModelProbHome = clampProb(0.82 * sportModelProbHome + 0.18 * zenOther.pHome);
+    }
+
+    const mcGameSim = runGameMonteCarloSimulator({
+      awayName, homeName, sportCat, leagueCode,
+      projTotal: simProjTotal, expectedMargin: effSimMargin, baseSigma,
+      lamH: dcLamH, lamA: dcLamA, rho: mcRho,
+      spreadNum: parsedSpreadNum, mktTotal,
+      trials: mcTrials,
+      seedKey: `${gameObj?.id || ""}|${sportCat}|${awayName}@${homeName}`
+    });
+    if (mcGameSim) {
+      // Soccer model blends use expected points share; other sports use win probability.
+      const mcModelProb = sportCat === "soccer" && Number.isFinite(Number(mcGameSim.mcPointsShareHome))
+        ? Number(mcGameSim.mcPointsShareHome)
+        : mcGameSim.mcWinProbHome;
+      sportModelProbHome = blendLogitProbability(sportModelProbHome, mcModelProb, 0.35);
+      if (sportCat === "soccer" && soccerModels) {
+        soccerModels.mcHome = Number((Number(mcModelProb) * 100).toFixed(1));
+        soccerModels.mcWinHome = Number((Number(mcGameSim.mcWinProbHome) * 100).toFixed(1));
+        soccerModels.mcDraw = Number((Number(mcGameSim.mcDrawProb) * 100).toFixed(1));
+      }
+      if (dcOverProb === null && Number.isFinite(mcGameSim.mcOverProb)) {
+        dcOverProb = mcGameSim.mcOverProb;
+        dcUnderProb = clampProb(1 - dcOverProb);
+      }
+    }
+
+    const empW = getEmpiricalWeights();
+    // Soccer uses an expected-points-share target. LGB win probability is
+    // converted to the same scale.
+    const soccerDrawForShare = sportCat === "soccer" && Number.isFinite(dcDrawProb) ? dcDrawProb : 0;
+    const lgbShareHome = sportCat === "soccer" ? soccerPointsFromWin(lgbProbHome, soccerDrawForShare) : lgbProbHome;
+    const ratingComposite = clampProb(1 / (1 + Math.exp(-(empW.wElo * safeLogit(eloProbHome) + empW.wGlicko * safeLogit(glickoProbHome) + empW.wLgb * safeLogit(lgbShareHome)))));
+    const bb = computeBetBetterAdjustment({ sportCat, aNorm, hNorm, dcDrawProb, sportModelProbHome, baseSigma, srsH, srsA });
+    const bbPredLogitAdj = bb.bbPredLogitAdj, bbModelUsed = bb.bbModelUsed;
+
+    const outerW = getOuterBlendWeights(sportCat, Number.isFinite(parsedSpreadNum) || Number.isFinite(parsedBaseProb));
+    const modelWeightSum = Math.max(1e-6, outerW.wRating + outerW.wSport);
+    const modelOnlyRaw = clampProb(1 / (1 + Math.exp(-((outerW.wRating / modelWeightSum) * safeLogit(ratingComposite) + (outerW.wSport / modelWeightSum) * safeLogit(sportModelProbHome) + 0.15 * srsLogitAdj + bbPredLogitAdj + sitMod.logitAdj))));
+    const modelCalibrated = calibrateProbability(modelOnlyRaw, sportCat);
+    const baseForEnsemble = sportCat === "soccer" && baseProbIsWinProb ? soccerPointsFromTwoWay(effBaseProbHome, dcDrawProb) : effBaseProbHome;
+    const ensembleHome = clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))));
+    const ensembleAway = clampProb(1 - ensembleHome);
+
+    // Lock expectedMargin & projected scores to final calibrated ensemble probability + spread anchor.
+    // For soccer, ensembleHome is an expected points share; probit is a strength-to-margin link here.
+    const probImpliedMargin = probit(ensembleHome) * baseSigma;
+    const lockedMargin = Number((Number.isFinite(parsedSpreadNum) ? (0.55 * probImpliedMargin + 0.45 * lockedExpectedMargin) : probImpliedMargin).toFixed(2));
+    const scores = computeProjectedScores({
+      sportCat, ensembleHome, ensembleAway, lockedMargin, base, projTotal: simProjTotal,
+      rawOu, dcLamH, dcLamA, gameObj, tennisFormat
+    });
 
     const subModels = [effBaseProbHome, eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
     const favoredHome = ensembleHome >= 0.5;
@@ -614,7 +803,17 @@
     const modelPct = Number(clamp(0.65 * empConf + 0.35 * ((aligned / subModels.length) * 100 - dispersion * 30), 50, 99).toFixed(1));
     const favoredSide = ensembleHome >= 0.5 ? "home" : "away";
 
-    const simResult = { hasLivePointTotal, totalSource: hasLivePointTotal ? "BOOK" : "BASELINE_ESTIMATE", simAwayScore, simHomeScore, rawAway, rawHome, expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal, totalSigma: base.totalSigma, probHome: ensembleHome, probAway: ensembleAway, probHomeSemantics: sportCat === "soccer" ? "EXPECTED_POINTS_SHARE" : "WIN_PROBABILITY", dcOverProb, dcUnderProb, dcDrawProb, soccerModels, bbModelUsed, mcGameSim, situational: sitMod, modelPct, favoredSide, modelFamily: (SPORT_MODELS[sportCat] || SPORT_MODELS.other).family };
+    const simResult = {
+      hasLivePointTotal, totalSource: hasLivePointTotal ? "BOOK" : "BASELINE_ESTIMATE",
+      simAwayScore: scores.simAwayScore, simHomeScore: scores.simHomeScore,
+      rawAway: scores.rawAway, rawHome: scores.rawHome,
+      expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal,
+      totalSigma: base.totalSigma, probHome: ensembleHome, probAway: ensembleAway,
+      probHomeSemantics: sportCat === "soccer" ? "EXPECTED_POINTS_SHARE" : "WIN_PROBABILITY",
+      dcOverProb, dcUnderProb, dcDrawProb, soccerModels, tennis: tennisDetail, tennisFormat,
+      bbModelUsed, mcGameSim, situational: sitMod, modelPct, favoredSide,
+      modelFamily: (SPORT_MODELS[sportCat] || SPORT_MODELS.other).family
+    };
     matchupSimCache.set(simCacheKey, simResult);
     return simResult;
   }

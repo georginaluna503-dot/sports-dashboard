@@ -76,6 +76,48 @@ describe("App UI integration (DOM stub)", () => {
     assert.equal(btn.disabled, false);
   });
 
+  it("shows tennis set/tiebreak detail and separate soccer draw probability in the odds modal", async () => {
+    const { sandbox, getEl } = loadAppUi();
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    state.activeTab = "markets";
+    state.props = [];
+    state.betBetterProps = [];
+    const tennisGame = gameFixture({
+      id: "g-tennis-modal", sport: "tennis", league: "ATP", away: "Player B", awayFull: "Player B",
+      home: "Player A", homeFull: "Player A", homeMl: -220, awayMl: 180, homeSpread: null,
+      overUnder: null, allOdds: [{ providerName: "DraftKings", homeMl: -220, awayMl: 180 }]
+    });
+    state.scores = [tennisGame];
+    sandbox.window.renderAll();
+    const tennisInfo = { dataset: { infoGameId: "g-tennis-modal" } };
+    dispatch(getEl("marketsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-game-info" ? tennisInfo : null) },
+      stopPropagation() {}
+    });
+    const tennisHtml = getEl("oddsModalBody").innerHTML;
+    assert.ok(tennisHtml.includes("Tennis Markov Model"), "Tennis modal must show the Markov model box");
+    assert.ok(tennisHtml.includes("Set Win:") && tennisHtml.includes("Deciding-Set Tiebreak:"), "Tennis modal must show set and tiebreak probabilities");
+    assert.ok(tennisHtml.includes("Super Tiebreak"), "ATP deciding set must show the super tiebreak mode");
+
+    const soccerGame = gameFixture({
+      id: "g-soccer-modal", sport: "soccer", league: "EPL", away: "CHE", awayFull: "Chelsea",
+      home: "ARS", homeFull: "Arsenal", homeMl: -150, awayMl: 130, drawMl: 240,
+      homeSpread: -0.5, overUnder: 2.6,
+      allOdds: [{ providerName: "DraftKings", homeMl: -150, awayMl: 130, drawMl: 240, spread: -0.5, homeSpreadOdds: -110, awaySpreadOdds: -110, overUnder: 2.6 }]
+    });
+    state.scores = [soccerGame];
+    sandbox.window.renderAll();
+    const soccerInfo = { dataset: { infoGameId: "g-soccer-modal" } };
+    dispatch(getEl("marketsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-game-info" ? soccerInfo : null) },
+      stopPropagation() {}
+    });
+    const soccerHtml = getEl("oddsModalBody").innerHTML;
+    assert.ok(/Draw \d+\.\d%/.test(soccerHtml), "Soccer MC box must show draw probability separately from win probability");
+    assert.ok(soccerHtml.includes("Win Prob:"), "Soccer modal must keep the win probability row");
+  });
+
   it("renders every dashboard tab without throwing", async () => {
     const { sandbox } = loadAppUi();
     await settle(30);

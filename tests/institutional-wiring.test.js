@@ -26,7 +26,7 @@ function loadEngine(customState = {}) {
   vm.createContext(sandbox);
   for (const f of [
     "kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js",
-    "sim-tennis.js", "sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js",
+    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js",
     "quant-engine.js"
   ]) {
@@ -287,6 +287,51 @@ describe("Institutional wiring suite", () => {
     assert.equal(state.props.length, 0);
   });
 
+  it("scores local calibration snapshots with ECE and log-loss against the market baseline", () => {
+    const { sandbox } = loadEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox, { filename: "backtest-harness.js" });
+    const BH = sandbox.window.BacktestHarness;
+    assert.equal(BH.brierScore([0.5, 0.5], [1, 0]), 0.25);
+    assert.ok(Math.abs(BH.logLoss([0.5, 0.5], [1, 0]) - Math.log(2)) < 1e-12);
+    assert.ok(Math.abs(BH.expectedCalibrationError([0.8, 0.8], [1, 0], 5) - 0.3) < 1e-9);
+    assert.equal(BH.expectedCalibrationError([0.5, 0.5], [1, 0], 5), 0);
+
+    const teams = ["BOS", "LAL", "MIA", "DEN", "GSW", "PHX", "MIL", "NYK"];
+    const games = Array.from({ length: 10 }, (_, i) => {
+      const home = teams[i % teams.length], away = teams[(i + 3) % teams.length];
+      const hs = 100 + (i * 5) % 18, as = 96 + (i * 3) % 15;
+      return {
+        id: `cal_${i}`, sport: "basketball", league: "NBA",
+        home, away, homeTeam: home, awayTeam: away,
+        homeScore: hs === as ? hs + 1 : hs, awayScore: as,
+        openHomeOdds: -110 - (i % 3) * 10, openAwayOdds: -110 + (i % 2) * 20,
+        closeHomeOdds: -120 - (i % 4) * 5, closeAwayOdds: 105 + (i % 3) * 10,
+        dateMs: 1700000000000 + i * 3 * 86400000,
+        startTimestamp: 1700000000000 + i * 3 * 86400000,
+        status: "Final", completed: true, source: "ESPN"
+      };
+    });
+    const res = BH.runMatchupBacktest(games, { evThreshold: -1, minGamesGate: 5, minBetsGate: 1 });
+    assert.equal(res.count, 10);
+    for (const key of ["brier", "logLoss", "ece", "marketBrier", "marketLogLoss", "marketEce"]) {
+      assert.ok(Number.isFinite(res[key]), `${key} must be finite`);
+    }
+    assert.equal(res.marketBaseline.games, 10);
+    assert.equal(res.sampleGate.passed, true);
+    assert.ok(Number.isFinite(res.bssPct));
+    assert.equal(res.warnings.length, 0, "Complete local snapshots must not raise warnings");
+
+    const suite = BH.runFullSuite({ games, props: [], source: "local-espn-snapshot" });
+    assert.equal(suite.source, "local-espn-snapshot");
+    assert.equal(suite.matchups.count, 10);
+    assert.ok(suite.calibration, "Local snapshot suite must produce a calibration record");
+    assert.equal(suite.calibration.sampleCount, 10);
+    assert.equal(suite.calibration.target, "home-win-or-expected-points-share");
+    assert.equal(suite.calibration.sampleGate.passed, false, "10 games stay below the 30-game calibration gate");
+    assert.equal(suite.calibration.evaluationScope, "in-sample-not-held-out");
+    assert.ok(Number.isFinite(suite.calibration.brierCal) && Number.isFinite(suite.calibration.eceCal));
+  });
+
   it("keeps split-module APIs (sim-tennis, sim-models, engine-golf) working", () => {
     const tennis = require(path.join(root, "sim-tennis.js"));
     const sim = require(path.join(root, "sim-models.js"));
@@ -386,6 +431,25 @@ describe("Institutional wiring suite", () => {
     }
     const ppTwo = 0.5 * (tLo + tHi);
     assert.ok(Math.abs(SIM.tennisTwoServerMatchProb(ppTwo, false, true, 0.07) - twoServerTarget) < 0.002, "Two-server inversion must round-trip");
+    const detail = SIM.tennisTwoServerMatchDetail(ppTwo, false, true, 0.07);
+    assert.ok(Math.abs(detail.pMatchHome - twoServerTarget) < 0.002);
+    assert.ok(detail.pSetHome > 0.5 && detail.pTiebreakHome > 0.5, "Favorite must win more than half of sets and deciding tiebreaks");
+    assert.ok(Math.abs(detail.pTiebreakHome - SIM.tennisSuperTiebreakProb(ppTwo, 10)) < 1e-12);
+    assert.equal(detail.finalSetSuperTiebreak, true);
+    const tennisSim = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player B", homeName: "Player A", sportCat: "tennis", leagueCode: "ATP",
+      baseProbHome: 0.68, baseProbIsWinProb: true, gameObj: { id: "tennis-detail-atp", league: "ATP", bestOf: 3 }
+    });
+    assert.ok(tennisSim.tennis && Number.isFinite(tennisSim.tennis.pMatchHome), "Tennis simulation must expose match detail");
+    assert.equal(tennisSim.tennis.bestOf5, false);
+    assert.equal(tennisSim.tennis.finalSetSuperTiebreak, true);
+    assert.ok(tennisSim.tennis.pSetHome > 0.5 && tennisSim.tennis.pTiebreakHome > 0.5);
+    const wimbledonSim = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player B", homeName: "Player A", sportCat: "tennis", leagueCode: "Wimbledon",
+      baseProbHome: 0.68, baseProbIsWinProb: true, gameObj: { id: "tennis-detail-wim", league: "Wimbledon", bestOf: 5 }
+    });
+    assert.equal(wimbledonSim.tennis.bestOf5, true);
+    assert.equal(wimbledonSim.tennis.finalSetSuperTiebreak, false, "Grand slam final sets use advantage, not a super tiebreak");
 
     const bb = QE.runGameMonteCarloSimulator({
       awayName: "A", homeName: "B", sportCat: "basketball", leagueCode: "NBA",
@@ -445,8 +509,12 @@ describe("Institutional wiring suite", () => {
       featH: { atk: 1.0, def: 1.0 }, featA: { atk: 1.0, def: 1.3 },
       eloH: 1500, eloA: 1500, mktTotal: 2.65, rho: -0.1, trials: 800, seedKey: "xG-def-direction"
     });
-    assert.ok(vsWeakDef.xGHome > vsStrongDef.xGHome + 0.3,
+    assert.ok(vsWeakDef.xGHome > vsStrongDef.xGHome + 0.15,
       `Weaker opponent defense must raise home xG (${vsWeakDef.xGHome} vs ${vsStrongDef.xGHome})`);
+    assert.ok(Math.abs(vsWeakDef.xGHome + vsWeakDef.xGAway - 2.65) < 0.15,
+      `Match total xG must stay anchored to mktTotal (${vsWeakDef.xGHome + vsWeakDef.xGAway})`);
+    assert.ok(Math.abs(vsStrongDef.xGHome + vsStrongDef.xGAway - 2.65) < 0.15,
+      `Strong-defense match total xG must stay anchored (${vsStrongDef.xGHome + vsStrongDef.xGAway})`);
     const vsStrongHomeDef = SIM.simulateFootballSim({
       featH: { atk: 1.0, def: 0.8 }, featA: { atk: 1.0, def: 1.0 },
       eloH: 1500, eloA: 1500, mktTotal: 2.65, rho: -0.1, trials: 800, seedKey: "xG-away-def-direction"
@@ -455,8 +523,20 @@ describe("Institutional wiring suite", () => {
       featH: { atk: 1.0, def: 1.3 }, featA: { atk: 1.0, def: 1.0 },
       eloH: 1500, eloA: 1500, mktTotal: 2.65, rho: -0.1, trials: 800, seedKey: "xG-away-def-direction"
     });
-    assert.ok(vsWeakHomeDef.xGAway > vsStrongHomeDef.xGAway + 0.2,
+    assert.ok(vsWeakHomeDef.xGAway > vsStrongHomeDef.xGAway + 0.15,
       `Weaker home defense must raise away xG (${vsWeakHomeDef.xGAway} vs ${vsStrongHomeDef.xGAway})`);
+    const highTotal = SIM.simulateFootballSim({
+      featH: { atk: 1.0, def: 1.0 }, featA: { atk: 1.0, def: 1.0 },
+      eloH: 1500, eloA: 1500, mktTotal: 3.2, rho: -0.1, trials: 600, seedKey: "xG-total-anchor"
+    });
+    const lowTotal = SIM.simulateFootballSim({
+      featH: { atk: 1.0, def: 1.0 }, featA: { atk: 1.0, def: 1.0 },
+      eloH: 1500, eloA: 1500, mktTotal: 2.2, rho: -0.1, trials: 600, seedKey: "xG-total-anchor"
+    });
+    assert.ok(Math.abs(highTotal.xGHome + highTotal.xGAway - 3.2) < 0.2,
+      `High mktTotal must anchor total xG (${highTotal.xGHome + highTotal.xGAway})`);
+    assert.ok(Math.abs(lowTotal.xGHome + lowTotal.xGAway - 2.2) < 0.2,
+      `Low mktTotal must anchor total xG (${lowTotal.xGHome + lowTotal.xGAway})`);
 
     const dc0 = QE.runGameMonteCarloSimulator({
       awayName: "A", homeName: "B", sportCat: "soccer", leagueCode: "EPL",
@@ -494,5 +574,189 @@ describe("Institutional wiring suite", () => {
     assert.equal(soccerRow.consensusMeta.synthetic, true);
     assert.ok(soccerRow.consensusMeta.effectiveHold > 0.025 && soccerRow.consensusMeta.effectiveHold < 0.08,
       `Soccer 3-way consensus hold must be realistic, got ${soccerRow.consensusMeta.effectiveHold}`);
+  });
+
+  it("separates soccer win probability from expected points share in MC and ensemble outputs", () => {
+    const { QE } = loadEngine();
+    const SIM = require(path.join(root, "sim-models.js"));
+    const mc = QE.runGameMonteCarloSimulator({
+      awayName: "Chelsea", homeName: "Arsenal", sportCat: "soccer", leagueCode: "EPL",
+      projTotal: 2.6, expectedMargin: 0.4, baseSigma: 1.3, lamH: 1.45, lamA: 1.15,
+      rho: -0.11, trials: 4000, seedKey: "soccer-prob-separation"
+    });
+    assert.ok(Math.abs(mc.mcWinProbHome + mc.mcWinProbAway + mc.mcDrawProb - 1) < 0.002,
+      "Soccer win/draw/away probabilities must sum to 1");
+    assert.ok(Math.abs(mc.mcPointsShareHome - (mc.mcWinProbHome + 0.5 * mc.mcDrawProb)) < 0.002,
+      "Points share must equal win probability plus half the draw probability");
+    assert.ok(mc.mcPointsShareHome > mc.mcWinProbHome + 0.05, "Soccer points share must differ clearly from win probability");
+    assert.ok(Math.abs(mc.mcPointsShareHome + mc.mcPointsShareAway - 1) < 0.002);
+
+    const sim = QE.runEnsembleSimulationForMatchup({
+      awayName: "Chelsea", homeName: "Arsenal", sportCat: "soccer", leagueCode: "EPL",
+      baseProbHome: 0.56, baseProbIsWinProb: false, spreadNum: -0.5,
+      gameObj: { id: "soccer-share-separation", league: "EPL", overUnder: 2.6 }
+    });
+    assert.equal(sim.probHomeSemantics, "EXPECTED_POINTS_SHARE");
+    assert.equal(sim.soccerModels.homeMetric, "EXPECTED_POINTS_SHARE");
+    assert.ok(Math.abs(sim.mcGameSim.mcPointsShareHome - (sim.mcGameSim.mcWinProbHome + 0.5 * sim.mcGameSim.mcDrawProb)) < 0.002);
+    assert.ok(Number.isFinite(sim.soccerModels.mcHome) && Number.isFinite(sim.soccerModels.mcWinHome));
+    assert.ok(sim.soccerModels.mcHome > sim.soccerModels.mcWinHome, "Soccer model metadata must keep share above win probability");
+    assert.ok(Math.abs(sim.soccerModels.mcHome - sim.mcGameSim.mcPointsShareHome * 100) < 0.11);
+    assert.ok(Math.abs(sim.soccerModels.mcWinHome - sim.mcGameSim.mcWinProbHome * 100) < 0.11);
+
+    const fb = SIM.simulateFootballSim({
+      featH: { atk: 1.0, def: 1.0 }, featA: { atk: 1.0, def: 1.0 },
+      eloH: 1500, eloA: 1500, mktTotal: 2.65, rho: -0.1, trials: 800, seedKey: "points-share-alias"
+    });
+    assert.ok(Math.abs(fb.pointsShareHome - (fb.pHome + 0.5 * fb.pDraw)) < 1e-9);
+    assert.ok(Math.abs(fb.winProbHome - fb.pHome) < 1e-9);
+  });
+
+  it("honors explicit FootballSim lambdas, converts BetBetter soccer probabilities, and infers Grand Slam tennis modes", () => {
+    const { QE, state } = loadEngine();
+    const SIM = require(path.join(root, "sim-models.js"));
+    const explicit = SIM.simulateFootballSim({
+      featH: { atk: 1.0, def: 1.0 }, featA: { atk: 1.0, def: 1.0 },
+      eloH: 1500, eloA: 1500, mktTotal: 2.65, lamH: 2.4, lamA: 0.4, rho: -0.1,
+      trials: 1200, seedKey: "explicit-lam-test"
+    });
+    assert.ok(explicit.xGHome > explicit.xGAway * 3, `Explicit lambdas must set the xG ratio (${explicit.xGHome} vs ${explicit.xGAway})`);
+    assert.ok(explicit.pHome > explicit.pAway + 0.3, "Explicit lambdas must drive scoring, not only DC weights");
+    assert.ok(Math.abs(explicit.xGHome + explicit.xGAway - 2.65) < 0.2, "Explicit-lambda total xG stays anchored to mktTotal");
+
+    const baseArgs = {
+      awayName: "Chelsea", homeName: "Arsenal", sportCat: "soccer", leagueCode: "EPL",
+      baseProbHome: 0.56, baseProbIsWinProb: false, spreadNum: -0.5,
+      gameObj: { id: "bb-soccer-scale", league: "EPL", overUnder: 2.6 }
+    };
+    state.betBetterPredictions = [];
+    QE.resetEngine();
+    const base = QE.runEnsembleSimulationForMatchup({ ...baseArgs });
+    const draw = base.mcGameSim.mcDrawProb;
+    const impliedWin = (base.probHome - 0.5 * draw) / (1 - draw);
+    const runWithBb = (winProb) => {
+      state.betBetterPredictions = [{ sportCat: "soccer", home: "Arsenal", away: "Chelsea", home_win_prob: winProb }];
+      QE.resetEngine();
+      return QE.runEnsembleSimulationForMatchup({ ...baseArgs });
+    };
+    const matching = runWithBb(impliedWin);
+    const low = runWithBb(0.10);
+    const high = runWithBb(0.90);
+    assert.equal(matching.bbModelUsed, true);
+    assert.ok(Math.abs(matching.probHome - base.probHome) < 0.01,
+      `Matching win probability converted to share must barely move soccer share (${matching.probHome} vs ${base.probHome})`);
+    assert.ok(low.probHome < base.probHome - 0.02 && high.probHome > base.probHome + 0.015,
+      "BetBetter win probabilities must move soccer points share in the right direction");
+
+    QE.resetEngine();
+    state.betBetterPredictions = [];
+    const wimbledon = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player B", homeName: "Player A", sportCat: "tennis", leagueCode: "Wimbledon",
+      baseProbHome: 0.68, baseProbIsWinProb: true, gameObj: { id: "wimbledon-infer", league: "Wimbledon" }
+    });
+    assert.equal(wimbledon.tennis.bestOf5, true, "Men's Grand Slam without bestOf must infer Best of 5");
+    assert.equal(wimbledon.tennis.finalSetSuperTiebreak, false);
+    const wtaWimbledon = QE.runEnsembleSimulationForMatchup({
+      awayName: "Player B", homeName: "Player A", sportCat: "tennis", leagueCode: "WTA",
+      baseProbHome: 0.68, baseProbIsWinProb: true, gameObj: { id: "wta-wimbledon-infer", league: "Wimbledon", name: "Wimbledon Women" }
+    });
+    assert.equal(wtaWimbledon.tennis.bestOf5, false, "Women's Grand Slam must stay Best of 3");
+    assert.equal(wtaWimbledon.tennis.finalSetSuperTiebreak, false);
+  });
+
+  it("owns soccer lambdas, probabilities, and points share in engine-soccer", () => {
+    const soccer = require(path.join(root, "engine-soccer.js"));
+    for (const fn of [
+      "soccerTeamLambdas", "dcProbabilities", "dcTeamLambdas", "marb0r0Lambdas", "footballd3Lambdas",
+      "poissonOutcomeProbabilities", "marb0r0Probabilities", "footballd3Probabilities",
+      "pointsShareFromWinProb", "pointsShareFromTwoWayProb", "winProbFromPointsShare", "blendSoccerDraw", "blendSoccerPointsShare"
+    ]) assert.equal(typeof soccer[fn], "function", `engine-soccer must export ${fn}`);
+    const featH = { atk: 1.25, def: 0.9, pyth: 0.6 };
+    const featA = { atk: 1.0, def: 1.05, pyth: 0.45 };
+    const base = soccer.soccerTeamLambdas({ featH, featA, eloH: 1560, eloA: 1480, mktTotal: 2.65, rho: -0.09 });
+    const highTotal = soccer.soccerTeamLambdas({ featH, featA, eloH: 1560, eloA: 1480, mktTotal: 3.4, rho: -0.09 });
+    assert.ok(base.lamH > base.lamA && base.lamA > 0.5 && Math.abs(base.lamH + base.lamA - 2.65) < 1e-6);
+    assert.ok(highTotal.lamH + highTotal.lamA > base.lamH + base.lamA);
+    assert.equal(base.rho, -0.09);
+    const dc = soccer.dcProbabilities(base.lamH, base.lamA, base.rho, { mktTotal: 2.65 });
+    assert.ok(dc.pDraw > 0 && dc.pHome > 0 && dc.pAway > 0);
+    assert.ok(Math.abs(dc.pHome + dc.pDraw + dc.pAway - 1) < 1e-9);
+    assert.ok(Math.abs(dc.pointsShareHome - (dc.pHome + 0.5 * dc.pDraw)) < 1e-9);
+    assert.ok(Math.abs(soccer.winProbFromPointsShare(dc.pointsShareHome, dc.pDraw) - dc.pHome) < 1e-9);
+    assert.ok(Math.abs(soccer.pointsShareFromTwoWayProb(dc.pHome / (1 - dc.pDraw), dc.pDraw) - dc.pointsShareHome) < 1e-9);
+    assert.ok(Math.abs(soccer.pointsShareFromWinProb(dc.pHome, dc.pDraw) - dc.pointsShareHome) < 1e-9);
+  });
+
+  it("runs local stored snapshot and ledger backtests and attaches snapshot or ledger odds", () => {
+    const { sandbox } = loadEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox, { filename: "backtest-harness.js" });
+    const BH = sandbox.window.BacktestHarness;
+    const baseGames = [
+      { id: "ls1", sport: "basketball", league: "NBA", homeTeam: "BOS", awayTeam: "LAL", homeScore: 110, awayScore: 102, startTimestamp: 1700000000000, status: "Final", completed: true, source: "ESPN" },
+      { id: "ls2", sport: "basketball", league: "NBA", homeTeam: "MIA", awayTeam: "DEN", homeScore: 98, awayScore: 105, startTimestamp: 1700086400000, status: "Final", completed: true, source: "ESPN" },
+      { id: "ls3", sport: "basketball", league: "NBA", homeTeam: "GSW", awayTeam: "PHX", homeScore: 120, awayScore: 115, startTimestamp: 1700172800000, status: "Final", completed: true, source: "ESPN" }
+    ];
+    const snaps = {
+      ls1: { openHomeMl: -140, openAwayMl: 120, closeHomeMl: -160, closeAwayMl: 135 },
+      ls2: { openHomeMl: 150, openAwayMl: -175, closeHomeMl: 165, closeAwayMl: -190 }
+    };
+    const ledger = [
+      { gameId: "ls3", side: "HOME", odds: -120, closingOdds: -135, stakeUnits: 1, status: "WIN", pnlUnits: 0.83, clvPct: 2.1 },
+      { gameId: "ls3", side: "AWAY", odds: 100, closingOdds: 115, stakeUnits: 1, status: "LOSS", pnlUnits: -1, clvPct: -1.4 }
+    ];
+    const suite = BH.runLocalStoredBacktest({ games: baseGames, pregameSnapshots: snaps, betLedger: ledger, source: "local-stored" });
+    assert.equal(suite.matchups.count, 3);
+    assert.equal(suite.localCoverage.snapshotOddsMatched, 2);
+    assert.equal(suite.localCoverage.ledgerOddsMatched, 1);
+    assert.equal(suite.localCoverage.ledgerEntries, 2);
+    assert.equal(suite.ledger.settled, 2);
+    assert.equal(suite.ledger.wins, 1);
+    assert.equal(suite.ledger.losses, 1);
+    assert.ok(Math.abs(suite.ledger.avgClvPct - 0.35) < 1e-9);
+    assert.equal(suite.calibration.sampleCount, 3, "ESPN-sourced local games should feed calibration");
+  });
+
+  it("renders dashes for null tennis and legacy probability fields in the odds modal", () => {
+    const Modals = require(path.join(root, "app-ui-modals.js"));
+    const prevDoc = global.document;
+    const els = {
+      oddsModalTitle: { textContent: "" }, oddsModalSub: { textContent: "" },
+      oddsModalBody: { innerHTML: "" },
+      oddsModal: { classList: { remove() {}, add() {} } }
+    };
+    global.document = { getElementById: (id) => els[id] };
+    try {
+      const g = {
+        id: "g_null_modal", sport: "tennis", league: "ATP", away: "B", home: "A",
+        startTimestamp: Date.now(), status: "Scheduled", allOdds: [], homeMl: null, awayMl: null,
+        homeSpread: null, overUnder: null
+      };
+      const state = { scores: [g], tableSort: { oddsModal: { col: "book", dir: "asc" } }, pregameSnapshots: {} };
+      const tools = Modals.createModalTools({
+        applyDashboardLanguage() {}, state, escapeHtml: (v) => String(v),
+        fmtGameDateTime: () => "date", fmtOdds: (v) => String(v), fmtSpread: (v) => String(v),
+        noVigTwoWay: () => [0.5, 0.5], oddsModal: els.oddsModal, logTerminal() {},
+        evaluateAllMatchups: () => [{
+          sim: {
+            mcGameSim: {
+              trials: 100, mcAway: 1, mcHome: 1, mcOtPct: 0, mcWinProbHome: null,
+              mcWinProbAway: null, mcDrawProb: null, mcSpreadCoverHome: null, mcOverProb: null
+            },
+            tennis: {
+              bestOf5: false, finalSetSuperTiebreak: true, pSetHome: null,
+              pFinalSetHome: null, pTiebreakHome: undefined, pMatchHome: null, serveEdge: null
+            },
+            situational: { flags: [] }
+          }
+        }]
+      });
+      tools.openOddsModalForGameId("g_null_modal");
+      const html = els.oddsModalBody.innerHTML;
+      assert.ok(html.includes("Tennis Markov Model"));
+      assert.ok(html.includes("—"), "Null tennis fields must render as dashes");
+      assert.ok(!/>0\.0%|>100\.0%| 0\.0%| 100\.0%/.test(html), "Null fields must not render as 0% or 100%");
+    } finally {
+      if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
+    }
   });
 });
