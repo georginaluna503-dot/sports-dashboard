@@ -1141,6 +1141,17 @@
     if (_I18N?.applyDashboardLanguage) return _I18N.applyDashboardLanguage(lang, (c) => { state.lang = c; });
   }
 
+  function renderCalibrationKpis() {
+    const cal = ratingStore.calibration.probCal || {};
+    const calScopeLabel = cal.evaluationScope === "out-of-sample-chronological-holdout" ? "OOS" : (cal.evaluationScope === "in-sample-not-held-out" ? "In-sample" : "Baseline");
+    const brier = cal.brierCal === null || cal.brierCal === undefined ? null : Number(cal.brierCal);
+    const ece = cal.eceCal === null || cal.eceCal === undefined ? null : Number(cal.eceCal);
+    const brierEl = document.getElementById("kpiBrier");
+    if (brierEl) brierEl.textContent = Number.isFinite(brier) ? brier.toFixed(4) : "—";
+    const eceEl = document.getElementById("kpiEce");
+    if (eceEl) eceEl.textContent = Number.isFinite(ece) ? `${cal.sourceLabel || "Baseline"} · ${calScopeLabel} · ECE ${(ece * 100).toFixed(1)}%` : "ECE: —";
+  }
+
   function renderAll() {
     document.querySelectorAll(".sport-pill").forEach(btn => {
       const active = btn.dataset.sport === state.sportCat;
@@ -1310,10 +1321,7 @@
     document.getElementById("kpiProps").textContent = String(filteredProps.length);
     document.getElementById("kpiPropSplit").textContent = `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
 
-    const cal = ratingStore.calibration.probCal;
-    const calScopeLabel = cal.evaluationScope === "out-of-sample-chronological-holdout" ? "OOS" : (cal.evaluationScope === "in-sample-not-held-out" ? "In-sample" : "Baseline");
-    document.getElementById("kpiBrier").textContent = cal.brierCal !== null ? cal.brierCal.toFixed(4) : "—";
-    document.getElementById("kpiEce").textContent = cal.eceCal !== null ? `${cal.sourceLabel || "Baseline"} · ${calScopeLabel} · ECE ${(cal.eceCal * 100).toFixed(1)}%` : "ECE: —";
+    renderCalibrationKpis();
 
     // Update Live tab nav badge cheaply; only render full DOM for the active tab
     const liveNavCount = (state.scores || []).filter(g => isGameLive(g)).length;
@@ -2359,6 +2367,9 @@
   if (typeof window !== "undefined") {
     window.__QUANT_STATE__ = state;
     window.renderAll = renderAll;
+    window.AppUI = window.AppUI || {};
+    window.AppUI.renderKpi = renderCalibrationKpis;
+    window.AppUI.renderStats = renderCalibrationKpis;
   }
   initDashboardData(false);
 })();

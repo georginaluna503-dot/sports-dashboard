@@ -714,6 +714,129 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(sim.probHome));
   });
 
+  it("uses the model draw for a soccer game without a 3-way market and sums the 3-way to 1", () => {
+    const now = Date.now();
+    const scheduled = {
+      id: "g_soc_nodraw",
+      sport: "soccer",
+      league: "EPL",
+      home: "ARS",
+      away: "CHE",
+      homeFull: "Arsenal",
+      awayFull: "Chelsea",
+      startTimestamp: now + 7200000,
+      status: "Scheduled",
+      statusState: "pre",
+      completed: false,
+      hasRealMl: true,
+      homeMl: -150,
+      awayMl: 130
+    };
+    const { QE } = loadQuantEngine({
+      scores: [
+        { id: "s1", sport: "soccer", league: "EPL", home: "ARS", away: "CHE", homeFull: "Arsenal", awayFull: "Chelsea", homeScore: 2, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 4, source: "ESPN" },
+        { id: "s2", sport: "soccer", league: "EPL", home: "MCI", away: "LIV", homeFull: "Manchester City", awayFull: "Liverpool", homeScore: 1, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 3, source: "ESPN" },
+        { id: "s3", sport: "soccer", league: "EPL", home: "CHE", away: "MCI", homeFull: "Chelsea", awayFull: "Manchester City", homeScore: 0, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 2, source: "ESPN" },
+        { id: "s4", sport: "soccer", league: "EPL", home: "LIV", away: "ARS", homeFull: "Liverpool", awayFull: "Arsenal", homeScore: 2, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 1, source: "ESPN" },
+        scheduled
+      ]
+    });
+    const row = QE.evaluateAllMatchups([scheduled])[0];
+    assert.ok(row, "Expected one evaluated soccer matchup");
+
+    const sum = row.mlHomeProb + row.mlAwayProb + row.mlDrawProb;
+    assert.ok(Math.abs(sum - 1) < 1e-9, `Expected the 3-way probabilities to sum to 1, got ${sum}`);
+
+    // The draw must be the model estimate, not the old fixed 26% prior.
+    const sim = row.sim;
+    const expectedDraw = QE.clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb));
+    assert.ok(Math.abs(row.mlDrawProb - expectedDraw) < 1e-9, `Expected the model draw ${expectedDraw}, got ${row.mlDrawProb}`);
+    assert.ok(Math.abs(expectedDraw - 0.26) > 0.005, "The test game must produce a draw away from the old 26% prior");
+    assert.ok(Math.abs(row.mlDrawProb - 0.26) > 0.005, "The draw must not be the old 26% prior");
+
+    // The old code replaced the raw no-vig home probability with 0.74*p+0.13.
+    // The new code keeps it raw and converts it with the model draw.
+    const [, rawHome] = QE.noVigTwoWay(scheduled.awayMl, scheduled.homeMl);
+    assert.ok(Math.abs(row.nvHome - rawHome) < 1e-9, `The raw no-vig home probability changed from ${rawHome} to ${row.nvHome}`);
+    const nvHomeShare = QE.clampProb((1 - row.mlDrawProb) * row.nvHome + 0.5 * row.mlDrawProb);
+    const expectedHome = QE.blendLogitProbability(nvHomeShare, sim.probHome, 0.65) - 0.5 * row.mlDrawProb;
+    assert.ok(Math.abs(row.mlHomeProb - expectedHome) < 1e-6, `Expected the model-draw home conversion ${expectedHome}, got ${row.mlHomeProb}`);
+  });
+
+  it("blends the 3-way market draw with the model draw and sums the 3-way to 1", () => {
+    const now = Date.now();
+    const scheduled = {
+      id: "g_soc_3way",
+      sport: "soccer",
+      league: "EPL",
+      home: "ARS",
+      away: "CHE",
+      homeFull: "Arsenal",
+      awayFull: "Chelsea",
+      startTimestamp: now + 7200000,
+      status: "Scheduled",
+      statusState: "pre",
+      completed: false,
+      hasRealMl: true,
+      homeMl: -150,
+      awayMl: 130,
+      drawMl: 240
+    };
+    const { QE } = loadQuantEngine({
+      scores: [
+        { id: "s1", sport: "soccer", league: "EPL", home: "ARS", away: "CHE", homeFull: "Arsenal", awayFull: "Chelsea", homeScore: 2, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 4, source: "ESPN" },
+        { id: "s2", sport: "soccer", league: "EPL", home: "MCI", away: "LIV", homeFull: "Manchester City", awayFull: "Liverpool", homeScore: 1, awayScore: 1, status: "Final", completed: true, startTimestamp: now - 86400000 * 3, source: "ESPN" },
+        { id: "s3", sport: "soccer", league: "EPL", home: "CHE", away: "MCI", homeFull: "Chelsea", awayFull: "Manchester City", homeScore: 0, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 2, source: "ESPN" },
+        { id: "s4", sport: "soccer", league: "EPL", home: "LIV", away: "ARS", homeFull: "Liverpool", awayFull: "Arsenal", homeScore: 2, awayScore: 2, status: "Final", completed: true, startTimestamp: now - 86400000 * 1, source: "ESPN" },
+        scheduled
+      ]
+    });
+    const row = QE.evaluateAllMatchups([scheduled])[0];
+    assert.ok(row, "Expected one evaluated soccer matchup");
+
+    const sum = row.mlHomeProb + row.mlAwayProb + row.mlDrawProb;
+    assert.ok(Math.abs(sum - 1) < 1e-9, `Expected the 3-way probabilities to sum to 1, got ${sum}`);
+
+    // The draw must blend the 3-way market with the model estimate.
+    const sim = row.sim;
+    const modelDraw = QE.clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb));
+    const [, rawDraw] = QE.noVigMultiWay([scheduled.awayMl, scheduled.drawMl, scheduled.homeMl]);
+    const expectedDraw = QE.blendLogitProbability(rawDraw, modelDraw, 0.65);
+    assert.ok(Math.abs(row.mlDrawProb - expectedDraw) < 1e-9, `Expected the blended draw ${expectedDraw}, got ${row.mlDrawProb}`);
+  });
+
+  it("sets the soccer calibration target and out-of-sample scope used by the UI labels", () => {
+    const now = Date.now();
+    const teams = ["ARS", "CHE", "MCI", "LIV", "TOT", "MUN"];
+    const scores = [];
+    for (let i = 0; i < 60; i++) {
+      const home = teams[i % teams.length], away = teams[(i + 1 + (i % 3)) % teams.length];
+      scores.push({
+        id: `cal_s${i}`, sport: "soccer", league: "EPL",
+        home, away, homeFull: home, awayFull: away,
+        homeScore: (i * 7) % 4, awayScore: (i * 3) % 3,
+        status: "Final", completed: true,
+        startTimestamp: now - 86400000 * (60 - i), source: "ESPN"
+      });
+    }
+    const { QE } = loadQuantEngine({ scores });
+    const cal = QE.runEspnCalibration({ log: false });
+    assert.equal(cal.target, "home-win-or-expected-points-share");
+    assert.equal(cal.evaluationScope, "out-of-sample-chronological-holdout");
+    assert.ok(cal.fitCount >= 20 && cal.holdoutCount >= 10, `Expected a 70/30 split, got fit ${cal.fitCount} / holdout ${cal.holdoutCount}`);
+    assert.ok(Number.isFinite(cal.brierCal) && Number.isFinite(cal.eceCal));
+    assert.ok(!/OOS/.test(cal.sourceLabel), "The source label must not repeat the scope");
+
+    // The out-of-sample label must match the bins and the fitted temperature.
+    assert.ok(Number.isFinite(cal.temp) && Number.isFinite(cal.bias), "Temp and bias must be finite");
+    assert.ok(Number.isFinite(cal.brierInSample) && Number.isFinite(cal.eceInSample), "In-sample metrics must be finite");
+    const binCount = (cal.bins || []).reduce((acc, b) => acc + (Number(b.count) || 0), 0);
+    assert.equal(binCount, cal.holdoutCount, `Expected bins to cover the ${cal.holdoutCount} holdout samples, got ${binCount}`);
+    const bySport = QE.ratingStore.calibration.bySport;
+    assert.ok(bySport?.soccer, "Expected per-sport soccer calibration");
+    assert.equal(bySport.soccer.evaluationScope, "out-of-sample-chronological-holdout");
+  });
+
   it("normalizes ESPN Box and GameLog sampleKeys into shared keyedVals eventIds for empirical copula", () => {
     const { QE } = loadQuantEngine();
     for (let i = 1; i <= 6; i++) {

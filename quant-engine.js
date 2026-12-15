@@ -1526,24 +1526,47 @@
     const splitIdx = Math.floor(samples.length * 0.7);
     const fitSamples = splitIdx >= 20 ? samples.slice(0, splitIdx) : [];
     const holdSamples = splitIdx >= 20 ? samples.slice(splitIdx) : [];
-    let evalMetrics = metrics, evaluationScope = "in-sample-not-held-out";
+    let evalMetrics = metrics, evaluationScope = "in-sample-not-held-out", holdFit = null;
     if (fitSamples.length >= 20 && holdSamples.length >= 10) {
-      const holdFit = fitCalibrationTemperature(fitSamples);
+      holdFit = fitCalibrationTemperature(fitSamples);
       evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
       evaluationScope = "out-of-sample-chronological-holdout";
     }
     const bySport = {};
     const sportBuckets = new Map();
-    for (const s of samples) {
+    const sportFitBuckets = new Map();
+    const sportHoldBuckets = new Map();
+    const bucketPush = (map, s) => {
       const sk = String(s.sport || "other").toLowerCase();
-      if (!sportBuckets.has(sk)) sportBuckets.set(sk, []);
-      sportBuckets.get(sk).push(s);
-    }
+      if (!map.has(sk)) map.set(sk, []);
+      map.get(sk).push(s);
+    };
+    for (const s of samples) bucketPush(sportBuckets, s);
+    for (const s of fitSamples) bucketPush(sportFitBuckets, s);
+    for (const s of holdSamples) bucketPush(sportHoldBuckets, s);
     for (const [sk, spSamples] of sportBuckets.entries()) {
       if (spSamples.length >= 12) {
         const spFit = fitCalibrationTemperature(spSamples);
         const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
-        bySport[sk] = { temp: spFit.temp, bias: spFit.bias, brierCal: spMet.brierCal, eceCal: spMet.eceCal, sampleCount: spSamples.length };
+        const spFitSamples = sportFitBuckets.get(sk) || [];
+        const spHoldSamples = sportHoldBuckets.get(sk) || [];
+        let spTemp = spFit.temp, spBias = spFit.bias;
+        let spEval = spMet, spScope = "in-sample-not-held-out";
+        if (spFitSamples.length >= 20 && spHoldSamples.length >= 10) {
+          const spHoldFit = fitCalibrationTemperature(spFitSamples);
+          spEval = computeReliabilityBins(spHoldSamples, spHoldFit.temp, spHoldFit.bias, 10);
+          spTemp = spHoldFit.temp;
+          spBias = spHoldFit.bias;
+          spScope = "out-of-sample-chronological-holdout";
+        }
+        bySport[sk] = {
+          temp: spTemp, bias: spBias,
+          brierCal: spEval.brierCal, eceCal: spEval.eceCal,
+          brierInSample: spMet.brierCal, eceInSample: spMet.eceCal,
+          sampleCount: spSamples.length,
+          fitCount: spFitSamples.length, holdoutCount: spHoldSamples.length,
+          evaluationScope: spScope
+        };
       }
     }
     const sigmaBySport = {};
@@ -1562,18 +1585,21 @@
     ratingStore.calibration.sigmaBySport = sigmaBySport;
     const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
     _engineVersion++;
+    const probCalTemp = holdFit ? holdFit.temp : fit.temp;
+    const probCalBias = holdFit ? holdFit.bias : fit.bias;
     ratingStore.calibration.probCal = {
       evaluationScope,
       target: "home-win-or-expected-points-share",
-      temp: fit.temp, bias: fit.bias,
+      temp: probCalTemp, bias: probCalBias,
+      tempInSample: fit.temp, biasInSample: fit.bias,
       brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal,
       brierInSample: metrics.brierCal, eceInSample: metrics.eceCal,
       sampleCount: samples.length, espnCount, sourceLabel,
       fitCount: fitSamples.length, holdoutCount: holdSamples.length,
-      bins: metrics.bins
+      bins: evalMetrics.bins
     };
     runEspnPropCalibration({ log: false });
-    if (log) logMath(`Calibrated via ${sourceLabel} [${evaluationScope}]: T=${fit.temp.toFixed(3)}, Brier=${evalMetrics.brierCal !== null ? evalMetrics.brierCal.toFixed(4) : "--"}`, "ok");
+    if (log) logMath(`Calibrated via ${sourceLabel} [${evaluationScope}]: T=${probCalTemp.toFixed(3)}, Brier=${evalMetrics.brierCal !== null ? evalMetrics.brierCal.toFixed(4) : "--"}`, "ok");
     return ratingStore.calibration.probCal;
   }
 
@@ -2818,7 +2844,7 @@
       const modelDrawProb = isSoccer
         ? clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb))
         : 0;
-      const mlDrawProb = isSoccer
+      let mlDrawProb = isSoccer
         ? (soccer3Way ? blendLogitProbability(soccer3Way.pD3, modelDrawProb, state.settings.bbWeight) : modelDrawProb)
         : 0;
       // A two-way soccer price is conditional on no draw. Convert it with the
@@ -2838,6 +2864,7 @@
         if (s3 > 0) {
           mlHomeProb = clampProb(mlHomeProb / s3);
           mlAwayProb = clampProb(mlAwayProb / s3);
+          mlDrawProb = clampProb(mlDrawProb / s3);
         }
       }
       const effNvHome = soccer3Way ? soccer3Way.pH3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvHome) : nvHome);
