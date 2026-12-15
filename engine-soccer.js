@@ -166,19 +166,29 @@
   /* Blend raw Dixon-Coles team rates with the pre-match lambdas. */
   function dcTeamLambdas({
     dcFit, hNorm, aNorm, preHome, preAway, base = {}, isNeutral = false,
-    sportCat = "soccer"
+    sportCat = "soccer", leagueKey = ""
   } = {}) {
     const minTeam = Number.isFinite(Number(base.minTeam)) ? Number(base.minTeam) : 0.2;
     const maxLam = sportCat === "soccer" ? 4.2 : 6.5;
     let lamH = preHome, lamA = preAway;
+    let rho = dcFit && Number.isFinite(Number(dcFit.rho)) ? Number(dcFit.rho) : null;
     if (dcFit && dcFit.atkMap && dcFit.atkMap.has(hNorm) && dcFit.atkMap.has(aNorm)) {
-      const dcMu0 = Number.isFinite(Number(dcFit.mu0)) ? Number(dcFit.mu0) : Math.log(Number(base.avg) || 1.35);
-      const rawDcH = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(hNorm) + dcFit.defMap.get(aNorm) + (isNeutral ? 0 : (Number(dcFit.homeAdv) || 0))), minTeam, maxLam);
+      const lgNorm = String(leagueKey || "").toLowerCase().trim();
+      const lgCal = lgNorm && dcFit.byLeague && typeof dcFit.byLeague === "object"
+        ? dcFit.byLeague[lgNorm] : null;
+      const dcMu0 = lgCal && Number.isFinite(Number(lgCal.mu0))
+        ? Number(lgCal.mu0)
+        : (Number.isFinite(Number(dcFit.mu0)) ? Number(dcFit.mu0) : Math.log(Number(base.avg) || 1.35));
+      const dcHfa = lgCal && Number.isFinite(Number(lgCal.homeAdv))
+        ? Number(lgCal.homeAdv)
+        : (Number(dcFit.homeAdv) || 0);
+      const rawDcH = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(hNorm) + dcFit.defMap.get(aNorm) + (isNeutral ? 0 : dcHfa)), minTeam, maxLam);
       const rawDcA = clamp(Math.exp(dcMu0 + dcFit.atkMap.get(aNorm) + dcFit.defMap.get(hNorm)), minTeam, maxLam);
       lamH = clamp(0.55 * rawDcH + 0.45 * preHome, minTeam, maxLam);
       lamA = clamp(0.55 * rawDcA + 0.45 * preAway, minTeam, maxLam);
+      if (lgCal && Number.isFinite(Number(lgCal.rho))) rho = Number(lgCal.rho);
     }
-    return { lamH, lamA };
+    return { lamH, lamA, rho };
   }
 
   function marb0r0Lambdas({ featH, featA, baseAvg = 1.35 } = {}) {

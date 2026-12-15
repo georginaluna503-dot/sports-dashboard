@@ -389,6 +389,81 @@ describe("Calibration module", () => {
     assert.ok(tied.serveEdgeInSample > prior + 0.01, `Expected a higher fitted edge, got ${tied.serveEdgeInSample}`);
   });
 
+  it("computes paired gate diagnostics and shrinks tennis probabilities toward the market", () => {
+    const shortDiag = C.computeCalibrationGateDiagnostics([0.2, 0.2], [0.1, 0.1]);
+    assert.equal(shortDiag.n, 2);
+    assert.equal(shortDiag.meanDiff, null);
+    assert.equal(shortDiag.statisticallySignificant, false);
+
+    const diag = C.computeCalibrationGateDiagnostics(new Array(20).fill(0.36), new Array(20).fill(0.16), { alpha: 0.05 });
+    assert.ok(diag.meanDiff <= -0.199 && diag.meanDiff >= -0.201);
+    assert.equal(diag.seDiff, 0);
+    assert.ok(diag.ci95[1] < 0, "A constant improvement must have an upper CI below zero");
+    assert.equal(diag.statisticallySignificant, true);
+    assert.ok(diag.minDetectableBrierDiff80Power >= 0);
+
+    const tied = C.computeCalibrationGateDiagnostics([0.2, 0.4, 0.1, 0.3], [0.2, 0.4, 0.1, 0.3]);
+    assert.equal(tied.meanDiff, 0);
+    assert.equal(tied.statisticallySignificant, false);
+
+    const miss = C.shrinkMatchupTowardMarket(0.7, null);
+    assert.equal(miss.blendedProb, 0.7);
+    assert.equal(miss.marketWeight, 0);
+    const shr = C.shrinkMatchupTowardMarket(0.8, 0.5, { overround: 0, sampleSize: 40, baseMarketWeight: 0.58 });
+    assert.ok(shr.blendedProb > 0.5 && shr.blendedProb < 0.8);
+    assert.ok(shr.marketWeight >= 0.25 && shr.marketWeight <= 0.88);
+    assert.ok(shr.rawLogitGap > 0);
+    const capped = C.shrinkMatchupTowardMarket(0.99, 0.01, { overround: 0, maxLogitGap: 0.3 });
+    assert.equal(capped.wasGapCapped, true);
+    assert.ok(Math.abs(capped.cappedLogitGap) <= 0.3);
+  });
+
+  it("adds Dixon-Coles low-score tau to calibration soccer draw estimates", () => {
+    const poissonPMF = (k, lam) => Math.exp(-lam) * Math.pow(lam, k) / [1, 1, 2, 6, 24, 120, 720, 5040, 40320][k];
+    const h = { n: 10, pf: 15, pa: 10 };
+    const a = { n: 10, pf: 12, pa: 13 };
+    const independent = C.estimateSoccerDrawProb(h, a, 1.35, poissonPMF, { rho: 0 });
+    const dc = C.estimateSoccerDrawProb(h, a, 1.35, poissonPMF, { rho: -0.11 });
+    assert.ok(dc > independent, `Negative rho must raise draws (${dc} vs ${independent})`);
+    assert.ok(dc > 0 && dc < 1);
+  });
+
+  it("uses tour/surface priors and walk-forward tennis calibration without outcome or postgame-odds leakage", () => {
+    const tennis = require("../sim-tennis.js");
+    const atpWimbledon = tennis.classifyTennisContext({ league: "ATP", name: "Wimbledon" });
+    assert.equal(atpWimbledon.tour, "atp");
+    assert.equal(atpWimbledon.surface, "grass");
+    assert.equal(atpWimbledon.bestOf5, true);
+    const tournamentOnly = tennis.classifyTennisContext({ league: "ATP", tournament: "Wimbledon" });
+    assert.equal(tournamentOnly.surface, "grass");
+    assert.equal(tournamentOnly.bestOf5, true);
+    const wta = tennis.classifyTennisContext({ league: "WTA", name: "Wimbledon Women" });
+    assert.equal(wta.gender, "women");
+    assert.equal(wta.bestOf5, false);
+    const fmt = tennis.inferTennisFormat({ league: "ATP", name: "Wimbledon" });
+    assert.equal(fmt.bestOf5, true);
+    assert.ok(Math.abs(fmt.serveEdge - 0.082) < 1e-12, "Uncalibrated ATP grass must use the tour/surface prior");
+
+    const start = 1700000000000;
+    const games = [{
+      id: "wta_bo5_score", sport: "tennis", league: "WTA", name: "Wimbledon Women",
+      home: "Player A", away: "Player B", homeScore: 3, awayScore: 2,
+      status: "Final", completed: true, startTimestamp: start, source: "ESPN"
+    }];
+    const post = C.runTennisCalibration({
+      scores: games,
+      pregameSnapshots: { wta_bo5_score: { openHomeMl: -110, openAwayMl: -110, snapshotTimestamp: start + 3600000 } },
+      tennis,
+      dedupeGamesList: (x) => x,
+      isGameConcluded: (g) => g.completed,
+      normalizeTeamKey: (s) => s
+    });
+    assert.equal(post.grandSlam.wimbledon.bestOf5, false, "Women's Grand Slam must stay Best of 3");
+    assert.equal(post.oddsMatchCount, 0, "Post-start snapshot odds must be rejected");
+    assert.equal(post.sampleCount, 0);
+    assert.equal(post.evaluationScope, C.EVALUATION_SCOPES.BASELINE);
+  });
+
   it("loads as a browser global and by require", () => {
     const sandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
     sandbox.window = sandbox;

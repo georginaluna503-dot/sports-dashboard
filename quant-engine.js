@@ -166,7 +166,7 @@
   function evalLgbTree(node, feats) { return _ML.evalLgbTree(node, feats); }
   function trainXGBoostModel(samples = [], nEstimators = 18, lr = 0.14, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null) { return _ML.trainXGBoostModel(samples, nEstimators, lr, lambdaReg, alphaReg, gamma, valSamples); }
   function trainLightGBMModel(samples = [], nEstimators = 16, lr = 0.16, lambdaReg = 1.2, valSamples = null) { return _ML.trainLightGBMModel(samples, nEstimators, lr, lambdaReg, valSamples); }
-  function fitDixonColesForSport(sportCat, games = state.scores) { return _ML.fitDixonColesForSport(sportCat, games, { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline }); }
+  function fitDixonColesForSport(sportCat, games = state.scores, opts = {}) { return _ML.fitDixonColesForSport(sportCat, games, { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline }, opts); }
 
   /* Betting math is owned by betting-math.js; blendLogitProbability binds state defaults here. */
   const {
@@ -591,7 +591,7 @@
     getGlicko2State, getLeagueScoringBaseline, getOuterBlendWeights, getPropSignalForMatchup,
     getSpforgeTeamAggAdjustment, getSportHfa, getTeamEfficiencyAdj, getTeamFeature, matchupSimCache,
     negBinPMF, normalCDF, normalizeTeamKey, parseRecordWinPct, poissonPMF, predictLightGBM, predictXGBoost,
-    probit, ratingStore, safeLogit, sigmoid, state, toPointsShare
+    probit, ratingStore, safeLogit, shrinkMatchupTowardMarket: _CAL.shrinkMatchupTowardMarket, sigmoid, state, toPointsShare
   });
   const {
     computeSituationalModifiers, runEnsembleSimulationForMatchup, simulateFootballSim,
@@ -618,7 +618,7 @@
   } = _evalModule;
 
   return Object.freeze({
-    version: "1.6.0-quant",
+    version: "1.7.0-quant",
     configure,
     ratingStore,
     DEFAULT_MC_TRIALS,
@@ -701,6 +701,9 @@
     getEmpiricalWeights,
     getActiveCalibrationParams,
     getCalibratedMarginSigma,
+    computeCalibrationGateDiagnostics: _CAL.computeCalibrationGateDiagnostics,
+    shrinkMatchupTowardMarket: _CAL.shrinkMatchupTowardMarket,
+    estimateSoccerDrawProb: _CAL.estimateSoccerDrawProb,
     calibrateProbability,
     fitCalibrationTemperature,
     computeReliabilityBins,

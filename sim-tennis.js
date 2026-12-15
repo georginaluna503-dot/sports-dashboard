@@ -6,13 +6,20 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    let sportModels = null;
+    try { sportModels = typeof require === "function" ? require("./sport-models.js") : null; } catch (_) { sportModels = null; }
+    module.exports = factory(sportModels);
   } else {
-    root.SimTennis = factory();
+    root.SimTennis = factory(root.SportModels || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_SPORT_MODELS) {
   "use strict";
 
+  const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const FALLBACK_TOUR_PRIORS = Object.freeze({
+    atp: { hard: { baseServePoint: 0.648, serveEdge: 0.070, gamesPerSet: 9.85, holdRate: 0.815 } },
+    wta: { hard: { baseServePoint: 0.578, serveEdge: 0.052, gamesPerSet: 9.15, holdRate: 0.665 } }
+  });
   function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
 
   function tennisPointToGameProb(p) {
@@ -133,7 +140,7 @@
     // strength; the serve edge changes the set-score distribution.
     const target = clampProb(targetProb);
     let lo = 0.001, hi = 0.999;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 32; i++) {
       const mid = 0.5 * (lo + hi);
       if (tennisTwoServerMatchProb(mid, bestOf5, finalSetSuperTb, serveEdge) < target) lo = mid; else hi = mid;
     }
@@ -144,7 +151,7 @@
     // preserved instead of being amplified by the steep tennis curve.
     const target = clampProb(targetProb);
     let lo = 0.001, hi = 0.999;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 32; i++) {
       const mid = 0.5 * (lo + hi);
       if (tennisMatchProbFromPoint(mid, bestOf5) < target) lo = mid; else hi = mid;
     }
@@ -183,33 +190,90 @@
     return "";
   }
 
-  function inferTennisFormat({ league = "", name = "", bestOf = null, calibration = null } = {}) {
-    const text = `${league || ""} ${name || ""}`;
+  function classifyTennisContext(gameOrMeta = {}) {
+    const g = gameOrMeta && typeof gameOrMeta === "object" ? gameOrMeta : {};
+    const leagueTxt = String(g.league || g.tour || g.tournament || g.eventName || g.name || "").trim();
+    const nameTxt = String(g.name || g.tournament || g.eventName || g.note || "").trim();
+    const text = `${leagueTxt} ${nameTxt} ${String(g.note || "")}`.trim();
+    const rawLeague = `${text} ${String(g.sport || "")}`.toLowerCase();
+    const rawGender = String(g.gender || g.sex || "").toLowerCase();
+    const isWomen = rawGender === "women" || rawGender === "female" || rawGender === "w"
+      || /\b(wta|women|billie jean)\b/i.test(rawLeague)
+      || /\bitf\s+women\b/i.test(rawLeague);
+    const isDoubles = /\b(doubles|mixed)\b/i.test(rawLeague);
+    let tour = isWomen ? "wta" : "atp";
+    if (/\bchallenger\b/i.test(rawLeague)) tour = "challenger";
+    else if (/\bitf\b/i.test(rawLeague)) tour = isWomen ? "itf_women" : "itf_men";
+    const rawSurface = String(g.surface || g.courtSurface || g.venueSurface || "").toLowerCase();
+    const surfaceBlob = `${rawSurface} ${rawLeague}`;
+    let surface = "hard";
+    if (/grass|\bwimbledon\b|\bhalle\b|queen'?s|eastbourne|stuttgart/.test(surfaceBlob)) surface = "grass";
+    else if (/clay|roland\s*garros|french\s*open|monte-carlo|madrid|\brome\b|barcelona/.test(surfaceBlob)) surface = "clay";
+    else if (/indoor|paris masters|basel|vienna|rotterdam|atp finals/.test(surfaceBlob)) surface = "indoor_hard";
     const majorName = detectMajorTennisName(text);
-    const isMajor = Boolean(majorName);
-    const isWomen = /women|wta/i.test(text);
+    const isGrandSlam = Boolean(g.isGrandSlam) || Boolean(majorName);
+    const explicitBestOf = Number(g.bestOf);
+    const bestOf = (explicitBestOf === 5 || explicitBestOf === 3)
+      ? explicitBestOf
+      : (isGrandSlam && !isWomen && !isDoubles ? 5 : 3);
+    const priorsRoot = (_SPORT_MODELS && _SPORT_MODELS.SPORT_MODELS && _SPORT_MODELS.SPORT_MODELS.tennis && _SPORT_MODELS.SPORT_MODELS.tennis.tourSurfacePriors)
+      || (_SPORT_MODELS && _SPORT_MODELS.tennis && _SPORT_MODELS.tennis.tourSurfacePriors)
+      || FALLBACK_TOUR_PRIORS;
+    const tourTable = priorsRoot[tour] || priorsRoot[isWomen ? "wta" : "atp"] || {};
+    const prior = tourTable[surface] || tourTable.hard || {
+      baseServePoint: isWomen ? 0.578 : 0.648,
+      serveEdge: isWomen ? 0.052 : 0.070,
+      gamesPerSet: isWomen ? 9.15 : 9.85,
+      holdRate: isWomen ? 0.665 : 0.815
+    };
+    return {
+      tour, gender: isWomen ? "women" : "men", surface,
+      bestOf, bestOf5: bestOf === 5,
+      isGrandSlam, majorName: majorName || "",
+      isWomen, isDoubles,
+      segmentKey: `${tour}:${surface}:bo${bestOf}`,
+      prior: {
+        baseServePoint: clampNum(Number(prior.baseServePoint) || 0.63, 0.50, 0.74),
+        serveEdge: clampNum(Number(prior.serveEdge) || 0.07, 0.015, 0.14),
+        gamesPerSet: clampNum(Number(prior.gamesPerSet) || 9.6, 7.5, 11.8),
+        holdRate: clampNum(Number(prior.holdRate) || 0.76, 0.45, 0.94)
+      }
+    };
+  }
+
+  function inferTennisFormat({ league = "", name = "", bestOf = null, calibration = null, ...meta } = {}) {
+    const ctx = classifyTennisContext({ ...meta, league, name, bestOf });
+    const text = `${league || ""} ${name || ""} ${meta.note || meta.tournament || ""}`;
+    const majorName = detectMajorTennisName(text);
+    const isMajor = Boolean(majorName) || ctx.isGrandSlam;
+    const isWomen = ctx.isWomen;
+    const isDoubles = ctx.isDoubles;
     const explicitBestOf = Number(bestOf);
     const grandSlamMap = calibration && calibration.grandSlam && typeof calibration.grandSlam === "object"
       ? calibration.grandSlam : null;
     const ranked = majorName && majorName !== "grand_slam" ? majorName : (majorName || "");
-    const calEntry = grandSlamMap && ranked
-      ? (grandSlamMap[ranked] || grandSlamMap.grand_slam || null)
+    const calEntry = grandSlamMap
+      ? (grandSlamMap[ranked || "grand_slam"] || grandSlamMap.grand_slam || null)
       : null;
     let bestOf5;
     if (explicitBestOf === 5) bestOf5 = true;
     else if (explicitBestOf === 3) bestOf5 = false;
-    else if (calEntry && typeof calEntry.bestOf5 === "boolean" && !isWomen) bestOf5 = calEntry.bestOf5;
-    else bestOf5 = isMajor && !isWomen;
+    else if (isWomen || isDoubles) bestOf5 = false;
+    else if (calEntry && typeof calEntry.bestOf5 === "boolean") bestOf5 = calEntry.bestOf5;
+    else bestOf5 = isMajor;
     const finalSetSuperTiebreak = calEntry && typeof calEntry.finalSetSuperTiebreak === "boolean"
       ? calEntry.finalSetSuperTiebreak
       : !isMajor;
-    const serveEdge = calibration && Number.isFinite(Number(calibration.serveEdge))
-      ? Math.max(0.02, Math.min(0.14, Number(calibration.serveEdge)))
-      : 0.07;
+    const calEdgeEligible = calibration && Number.isFinite(Number(calibration.serveEdge))
+      && (calibration.sampleCount === undefined || Number(calibration.sampleCount) > 0 || calibration.applied === true);
+    const rawServeEdge = calEdgeEligible ? Number(calibration.serveEdge) : ctx.prior.serveEdge;
+    const serveEdge = clampNum(Number.isFinite(rawServeEdge) ? rawServeEdge : 0.07, 0.02, 0.14);
     return {
       isMajor, isWomen, majorName, bestOf5, finalSetSuperTiebreak, serveEdge,
       calibratedFormat: Boolean(calEntry),
-      calibratedServeEdge: Boolean(calibration && calibration.sampleGate && calibration.sampleGate.passed)
+      calibratedServeEdge: Boolean(calibration && calibration.sampleGate && calibration.sampleGate.passed),
+      tour: ctx.tour, gender: ctx.gender, surface: ctx.surface,
+      segmentKey: ctx.segmentKey, isDoubles, prior: ctx.prior
     };
   }
 
@@ -226,6 +290,7 @@
     tennisPointProbFromMatch,
     tennisMatchSetScoreProb,
     detectMajorTennisName,
+    classifyTennisContext,
     inferTennisFormat
   });
 });

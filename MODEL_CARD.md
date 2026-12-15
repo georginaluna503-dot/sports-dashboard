@@ -79,21 +79,37 @@ the dashboard already reads:
   Tennis uses two-server set probabilities, a 10-point super tiebreak in tour
   deciding sets (advantage in Grand Slams), and exposes set, deciding-set
   tiebreak, and match probabilities in the simulation output and odds modal.
-  `runTennisCalibration` fits the serve-edge estimate (prior 0.07, bounds
-  0.02-0.14) from stored local match odds, winners, and set scores on a
-  chronological 70/30 split. It inverts the same two-server point-to-match chain
-  the engine uses, applies a shrunk edge only when at least 12 matches and 5
-  holdout matches pass the gate, and requires the holdout log-loss to improve
-  strictly. It stores observed Grand Slam format overrides per tournament from
-  stored results. `inferTennisFormat` uses those overrides before falling back
-  to the major/women heuristics.
+  Tennis priors are stratified by tour/gender/surface in `SPORT_MODELS.tennis`.
+  `classifyTennisContext` infers tour, gender, surface, and pre-match best-of-5
+  format; `inferTennisFormat` uses the active calibrated edge once 12+ matches
+  exist, otherwise the tour/surface prior edge (bounds 0.02-0.14).
+  `runTennisCalibration` fits the serve edge from stored local match odds,
+  winners, and set scores using expanding walk-forward folds over the final
+  chronological window. It inverts the same two-server point-to-match chain the
+  engine uses, scores the OOF holdout with a strict log-loss improvement gate,
+  keeps post-start odds out of the fit, and records paired Brier uncertainty
+  diagnostics (SE, 95% CI, t-stat, 80%-power MDE). `inferTennisFormat` uses
+  Grand Slam format overrides before the pre-match heuristics; women's and
+  doubles matches stay Best of 3.
+  Tennis match probabilities are shrunk toward the de-vigged moneyline in logit
+  space (market weight ~0.58, capped divergence 0.62) when pregame odds exist.
+- Dixon-Coles fits anchor recency decay to the latest valid game timestamp (or
+  an explicit `asOfTimestamp` cutoff) instead of wall-clock time. Historical
+  cutoff fits never overwrite the live `dcParams` cache. Soccer fits add
+  per-league `mu0`, home advantage, and low-score `rho` entries in `byLeague`,
+  and the calibration soccer draw estimate applies the low-score Dixon-Coles
+  tau weights.
 
 ## Evaluation protocol and gates
 
 - Matchup calibration: chronological 70/30 split when at least 20 fit games and
   10 holdout games exist. Records are labelled `out-of-sample-chronological-holdout`
   or `in-sample-not-held-out`. Production uses the holdout temperature when the
-  gate passes.
+  gate passes. Recency weights use the sample's latest timestamp (or
+  `asOfTimestamp`) so historical runs are deterministic and leak-free. Paired
+  holdout Brier error uncertainty (SE, 95% CI, t-stat, 80%-power MDE) is
+  attached to `sampleGate.uncertainty` as a diagnostic and does not relax or
+  tighten the existing sample-count gate.
 - Prop calibration: chronological 60/40 split per player stat; minimum 30 held-out
   props (20 per sport for sport-specific weights). The temperature is fit on the
   first 70% of each player's held-out predictions and scored on the last 30%
@@ -144,8 +160,8 @@ scope above.
 
 ## Versioning and compliance
 
-- Engine version: `1.6.0-quant`.
-- Cache version: `quant-sports-v1.12.0`.
+- Engine version: `1.7.0-quant`.
+- Cache version: `quant-sports-v1.13.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

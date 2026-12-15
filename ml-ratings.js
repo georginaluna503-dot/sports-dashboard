@@ -189,19 +189,36 @@
     return finalTrees.length ? finalTrees : null;
   }
 
-  function fitDixonColesForSport(sportCat, games = [], deps = {}) {
+  function fitDixonColesForSport(sportCat, games = [], deps = {}, opts = {}) {
     const { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline } = deps;
     const teamKeyFn = canonicalTeamKey || normalizeTeamKey;
     if (sportCat !== "soccer" && sportCat !== "hockey") return null;
-    const nowMs = Date.now(), xi = 0.004, valid = [], teamSet = new Set();
+    const cutoffRaw = Number(opts?.asOfTimestamp);
+    const cutoffTs = Number.isFinite(cutoffRaw) && cutoffRaw > 0 ? cutoffRaw : Infinity;
+    const xiRaw = Number(opts?.xi);
+    const xi = Number.isFinite(xiRaw) && xiRaw > 0 ? clamp(xiRaw, 0.0005, 0.02) : 0.004;
+    const gameTsFn = (g) => {
+      const rawTs = g?.startTimestamp ?? g?.timestamp;
+      const tsStr = typeof rawTs === "string" ? rawTs.trim() : "";
+      const t = tsStr && /^\d+(\.\d+)?$/.test(tsStr) ? Number(tsStr) : (typeof rawTs === "string" ? Date.parse(rawTs) : Number(rawTs));
+      if (Number.isFinite(t) && t > 0) return t;
+      const parsed = g?.date ? Date.parse(g.date) : NaN;
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const valid = [], teamSet = new Set();
     for (const g of games) {
       if (!isGameConcluded(g) || (g.sport || "other") !== sportCat) continue;
+      const gTs = gameTsFn(g);
+      if (Number.isFinite(cutoffTs) && gTs > 0 && gTs > cutoffTs) continue;
       const hG = Number(g.homeScore), aG = Number(g.awayScore);
       if (!Number.isFinite(hG) || !Number.isFinite(aG) || hG < 0 || aG < 0 || hG > 25 || aG > 25) continue;
       const hK = teamKeyFn(g.homeFull || g.home), aK = teamKeyFn(g.awayFull || g.away);
       if (!hK || !aK || hK === aK) continue;
-      const daysAgo = g.startTimestamp > 0 ? Math.max(0, Math.min(365, (nowMs - g.startTimestamp) / 86400000)) : 7;
-      valid.push({ hK, aK, hG: Math.round(hG), aG: Math.round(aG), w: Math.exp(-xi * daysAgo), ts: g.startTimestamp || 0 });
+      valid.push({
+        hK, aK, hG: Math.round(hG), aG: Math.round(aG),
+        lg: String(g.league || g.leagueCode || "global").toLowerCase().trim() || "global",
+        ts: gTs, neutral: Boolean(g.neutralSite)
+      });
       teamSet.add(hK); teamSet.add(aK);
     }
     const filteredValid = (sportCat === "soccer" ? valid.filter(v => v.hG <= 10 && v.aG <= 10) : valid)
@@ -211,11 +228,17 @@
     let maxTs = 0;
     for (const gd of valid) {
       if ((gd.ts || 0) > maxTs) maxTs = gd.ts || 0;
-      const tag = `${gd.hK}|${gd.aK}|${gd.hG}:${gd.aG}`;
+      const tag = `${gd.lg}|${gd.hK}|${gd.aK}|${gd.hG}:${gd.aG}`;
       for (let i = 0; i < tag.length; i++) { sigHash ^= tag.charCodeAt(i); sigHash = Math.imul(sigHash, 16777619); }
     }
-    const cacheKey = `${valid.length}|${maxTs}|${sigHash >>> 0}`;
-    if (ratingStore.dcParams?.[sportCat]?.cacheKey === cacheKey) return ratingStore.dcParams[sportCat];
+    const nowMs = Number.isFinite(cutoffTs) ? cutoffTs : maxTs;
+    for (const gd of valid) {
+      const daysAgo = gd.ts > 0 ? Math.max(0, Math.min(365, (nowMs - gd.ts) / 86400000)) : 7;
+      gd.w = Math.exp(-xi * daysAgo);
+    }
+    const allowGlobalCache = !Number.isFinite(cutoffTs);
+    const cacheKey = `${valid.length}|${maxTs}|${sigHash >>> 0}|${nowMs}|${xi}`;
+    if (allowGlobalCache && ratingStore.dcParams?.[sportCat]?.cacheKey === cacheKey) return ratingStore.dcParams[sportCat];
 
     const sample = filteredValid.slice(-220), teams = Array.from(teamSet), idx = new Map(teams.map((t, i) => [t, i])), nT = teams.length;
     const mu0 = Math.log(Math.max(0.5, getLeagueScoringBaseline ? getLeagueScoringBaseline(sportCat, "").avg : 1.35));
@@ -276,8 +299,53 @@
       atkMap.set(teams[j], theta[j] * shrink);
       defMap.set(teams[j], theta[nT + j] * shrink);
     }
-    const model = { mu0, atkMap, defMap, homeAdv: theta[nT * 2], rho: theta[nT * 2 + 1], gamesCount: filteredValid.length, cacheKey };
-    ratingStore.dcParams[sportCat] = model;
+    const byLeague = {};
+    if (sportCat === "soccer") {
+      const leagueBuckets = new Map();
+      for (const gd of filteredValid) {
+        if (!leagueBuckets.has(gd.lg)) leagueBuckets.set(gd.lg, []);
+        leagueBuckets.get(gd.lg).push(gd);
+      }
+      for (const [lg, lgGames] of leagueBuckets.entries()) {
+        if (lgGames.length < 6) continue;
+        let wSum = 0, hSum = 0, aSum = 0;
+        for (const gd of lgGames) {
+          const w = gd.w || 1;
+          wSum += w; hSum += w * gd.hG; aSum += w * gd.aG;
+        }
+        if (!(wSum > 0)) continue;
+        const lgMu0 = clamp(Math.log(clamp((hSum + aSum) / (2 * wSum), 0.4, 3.0)), -0.9, 1.15);
+        const lgHfa = clamp(Math.log((hSum + 3) / (aSum + 3)) * 0.55, 0.02, 0.30);
+        let lgBestRho = theta[nT * 2 + 1];
+        let lgBestLL = -Infinity;
+        for (let r = -0.20; r <= 0.1001; r += 0.02) {
+          let ll = 0, lowScoreCount = 0;
+          for (const gd of lgGames) {
+            if (gd.hG > 1 || gd.aG > 1) continue;
+            lowScoreCount++;
+            const lH = clamp(Math.exp(lgMu0 + (atkMap.get(gd.hK) || 0) + (defMap.get(gd.aK) || 0) + (gd.neutral ? 0 : lgHfa)), 0.25, 4.5);
+            const lA = clamp(Math.exp(lgMu0 + (atkMap.get(gd.aK) || 0) + (defMap.get(gd.hK) || 0)), 0.25, 4.5);
+            let tau = 1;
+            if (gd.hG === 0 && gd.aG === 0) tau = 1 - lH * lA * r;
+            else if (gd.hG === 0 && gd.aG === 1) tau = 1 + lH * r;
+            else if (gd.hG === 1 && gd.aG === 0) tau = 1 + lA * r;
+            else if (gd.hG === 1 && gd.aG === 1) tau = 1 - r;
+            ll += (gd.w || 1) * Math.log(Math.max(0.05, tau));
+          }
+          if (lowScoreCount > 0 && ll > lgBestLL) { lgBestLL = ll; lgBestRho = Number(r.toFixed(3)); }
+        }
+        byLeague[lg] = {
+          mu0: Number(lgMu0.toFixed(4)), homeAdv: Number(lgHfa.toFixed(4)),
+          rho: lgBestRho, gamesCount: lgGames.length
+        };
+      }
+    }
+    const model = {
+      mu0, atkMap, defMap, homeAdv: theta[nT * 2], rho: theta[nT * 2 + 1],
+      xi, asOfTimestamp: nowMs, byLeague,
+      gamesCount: filteredValid.length, cacheKey
+    };
+    if (allowGlobalCache) ratingStore.dcParams[sportCat] = model;
     return model;
   }
 

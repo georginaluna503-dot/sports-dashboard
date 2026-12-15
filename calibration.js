@@ -125,12 +125,24 @@
       oddsMatchCount: 0,
       fitCount: 0,
       holdoutCount: 0,
+      walkForwardFolds: 0,
+      rawBrier: null,
+      calBrier: null,
+      brierHoldout: null,
+      priorBrierHoldout: null,
+      rawLogLoss: null,
+      calLogLoss: null,
+      marketBrier: null,
+      marketLogLoss: null,
+      marketSampleSize: 0,
+      uncertaintyGate: null,
+      bySegment: {},
       grandSlamMatches: 0,
       grandSlamObservedBestOf5: 0,
       grandSlam: {},
       evaluationScope: EVALUATION_SCOPES.BASELINE,
       sourceLabel: DEFAULT_SOURCE_LABEL,
-      sampleGate: { minSamples: 12, minHoldout: 5, passed: false },
+      sampleGate: { minSamples: 12, minHoldout: 5, passed: false, uncertainty: null },
       bins: []
     };
     return { ...defaults, ...(overrides || {}) };
@@ -255,15 +267,124 @@
     return xs.map(x => lo + clampNum(x - tau, 0, upper));
   }
 
-  function estimateSoccerDrawProb(hStats, aStats, leagueAvg, poissonPMF) {
-    // Crude walk-forward Poisson draw estimate used only by calibration fitting.
+  function computeCalibrationGateDiagnostics(rawErrorsSq, calErrorsSq, opts = {}) {
+    const raw = Array.isArray(rawErrorsSq) ? rawErrorsSq : [];
+    const cal = Array.isArray(calErrorsSq) ? calErrorsSq : [];
+    const n = Math.min(raw.length, cal.length);
+    const alpha = clampNum(Number(opts && opts.alpha) > 0 ? Number(opts.alpha) : 0.05, 0.01, 0.2);
+    const normalCdf = (x) => 0.5 * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x)));
+    const invNorm = (p) => {
+      let lo = -8, hi = 8;
+      for (let i = 0; i < 60; i++) {
+        const mid = 0.5 * (lo + hi);
+        if (normalCdf(mid) < p) lo = mid; else hi = mid;
+      }
+      return 0.5 * (lo + hi);
+    };
+    if (n < 4) {
+      return {
+        n, alpha,
+        meanDiff: null, seDiff: null, ci95: [null, null], tStat: null,
+        pValueOneSided: 1, minDetectableBrierDiff80Power: null,
+        estimatedPowerAtObservedDiff: 0, statisticallySignificant: false
+      };
+    }
+    const diffs = new Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const d = (Number(cal[i]) || 0) - (Number(raw[i]) || 0);
+      diffs[i] = d;
+      sum += d;
+    }
+    const meanDiff = sum / n;
+    let varSum = 0;
+    for (let i = 0; i < n; i++) {
+      const dev = diffs[i] - meanDiff;
+      varSum += dev * dev;
+    }
+    const sdDiff = Math.sqrt(varSum / Math.max(1, n - 1));
+    const seDiff = sdDiff / Math.sqrt(n);
+    const zCrit = invNorm(1 - alpha / 2);
+    const zAlpha = invNorm(1 - alpha);
+    const zBeta80 = invNorm(0.8);
+    const ci95 = [
+      Number((meanDiff - zCrit * seDiff).toFixed(6)),
+      Number((meanDiff + zCrit * seDiff).toFixed(6))
+    ];
+    const zeroVar = seDiff <= 1e-12;
+    const tStat = zeroVar ? (meanDiff < 0 ? -999 : (meanDiff > 0 ? 999 : 0)) : meanDiff / seDiff;
+    const pValueOneSided = zeroVar ? (meanDiff < 0 ? 0 : (meanDiff > 0 ? 1 : 0.5)) : Number(clampNum(normalCdf(tStat), 0, 1).toFixed(5));
+    const mde80 = Number(((zCrit + zBeta80) * seDiff).toFixed(6));
+    const effectZ = zeroVar ? (meanDiff < 0 ? 1e6 : 0) : Math.abs(meanDiff) / seDiff - zAlpha;
+    const powerEst = meanDiff < 0 ? (zeroVar ? 1 : Number(clampNum(normalCdf(effectZ), 0, 1).toFixed(4))) : 0;
+    return {
+      n, alpha,
+      meanDiff: Number(meanDiff.toFixed(6)),
+      seDiff: Number(seDiff.toFixed(6)),
+      ci95,
+      tStat: zeroVar ? tStat : Number(tStat.toFixed(4)),
+      pValueOneSided,
+      minDetectableBrierDiff80Power: mde80,
+      estimatedPowerAtObservedDiff: powerEst,
+      statisticallySignificant: meanDiff < 0 && (zeroVar || pValueOneSided < alpha)
+    };
+  }
+
+  function shrinkMatchupTowardMarket(modelProb, marketFairProb, opts = {}) {
+    const clampP = (x) => clampNum(x, 0.005, 0.995);
+    const pMod = clampP(Number(modelProb) || 0.5);
+    if (marketFairProb === null || marketFairProb === undefined || marketFairProb === "" || !Number.isFinite(Number(marketFairProb))) {
+      return {
+        blendedProb: pMod, modelProb: pMod, marketProb: null,
+        marketWeight: 0, rawLogitGap: 0, cappedLogitGap: 0, wasGapCapped: false
+      };
+    }
+    const pMkt = clampP(Number(marketFairProb));
+    const overroundRaw = Number(opts.overround);
+    const overround = Number.isFinite(overroundRaw) ? Math.max(0, overroundRaw) : 0.04;
+    const sampleSize = Math.max(0, Number(opts.sampleSize) || 0);
+    const baseRaw = Number(opts.baseMarketWeight);
+    const baseMarketWeight = clampNum(Number.isFinite(baseRaw) ? baseRaw : 0.58, 0.15, 0.92);
+    const vigPenalty = clampNum(1 - Math.max(0, overround - 0.025) * 4.0, 0.55, 1.0);
+    const sampleConfidence = clampNum(sampleSize / (sampleSize + 60), 0.15, 0.85);
+    const marketWeight = clampNum(baseMarketWeight * vigPenalty * (1 - 0.28 * sampleConfidence), 0.25, 0.88);
+    const maxGapRaw = Number(opts.maxLogitGap);
+    const maxLogitGap = clampNum(Number.isFinite(maxGapRaw) && maxGapRaw > 0 ? maxGapRaw : 0.62, 0.18, 1.50);
+    const logitMod = logitProbability(pMod);
+    const logitMkt = logitProbability(pMkt);
+    const rawLogitGap = logitMod - logitMkt;
+    const shrunkGap = (1 - marketWeight) * rawLogitGap;
+    const cappedLogitGap = clampNum(shrunkGap, -maxLogitGap, maxLogitGap);
+    const blendedProb = clampP(1 / (1 + Math.exp(-(logitMkt + cappedLogitGap))));
+    return {
+      blendedProb,
+      modelProb: pMod,
+      marketProb: pMkt,
+      marketWeight: Number(marketWeight.toFixed(4)),
+      rawLogitGap: Number(rawLogitGap.toFixed(4)),
+      cappedLogitGap: Number(cappedLogitGap.toFixed(4)),
+      wasGapCapped: Math.abs(shrunkGap) > maxLogitGap
+    };
+  }
+
+  function estimateSoccerDrawProb(hStats, aStats, leagueAvg, poissonPMF, opts = {}) {
+    // Walk-forward Dixon-Coles draw estimate used only by calibration fitting.
     const avg = Math.max(0.2, Number(leagueAvg) || 1.35);
     const rate = (stats, key) => stats?.n > 0 ? stats[key] / stats.n : avg;
     const lamH = clampNum((rate(hStats, "pf") * rate(aStats, "pa")) / avg, 0.2, 4.2);
     const lamA = clampNum((rate(aStats, "pf") * rate(hStats, "pa")) / avg, 0.2, 4.2);
+    const rhoRaw = Number(opts?.rho);
+    const rho = clampNum(Number.isFinite(rhoRaw) ? rhoRaw : -0.09, -0.22, 0.10);
+    const inflationRaw = Number(opts?.drawInflation);
+    const drawInflation = clampNum(Number.isFinite(inflationRaw) ? inflationRaw : 1.0, 0.90, 1.22);
     let draw = 0;
-    for (let k = 0; k <= 8; k++) draw += poissonPMF(k, lamH) * poissonPMF(k, lamA);
-    return clampProbability(draw);
+    for (let k = 0; k <= 8; k++) {
+      let tau = 1;
+      if (k === 0) tau = Math.max(0.05, 1 - lamH * lamA * rho);
+      else if (k === 1) tau = Math.max(0.05, 1 - rho);
+      draw += tau * poissonPMF(k, lamH) * poissonPMF(k, lamA);
+    }
+    return clampProbability(draw * drawInflation);
   }
 
   /* ── Tennis serve-edge and Grand Slam inference calibration ───────── */
@@ -284,24 +405,48 @@
   function _pickTennisMatchOdds(g, pregameSnapshots, ledgerByGame) {
     const snaps = pregameSnapshots && typeof pregameSnapshots === "object" ? pregameSnapshots : {};
     const snap = snaps[g.id] || snaps[String(g.id)] || null;
+    const startRaw = g?.startTimestamp ?? g?.timestamp ?? (g?.date ? Date.parse(g.date) : NaN);
+    const startMs = typeof startRaw === "string" ? Date.parse(startRaw) : Number(startRaw);
+    const beforeStart = (row, fields) => {
+      if (!row || typeof row !== "object") return true;
+      if (!(Number.isFinite(startMs) && startMs > 0)) return true;
+      for (const f of fields) {
+        const raw = row[f];
+        if (raw === null || raw === undefined || raw === "") continue;
+        const t = typeof raw === "string" ? Date.parse(raw) : Number(raw);
+        if (Number.isFinite(t) && t > 0 && t > startMs) return false;
+      }
+      return true;
+    };
     const candidates = [];
+    const add = (h, a, source, row, tsFields) => {
+      if (row && tsFields && !beforeStart(row, tsFields)) return;
+      candidates.push({ h, a, source });
+    };
     if (snap) {
-      candidates.push({ h: snap.openHomeMl, a: snap.openAwayMl, source: "Local snapshot open" });
-      if (snap.open) candidates.push({ h: snap.open.homeMl, a: snap.open.awayMl, source: "Local snapshot open" });
-      candidates.push({ h: snap.closeHomeMl, a: snap.closeAwayMl, source: "Local snapshot close" });
-      if (snap.latest) candidates.push({ h: snap.latest.homeMl, a: snap.latest.awayMl, source: "Local snapshot latest" });
+      const baseFields = ["timestamp", "snapshotTimestamp", "capturedAt", "updatedAt"];
+      const openOk = beforeStart(snap, [...baseFields, "openTimestamp"]);
+      const closeOk = beforeStart(snap, [...baseFields, "closeTimestamp"]);
+      if (openOk) {
+        add(snap.openHomeMl, snap.openAwayMl, "Local snapshot open");
+        if (snap.open) add(snap.open.homeMl, snap.open.awayMl, "Local snapshot open", snap.open, ["timestamp", "capturedAt", "openTimestamp"]);
+      }
+      if (closeOk) {
+        add(snap.closeHomeMl, snap.closeAwayMl, "Local snapshot close");
+        if (snap.latest) add(snap.latest.homeMl, snap.latest.awayMl, "Local snapshot latest", snap.latest, ["timestamp", "snapshotTimestamp", "capturedAt"]);
+      }
     }
-    candidates.push({ h: g.openHomeMl, a: g.openAwayMl, source: "Game open" });
-    candidates.push({ h: g.openHomeOdds, a: g.openAwayOdds, source: "Game open" });
-    candidates.push({ h: g.closeHomeMl, a: g.closeAwayMl, source: "Game close" });
-    candidates.push({ h: g.homeMl, a: g.awayMl, source: "Game odds" });
+    add(g.openHomeMl, g.openAwayMl, "Game open", g, ["openOddsTimestamp", "openTimestamp"]);
+    add(g.openHomeOdds, g.openAwayOdds, "Game open", g, ["openOddsTimestamp", "openTimestamp"]);
+    add(g.closeHomeMl, g.closeAwayMl, "Game close", g, ["closeOddsTimestamp", "oddsTimestamp", "closeTimestamp"]);
+    add(g.homeMl, g.awayMl, "Game odds", g, ["oddsTimestamp", "snapshotTimestamp", "updatedAt"]);
     const ledgerRows = ledgerByGame.get(String(g.id)) || [];
-    for (const row of ledgerRows) {
-      candidates.push({ h: row.homeMl, a: row.awayMl, source: "Bet ledger" });
-      candidates.push({ h: row.homeOdds, a: row.awayOdds, source: "Bet ledger" });
-    }
+    const ledgerFields = ["timestamp", "createdAt", "placedAt", "loggedAt", "betTimestamp", "oddsTimestamp"];
     let ledgerHome = null, ledgerAway = null;
     for (const row of ledgerRows) {
+      if (!beforeStart(row, ledgerFields)) continue;
+      add(row.homeMl, row.awayMl, "Bet ledger");
+      add(row.homeOdds, row.awayOdds, "Bet ledger");
       const side = String(row.side || row.selection || "").toUpperCase();
       const odds = Number(row.odds);
       if (!Number.isFinite(odds) || odds === 0) continue;
@@ -359,114 +504,210 @@
         && winnerSets >= 2 && winnerSets <= 3 && loserSets >= 0 && loserSets < winnerSets
         && (winnerSets === 3 || loserSets <= 2);
       if (hasSetScore) setScoreCount++;
-      const text = `${g.league || ""} ${g.name || ""} ${g.tour || ""}`;
+      const text = `${g.league || ""} ${g.name || ""} ${g.tour || ""} ${g.tournament || ""} ${g.note || ""}`;
+      const fallbackCtx = {
+        tour: "atp", gender: "men", surface: "hard",
+        bestOf: Number(g.bestOf) === 5 ? 5 : 3,
+        bestOf5: Number(g.bestOf) === 5,
+        isGrandSlam: false, isWomen: false, isDoubles: false,
+        segmentKey: `atp:hard:bo${Number(g.bestOf) === 5 ? 5 : 3}`,
+        prior: { baseServePoint: 0.648, serveEdge: prior, gamesPerSet: 9.85, holdRate: 0.815 }
+      };
+      const ctx = typeof tennis.classifyTennisContext === "function"
+        ? tennis.classifyTennisContext(g)
+        : fallbackCtx;
       const majorName = typeof tennis.detectMajorTennisName === "function" ? tennis.detectMajorTennisName(text) : "";
-      const isMajor = Boolean(majorName);
-      const isWomen = /women|wta/i.test(text);
+      const isMajor = Boolean(majorName) || Boolean(ctx.isGrandSlam);
+      const isWomen = ctx.gender === "women" || Boolean(ctx.isWomen) || /women|wta/i.test(text);
+      const isDoubles = Boolean(ctx.isDoubles) || /doubles|mixed/i.test(text);
       const explicitBestOf = Number(g.bestOf);
       const observedLong = hasSetScore && (hs + as) >= 4;
       let bestOf5;
       if (explicitBestOf === 5) bestOf5 = true;
-      else if (observedLong) bestOf5 = true;
-      else if (explicitBestOf === 3 || isWomen) bestOf5 = false;
+      else if (explicitBestOf === 3) bestOf5 = false;
+      else if (isWomen || isDoubles) bestOf5 = false;
       else bestOf5 = isMajor;
       const finalSetSuperTb = !isMajor;
       if (isMajor) {
         grandSlamMatches++;
         if (observedLong || explicitBestOf === 5) grandSlamObservedBestOf5++;
-        const rec = grandSlam[majorName] || {
+        const majorKey = majorName || "grand_slam";
+        const rec = grandSlam[majorKey] || {
           bestOf5: null, finalSetSuperTiebreak: false, sampleCount: 0,
           menMatches: 0, womenMatches: 0, observedBestOf5Matches: 0,
           explicitBestOf3: 0, evaluationScope: "in-sample-not-held-out"
         };
         rec.sampleCount++;
-        if (isWomen) {
-          rec.womenMatches++;
-          rec.bestOf5 = false;
+        if (isWomen || isDoubles) {
+          if (isWomen) rec.womenMatches++;
+          if (rec.menMatches === 0) rec.bestOf5 = false;
         } else {
           rec.menMatches++;
-          if (explicitBestOf === 5 || observedLong) { rec.observedBestOf5Matches++; rec.bestOf5 = true; }
-          else if (explicitBestOf === 3) { rec.explicitBestOf3++; if (rec.bestOf5 === null) rec.bestOf5 = false; }
-          else if (rec.bestOf5 === null) rec.bestOf5 = true;
+          if (observedLong || explicitBestOf === 5) rec.observedBestOf5Matches++;
+          if (explicitBestOf === 5) rec.bestOf5 = true;
+          else if (explicitBestOf === 3) {
+            rec.explicitBestOf3++;
+            if (rec.bestOf5 === null) rec.bestOf5 = false;
+          } else if (rec.bestOf5 === null) rec.bestOf5 = true;
         }
         rec.finalSetSuperTiebreak = false;
-        grandSlam[majorName] = rec;
+        grandSlam[majorKey] = rec;
       }
       const odds = _pickTennisMatchOdds(g, pregameSnapshots, ledgerByGame);
       if (odds) oddsMatchCount++;
       if (!hasSetScore || !odds) continue;
       const dateMs = Number(g.startTimestamp || g.dateMs) > 0 ? Number(g.startTimestamp || g.dateMs) : (Date.parse(g.date || "") || 0);
+      const priorEdge = ctx.prior && Number.isFinite(Number(ctx.prior.serveEdge))
+        ? clampNum(Number(ctx.prior.serveEdge), serveEdgeMin, serveEdgeMax)
+        : prior;
       samples.push({
         gameId: String(g.id || `${normalizeTeamKey(g.away || "")}@${normalizeTeamKey(g.home || "")}`),
-        dateMs,
+        dateMs, timestamp: dateMs,
         pMarketHome: odds.pMarketHome,
         oddsSource: odds.source,
         homeWon: hs > as,
         homeSets: hs, awaySets: as,
-        bestOf5, finalSetSuperTb, isMajor, isWomen
+        bestOf5, finalSetSuperTb, isMajor, isWomen, isDoubles,
+        context: ctx, priorEdge
       });
     }
 
-    const grid = [];
-    const steps = Math.max(1, Math.round((serveEdgeMax - serveEdgeMin) / 0.005));
-    for (let i = 0; i <= steps; i++) grid.push(Number((serveEdgeMin + i * 0.005).toFixed(4)));
-    const logLossFor = (sample, edge) => {
+    samples.sort((a, b) => (a.dateMs || 0) - (b.dateMs || 0));
+    const coarseGrid = [];
+    const steps = Math.max(1, Math.round((serveEdgeMax - serveEdgeMin) / 0.01));
+    for (let i = 0; i <= steps; i++) coarseGrid.push(Number((serveEdgeMin + i * 0.01).toFixed(4)));
+    const evalCache = new WeakMap();
+    const evalSample = (sample, edge) => {
+      let byEdge = evalCache.get(sample);
+      if (!byEdge) { byEdge = new Map(); evalCache.set(sample, byEdge); }
+      const cacheKey = Number(edge).toFixed(4);
+      if (byEdge.has(cacheKey)) return byEdge.get(cacheKey);
       // The engine maps a base point strength through the two-server chain.
       // Invert that same chain at the candidate edge so the fit scores the
       // model the engine uses. Market odds anchor the match probability; the
       // stored set score identifies the serve edge.
       const pPoint = tennis.tennisPointProbFromTwoServerMatch(sample.pMarketHome, sample.bestOf5, sample.finalSetSuperTb, edge);
       const detail = tennis.tennisTwoServerMatchDetail(pPoint, sample.bestOf5, sample.finalSetSuperTb, edge);
-      const pMatch = detail.pMatchHome;
-      const pSide = Math.max(1e-9, Math.min(1 - 1e-9, sample.homeWon ? pMatch : (1 - pMatch)));
+      const pMatch = Number.isFinite(Number(detail?.pMatchHome)) ? Number(detail.pMatchHome) : sample.pMarketHome;
+      const pSide = clampNum(sample.homeWon ? pMatch : (1 - pMatch), 1e-9, 1 - 1e-9);
       const matchLoss = -Math.log(pSide);
       let prob = tennis.tennisMatchSetScoreProb(detail.pSetHome, detail.pFinalSetHome, sample.bestOf5, sample.homeSets, sample.awaySets);
-      if (!(prob > 0)) prob = sample.homeWon ? detail.pMatchHome : (1 - detail.pMatchHome);
-      const setLoss = -Math.log(Math.min(1, Math.max(1e-9, prob)));
-      return 0.65 * matchLoss + 0.35 * setLoss;
+      if (!(prob > 0)) prob = sample.homeWon ? pMatch : (1 - pMatch);
+      const setLoss = -Math.log(clampNum(prob, 1e-9, 1));
+      const res = {
+        logLoss: 0.65 * matchLoss + 0.35 * setLoss,
+        brier: Math.pow(pMatch - (sample.homeWon ? 1 : 0), 2)
+      };
+      byEdge.set(cacheKey, res);
+      return res;
     };
-    const avgLogLoss = (rows, edge) => rows.length
-      ? rows.reduce((sum, s) => sum + logLossFor(s, edge), 0) / rows.length
-      : null;
+    const meanOf = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+    const evalRows = (rows, edge) => {
+      const errs = rows.map(s => evalSample(s, edge));
+      return { logLoss: meanOf(errs.map(e => e.logLoss)), brier: meanOf(errs.map(e => e.brier)) };
+    };
+    const evWithRowPrior = (row) => evalSample(row, clampNum(Number.isFinite(Number(row.priorEdge)) ? Number(row.priorEdge) : prior, serveEdgeMin, serveEdgeMax));
+    const evalRowsWithPrior = (rows) => {
+      const errs = rows.map(evWithRowPrior);
+      return { logLoss: meanOf(errs.map(e => e.logLoss)), brier: meanOf(errs.map(e => e.brier)) };
+    };
     const fitEdgeOn = (rows) => {
-      if (!rows.length) return { edge: prior, logLoss: null };
-      let bestEdge = prior, bestLoss = Infinity;
-      for (const edge of grid) {
+      if (!rows.length) return { edge: prior, logLoss: null, brier: null };
+      let bestEdge = prior, bestPenalized = Infinity, bestEval = null;
+      const scoreEdge = (edge) => {
+        const ev = evalRows(rows, edge);
         // Small prior penalty keeps small samples near the prior serve edge.
-        const loss = avgLogLoss(rows, edge) + 0.15 * Math.pow(edge - prior, 2);
-        if (loss < bestLoss) { bestLoss = loss; bestEdge = edge; }
+        const loss = ev.logLoss + 0.15 * Math.pow(edge - prior, 2);
+        if (loss < bestPenalized) { bestPenalized = loss; bestEdge = edge; bestEval = ev; }
+      };
+      for (const edge of coarseGrid) scoreEdge(edge);
+      for (const d of [-0.005, 0.005]) {
+        const edge = Number((bestEdge + d).toFixed(4));
+        if (edge >= serveEdgeMin - 1e-9 && edge <= serveEdgeMax + 1e-9) scoreEdge(edge);
       }
-      return { edge: bestEdge, logLoss: avgLogLoss(rows, bestEdge) };
+      return { edge: bestEdge, logLoss: bestEval ? bestEval.logLoss : null, brier: bestEval ? bestEval.brier : null };
     };
 
     let evaluationScope = EVALUATION_SCOPES.BASELINE;
     let fitCount = 0, holdoutCount = 0;
-    let fitEdge = prior, fitLoss = null, holdoutLoss = null, priorHoldoutLoss = null;
-    let gatePassed = false;
+    let fitEdge = prior, fitLoss = null, fitBrier = null;
+    let holdoutLoss = null, priorHoldoutLoss = null, holdoutBrier = null, priorHoldoutBrier = null;
+    let rawLogLoss = null, calLogLoss = null, rawBrier = null, calBrier = null;
+    let gatePassed = false, walkForwardFolds = 0, uncertaintyGate = null;
     let applyEdge = prior;
     if (samples.length > 0) {
-      const splitIdx = samples.length >= 12 ? Math.floor(samples.length * 0.7) : samples.length;
-      const fitRows = splitIdx < samples.length && splitIdx >= 8 ? samples.slice(0, splitIdx) : samples;
-      const holdRows = splitIdx < samples.length && splitIdx >= 8 ? samples.slice(splitIdx) : [];
+      const n = samples.length;
+      const minHoldoutRows = 5;
+      const holdoutStart = n >= 12 ? Math.max(5, Math.min(Math.floor(n * 0.7), n - minHoldoutRows)) : n;
+      const fitRows = n >= 12 ? samples.slice(0, holdoutStart) : samples;
       const fit = fitEdgeOn(fitRows);
-      fitEdge = fit.edge; fitLoss = fit.logLoss;
-      fitCount = fitRows.length; holdoutCount = holdRows.length;
-      if (holdRows.length >= 5) {
-        evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
-        holdoutLoss = avgLogLoss(holdRows, fitEdge);
-        priorHoldoutLoss = avgLogLoss(holdRows, prior);
-        // Apply the fitted edge only when it lowers holdout log-loss. A tie
-        // keeps the prior edge.
-        gatePassed = holdRows.length >= 5 && samples.length >= 12
-          && Number.isFinite(holdoutLoss) && Number.isFinite(priorHoldoutLoss)
-          && holdoutLoss < priorHoldoutLoss;
+      fitEdge = fit.edge; fitLoss = fit.logLoss; fitBrier = fit.brier;
+      fitCount = fitRows.length; holdoutCount = 0;
+      if (n >= 12 && holdoutStart < n) {
+        const oofRawBrier = [], oofCalBrier = [], oofRawLL = [], oofCalLL = [];
+        const foldSize = Math.max(1, Math.ceil((n - holdoutStart) / 5));
+        for (let split = holdoutStart; split < n; split += foldSize) {
+          const testRows = samples.slice(split, Math.min(n, split + foldSize));
+          if (!testRows.length) continue;
+          const firstTestTs = Number(testRows[0].dateMs || 0);
+          const trainRows = samples.slice(0, split).filter((tr) => {
+            const trTs = Number(tr.dateMs || 0);
+            return !(firstTestTs > 0 && trTs > 0 && trTs >= firstTestTs);
+          });
+          if (trainRows.length < 4) continue;
+          const foldFit = fitEdgeOn(trainRows);
+          walkForwardFolds++;
+          for (const row of testRows) {
+            const rawEdge = clampNum(Number.isFinite(Number(row.priorEdge)) ? Number(row.priorEdge) : prior, serveEdgeMin, serveEdgeMax);
+            const rawEv = evalSample(row, rawEdge);
+            const calEv = evalSample(row, foldFit.edge);
+            oofRawBrier.push(rawEv.brier); oofCalBrier.push(calEv.brier);
+            oofRawLL.push(rawEv.logLoss); oofCalLL.push(calEv.logLoss);
+          }
+        }
+        holdoutCount = oofCalLL.length;
+        if (holdoutCount >= minHoldoutRows) {
+          evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+          holdoutLoss = meanOf(oofCalLL);
+          priorHoldoutLoss = meanOf(oofRawLL);
+          holdoutBrier = meanOf(oofCalBrier);
+          priorHoldoutBrier = meanOf(oofRawBrier);
+          // Strict gate: a tie keeps the prior edge.
+          gatePassed = n >= 12 && holdoutCount >= 5
+            && Number.isFinite(holdoutLoss) && Number.isFinite(priorHoldoutLoss)
+            && holdoutLoss < priorHoldoutLoss;
+          uncertaintyGate = computeCalibrationGateDiagnostics(oofRawBrier, oofCalBrier, { alpha: 0.05 });
+        } else {
+          evaluationScope = EVALUATION_SCOPES.IN_SAMPLE;
+        }
       } else {
         evaluationScope = EVALUATION_SCOPES.IN_SAMPLE;
       }
       if (gatePassed) {
-        const w = samples.length / (samples.length + 30);
-        applyEdge = clampNum(prior + w * (fitEdge - prior), serveEdgeMin, serveEdgeMax);
+        const finalFit = fitEdgeOn(samples);
+        const w = n / (n + 30);
+        applyEdge = clampNum(prior + w * (finalFit.edge - prior), serveEdgeMin, serveEdgeMax);
       }
+      if (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE) {
+        rawLogLoss = priorHoldoutLoss; calLogLoss = holdoutLoss;
+        rawBrier = priorHoldoutBrier; calBrier = holdoutBrier;
+      } else {
+        const rawAll = evalRowsWithPrior(samples);
+        rawLogLoss = rawAll.logLoss; calLogLoss = fitLoss;
+        rawBrier = rawAll.brier; calBrier = fitBrier;
+      }
+    }
+    const marketRows = samples.filter(s => Number.isFinite(Number(s.pMarketHome)));
+    let marketBrier = null, marketLogLoss = null, marketSampleSize = 0;
+    if (marketRows.length >= 3) {
+      marketSampleSize = marketRows.length;
+      const mBrier = meanOf(marketRows.map(s => Math.pow(clampNum(s.pMarketHome, 0.0015, 0.9985) - (s.homeWon ? 1 : 0), 2)));
+      const mLL = meanOf(marketRows.map(s => {
+        const p = clampNum(s.pMarketHome, 1e-9, 1 - 1e-9);
+        return -(s.homeWon ? Math.log(p) : Math.log(1 - p));
+      }));
+      marketBrier = mBrier !== null ? Number(mBrier.toFixed(5)) : null;
+      marketLogLoss = mLL !== null ? Number(mLL.toFixed(5)) : null;
     }
     const sourceLabel = samples.length
       ? `Local tennis (${samples.length} matches · ${setScoreCount} set scores)`
@@ -478,11 +719,19 @@
       logLossInSample: fitLoss !== null ? Number(fitLoss.toFixed(5)) : null,
       logLossHoldout: holdoutLoss !== null ? Number(holdoutLoss.toFixed(5)) : null,
       priorLogLossHoldout: priorHoldoutLoss !== null ? Number(priorHoldoutLoss.toFixed(5)) : null,
+      rawLogLoss: rawLogLoss !== null ? Number(rawLogLoss.toFixed(5)) : null,
+      calLogLoss: calLogLoss !== null ? Number(calLogLoss.toFixed(5)) : null,
+      rawBrier: rawBrier !== null ? Number(rawBrier.toFixed(5)) : null,
+      calBrier: calBrier !== null ? Number(calBrier.toFixed(5)) : null,
+      brierHoldout: holdoutBrier !== null ? Number(holdoutBrier.toFixed(5)) : null,
+      priorBrierHoldout: priorHoldoutBrier !== null ? Number(priorHoldoutBrier.toFixed(5)) : null,
+      marketBrier, marketLogLoss, marketSampleSize,
+      walkForwardFolds, uncertaintyGate,
       sampleCount: samples.length,
       setScoreCount, oddsMatchCount, fitCount, holdoutCount,
       grandSlamMatches, grandSlamObservedBestOf5, grandSlam,
       evaluationScope, sourceLabel,
-      sampleGate: { minSamples: 12, minHoldout: 5, holdoutCount, passed: gatePassed }
+      sampleGate: { minSamples: 12, minHoldout: 5, holdoutCount, passed: gatePassed, uncertainty: uncertaintyGate }
     });
   }
 
@@ -502,7 +751,8 @@
       poissonPMF,
       glicko2Step,
       fitCalibrationTemperature,
-      computeReliabilityBins
+      computeReliabilityBins,
+      asOfTimestamp = null
     } = deps;
     const calibration = ratingStore?.calibration;
     if (!calibration) throw new Error("runEspnCalibration: ratingStore.calibration is required");
@@ -513,6 +763,11 @@
     const completed = allCompleted
       .filter(g => /ESPN/i.test(String(g.source || "")))
       .sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+    const maxSampleTs = completed.reduce((acc, g) => {
+      const ts = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
+      return Number.isFinite(ts) && ts > acc ? ts : acc;
+    }, 0);
+    const refNowMs = Number.isFinite(Number(asOfTimestamp)) && Number(asOfTimestamp) > 0 ? Number(asOfTimestamp) : maxSampleTs;
     const espnCount = completed.length;
     if (espnCount === 0 && (calibration.probCal?.sampleCount || 0) > 0) {
       return { probCal: calibration.probCal, changed: false };
@@ -538,8 +793,13 @@
       // Elo/Glicko are already score expectations; convert the Pythagorean win
       // probability with the walk-forward scoring draw estimate.
       const lgBase = getLeagueScoringBaseline(sport, g.league || "");
+      const dcSoccer = ratingStore?.dcParams?.soccer;
+      const lgKeyForDc = String(g.league || "").toLowerCase().trim();
+      const dcRho = Number.isFinite(Number(dcSoccer?.byLeague?.[lgKeyForDc]?.rho))
+        ? Number(dcSoccer.byLeague[lgKeyForDc].rho)
+        : (Number.isFinite(Number(dcSoccer?.rho)) ? Number(dcSoccer.rho) : -0.09);
       const soccerDrawEst = String(sport).toLowerCase() === "soccer"
-        ? estimateSoccerDrawProb(hStats, aStats, lgBase.avg, poissonPMF)
+        ? estimateSoccerDrawProb(hStats, aStats, lgBase.avg, poissonPMF, { rho: dcRho })
         : 0;
       const pythForCal = String(sport).toLowerCase() === "soccer"
         ? (typeof pointsShareFromWinProb === "function"
@@ -550,8 +810,10 @@
       const hSc = Number(g.homeScore), aSc = Number(g.awayScore);
       const actual = hSc > aSc ? 1 : (hSc < aSc ? 0 : 0.5);
       const tsMs = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
-      const daysOld = Number.isFinite(tsMs) ? Math.max(0, (Date.now() - tsMs) / 86400000) : 0;
-      const recencyW = Number.isFinite(tsMs) ? clampNum(Math.exp(-Math.LN2 * daysOld / 35), 0.25, 1.0) : 1.0;
+      const daysOld = Number.isFinite(tsMs) && refNowMs > 0 ? Math.max(0, (refNowMs - tsMs) / 86400000) : 0;
+      const recencyW = Number.isFinite(tsMs) && refNowMs > 0
+        ? clampNum(Math.exp(-Math.LN2 * daysOld / 35), 0.25, 1.0)
+        : 1.0;
       const skLow = String(sport || "other").toLowerCase();
       if (!marginBuckets.has(skLow)) marginBuckets.set(skLow, []);
       const ptsPerElo = hfaElo > 0 ? (lgBase.homeAdv / Math.max(1, hfaElo)) : 0;
@@ -573,6 +835,21 @@
       holdFit = fitCalibrationTemperature(fitSamples);
       evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
       evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+    }
+    const evalFitForDiag = holdFit || fit;
+    const evalRowsForDiag = evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples : samples;
+    let uncertaintyDiag = null;
+    if (evalRowsForDiag.length >= 4) {
+      const rawSq = evalRowsForDiag.map(s => {
+        const y = Number.isFinite(Number(s.actual)) ? Number(s.actual) : (s.actual ? 1 : 0);
+        return Math.pow(clampProbability(s.rawProb) - y, 2);
+      });
+      const calSq = evalRowsForDiag.map(s => {
+        const y = Number.isFinite(Number(s.actual)) ? Number(s.actual) : (s.actual ? 1 : 0);
+        const pCal = clampProbability(1 / (1 + Math.exp(-(evalFitForDiag.temp * logitProbability(s.rawProb) + evalFitForDiag.bias))));
+        return Math.pow(pCal - y, 2);
+      });
+      uncertaintyDiag = computeCalibrationGateDiagnostics(rawSq, calSq, { alpha: 0.05 });
     }
     const bySport = {};
     const sportBuckets = new Map();
@@ -636,7 +913,7 @@
     calibration.probCal = createProbCalRecord({
       evaluationScope,
       target: CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
-      sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0, passed: gatePassed },
+      sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0, passed: gatePassed, uncertainty: uncertaintyDiag },
       temp: probCalTemp, bias: probCalBias,
       tempInSample: fit.temp, biasInSample: fit.bias,
       brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal, logLossCal: evalMetrics.logLossCal ?? null,
@@ -669,6 +946,9 @@
     getActiveCalibrationParams,
     calibrateProbability,
     getCalibratedMarginSigma,
+    computeCalibrationGateDiagnostics,
+    shrinkMatchupTowardMarket,
+    estimateSoccerDrawProb,
     normalizeBoundedThreeWay,
     runEspnCalibration
   });

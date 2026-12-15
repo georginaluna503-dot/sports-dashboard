@@ -476,6 +476,28 @@ describe("Institutional wiring suite", () => {
     assert.ok(soccerNoTotal.mcDrawProb > 0.15);
   });
 
+  it("shrinks tennis match probability toward the market with a bounded logit gap", () => {
+    const { QE } = loadEngine();
+    const base = {
+      awayName: "Player B", homeName: "Player A", sportCat: "tennis", leagueCode: "ATP",
+      baseProbHome: 0.72, baseProbIsWinProb: true
+    };
+    const noMarket = QE.runEnsembleSimulationForMatchup({
+      ...base, gameObj: { id: "tennis-no-market", league: "ATP", bestOf: 3 }
+    });
+    const withMarket = QE.runEnsembleSimulationForMatchup({
+      ...base, gameObj: { id: "tennis-away-market", league: "ATP", bestOf: 3, homeMl: 400, awayMl: -550 }
+    });
+    assert.ok(withMarket.tennisFormat.marketShrink, "Tennis must expose market shrinkage metadata");
+    assert.ok(withMarket.tennisFormat.marketShrink.blendedProb < 0.72);
+    assert.ok(withMarket.probHome < noMarket.probHome - 0.005,
+      `Market anchor must pull the final probability down (${withMarket.probHome} vs ${noMarket.probHome})`);
+    assert.equal(withMarket.tennisFormat.tour, "atp");
+    assert.equal(withMarket.tennisFormat.surface, "hard");
+    assert.ok(withMarket.tennisFormat.serveEdge >= 0.02 && withMarket.tennisFormat.serveEdge <= 0.14);
+    assert.ok(QE.SPORT_MODELS.tennis.tourSurfacePriors.atp.grass.baseServePoint > 0.66);
+  });
+
   it("keeps team-total lines, DC-weighted MC, 1H margin, and 3-way soccer consensus internally consistent", () => {
     const { QE } = loadEngine();
     const tt = QE.runGameMonteCarloSimulator({

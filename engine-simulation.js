@@ -58,6 +58,7 @@
     probit,
     ratingStore,
     safeLogit,
+    shrinkMatchupTowardMarket,
     sigmoid,
     state,
     toPointsShare
@@ -288,17 +289,64 @@
     const leagueTxt = `${gameObj?.league || leagueCode || ""} ${gameObj?.name || ""}`;
     const calTennis = ratingStore.calibration?.tennis || null;
     const inferred = typeof _SIM.inferTennisFormat === "function"
-      ? _SIM.inferTennisFormat({ league: gameObj?.league || leagueCode || "", name: gameObj?.name || "", bestOf: gameObj?.bestOf, calibration: calTennis })
+      ? _SIM.inferTennisFormat({
+          league: gameObj?.league || leagueCode || "",
+          name: gameObj?.name || "",
+          bestOf: gameObj?.bestOf,
+          calibration: calTennis,
+          surface: gameObj?.surface || gameObj?.courtSurface || gameObj?.venueSurface || "",
+          gender: gameObj?.gender || gameObj?.sex || "",
+          tour: gameObj?.tour || "",
+          tournament: gameObj?.tournament || "",
+          eventName: gameObj?.eventName || "",
+          note: gameObj?.note || ""
+        })
       : null;
     const explicitBestOf = Number(gameObj?.bestOf);
     const isMajorTennis = inferred ? inferred.isMajor : /wimbledon|roland garros|french open|australian open|us open|grand slam/i.test(leagueTxt);
     const isWomenTennis = inferred ? inferred.isWomen : /women|wta/i.test(leagueTxt);
+    const isDoubles = Boolean(inferred?.isDoubles);
     // Grand Slam men's matches are Best of 5 when the feed omits bestOf.
-    const bestOf5Tennis = inferred ? inferred.bestOf5 : (explicitBestOf === 5 || (explicitBestOf !== 3 && isMajorTennis && !isWomenTennis));
+    const bestOf5Tennis = inferred ? inferred.bestOf5 : (explicitBestOf === 5 || (explicitBestOf !== 3 && isMajorTennis && !isWomenTennis && !isDoubles));
     const finalSetSuperTb = inferred ? inferred.finalSetSuperTiebreak : !isMajorTennis;
     const serveEdge = inferred && Number.isFinite(Number(inferred.serveEdge)) ? Number(inferred.serveEdge) : 0.07;
     const targetMatchLogit = 0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18;
-    const targetMatchProb = clampProb(sigmoid(targetMatchLogit));
+    const modelTargetMatchProb = clampProb(sigmoid(targetMatchLogit));
+    let targetMatchProb = modelTargetMatchProb;
+    let marketShrink = null;
+    const readMarket = () => {
+      const pairs = [
+        [gameObj?.homeMl, gameObj?.awayMl],
+        [gameObj?.openHomeMl, gameObj?.openAwayMl],
+        [gameObj?.closeHomeMl, gameObj?.closeAwayMl]
+      ];
+      for (const [hRaw, aRaw] of pairs) {
+        const hMl = Number(hRaw), aMl = Number(aRaw);
+        if (!Number.isFinite(hMl) || !Number.isFinite(aMl) || hMl === 0 || aMl === 0) continue;
+        const impH = hMl > 0 ? 100 / (hMl + 100) : -hMl / (-hMl + 100);
+        const impA = aMl > 0 ? 100 / (aMl + 100) : -aMl / (-aMl + 100);
+        const sumImp = impH + impA;
+        if (!(sumImp > 0)) continue;
+        return { fairHome: clampProb(impH / sumImp), overround: Math.max(0, sumImp - 1) };
+      }
+      return null;
+    };
+    const market = readMarket();
+    if (market) {
+      if (typeof shrinkMatchupTowardMarket === "function") {
+        marketShrink = shrinkMatchupTowardMarket(modelTargetMatchProb, market.fairHome, {
+          overround: market.overround,
+          sampleSize: Number(calTennis?.sampleCount) || 0,
+          baseMarketWeight: 0.58,
+          maxLogitGap: 0.62
+        });
+        targetMatchProb = marketShrink.blendedProb;
+      } else {
+        const mktLogit = safeLogit(market.fairHome);
+        const rawGap = safeLogit(modelTargetMatchProb) - mktLogit;
+        targetMatchProb = clampProb(sigmoid(mktLogit + clamp(0.42 * rawGap, -0.62, 0.62)));
+      }
+    }
     const tennisChain = (p) => (typeof _SIM.tennisTwoServerMatchProb === "function"
       ? _SIM.tennisTwoServerMatchProb(p, bestOf5Tennis, finalSetSuperTb, serveEdge)
       : tennisMatchProbFromPoint(p, bestOf5Tennis));
@@ -317,7 +365,19 @@
       formatMeta: {
         isMajor: isMajorTennis, isWomen: isWomenTennis,
         bestOf5: bestOf5Tennis, finalSetSuperTiebreak: finalSetSuperTb,
-        serveEdge
+        serveEdge,
+        tour: inferred?.tour ?? null, gender: inferred?.gender ?? null, surface: inferred?.surface ?? null,
+        segmentKey: inferred?.segmentKey ?? null, isDoubles,
+        priorServeEdge: inferred?.prior?.serveEdge ?? null,
+        marketProb: market ? Number(market.fairHome.toFixed(4)) : null,
+        marketOverround: market ? Number(market.overround.toFixed(4)) : null,
+        marketShrink: marketShrink ? {
+          blendedProb: Number(marketShrink.blendedProb.toFixed(5)),
+          marketWeight: marketShrink.marketWeight,
+          rawLogitGap: marketShrink.rawLogitGap,
+          cappedLogitGap: marketShrink.cappedLogitGap,
+          wasGapCapped: marketShrink.wasGapCapped
+        } : null
       }
     };
   }
@@ -355,7 +415,9 @@
   }) {
     const lambs = dcTeamLambdas({ dcFit, hNorm, aNorm, preHome, preAway, base, isNeutral, sportCat });
     const lamH = lambs.lamH, lamA = lambs.lamA;
-    const rhoDC = dcFit?.rho ?? spModelCfg.rhoDefault ?? (sportCat === "soccer" ? -0.11 : -0.06);
+    const rhoDC = (lambs.rho !== null && lambs.rho !== undefined && Number.isFinite(Number(lambs.rho)))
+      ? Number(lambs.rho)
+      : (dcFit?.rho ?? spModelCfg.rhoDefault ?? (sportCat === "soccer" ? -0.11 : -0.06));
     const mcRho = (sportCat === "soccer" || sportCat === "hockey") ? rhoDC : null;
     const nbAlpha = spModelCfg.overdispersionAlpha || 0.14;
     const varH = lamH * (1 + nbAlpha * lamH);
@@ -695,9 +757,14 @@
       const dcFit = (sportCat === "soccer" || sportCat === "hockey") ? (ratingStore.dcParams?.[sportCat] || fitDixonColesForSport(sportCat, state.scores)) : null;
       const spModelCfg = SPORT_MODELS[sportCat] || {};
       if (sportCat === "soccer") {
-        const lambs = dcTeamLambdas({ dcFit, hNorm, aNorm, preHome, preAway, base, isNeutral, sportCat });
+        const lambs = dcTeamLambdas({
+          dcFit, hNorm, aNorm, preHome, preAway, base, isNeutral, sportCat,
+          leagueKey: gameObj?.league || leagueCode || ""
+        });
         dcLamH = lambs.lamH; dcLamA = lambs.lamA;
-        const rhoDC = dcFit?.rho ?? spModelCfg.rhoDefault ?? -0.11;
+        const rhoDC = (lambs.rho !== null && lambs.rho !== undefined && Number.isFinite(Number(lambs.rho)))
+          ? Number(lambs.rho)
+          : (dcFit?.rho ?? spModelCfg.rhoDefault ?? -0.11);
         mcRho = rhoDC;
         const pythOrLog5 = pythProbHome;
         const soccer = resolveSoccerModel({

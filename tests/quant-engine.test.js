@@ -720,6 +720,40 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(sim.probHome));
   });
 
+  it("anchors Dixon-Coles recency and caches historical cutoffs separately", () => {
+    const now = 1700000000000;
+    const mk = (id, league, home, away, hs, as, daysAgo) => ({
+      id, sport: "soccer", league, home, away, homeFull: home, awayFull: away,
+      homeScore: hs, awayScore: as, status: "Final", completed: true,
+      startTimestamp: now - daysAgo * 86400000, source: "ESPN"
+    });
+    const epl = ["Arsenal", "Chelsea", "Liverpool", "Man City"];
+    const laliga = ["Real Madrid", "Barcelona", "Atletico", "Sevilla"];
+    const games = [];
+    for (let i = 0; i < 6; i++) games.push(mk(`epl_old_${i}`, "EPL", epl[i % 4], epl[(i + 1) % 4], i % 3, (i + 1) % 2, 20 - i));
+    for (let i = 0; i < 6; i++) games.push(mk(`laliga_old_${i}`, "La Liga", laliga[i % 4], laliga[(i + 1) % 4], (i + 2) % 3, i % 2, 14 - i));
+    for (let i = 0; i < 2; i++) games.push(mk(`epl_new_${i}`, "EPL", epl[i], epl[(i + 2) % 4], 2, 1, 4 - i));
+    for (let i = 0; i < 2; i++) games.push(mk(`laliga_new_${i}`, "La Liga", laliga[i], laliga[(i + 2) % 4], 1, 1, 2 - i));
+
+    const cutoff = now - 5.5 * 86400000;
+    const { QE } = loadQuantEngine({ scores: games });
+    const hist = QE.fitDixonColesForSport("soccer", games, { asOfTimestamp: cutoff });
+    assert.ok(hist, "Historical Dixon-Coles fit must exist");
+    assert.equal(hist.gamesCount, 12, "Historical fit must exclude future games");
+    assert.equal(hist.asOfTimestamp, cutoff);
+    assert.equal(QE.ratingStore.dcParams.soccer, undefined, "Historical cutoffs must not pollute the live DC cache");
+    assert.equal(hist.byLeague.epl.gamesCount, 6);
+    assert.equal(hist.byLeague["la liga"].gamesCount, 6);
+    assert.ok(Number.isFinite(hist.byLeague.epl.rho) && Number.isFinite(hist.byLeague["la liga"].rho));
+    assert.ok(hist.byLeague.epl.mu0 < 1.5, "League mu0 is a log scoring rate, not raw goals");
+
+    const live = QE.fitDixonColesForSport("soccer", games);
+    assert.ok(live && live.gamesCount === 16);
+    assert.equal(live.asOfTimestamp, now - 1 * 86400000, "Live recency must anchor to the latest game timestamp");
+    assert.equal(QE.ratingStore.dcParams.soccer?.cacheKey, live.cacheKey);
+    assert.equal(QE.fitDixonColesForSport("soccer", games).gamesCount, 16);
+  });
+
   it("uses the model draw for a soccer game without a 3-way market and sums the 3-way to 1", () => {
     const now = Date.now();
     const scheduled = {

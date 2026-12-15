@@ -49,7 +49,41 @@
       hfaElo: 26, pythExp: 1.83,
       baseSigma: 2.95, refTotal: 8.8, overdispersionAlpha: 0.14
     },
-    tennis:  { family: "hierarchical_markov_chain", hfaElo: 0, pythExp: 2.0, baseSigma: 1.35 },
+    tennis:  {
+      family: "hierarchical_markov_chain", hfaElo: 0, pythExp: 2.0, baseSigma: 1.35,
+      defaultServeHoldPointProb: 0.64,
+      defaultServeEdge: 0.07,
+      tourSurfacePriors: {
+        atp: {
+          hard:        { baseServePoint: 0.648, serveEdge: 0.070, gamesPerSet: 9.85, holdRate: 0.815 },
+          indoor_hard: { baseServePoint: 0.662, serveEdge: 0.076, gamesPerSet: 10.15, holdRate: 0.840 },
+          clay:        { baseServePoint: 0.618, serveEdge: 0.058, gamesPerSet: 9.35, holdRate: 0.755 },
+          grass:       { baseServePoint: 0.676, serveEdge: 0.082, gamesPerSet: 10.45, holdRate: 0.865 }
+        },
+        wta: {
+          hard:        { baseServePoint: 0.578, serveEdge: 0.052, gamesPerSet: 9.15, holdRate: 0.665 },
+          indoor_hard: { baseServePoint: 0.588, serveEdge: 0.055, gamesPerSet: 9.25, holdRate: 0.685 },
+          clay:        { baseServePoint: 0.556, serveEdge: 0.046, gamesPerSet: 8.95, holdRate: 0.620 },
+          grass:       { baseServePoint: 0.604, serveEdge: 0.060, gamesPerSet: 9.45, holdRate: 0.715 }
+        },
+        challenger: {
+          hard:        { baseServePoint: 0.632, serveEdge: 0.064, gamesPerSet: 9.65, holdRate: 0.785 },
+          indoor_hard: { baseServePoint: 0.644, serveEdge: 0.068, gamesPerSet: 9.85, holdRate: 0.805 },
+          clay:        { baseServePoint: 0.604, serveEdge: 0.054, gamesPerSet: 9.20, holdRate: 0.730 },
+          grass:       { baseServePoint: 0.658, serveEdge: 0.074, gamesPerSet: 10.10, holdRate: 0.830 }
+        },
+        itf_men: {
+          hard:        { baseServePoint: 0.618, serveEdge: 0.058, gamesPerSet: 9.45, holdRate: 0.755 },
+          clay:        { baseServePoint: 0.592, serveEdge: 0.050, gamesPerSet: 9.05, holdRate: 0.705 },
+          grass:       { baseServePoint: 0.640, serveEdge: 0.066, gamesPerSet: 9.80, holdRate: 0.795 }
+        },
+        itf_women: {
+          hard:        { baseServePoint: 0.562, serveEdge: 0.048, gamesPerSet: 9.00, holdRate: 0.635 },
+          clay:        { baseServePoint: 0.542, serveEdge: 0.042, gamesPerSet: 8.80, holdRate: 0.595 },
+          grass:       { baseServePoint: 0.584, serveEdge: 0.054, gamesPerSet: 9.25, holdRate: 0.675 }
+        }
+      }
+    },
     mma:     { family: "logit_finish_variance",     hfaElo: 0, pythExp: 2.0, baseSigma: 2.4 },
     boxing:  { family: "logit_round_variance",      hfaElo: 0, pythExp: 2.0, baseSigma: 4.5 },
     golf:    { family: "strokes_gained_normal",     hfaElo: 0, pythExp: 2.0, baseSigma: 3.2 },
