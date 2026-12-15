@@ -75,6 +75,15 @@
     { feat: 4, thresh: 0.0, leftVal: -0.06, rightVal: 0.06 }
   ];
 
+  function resolveMcTrialBudget(configured, sportCat = "", models = SPORT_MODELS) {
+    const n = Number(configured);
+    const base = Number.isFinite(n) && n > 0 ? n : DEFAULT_MC_TRIALS;
+    const budget = Math.max(120, Math.min(1500, Math.round(base)));
+    const capRaw = sportCat === "basketball" ? Number(models?.basketball?.mcTrialCap) : NaN;
+    const simCap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : budget;
+    return { simTrials: Math.min(budget, Math.max(120, Math.round(simCap))), mcTrials: Math.max(150, Math.min(2000, budget)) };
+  }
+
   function canonicalTeamKey(name = "") {
     return String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
   }
@@ -123,6 +132,7 @@
 
   return {
     DEFAULT_MC_TRIALS,
+    resolveMcTrialBudget,
     SPORT_MODELS,
     SPORT_PYTH_EXP,
     SHARP_BOOK_RANK,

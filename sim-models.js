@@ -145,12 +145,13 @@
     return 1;
   }
 
-  function simulateFootballSim({ featH, featA, eloH, eloA, baseAvg = 1.35, mktTotal = 2.65, rho = null, trials = 1000, seedKey = "" }, deps = {}) {
+  function simulateFootballSim({ featH, featA, eloH, eloA, baseAvg = 1.35, mktTotal = 2.65, rho = null, lamH = null, lamA = null, trials = 1000, seedKey = "" }, deps = {}) {
     const { fitDixonColesForSport } = deps;
     // footballsim (Intent-Action-Physics discrete 90-min zone & fatigue simulator)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
     const rng = mulberry32(seededHash(seedKey || `footballsim|${eloH}|${eloA}|${mktTotal}`));
-    const dcFit = Number.isFinite(Number(rho)) ? { rho: Number(rho) }
+    const hasRho = rho !== null && rho !== undefined && rho !== "" && Number.isFinite(Number(rho));
+    const dcFit = hasRho ? { rho: Number(rho) }
       : (typeof fitDixonColesForSport === "function" ? fitDixonColesForSport("soccer") : null);
     const fitRho = Number(dcFit?.rho);
     const dcRho = clamp(Number.isFinite(fitRho) ? fitRho : -0.09, -0.22, 0.22);
@@ -188,7 +189,9 @@
           }
         }
       }
-      const weight = dcLowScoreWeight(gH, gA, xgH, xgA, dcRho);
+      const dcLamH = lamH !== null && lamH !== undefined && lamH !== "" && Number.isFinite(Number(lamH)) ? Number(lamH) : xgH;
+      const dcLamA = lamA !== null && lamA !== undefined && lamA !== "" && Number.isFinite(Number(lamA)) ? Number(lamA) : xgA;
+      const weight = dcLowScoreWeight(gH, gA, dcLamH, dcLamA, dcRho);
       wTot += weight;
       sumXgH += xgH; sumXgA += xgA;
       if (gH > gA) wHome += weight; else if (gH === gA) wDraw += weight; else wAway += weight;
@@ -226,7 +229,7 @@
     const targetA = Math.max(7, (projTotal - expectedMargin) * 0.5);
     const edgeH = clamp((offH - defA) / 100, -0.35, 0.35);
     const edgeA = clamp((offA - defH) / 100, -0.35, 0.35);
-    let hWins = 0, ties = 0, sumH = 0, sumA = 0, overHits = 0, ouPushes = 0;
+    let hWins = 0, sumH = 0, sumA = 0, overHits = 0, ouPushes = 0;
 
     const simDrive = (targetPts, edge) => {
       const basePpd = clamp(targetPts / nDrives, 0.75, 3.8);
@@ -254,13 +257,13 @@
         if (u < 0.48) h += 3; else if (u < 0.96) a += 3; else { if (rng() < 0.5) h += 6; else a += 6; }
       }
       sumH += h; sumA += a;
-      if (h > a) hWins++; else if (h === a) ties++;
+      if (h > a) hWins++;
       const tot = h + a;
       if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
     }
     return {
       engine: "fbsimcore",
-      pHome: clampProb((hWins + 0.5 * ties) / nTrials),
+      pHome: clampProb(hWins / nTrials),
       avgHome: Number((sumH / nTrials).toFixed(1)),
       avgAway: Number((sumA / nTrials).toFixed(1)),
       overProb: clampProb(overHits / Math.max(1, nTrials - ouPushes)),
@@ -268,8 +271,7 @@
     };
   }
 
-  function simulateBasketSim({ featH, featA, leagueCode = "", projTotal = 224, expectedMargin = 0, restH = 48, restA = 48, trials = 1000, seedKey = "" }, deps = {}) {
-    const { getLeagueScoringBaseline } = deps;
+  function simulateBasketSim({ featH, featA, leagueCode = "", projTotal = 224, expectedMargin = 0, restH = 48, restA = 48, trials = 1000, seedKey = "" }) {
     // basket-simulation (Possession & Shot-Profile 2PT/3PT/FT + ORB + TOV simulator)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
     const rng = mulberry32(seededHash(seedKey || `basketsim|${projTotal}|${expectedMargin}`));
@@ -329,7 +331,7 @@
     };
   }
 
-  function simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo = 35, trials = 1000, seedKey = "" }, deps = {}) {
+  function simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo = 35, rho = null, lamH = null, lamA = null, trials = 1000, seedKey = "" }, deps = {}) {
     const { SPORT_MODELS } = deps;
     // ZenGM multi-sport composite rating & event simulator (basketball, football, baseball, hockey, soccer)
     if (!/^(basketball|football|baseball|hockey|soccer)$/.test(sportCat)) return null;
@@ -342,18 +344,21 @@
     const diff = (ovrH - ovrA) / 18;
     if (sportCat === "soccer") {
       const refTotal = Number(SPORT_MODELS?.soccer?.refTotal) || 2.65;
-      const rho = clamp(Number(SPORT_MODELS?.soccer?.rhoDefault ?? -0.11), -0.22, 0.22);
+      const defaultRho = clamp(Number(SPORT_MODELS?.soccer?.rhoDefault ?? -0.11), -0.22, 0.22);
+      const useRho = rho !== null && rho !== undefined && rho !== "" && Number.isFinite(Number(rho)) ? clamp(Number(rho), -0.22, 0.22) : defaultRho;
       const netH = (featH?.atk ?? 1) - (featH?.def ?? 1);
       const netA = (featA?.atk ?? 1) - (featA?.def ?? 1);
       const eloEdge = clamp((eloH - eloA) / 400, -0.5, 0.5);
       const pythEdge = clamp((featH?.pyth ?? 0.5) - (featA?.pyth ?? 0.5), -0.5, 0.5);
       const shareH = clamp(0.5 + 0.45 * (hfaElo / 400) + 0.20 * eloEdge + 0.16 * (netH - netA) + 0.18 * pythEdge, 0.28, 0.72);
-      const lamH = clamp(refTotal * shareH, 0.25, 4.0);
-      const lamA = clamp(refTotal * (1 - shareH), 0.25, 4.0);
+      const modelLamH = clamp(refTotal * shareH, 0.25, 4.0);
+      const modelLamA = clamp(refTotal * (1 - shareH), 0.25, 4.0);
+      const useLamH = lamH !== null && lamH !== undefined && lamH !== "" && Number.isFinite(Number(lamH)) ? clamp(Number(lamH), 0.25, 4.0) : modelLamH;
+      const useLamA = lamA !== null && lamA !== undefined && lamA !== "" && Number.isFinite(Number(lamA)) ? clamp(Number(lamA), 0.25, 4.0) : modelLamA;
       let wHome = 0, wDraw = 0, wAway = 0, wTot = 0, sumH = 0, sumA = 0;
       for (let t = 0; t < nTrials; t++) {
-        const h = samplePoisson(rng, lamH), a = samplePoisson(rng, lamA);
-        const weight = dcLowScoreWeight(h, a, lamH, lamA, rho);
+        const h = samplePoisson(rng, useLamH), a = samplePoisson(rng, useLamA);
+        const weight = dcLowScoreWeight(h, a, useLamH, useLamA, useRho);
         wTot += weight; sumH += h; sumA += a;
         if (h > a) wHome += weight; else if (h === a) wDraw += weight; else wAway += weight;
       }
@@ -489,15 +494,17 @@
       for (let i = 0; i < nTrials; i++) {
         let h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + 0.14 * lH)) : samplePoisson(rng, lH);
         let a = sportCat === "baseball" ? sampleNegBin(rng, lA, lA * (1 + 0.14 * lA)) : samplePoisson(rng, lA);
-        let hockeyWinnerHome = false;
+        let shootoutOnly = false;
         if (h === a && sportCat === "hockey") {
-          // NHL OT/SO resolves the winner; shootout goals do not count in totals.
+          // NHL OT/SO resolves the winner; a shootout goal does not count in totals.
           otGames++;
           const otEdge = clamp(Number(deps.SPORT_MODELS?.hockey?.otHomeEdge) || 0.515, 0.5, 0.6);
           const pOtH = clampProb(otEdge + 0.18 * (lH - lA) / Math.max(1e-6, lH + lA));
-          hockeyWinnerHome = rng() < pOtH;
+          const winnerHome = rng() < pOtH;
           const otGoalProb = clamp(Number(deps.SPORT_MODELS?.hockey?.otDecisionProb) || 0.60, 0, 1);
-          if (rng() < otGoalProb) { if (hockeyWinnerHome) h += 1; else a += 1; }
+          const otGoal = rng() < otGoalProb;
+          if (winnerHome) h += 1; else a += 1;
+          shootoutOnly = !otGoal;
         } else if (h === a && sportCat === "baseball") {
           // MLB extra innings: ghost runner raises run rate; six frames then tiebreak.
           otGames++;
@@ -512,15 +519,13 @@
           }
         }
         sumH += h; sumA += a;
-        if (sportCat === "hockey") {
-          if (h > a || hockeyWinnerHome) homeWins++;
-        } else if (h > a) homeWins++; else if (h === a) ties++;
+        if (h > a) homeWins++; else if (h === a) ties++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
           if (diff > 1e-6) spreadCoversHome++; else if (Math.abs(diff) < 1e-6) spreadPushes++;
         }
         if (hasTot) {
-          const tot = h + a;
+          const tot = h + a - (shootoutOnly ? 1 : 0);
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
       }

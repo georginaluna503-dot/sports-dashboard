@@ -17,6 +17,7 @@
   function createSimulation(ctx) {
   const {
     DEFAULT_MC_TRIALS,
+    resolveMcTrialBudget,
     SPORT_MODELS,
     _SIM,
     _cacheContentSignature,
@@ -156,12 +157,11 @@
 
   function runEnsembleSimulationForMatchup({ awayName, homeName, sportCat, leagueCode, baseProbHome, spreadNum, gameObj, baseProbIsWinProb = false }) {
     const base = getLeagueScoringBaseline(sportCat, leagueCode);
-    const configuredMcTrials = Number(state.dataSettings?.mcTrials);
-    const defaultMcTrials = clamp(Math.round(Number(DEFAULT_MC_TRIALS)) || 450, 100, 1500);
-    const trialBudget = clamp(Math.round(Number.isFinite(configuredMcTrials) ? configuredMcTrials : defaultMcTrials) || defaultMcTrials, 120, 1500);
-    const basketballCap = clamp(Number(SPORT_MODELS?.basketball?.mcTrialCap) || 300, 120, trialBudget);
-    const simTrials = sportCat === "basketball" ? Math.min(trialBudget, basketballCap) : trialBudget;
-    const mcTrials = clamp(trialBudget, 150, 2000);
+    const trialPlan = typeof resolveMcTrialBudget === "function"
+      ? resolveMcTrialBudget(state.dataSettings?.mcTrials, sportCat, SPORT_MODELS)
+      : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 120, 1500), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 150, 2000) };
+    const simTrials = trialPlan.simTrials;
+    const mcTrials = trialPlan.mcTrials;
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
     const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
     const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
@@ -355,11 +355,11 @@
         const fbSimSoc = simulateFootballSim({
           featH, featA, eloH, eloA, baseAvg: base.avg,
           mktTotal: Number.isFinite(mktTotal) ? mktTotal : 2.65,
-          rho: rhoDC,
+          rho: rhoDC, lamH, lamA,
           trials: simTrials,
           seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
         });
-        const zenSoc = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
+        const zenSoc = simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo, rho: rhoDC, lamH, lamA, trials: simTrials, seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}` });
         const dcShareH = pTot > 0 ? ((pWinH + 0.5 * pTie) / pTot) : 0.5;
         const dcDraw = pTot > 0 ? (pTie / pTot) : clampProb((mPD + d3PD + (fbSimSoc.pDraw ?? 0)) / 3);
         dcDrawProb = clampProb(0.34 * dcDraw + 0.22 * mPD + 0.18 * d3PD + 0.16 * fbSimSoc.pDraw + 0.10 * (zenSoc?.pDraw ?? fbSimSoc.pDraw));

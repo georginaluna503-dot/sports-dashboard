@@ -29,6 +29,7 @@
     || (typeof window !== "undefined" && window.SportModels)
     || (typeof require === "function" ? require("./sport-models.js") : null);
   const DEFAULT_MC_TRIALS = _SM && Number.isFinite(Number(_SM.DEFAULT_MC_TRIALS)) ? Number(_SM.DEFAULT_MC_TRIALS) : 450;
+  const resolveMcTrialBudget = _SM ? _SM.resolveMcTrialBudget : null;
   const _PC = (typeof globalThis !== "undefined" && globalThis.PropCalibration)
     || (typeof window !== "undefined" && window.PropCalibration)
     || (typeof require === "function" ? require("./prop-calibration.js") : null);
@@ -554,7 +555,7 @@
   } = _propsModule;
 
   const _simModule = _SIMD.createSimulation({
-    DEFAULT_MC_TRIALS, SPORT_MODELS, _SIM, _cacheContentSignature, _cacheStats, blendLogitProbability, calibrateProbability,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, SPORT_MODELS, _SIM, _cacheContentSignature, _cacheStats, blendLogitProbability, calibrateProbability,
     canonicalTeamKey, clamp, clampProb, findLastRestHours, fitDixonColesForSport, getCalibratedMarginSigma,
     getEloState, getEmpiricalBinConfidence, getEmpiricalWeights, getEngineVersion: () => _engineVersion,
     getGlicko2State, getLeagueScoringBaseline, getOuterBlendWeights, getPropSignalForMatchup,
@@ -568,7 +569,7 @@
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
-    DEFAULT_MC_TRIALS, _CAL, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
