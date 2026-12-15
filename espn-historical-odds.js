@@ -343,8 +343,8 @@
           openTotal,
           closeTotal,
           drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : game.drawMl,
-          homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : -110; })(),
-          awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : -110; })()
+          homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : null; })(),
+          awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : null; })()
         };
       });
       if (parsed.length) {
@@ -764,8 +764,8 @@
           awayMl: Number.isFinite(Number(awayMl)) ? Number(awayMl) : null,
           drawMl,
           homeSpread: (spreadVal !== null && Number.isFinite(spreadVal)) ? spreadVal : null,
-          homeSpreadOdds: Number.isFinite(homeSpreadOdds) && homeSpreadOdds !== 0 ? homeSpreadOdds : -110,
-          awaySpreadOdds: Number.isFinite(awaySpreadOdds) && awaySpreadOdds !== 0 ? awaySpreadOdds : -110,
+          homeSpreadOdds: Number.isFinite(homeSpreadOdds) && homeSpreadOdds !== 0 ? homeSpreadOdds : null,
+          awaySpreadOdds: Number.isFinite(awaySpreadOdds) && awaySpreadOdds !== 0 ? awaySpreadOdds : null,
           overUnder: Number.isFinite(overUnder) && overUnder > 0 ? overUnder : null,
           openHomeMl: Number.isFinite(parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds)) ? parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds) : null,
           openAwayMl: Number.isFinite(parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds)) ? parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds) : null,

@@ -440,6 +440,68 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(out[0].playRec, "NO PRICE");
   });
 
+  it("keeps missing ESPN spread prices null instead of fabricating -110", async () => {
+    const { state, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({ getState: () => state, log: () => {} });
+
+    // Scoreboard parser: spread line exists, spread prices are missing.
+    const scoreboard = {
+      events: [{
+        id: "401700001", date: "2025-01-15T00:30:00Z", name: "BOS at NYK", shortName: "BOS @ NYK",
+        status: { type: { state: "pre", completed: false, description: "Scheduled" } },
+        competitions: [{
+          id: "401700001",
+          competitors: [
+            { id: "18", homeAway: "home", team: { id: "18", abbreviation: "NYK", displayName: "New York Knicks", name: "New York Knicks" }, score: "0", records: [{ summary: "20-10" }] },
+            { id: "2", homeAway: "away", team: { id: "2", abbreviation: "BOS", displayName: "Boston Celtics", name: "Boston Celtics" }, score: "0", records: [{ summary: "22-8" }] }
+          ],
+          status: { type: { state: "pre", completed: false, description: "Scheduled", shortDetail: "Scheduled", detail: "Scheduled" }, displayClock: "0:00", period: 0 },
+          odds: [{ provider: { id: "58", name: "ESPN BET" }, homeTeamOdds: { moneyLine: -150 }, awayTeamOdds: { moneyLine: 130 }, spread: -3.5, overUnder: 224.5 }]
+        }]
+      }]
+    };
+    const parsed = EHO.parseEspnScoreboard(scoreboard, "basketball", "NBA", "nba");
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].homeSpread, -3.5);
+    assert.equal(parsed[0].homeSpreadOdds, null);
+    assert.equal(parsed[0].awaySpreadOdds, null);
+
+    // Core v2 odds fetcher: missing prices stay null, real prices are kept.
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = setTimeout;
+    sandbox.clearTimeout = clearTimeout;
+    sandbox.URL = URL;
+    sandbox.fetch = async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        items: [
+          {
+            provider: { id: "58", name: "ESPN BET" },
+            homeTeamOdds: { moneyLine: -150 }, awayTeamOdds: { moneyLine: 130 },
+            pointSpread: { home: { close: { line: -3.5 } }, away: { close: { line: 3.5 } } }, overUnder: 224.5
+          },
+          {
+            provider: { id: "41", name: "DraftKings" },
+            homeTeamOdds: { moneyLine: -150, spreadOdds: -105 }, awayTeamOdds: { moneyLine: 130, spreadOdds: -115 },
+            pointSpread: { home: { close: { line: -3.5 } }, away: { close: { line: 3.5 } } }, overUnder: 224.5
+          }
+        ]
+      })
+    });
+    const books = await EHO.fetchEspnEventOdds(
+      { id: "401700001", espnEventId: "401700001", espnCompId: "401700001", home: "NYK", away: "BOS", sport: "basketball", homeSpread: -3.5 },
+      { sport: "basketball", league: "nba" }
+    );
+    assert.equal(books.length, 2);
+    assert.equal(books[0].spread, -3.5);
+    assert.equal(books[0].homeSpreadOdds, null);
+    assert.equal(books[0].awaySpreadOdds, null);
+    assert.equal(books[1].homeSpreadOdds, -105);
+    assert.equal(books[1].awaySpreadOdds, -115);
+  });
+
   it("P0-4: clears injuries, teamInjuries, and lineups in resetEngine", () => {
     const { QE } = loadQuantEngine();
     QE.ratingStore.injuries.set("k1", { player: "A" });
