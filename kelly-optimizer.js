@@ -90,10 +90,21 @@
         const p = clampProb(active[i].prob);
         const decVal = decimalFromAmerican(active[i].odds);
         const decB = Number.isFinite(decVal) ? Math.max(0.05, decVal - 1) : 0.05;
-        mu[i] = p * decB - (1 - p);
-        varArr[i] = p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd || 0.04, 2) * decB * decB;
+        const quoteAgeMin = Math.max(0, Number(active[i].quoteAgeMin) || 0);
+        const stalenessHaircut = Math.min(0.025, quoteAgeMin * 0.0004);
+        const isPropBet = Boolean(active[i].player);
+        const hasLiquidityScale = active[i].liquidityScale !== undefined && active[i].liquidityScale !== null && active[i].liquidityScale !== "";
+        const liquidityScale = hasLiquidityScale && Number.isFinite(Number(active[i].liquidityScale))
+          ? clamp(Number(active[i].liquidityScale), 0.25, 1.0) : 1.0;
+        const rawMu = p * decB - (1 - p);
+        // Do not floor negative post-haircut edge to a positive number: stale
+        // quotes must be able to remove a bet, not leave a forced tiny stake.
+        mu[i] = rawMu - stalenessHaircut;
+        const impactPenalty = (1 / liquidityScale - 1) * 0.15;
+        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd || 0.04, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
-        fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult), 0, 0.08);
+        const capLimit = isPropBet && hasLiquidityScale ? 0.045 * liquidityScale : 0.08;
+        fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult), 0, capLimit);
       }
       const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
 

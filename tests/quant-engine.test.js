@@ -1008,5 +1008,127 @@ describe("QuantEngine Regression Suite", () => {
       trials: 1200, seedKey: "soccer-draw-check"
     });
     assert.ok(soccer.mcDrawProb > 0.15, "Soccer must keep draws");
+    assert.ok(soccer.derivatives && Number.isFinite(soccer.derivatives.dnbHomeProb));
+  });
+
+  it("computes super-tiebreak, two-server set, MC derivatives, and institutional helpers", () => {
+    const { QE } = loadQuantEngine();
+    const SIM = require(path.join(__dirname, "..", "sim-models.js"));
+    assert.ok(Math.abs(SIM.tennisSuperTiebreakProb(0.5, 10) - 0.5) < 1e-9);
+    assert.ok(SIM.tennisSuperTiebreakProb(0.6, 10) > 0.6);
+    assert.ok(SIM.tennisSuperTiebreakProb(0.4, 10) < 0.4);
+    assert.ok(Math.abs(SIM.tennisTwoServerSetProb(0.5, 0.5, false) - 0.5) < 1e-9);
+    assert.ok(SIM.tennisTwoServerSetProb(0.65, 0.55, false) > 0.5);
+    assert.ok(Number.isFinite(SIM.tennisTwoServerSetProb(0.65, 0.55, true)));
+
+    const bbDeriv = QE.runGameMonteCarloSimulator({
+      awayName: "A", homeName: "B", sportCat: "basketball", leagueCode: "NBA",
+      projTotal: 224, expectedMargin: 6, baseSigma: 11.5, spreadNum: -6, mktTotal: 224,
+      trials: 400, seedKey: "deriv-bb-check"
+    });
+    const d = bbDeriv.derivatives;
+    assert.ok(d);
+    assert.equal(d.teamTotalHomeLine, 115);
+    assert.equal(d.teamTotalAwayLine, 109);
+    assert.ok(d.teamTotalHomeOverProb > 0.001 && d.teamTotalHomeOverProb < 0.999);
+    assert.ok(d.firstHalfHomeWinProb > 0.5);
+    assert.ok(d.dnbHomeProb > 0.5);
+
+    const hockeyDeriv = QE.runGameMonteCarloSimulator({
+      awayName: "A", homeName: "B", sportCat: "hockey", leagueCode: "NHL",
+      projTotal: 6, expectedMargin: 0.2, baseSigma: 1.85, lamH: 3, lamA: 3,
+      spreadNum: -1, mktTotal: 6, trials: 400, seedKey: "deriv-hockey-check"
+    });
+    assert.equal(hockeyDeriv.derivatives.teamTotalHomeLine, 3.5);
+    assert.ok(Number.isFinite(hockeyDeriv.derivatives.firstHalfHomeWinProb));
+    assert.ok(Number.isFinite(hockeyDeriv.derivatives.dnbHomeProb));
+
+    const cons = QE.computeSyntheticPinnacleConsensus([
+      { book: "Pinnacle", homeOdds: -120, awayOdds: 110 },
+      { book: "DraftKings", homeOdds: -115, awayOdds: -105 }
+    ], { pinnacle: 5 });
+    assert.ok(cons && cons.bookCount === 2);
+    assert.ok(Math.abs(cons.consensusProbs.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+    assert.ok(cons.marketDispersionSd >= 0 && cons.effectiveHold > 0);
+    const mixed = QE.computeSyntheticPinnacleConsensus([
+      { book: "Pinnacle", odds: [-120, 110] },
+      { book: "ThreeWay", odds: [-115, -105, 300] }
+    ]);
+    assert.equal(mixed.bookCount, 1, "Only books sharing the consensus dimension count");
+    assert.ok(Math.abs(mixed.consensusProbs.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+    assert.equal(QE.computeSyntheticPinnacleConsensus([]), null);
+    assert.equal(QE.computeSyntheticPinnacleConsensus([{ book: "X", homeOdds: null, awayOdds: -110 }]), null);
+
+    const now = 10000000;
+    const homeSteam = QE.detectMarketSteamMove([
+      { ts: now - 600000, homeProb: 0.5 }, { ts: now, homeProb: 0.53 }
+    ]);
+    assert.equal(homeSteam.steamDetected, true);
+    assert.equal(homeSteam.direction, "HOME_STEAM");
+    assert.ok(Math.abs(homeSteam.deltaImpliedProb - 0.03) < 1e-9);
+    const awaySteam = QE.detectMarketSteamMove([
+      { ts: now - 600000, homeProb: 0.5 }, { ts: now, homeProb: 0.46 }
+    ]);
+    assert.equal(awaySteam.direction, "AWAY_STEAM");
+    const neutral = QE.detectMarketSteamMove([
+      { ts: now - 600000, homeProb: 0.5 }, { ts: now, homeProb: 0.505 }
+    ]);
+    assert.equal(neutral.steamDetected, false);
+    assert.equal(neutral.direction, "NEUTRAL");
+    const nullProb = QE.detectMarketSteamMove([
+      { ts: now - 600000, homeOdds: -110, homeProb: null }, { ts: now, homeOdds: -150 }
+    ]);
+    assert.equal(nullProb.steamDetected, true);
+    assert.equal(QE.detectMarketSteamMove([
+      { ts: now - 7200000, homeProb: 0.5 }, { ts: now, homeProb: 0.53 }
+    ]).steamDetected, false);
+
+    const asianFull = QE.expectedValueAsianQuarterLine({ pFullWin: 0.5, pFullLoss: 0.5, odds: -110 });
+    assert.ok(Math.abs(asianFull + 0.045454545) < 1e-6);
+    const asianPush = QE.expectedValueAsianQuarterLine({ pFullWin: 0.45, pPush: 0.10, pFullLoss: 0.45, odds: -110 });
+    assert.ok(Math.abs(asianPush - (0.45 * (100 / 110) - 0.45)) < 1e-9);
+    assert.equal(QE.expectedValueAsianQuarterLine({ pFullWin: 0.5, pFullLoss: 0.5, odds: null }), null);
+
+    QE.recordPlayerStatSample({ player: "Star Guard", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Points", value: 30, sampleKey: "rg1" });
+    QE.recordPlayerStatSample({ player: "Star Guard", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Points", value: 28, sampleKey: "rg2" });
+    QE.recordPlayerStatSample({ player: "Role Player", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Points", value: 8, sampleKey: "rg1" });
+    QE.rebuildSpforgeAgg();
+    QE.ratingStore.injuries.set(QE.canonicalPlayerKey("Star Guard"), { team: "BOS", statusCode: "OUT" });
+    const scratch = QE.computeRosterScratchEloDelta("basketball", "Boston Celtics", "LAL");
+    assert.equal(scratch.awayScratches, 1, "Team abbreviation and full name must match");
+    assert.equal(scratch.homeScratches, 0);
+    assert.ok(scratch.eloDeltaHome > 0);
+    assert.ok(scratch.spreadDeltaHome > 0);
+
+    QE.ratingStore.injuries.set(QE.canonicalPlayerKey("Injured Wing"), { team: "BOS", statusCode: "INJURED" });
+    const boost = QE.applyTeammateUsageRedistribution({ projection: 20, player: "Scorer", team: "Boston Celtics", sport: "basketball", market: "Points" });
+    assert.equal(boost.scratchedTeammates, 2, "Team abbreviation and full name must match for usage boosts");
+    assert.ok(boost.usageBoostPct > 0);
+    assert.ok(boost.adjustedProjection > 20);
+    const eff = QE.applyTeammateUsageRedistribution({ projection: 45.5, player: "Scorer", team: "Boston Celtics", sport: "basketball", market: "FG%" });
+    assert.equal(eff.adjustedProjection, 45.5);
+    assert.ok(eff.usageBoostPct > 0);
+
+    QE.ratingStore.injuries.clear();
+    QE.ratingStore.injuries.set("bkn-star", { team: "BKN", statusCode: "OUT" });
+    assert.equal(QE.computeRosterScratchEloDelta("basketball", "Brooklyn Nets", "New York Knicks").awayScratches, 1);
+    QE.ratingStore.injuries.clear();
+    QE.ratingStore.injuries.set("okc-star", { team: "OKC", statusCode: "OUT" });
+    assert.equal(QE.computeRosterScratchEloDelta("basketball", "Oklahoma City Thunder", "Denver Nuggets").awayScratches, 1);
+    QE.ratingStore.injuries.clear();
+    QE.ratingStore.injuries.set("phx-star", { team: "PHX", statusCode: "OUT" });
+    assert.ok(QE.applyTeammateUsageRedistribution({ projection: 20, player: "Scorer", team: "Phoenix Suns", sport: "basketball", market: "Points" }).usageBoostPct > 0);
+  });
+
+  it("discounts stale quotes, lowers illiquid prop caps, and never floors negative post-haircut edge", () => {
+    const { QE } = loadQuantEngine();
+    const base = { ev: 0.05, prob: 0.55, odds: 100, sport: "basketball", gameId: "g-kelly-1" };
+    const fresh = QE.solvePortfolioKelly([{ ...base }], 0.25, 0.25)[0];
+    const stale = QE.solvePortfolioKelly([{ ...base, quoteAgeMin: 60 }], 0.25, 0.25)[0];
+    const illiquid = QE.solvePortfolioKelly([{ ...base, player: "P", liquidityScale: 0.25 }], 0.25, 0.25)[0];
+    assert.ok(fresh.portfolioKellyPct > stale.portfolioKellyPct, "Stale quote haircut must lower the stake");
+    assert.ok(fresh.portfolioKellyPct > illiquid.portfolioKellyPct, "Liquidity penalty must lower the prop stake");
+    const neg = QE.solvePortfolioKelly([{ ev: 0.0002, prob: 0.5001, odds: 100, sport: "basketball", gameId: "g-kelly-2", quoteAgeMin: 60 }], 0.25, 0.25)[0];
+    assert.equal(neg.portfolioKellyPct, 0, "Post-haircut negative edge must produce zero stake");
   });
 });

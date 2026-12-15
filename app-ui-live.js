@@ -42,12 +42,21 @@
     function getLiveRefreshIntervalSec() {
       return Math.max(15, Math.min(300, Number(state.dataSettings?.autoRefreshSec) || 60));
     }
+    function getPriorityClosingGames(scores = scoresStore.getScores(), nowMs = Date.now()) {
+      if (!Array.isArray(scores)) return [];
+      return scores.filter(g => {
+        if (!g || g.completed || isGameLive(g)) return false;
+        const startTs = Number(g.startTimestamp) || Date.parse(g.date || "");
+        return Number.isFinite(startTs) && (startTs - nowMs) > 0 && (startTs - nowMs) <= 15 * 60 * 1000;
+      });
+    }
 
     async function refreshLiveScoresFromEspn({ silent = false } = {}) {
-      if (liveRefreshInFlight || getIsRefreshing() || state.dataSettings?.enableEspnSite === false) return;
+      if (liveRefreshInFlight || getIsRefreshing() || state.dataSettings?.enableEspnSite === false) return false;
       liveRefreshInFlight = true;
       const btn = document.getElementById("btnRefreshLiveScores");
       if (btn && !silent) { btn.disabled = true; btn.textContent = "Refreshing..."; }
+      let recorded = false;
       try {
         const dsConc = Math.max(2, Math.min(12, Number(state.dataSettings?.maxConcurrency) || 8));
         const dsTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings?.requestTimeoutMs) || 6500));
@@ -89,6 +98,7 @@
           }
           scoresStore.setScores(Array.from(byId.values()));
           recordClientOddsSnapshots(scoresStore.getScores());
+          recorded = true;
           if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
           if (!silent) logTerminal("LIVE", `Live ESPN scoreboard refreshed (${fresh.filter(isGameLive).length} live games).`, "ok");
         }
@@ -99,14 +109,35 @@
         if (activeId && !document.getElementById("oddsModal")?.classList.contains("hidden")) {
           openOddsModalForGameId(activeId);
         }
+        return recorded;
       } finally {
         liveRefreshInFlight = false;
         if (btn && !silent) { btn.disabled = false; btn.textContent = "Refresh Live"; }
       }
     }
 
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        const closingSoon = getPriorityClosingGames();
+        const staleMs = Date.now() - (Number(state.liveLastUpdated) || 0);
+        if (closingSoon.length > 0 || staleMs >= getLiveRefreshIntervalSec() * 1000) {
+          refreshLiveScoresFromEspn({ silent: true }).catch(() => {});
+        }
+      });
+    }
+    if (typeof navigator !== "undefined" && navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === "function") {
+      navigator.serviceWorker.addEventListener("message", (ev) => {
+        if (ev?.data?.type !== "CLV_CLOSING_SNAPSHOT_TICK") return;
+        refreshLiveScoresFromEspn({ silent: true })
+          .then((recorded) => { if (!recorded) recordClientOddsSnapshots(scoresStore.getScores()); })
+          .catch(() => {});
+      });
+    }
+
     return Object.freeze({
       refreshLiveScoresFromEspn,
+      getPriorityClosingGames,
       getLiveCountdownSec,
       setLiveCountdownSec,
       resetLiveCountdown,

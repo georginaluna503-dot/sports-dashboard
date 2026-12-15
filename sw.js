@@ -102,3 +102,13 @@ self.addEventListener("fetch", (event) => {
       .catch(() => caches.match(req).then((cached) => cached || new Response("Offline: resource unavailable", { status: 503 })))
   );
 });
+
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag !== "clv-snapshot-sync") return;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      const ts = (typeof Date !== "undefined" && typeof Date.now === "function") ? Date.now() : 0;
+      for (const client of clients) client.postMessage({ type: "CLV_CLOSING_SNAPSHOT_TICK", ts });
+    })
+  );
+});

@@ -241,6 +241,52 @@
   }
 
 
+  const TEAM_ALIASES = Object.freeze({
+    ANA: "Anaheim Ducks", ARI: "Arizona Cardinals|Arizona Diamondbacks", ATH: "Athletics", ATL: "Atlanta Hawks|Atlanta Falcons|Atlanta Braves",
+    BAL: "Baltimore Ravens|Baltimore Orioles", BKN: "Brooklyn Nets", BOS: "Boston Celtics|Boston Bruins|Boston Red Sox", BUF: "Buffalo Bills|Buffalo Sabres",
+    CAR: "Carolina Panthers|Carolina Hurricanes", CBJ: "Columbus Blue Jackets", CGY: "Calgary Flames", CHA: "Charlotte Hornets", CHC: "Chicago Cubs",
+    CHI: "Chicago Bulls|Chicago Bears|Chicago Blackhawks", CIN: "Cincinnati Bengals|Cincinnati Reds", CLE: "Cleveland Cavaliers|Cleveland Browns|Cleveland Guardians",
+    COL: "Colorado Rockies|Colorado Avalanche", CWS: "Chicago White Sox", DAL: "Dallas Mavericks|Dallas Cowboys|Dallas Stars", DEN: "Denver Nuggets|Denver Broncos",
+    DET: "Detroit Pistons|Detroit Lions|Detroit Tigers|Detroit Red Wings", EDM: "Edmonton Oilers", FLA: "Florida Panthers", GB: "Green Bay Packers",
+    GSW: "Golden State Warriors", HOU: "Houston Rockets|Houston Texans|Houston Astros", IND: "Indiana Pacers|Indianapolis Colts", JAX: "Jacksonville Jaguars",
+    KC: "Kansas City Chiefs|Kansas City Royals", LAA: "Los Angeles Angels", LAC: "Los Angeles Clippers|Los Angeles Chargers", LAD: "Los Angeles Dodgers",
+    LAL: "Los Angeles Lakers", LAR: "Los Angeles Rams", LAK: "Los Angeles Kings", LV: "Las Vegas Raiders", MEM: "Memphis Grizzlies",
+    MIA: "Miami Heat|Miami Dolphins|Miami Marlins", MIL: "Milwaukee Bucks|Milwaukee Brewers", MIN: "Minnesota Timberwolves|Minnesota Vikings|Minnesota Twins|Minnesota Wild",
+    MTL: "Montreal Canadiens", NE: "New England Patriots", NJD: "New Jersey Devils", NO: "New Orleans Saints", NOP: "New Orleans Pelicans", NSH: "Nashville Predators",
+    NYG: "New York Giants", NYI: "New York Islanders", NYJ: "New York Jets", NYK: "New York Knicks", NYM: "New York Mets", NYR: "New York Rangers", NYY: "New York Yankees",
+    OAK: "Oakland Athletics|Athletics", OKC: "Oklahoma City Thunder", ORL: "Orlando Magic", OTT: "Ottawa Senators",
+    PHI: "Philadelphia 76ers|Philadelphia Eagles|Philadelphia Phillies|Philadelphia Flyers", PHX: "Phoenix Suns", PIT: "Pittsburgh Steelers|Pittsburgh Pirates|Pittsburgh Penguins",
+    POR: "Portland Trail Blazers", SAC: "Sacramento Kings", SAS: "San Antonio Spurs", SD: "San Diego Padres", SEA: "Seattle Seahawks|Seattle Mariners|Seattle Kraken",
+    SF: "San Francisco 49ers|San Francisco Giants", SJS: "San Jose Sharks", STL: "St. Louis Cardinals|St. Louis Blues", TB: "Tampa Bay Buccaneers|Tampa Bay Rays|Tampa Bay Lightning",
+    TBL: "Tampa Bay Lightning", TEN: "Tennessee Titans", TEX: "Texas Rangers", TOR: "Toronto Raptors|Toronto Blue Jays|Toronto Maple Leafs",
+    UTA: "Utah Jazz|Utah Mammoth|Utah Hockey Club", VAN: "Vancouver Canucks", VGK: "Vegas Golden Knights", WAS: "Washington Wizards|Washington Commanders|Washington Capitals",
+    WPG: "Winnipeg Jets", WSH: "Washington Nationals|Washington Capitals"
+  });
+  function teamNamesMatch(a, b) {
+    const norm = (name) => String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
+    const ka = norm(a), kb = norm(b);
+    if (!ka || !kb) return false;
+    if (ka === kb) return true;
+    const aliasMatches = (abbrRaw, fullKey) => {
+      const abbr = String(abbrRaw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const list = TEAM_ALIASES[abbr];
+      return Boolean(list) && list.split("|").some(n => norm(n) === fullKey);
+    };
+    if (aliasMatches(a, kb) || aliasMatches(b, ka)) return true;
+    if (ka.length >= 3 && kb.length >= 3 && (ka.startsWith(kb) || kb.startsWith(ka))) return true;
+    const initials = (name) => String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "")
+      .split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
+    const ia = initials(a), ib = initials(b);
+    return (ia.length >= 2 && ia === kb) || (ib.length >= 2 && ib === ka);
+  }
+  function normalizeInjuryStatus(statusCode = "") {
+    const s = String(statusCode || "").trim().toUpperCase();
+    if (/^(OUT|IR|INJUR|SUSP|DOUBTFUL_OUT)/.test(s) || /\bOUT\b/.test(s)) return { weight: 1.0, tier: "OUT" };
+    if (/DOUBT/.test(s)) return { weight: 0.75, tier: "DOUBTFUL" };
+    if (/QUEST|GTD|DAY|DTD|GAME_TIME/.test(s)) return { weight: 0.35, tier: "QUESTIONABLE" };
+    return { weight: 0, tier: "NONE" };
+  }
+
   function clearCaches() { logGammaCache.clear(); }
 
   return Object.freeze({
@@ -266,6 +312,8 @@
     logNormalCDF,
     choleskyDecompose,
     studentTQuantile,
+    teamNamesMatch,
+    normalizeInjuryStatus,
     clearCaches
   });
 });
