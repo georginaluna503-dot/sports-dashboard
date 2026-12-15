@@ -1331,7 +1331,7 @@ describe("QuantEngine Regression Suite", () => {
 
   it("discounts stale quotes, lowers illiquid prop caps, and never floors negative post-haircut edge", () => {
     const { QE } = loadQuantEngine();
-    const base = { ev: 0.05, prob: 0.55, odds: 100, sport: "basketball", gameId: "g-kelly-1" };
+    const base = { ev: 0.05, prob: 0.55, odds: 100, sport: "basketball", gameId: "g-kelly-1", quoteAgeMin: 0 };
     const fresh = QE.solvePortfolioKelly([{ ...base }], 0.25, 0.25)[0];
     const stale = QE.solvePortfolioKelly([{ ...base, quoteAgeMin: 60 }], 0.25, 0.25)[0];
     const illiquid = QE.solvePortfolioKelly([{ ...base, player: "P", liquidityScale: 0.25 }], 0.25, 0.25)[0];

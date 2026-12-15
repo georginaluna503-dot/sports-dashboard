@@ -284,7 +284,8 @@
    * Walk-forward player prop calibration backtest comparing Empirical Bayes
    * variance shrinkage vs. raw unshrunk empirical standard deviation.
    * Each entry in `historicalProps`:
-   *   { player, sport, stat, line, actual, history: number[] }
+   *   { player, sport, stat, line, actual, predictionAt,
+   *     history: { value, availableAt }[] }
    */
   function runPropBacktest(historicalProps, opts = {}) {
     const cv = Number.isFinite(opts.cv) ? opts.cv : 0.22;
@@ -292,9 +293,17 @@
     const predsRaw = [];
     const outcomes = [];
 
-    for (const p of historicalProps || []) {
+    for (const p of (Array.isArray(historicalProps) ? historicalProps : [])) {
+      if (!p || typeof p !== "object") continue;
       if (!Number.isFinite(p.actual) || !Number.isFinite(p.line) || p.actual === p.line) continue;
-      const hist = (p.history || []).filter(Number.isFinite);
+      // Histories must contain {value, availableAt} observations.
+      const predictionAt = Number(p.predictionAt);
+      if (!Number.isFinite(predictionAt) || predictionAt <= 0) continue;
+      const hist = (Array.isArray(p.history) ? p.history : [])
+        .filter(h => h && typeof h === "object" &&
+          Number.isFinite(h.value) && Number.isFinite(h.availableAt) &&
+          h.availableAt > 0 && h.availableAt < predictionAt)
+        .map(h => h.value);
       if (hist.length < 2) continue;
 
       const mean = hist.reduce((s, x) => s + x, 0) / hist.length;
@@ -598,62 +607,127 @@
   }
 
   function attachLocalSnapshotOdds(games = [], pregameSnapshots = {}, betLedger = []) {
-    const snaps = pregameSnapshots && typeof pregameSnapshots === "object" ? pregameSnapshots : {};
-    const ledgerByGame = new Map();
-    for (const entry of (Array.isArray(betLedger) ? betLedger : [])) {
-      if (!entry || !entry.gameId) continue;
-      const key = String(entry.gameId);
-      if (!ledgerByGame.has(key)) ledgerByGame.set(key, []);
-      ledgerByGame.get(key).push(entry);
-    }
-    let snapshotOddsMatched = 0, ledgerOddsMatched = 0;
+    const snaps = pregameSnapshots && typeof pregameSnapshots === "object"
+      ? pregameSnapshots : {};
+    let snapshotOddsMatched = 0, rejectedSnapshotPairs = 0;
+    const valid = v => v !== null && v !== undefined && v !== "" &&
+      Number.isFinite(toDecimal(v));
+    const stamp = v => {
+      if (v === null || v === undefined || v === "") return NaN;
+      if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : NaN;
+      if (typeof v !== "string") return NaN;
+      const s = v.trim();
+      if (!s) return NaN;
+      const n = Number(s);
+      if (Number.isFinite(n)) return n > 0 ? n : NaN;
+      const parsed = Date.parse(s);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : NaN;
+    };
+    const capture = q => q?.capturedAt ?? q?.timestamp ?? q?.ts;
+    const bookKey = q => String(q?.book || "").trim().toLowerCase();
+    const pairValid = (q, kickoff, allowExplicit = false) => {
+      if (!q || typeof q !== "object") return false;
+      const ts = stamp(capture(q));
+      const providerTs = q.providerTimestamp == null
+        ? ts : stamp(q.providerTimestamp);
+      return typeof q.book === "string" && q.book.trim().length > 0 &&
+        ["moneyline", "ml"].includes(String(q.market || "").toLowerCase()) &&
+        Number.isFinite(ts) && Number.isFinite(providerTs) &&
+        providerTs <= ts && (allowExplicit || ts < kickoff) &&
+        valid(q.homeMl) && valid(q.awayMl);
+    };
+    // Normalize the nested quote schema and the flat client snapshot schema.
+    // Live-poll flat snapshots need a trusted source and a pregame capture
+    // time. Explicit Core v2 snapshots carry provider-selected historical
+    // prices and may be materialized at kickoff or later.
+    const readQuotePair = (snap, kind) => {
+      const isOpen = kind === "open";
+      const nested = isOpen ? snap.open : snap.close;
+      if (nested !== undefined && nested !== null) {
+        return { quote: nested, explicit: false, present: true };
+      }
+      const homeMl = isOpen ? snap.openHomeMl : snap.closeHomeMl;
+      const awayMl = isOpen ? snap.openAwayMl : snap.closeAwayMl;
+      const present = homeMl != null || awayMl != null;
+      if (!present) return { quote: null, explicit: false, present: false };
+      if (!isOpen && snap.frozen !== true) {
+        return { quote: null, explicit: false, present: false };
+      }
+      const source = isOpen ? snap.openSource : (snap.closeSource || snap.openSource);
+      const explicit = source === "ESPN Core v2";
+      if (!explicit && source !== "ESPN Live Poll") {
+        return { quote: null, explicit: false, present: true };
+      }
+      const quote = {
+        homeMl, awayMl,
+        capturedAt: isOpen
+          ? (snap.openCapturedAt ?? snap.openTs ?? snap.capturedAt)
+          : (snap.closeCapturedAt ?? snap.closeTs ?? snap.capturedAt),
+        book: (isOpen ? snap.openBook : snap.closeBook) ?? snap.book ?? source,
+        market: snap.market ?? "moneyline",
+        providerTimestamp: isOpen ? snap.openProviderTimestamp : snap.closeProviderTimestamp
+      };
+      if (!isOpen) quote.isClosing = true;
+      return { quote, explicit, present: true };
+    };
     const augmented = (Array.isArray(games) ? games : []).map(g => {
       if (!g) return g;
+      const id = g.id ?? g.gameId;
+      let kickoff = NaN;
+      for (const candidate of [g.startTimestamp, g.dateMs, g.timestamp, g.date]) {
+        const parsed = stamp(candidate);
+        if (Number.isFinite(parsed)) { kickoff = parsed; break; }
+      }
       const row = {
-        ...g,
-        id: g.id ?? g.gameId,
+        ...g, id,
         homeTeam: g.homeTeam || g.home || g.homeFull || "",
         awayTeam: g.awayTeam || g.away || g.awayFull || "",
-        dateMs: Number(g.dateMs ?? g.startTimestamp ?? g.timestamp) || (Date.parse(g.date || "") || 0),
-        startTimestamp: Number(g.startTimestamp ?? g.dateMs ?? g.timestamp) || (Date.parse(g.date || "") || 0),
-        sport: g.sport || "basketball",
-        league: g.league || ""
+        dateMs: Number.isFinite(kickoff) ? kickoff : 0,
+        startTimestamp: Number.isFinite(kickoff) ? kickoff : 0,
+        sport: g.sport || "basketball", league: g.league || ""
       };
-      const snap = g.id !== undefined ? (snaps[g.id] || snaps[String(g.id)]) : null;
-      if (snap) {
-        const openH = snap.openHomeMl ?? snap.open?.homeMl;
-        const openA = snap.openAwayMl ?? snap.open?.awayMl;
-        const closeH = snap.closeHomeMl ?? snap.close?.homeMl ?? snap.latest?.homeMl;
-        const closeA = snap.closeAwayMl ?? snap.close?.awayMl ?? snap.latest?.awayMl;
-        if (!Number.isFinite(toDecimal(row.openHomeOdds)) && Number.isFinite(toDecimal(openH)) && Number.isFinite(toDecimal(openA))) {
-          row.openHomeOdds = Number(openH); row.openAwayOdds = Number(openA);
+      const snap = id === undefined || id === null ? null : snaps[String(id)];
+      if (!snap || !Number.isFinite(kickoff)) return row;
+      // Never substitute an unqualified latest quote.
+      const openInfo = readQuotePair(snap, "open");
+      const closeInfo = readQuotePair(snap, "close");
+      if (!valid(row.openHomeOdds) || !valid(row.openAwayOdds)) {
+        const open = openInfo.quote;
+        if (open && pairValid(open, kickoff, openInfo.explicit)) {
+          row.openHomeOdds = Number(open.homeMl);
+          row.openAwayOdds = Number(open.awayMl);
+          row.openOddsCapturedAt = stamp(capture(open));
+          row.openOddsBook = open.book;
+          row.openOddsSource = "timestamped-local-snapshot";
           snapshotOddsMatched++;
-        }
-        if (!Number.isFinite(toDecimal(row.closeHomeOdds)) && Number.isFinite(toDecimal(closeH)) && Number.isFinite(toDecimal(closeA))) {
-          row.closeHomeOdds = Number(closeH); row.closeAwayOdds = Number(closeA);
-        }
+        } else if (openInfo.present) rejectedSnapshotPairs++;
       }
-      if (!Number.isFinite(toDecimal(row.openHomeOdds)) || !Number.isFinite(toDecimal(row.openAwayOdds))) {
-        const rows = ledgerByGame.get(String(g.id)) || [];
-        let homeMl = null, awayMl = null, closeHome = null, closeAway = null;
-        for (const b of rows) {
-          const side = String(b.side || b.selection || "").toUpperCase();
-          const odds = Number(b.odds);
-          if (!Number.isFinite(odds) || odds === 0) continue;
-          if (side === "HOME") { homeMl = odds; if (Number.isFinite(toDecimal(b.closingOdds))) closeHome = Number(b.closingOdds); }
-          else if (side === "AWAY") { awayMl = odds; if (Number.isFinite(toDecimal(b.closingOdds))) closeAway = Number(b.closingOdds); }
-        }
-        if (Number.isFinite(toDecimal(homeMl)) && Number.isFinite(toDecimal(awayMl))) {
-          row.openHomeOdds = homeMl; row.openAwayOdds = awayMl;
-          ledgerOddsMatched++;
-          if (!Number.isFinite(toDecimal(row.closeHomeOdds)) && Number.isFinite(toDecimal(closeHome)) && Number.isFinite(toDecimal(closeAway))) {
-            row.closeHomeOdds = closeHome; row.closeAwayOdds = closeAway;
-          }
-        }
+      const hasOpenOdds = valid(row.openHomeOdds) && valid(row.openAwayOdds);
+      if (!valid(row.closeHomeOdds) || !valid(row.closeAwayOdds)) {
+        const openTs = stamp(row.openOddsCapturedAt);
+        const close = closeInfo.quote;
+        const openBook = bookKey({ book: row.openOddsBook });
+        const closeBook = bookKey(close);
+        const sameBook = !openBook || !closeBook || openBook === closeBook;
+        if (hasOpenOdds && close && close.isClosing === true &&
+            pairValid(close, kickoff, closeInfo.explicit) &&
+            (!Number.isFinite(openTs) || stamp(capture(close)) >= openTs) &&
+            sameBook) {
+          row.closeHomeOdds = Number(close.homeMl);
+          row.closeAwayOdds = Number(close.awayMl);
+          row.closeOddsSource = "local-pregame-closing-proxy";
+          row.closeOddsCapturedAt = stamp(capture(close));
+          row.closeOddsBook = close.book;
+        } else if (closeInfo.present) rejectedSnapshotPairs++;
       }
       return row;
     });
-    return { games: augmented, snapshotOddsMatched, ledgerOddsMatched, ledgerEntries: Array.isArray(betLedger) ? betLedger.length : 0 };
+    // Bet ledger rows are summarized separately and never become market prices.
+    return {
+      games: augmented, snapshotOddsMatched, ledgerOddsMatched: 0,
+      rejectedSnapshotPairs,
+      ledgerEntries: Array.isArray(betLedger) ? betLedger.length : 0
+    };
   }
 
   function summarizeLedger(betLedger = []) {
@@ -688,19 +762,7 @@
 
   function runLocalStoredBacktest(data = {}) {
     const games = Array.isArray(data.games) ? data.games : (Array.isArray(data.scores) ? data.scores : []);
-    const attached = attachLocalSnapshotOdds(games, data.pregameSnapshots || {}, data.betLedger || []);
-    const suite = runFullSuite({
-      ...data, games: attached.games,
-      pregameSnapshots: data.pregameSnapshots || {}, betLedger: data.betLedger || []
-    });
-    suite.localCoverage = {
-      games: games.length,
-      snapshotOddsMatched: attached.snapshotOddsMatched,
-      ledgerOddsMatched: attached.ledgerOddsMatched,
-      ledgerEntries: attached.ledgerEntries
-    };
-    suite.ledger = summarizeLedger(data.betLedger || []);
-    return suite;
+    return runFullSuite({ ...data, games });
   }
 
   function runFullSuite(customData = null) {
@@ -738,6 +800,7 @@
       localCoverage: {
         games: rawGames.length,
         snapshotOddsMatched: attached.snapshotOddsMatched,
+        rejectedSnapshotPairs: attached.rejectedSnapshotPairs,
         ledgerOddsMatched: attached.ledgerOddsMatched,
         ledgerEntries: attached.ledgerEntries
       },

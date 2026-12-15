@@ -117,11 +117,15 @@ the dashboard already reads:
 - Matchup backtest: strictly walk-forward. Prior games must be available before
   kickoff (`availableAt`/`endTimestamp`), and a missing open price is never
   replaced with the close price. `backtest-harness.js` accepts local stored
-  games, `pregameSnapshots`, and `betLedger` history, attaches snapshot or
-  ledger moneyline odds when a game lacks them, and enriches ESPN scoreboard
+  games, `pregameSnapshots`, and `betLedger` history. It attaches only
+  synchronized, timestamped pregame snapshot moneyline pairs; separate ledger
+  prices are summarized but never used as a market. It enriches ESPN scoreboard
   days with Core v2 open/close odds. It falls back from `site.api.espn.com` to
   `site.web.api.espn.com` when the primary host is unavailable and fetches
   scoreboards one day per request.
+- Prop backtest: `history` must contain `{value, availableAt}` observations
+  timestamped before `predictionAt`. Untimestamped or future observations are
+  excluded.
 - Sample gates: matchup backtests flag samples under 200 games or 30 bets.
   Matchup calibration needs 30 games plus 10 holdout games; prop calibration
   needs 30 held-out props plus 10 holdout evaluations; tennis calibration needs

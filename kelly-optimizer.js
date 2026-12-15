@@ -1,6 +1,8 @@
 (function (root) {
   "use strict";
 
+  const LW_SHRINK = 0.85;
+  const MACRO_SP_CORR = Number((0.04 * LW_SHRINK).toFixed(4));
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
   function clampProb(p) { return clamp(p, 0.01, 0.99); }
   function decimalFromAmerican(odds) {
@@ -25,12 +27,11 @@
     function estimateBetCorrelation(a, b) {
       if (!a || !b) return 0.0;
       if (a === b) return 1.0;
-      const LW_SHRINK = 0.85;
       const spA = String(a.sport || "other").toLowerCase();
       const spB = String(b.sport || "other").toLowerCase();
       const sp = spA !== "other" ? spA : spB;
       if (!a.gameId || !b.gameId || a.gameId !== b.gameId) {
-        return (spA !== "other" && spA === spB) ? Number((0.04 * LW_SHRINK).toFixed(4)) : 0.0;
+        return (spA !== "other" && spA === spB) ? MACRO_SP_CORR : 0.0;
       }
       const pKeyA = a.player ? canonicalPlayerKey(a.player) : "";
       const pKeyB = b.player ? canonicalPlayerKey(b.player) : "";
@@ -98,7 +99,14 @@
       // DEVELOPER: reject malformed controls before constructing covariance.
       if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(maxGrossExposure) || maxGrossExposure <= 0) return [];
       mult = Math.min(1, mult); maxGrossExposure = Math.min(1, maxGrossExposure);
-      const active = bets.filter(b => b && b.ev > 0 && b.prob > 0.01 && b.prob < 0.99 && Number.isFinite(b.odds) && b.odds !== 0);
+      const active = (Array.isArray(bets) ? bets : []).filter(b =>
+        b && Number.isFinite(b.ev) && b.ev > 0 &&
+        Number.isFinite(b.prob) && b.prob > 0.01 && b.prob < 0.99 &&
+        Number.isFinite(b.odds) && b.odds !== 0 &&
+        b.missingModelData !== true && b.missingMarketData !== true &&
+        (b.posteriorSd == null ||
+          (Number.isFinite(b.posteriorSd) && b.posteriorSd >= 0))
+      );
       if (!active.length) return [];
       const n = active.length;
       const ledgerFeedback = options && options.ledgerFeedback && typeof options.ledgerFeedback.getHaircutFor === "function"
@@ -115,7 +123,10 @@
         const p = clampProb(active[i].prob);
         const decVal = decimalFromAmerican(active[i].odds);
         const decB = Number.isFinite(decVal) ? Math.max(0.05, decVal - 1) : 0.05;
-        const quoteAgeMin = Math.max(0, Number(active[i].quoteAgeMin) || 0);
+        const age = active[i].quoteAgeMin;
+        const quoteAgeMin =
+          typeof age === "number" && Number.isFinite(age) && age >= 0
+            ? age : 62.5; // Unknown age receives maximum existing haircut.
         const stalenessHaircut = Math.min(0.025, quoteAgeMin * 0.0004);
         const isPropBet = Boolean(active[i].player);
         const hasLiquidityScale = active[i].liquidityScale !== undefined && active[i].liquidityScale !== null && active[i].liquidityScale !== "";
@@ -135,7 +146,7 @@
         // quotes or adverse ledger feedback must remove a bet.
         mu[i] = rawMu - stalenessHaircut - edgeHaircut;
         const impactPenalty = (1 / liquidityScale - 1) * 0.15;
-        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd || 0.04, 2) * decB * decB) * (1 + impactPenalty);
+        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd ?? 0.04, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
         const capLimit = isPropBet && hasLiquidityScale ? 0.045 * liquidityScale : 0.08;
         fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult * dampener), 0, capLimit);
@@ -144,6 +155,8 @@
 
       const riskScale = 1 / Math.max(0.05, Number(mult) || 0.25);
       const maxGameExposure = Math.min(maxGrossExposure, 0.12);
+      const sportKey = (b) => String(b.sport || "other").toLowerCase();
+      const gameKey = (b) => JSON.stringify([sportKey(b), String(b.gameId)]);
       const gameBuckets = new Map();
       const singletonIndices = [];
       for (let i = 0; i < n; i++) {
@@ -193,6 +206,30 @@
         psdBlocks.push({ bucket, m, Sigma });
       }
 
+      // Bound the additional cross-game covariance row sums.
+      const sportSd = new Map();
+      const gameSd = new Map();
+      for (let i = 0; i < n; i++) {
+        const sp = sportKey(active[i]);
+        if (sp === "other") continue;
+        sportSd.set(sp, (sportSd.get(sp) || 0) + sdArr[i]);
+        if (active[i].gameId) {
+          const key = gameKey(active[i]);
+          gameSd.set(key, (gameSd.get(key) || 0) + sdArr[i]);
+        }
+      }
+      let macroRowBound = 0;
+      for (let i = 0; i < n; i++) {
+        const sp = sportKey(active[i]);
+        if (sp === "other") continue;
+        const excluded = active[i].gameId
+          ? (gameSd.get(gameKey(active[i])) || 0) : sdArr[i];
+        const otherSd = Math.max(0, (sportSd.get(sp) || 0) - excluded);
+        macroRowBound = Math.max(
+          macroRowBound, riskScale * MACRO_SP_CORR * sdArr[i] * otherSd
+        );
+      }
+      globalL += macroRowBound;
       const stepSize = 1 / Math.max(1e-6, globalL);
       const allIndices = Array.from({ length: n }, (_, i) => i);
       const f = new Float64Array(n);
@@ -205,32 +242,37 @@
         f[i] = init; fPrev[i] = init; y[i] = init;
       }
 
-      const MACRO_SP_CORR = 0.034;
       let tMom = 1.0;
       for (let iter = 0; iter < 45; iter++) {
-        const spRiskSum = Object.create(null);
-        const gmRiskSum = Object.create(null);
+        const spRiskSum = new Map();
+        const gmRiskSum = new Map();
         for (let i = 0; i < n; i++) {
-          const sp = String(active[i].sport || "other").toLowerCase();
+          const sp = sportKey(active[i]);
           const wy = y[i] * sdArr[i];
-          if (sp !== "other") spRiskSum[sp] = (spRiskSum[sp] || 0) + wy;
-          const gid = active[i].gameId;
-          if (gid) gmRiskSum[`${sp}|${gid}`] = (gmRiskSum[`${sp}|${gid}`] || 0) + wy;
+          if (sp !== "other") spRiskSum.set(sp, (spRiskSum.get(sp) || 0) + wy);
+          if (active[i].gameId) {
+            const key = gameKey(active[i]);
+            gmRiskSum.set(key, (gmRiskSum.get(key) || 0) + wy);
+          }
         }
         for (let k = 0; k < singletonIndices.length; k++) {
           const i = singletonIndices[k];
-          const sp = String(active[i].sport || "other").toLowerCase();
+          const sp = sportKey(active[i]);
           const gid = active[i].gameId;
-          const crossSum = sp !== "other" ? ((spRiskSum[sp] || 0) - (gid ? (gmRiskSum[`${sp}|${gid}`] || 0) : y[i] * sdArr[i])) : 0;
+          const crossSum = sp !== "other"
+            ? ((spRiskSum.get(sp) || 0) - (gid ? (gmRiskSum.get(gameKey(active[i])) || 0) : y[i] * sdArr[i]))
+            : 0;
           grad[i] = riskScale * (varArr[i] * y[i] + MACRO_SP_CORR * sdArr[i] * crossSum) - mu[i];
         }
         for (let b = 0; b < psdBlocks.length; b++) {
           const { bucket, m, Sigma } = psdBlocks[b];
           for (let r = 0; r < m; r++) {
             const i = bucket[r];
-            const sp = String(active[i].sport || "other").toLowerCase();
+            const sp = sportKey(active[i]);
             const gid = active[i].gameId;
-            const crossSum = sp !== "other" ? ((spRiskSum[sp] || 0) - (gid ? (gmRiskSum[`${sp}|${gid}`] || 0) : 0)) : 0;
+            const crossSum = sp !== "other"
+              ? ((spRiskSum.get(sp) || 0) - (gid ? (gmRiskSum.get(gameKey(active[i])) || 0) : 0))
+              : 0;
             let sProd = MACRO_SP_CORR * sdArr[i] * crossSum;
             for (let c = 0; c < m; c++) sProd += Sigma[r * m + c] * y[bucket[c]];
             grad[i] = riskScale * sProd - mu[i];
@@ -284,6 +326,23 @@
           for (let c = 0; c < m; c++) portVar += fr * Sigma[r * m + c] * f[bucket[c]];
         }
       }
+      // Include the same cross-game covariance used by the gradient.
+      const sportRisk = new Map();
+      const groupedRisk = new Map();
+      for (let i = 0; i < n; i++) {
+        const sp = sportKey(active[i]);
+        if (sp === "other") continue;
+        const risk = f[i] * sdArr[i];
+        sportRisk.set(sp, (sportRisk.get(sp) || 0) + risk);
+        const key = active[i].gameId
+          ? gameKey(active[i]) : JSON.stringify([sp, "singleton", i]);
+        groupedRisk.set(key, (groupedRisk.get(key) || 0) + risk);
+      }
+      let crossGameVariance = 0;
+      for (const risk of sportRisk.values()) crossGameVariance += risk * risk;
+      for (const risk of groupedRisk.values()) crossGameVariance -= risk * risk;
+      crossGameVariance = MACRO_SP_CORR * Math.max(0, crossGameVariance);
+      portVar += crossGameVariance;
       const portVol = Math.sqrt(Math.max(0, portVar));
       const portSharpe = portVol > 1e-9 ? Number((portExpRet / portVol).toFixed(2)) : 0;
 
@@ -304,6 +363,9 @@
           portfolioExpectedReturnPct: Number((portExpRet * 100).toFixed(2)),
           portfolioVolPct: Number((portVol * 100).toFixed(2)),
           portfolioSharpe: portSharpe,
+          riskMetricScope: "model-implied; not realized historical Sharpe",
+          crossGameVariance,
+          unknownQuoteAgePolicy: "maximum-existing-haircut",
           ledgerFeedbackApplied: Boolean(ledgerFeedback),
           ledgerHaircutCount,
           ledgerDampenedCount

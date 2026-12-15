@@ -713,7 +713,7 @@ describe("Institutional wiring suite", () => {
     assert.ok(Math.abs(soccer.pointsShareFromWinProb(dc.pHome, dc.pDraw) - dc.pointsShareHome) < 1e-9);
   });
 
-  it("runs local stored snapshot and ledger backtests and attaches snapshot or ledger odds", () => {
+  it("runs local stored snapshot backtests with timestamped snapshot odds and separate ledger prices", () => {
     const { sandbox } = loadEngine();
     vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox, { filename: "backtest-harness.js" });
     const BH = sandbox.window.BacktestHarness;
@@ -723,17 +723,24 @@ describe("Institutional wiring suite", () => {
       { id: "ls3", sport: "basketball", league: "NBA", homeTeam: "GSW", awayTeam: "PHX", homeScore: 120, awayScore: 115, startTimestamp: 1700172800000, status: "Final", completed: true, source: "ESPN" }
     ];
     const snaps = {
-      ls1: { openHomeMl: -140, openAwayMl: 120, closeHomeMl: -160, closeAwayMl: 135 },
-      ls2: { openHomeMl: 150, openAwayMl: -175, closeHomeMl: 165, closeAwayMl: -190 }
+      ls1: {
+        openHomeMl: -140, openAwayMl: 120, openTs: 1699996400000, openSource: "ESPN Live Poll",
+        closeHomeMl: -160, closeAwayMl: 135, closeTs: 1699999400000, frozen: true
+      },
+      ls2: {
+        openHomeMl: 150, openAwayMl: -175, openTs: 1700082800000, openSource: "ESPN Live Poll",
+        closeHomeMl: 165, closeAwayMl: -190, closeTs: 1700085800000, frozen: true
+      }
     };
     const ledger = [
       { gameId: "ls3", side: "HOME", odds: -120, closingOdds: -135, stakeUnits: 1, status: "WIN", pnlUnits: 0.83, clvPct: 2.1 },
       { gameId: "ls3", side: "AWAY", odds: 100, closingOdds: 115, stakeUnits: 1, status: "LOSS", pnlUnits: -1, clvPct: -1.4 }
     ];
     const suite = BH.runLocalStoredBacktest({ games: baseGames, pregameSnapshots: snaps, betLedger: ledger, source: "local-stored" });
-    assert.equal(suite.matchups.count, 3);
+    assert.equal(suite.matchups.count, 2);
     assert.equal(suite.localCoverage.snapshotOddsMatched, 2);
-    assert.equal(suite.localCoverage.ledgerOddsMatched, 1);
+    assert.equal(suite.localCoverage.ledgerOddsMatched, 0);
+    assert.equal(suite.localCoverage.rejectedSnapshotPairs, 0);
     assert.equal(suite.localCoverage.ledgerEntries, 2);
     assert.equal(suite.ledger.settled, 2);
     assert.equal(suite.ledger.wins, 1);
