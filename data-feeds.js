@@ -1297,7 +1297,6 @@
     return Number.isFinite(n) ? n : null;
   }
 
-  /* [HOTPATH-DEFAULT-WIRING-V1] */
   function resolveEventConsensusHotPath(eventObj) {
     const empty = { consensus: null, providerCount: null, dispersionBps: null, fromCurrentOdds: false };
     if (!eventObj || typeof eventObj !== "object") return empty;

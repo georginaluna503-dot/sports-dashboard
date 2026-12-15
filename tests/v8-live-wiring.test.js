@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { loadAppUi, dispatch, waitFor, settle } = require("./app-ui-harness.js");
+const { loadAppUi, dispatch, waitFor, settle, ledgerRows } = require("./app-ui-harness.js");
 
 const root = path.join(__dirname, "..");
 
@@ -63,16 +63,6 @@ function basketballGame(overrides = {}) {
     ],
     ...overrides
   };
-}
-
-function ledgerRows(type, market = "") {
-  return Array.from({ length: 12 }, (_, i) => ({
-    id: `ledger-${type}-${market}-${i}`, sport: "basketball", league: "NBA",
-    type, market: market || undefined,
-    player: type === "PROP" ? "Jayson Tatum" : "",
-    odds: -120, closingOdds: -110, modelProb: 0.58,
-    status: i % 2 === 0 ? "LOSS" : "WIN", stakeUnits: 1
-  }));
 }
 
 test("live game Monte Carlo uses Halton QMC by default with deterministic output and legacy PRNG fallback", () => {

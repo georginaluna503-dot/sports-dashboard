@@ -682,7 +682,6 @@
     return null;
   }
 
-  /* [HOTPATH-DEFAULT-WIRING-V1] */
   const _haltonPairSamplers = new Map();
   function drawHaltonNormalPair(trialIndex, seed = 1337, dimension = 0) {
     const qmcSrc = (_SIM && typeof _SIM.createHaltonQmcSampler === "function")

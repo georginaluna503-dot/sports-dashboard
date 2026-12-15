@@ -301,6 +301,23 @@ function propFixture(overrides = {}) {
   };
 }
 
+function ledgerRows(type, market = "") {
+  return Array.from({ length: 12 }, (_, i) => ({
+    id: `ledger-${type}-${market}-${i}`,
+    sport: "basketball",
+    league: "NBA",
+    type,
+    market: market || undefined,
+    player: type === "PROP" ? "Jayson Tatum" : "",
+    odds: -120,
+    closingOdds: -110,
+    modelProb: 0.58,
+    status: i % 2 === 0 ? "LOSS" : "WIN",
+    outcome: i % 2 === 0 ? 0 : 1,
+    stakeUnits: 1
+  }));
+}
+
 async function waitReady(harness, timeoutMs = 800) {
   return waitFor(
     () => harness.getEl("refreshBtnText").textContent === "Refresh ESPN" && !harness.getEl("btnRefreshData").disabled,
@@ -315,5 +332,5 @@ function queryButton(dataset = {}) {
 }
 
 module.exports = {
-  createStubElement, dispatch, settle, waitFor, waitReady, loadAppUi, gameFixture, propFixture, queryButton
+  createStubElement, dispatch, settle, waitFor, waitReady, loadAppUi, gameFixture, propFixture, ledgerRows, queryButton
 };
