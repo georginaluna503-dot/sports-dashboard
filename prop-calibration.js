@@ -76,6 +76,56 @@
   }
 
   /**
+   * Compute a shrunk empirical Pearson correlation for a pair of same-game prop
+   * stats from paired game logs. Shrinks toward priorRho with weight n/(n+kappa).
+   */
+  function computeEmpiricalPropCorrelation(pairedGameLogs, statKeyA, statKeyB, priorRho = 0, shrinkageIntensity = 12) {
+    const prior = Number.isFinite(Number(priorRho)) ? clamp(Number(priorRho), -0.85, 0.85) : 0;
+    const fallback = (sampleSize, extra = {}) => ({
+      rho: prior, empiricalRho: null, empirical: false, priorRho: prior,
+      sampleSize, shrinkageWeight: 0, standardError: null, source: "prior_fallback", ...extra
+    });
+    const rows = Array.isArray(pairedGameLogs) ? pairedGameLogs : [];
+    const xs = [], ys = [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const rawA = row[statKeyA] ?? row.playerA?.[statKeyA];
+      const rawB = row[statKeyB] ?? row.playerB?.[statKeyB];
+      if (rawA === null || rawA === undefined || rawA === "" || rawB === null || rawB === undefined || rawB === "") continue;
+      const a = Number(rawA), b = Number(rawB);
+      if (Number.isFinite(a) && Number.isFinite(b)) { xs.push(a); ys.push(b); }
+    }
+    const n = xs.length;
+    if (n < 4) return fallback(n);
+    const meanX = xs.reduce((s, v) => s + v, 0) / n;
+    const meanY = ys.reduce((s, v) => s + v, 0) / n;
+    let cov = 0, varX = 0, varY = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX, dy = ys[i] - meanY;
+      cov += dx * dy; varX += dx * dx; varY += dy * dy;
+    }
+    if (varX <= 1e-12 || varY <= 1e-12) {
+      return { ...fallback(n, { source: "degenerate_variance" }), empiricalRho: 0 };
+    }
+    const rEmp = clamp(cov / Math.sqrt(varX * varY), -0.95, 0.95);
+    const kappaRaw = Number(shrinkageIntensity);
+    const kappa = Math.max(4, Number.isFinite(kappaRaw) && kappaRaw > 0 ? kappaRaw : 12);
+    const w = n / (n + kappa);
+    const blended = w * rEmp + (1 - w) * prior;
+    const seRho = Math.sqrt(Math.max(0, 1 - rEmp * rEmp) / Math.max(2, n - 2));
+    return {
+      rho: clamp(blended, -0.85, 0.85),
+      empiricalRho: rEmp,
+      empirical: true,
+      priorRho: prior,
+      sampleSize: n,
+      shrinkageWeight: w,
+      standardError: seRho,
+      source: "empirical_ledoit_wolf"
+    };
+  }
+
+  /**
    * Build a held-out chronological prop calibration dataset from playerStats.recentVals.
    * For each player+stat with >= 6 game logs, warm-up uses the first 60% (>=4 games)
    * and evaluates rolling predictions on the held-out final 40% (no lookahead).
@@ -215,8 +265,12 @@
     return clampProb(1 / (1 + Math.exp(-(active.temp * safeLogit(p) + active.bias))));
   }
 
+  if (typeof globalThis !== "undefined") {
+    globalThis.EmpiricalPropCorrelation = { computeEmpiricalPropCorrelation };
+  }
   return {
     estimateEmpiricalLegCorrelation,
+    computeEmpiricalPropCorrelation,
     runEspnPropCalibration,
     calibratePropProbability
   };

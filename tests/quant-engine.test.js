@@ -1378,4 +1378,156 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(basketball.mcOverProb > 0.1 && basketball.mcOverProb < 0.9,
       "Basketball totals must use paired trial shocks, not alternating within-trial signs");
   });
+
+  it("exposes Halton QMC, empirical prop correlation, exact PMF, and the global upgrade bridge", () => {
+    const { QE, sandbox } = loadQuantEngine();
+    assert.equal(sandbox.InDashboardUpgradesBridge, QE.InDashboardUpgrades);
+    assert.ok(sandbox.HaltonQmcEngine && typeof sandbox.HaltonQmcEngine.createHaltonQmcSampler === "function");
+    assert.ok(sandbox.ExactPropPmfEvaluator && typeof sandbox.ExactPropPmfEvaluator.evalExactDiscretePropLine === "function");
+    assert.ok(sandbox.EmpiricalPropCorrelation && typeof sandbox.EmpiricalPropCorrelation.computeEmpiricalPropCorrelation === "function");
+    assert.equal(QE.InDashboardUpgrades.version, "1.0.0-in-dashboard-institutional");
+
+    assert.equal(QE.radicalInverse(1, 2), 0.5);
+    assert.equal(QE.radicalInverse(2, 2), 0.25);
+    assert.equal(QE.radicalInverse(3, 2), 0.75);
+    assert.equal(QE.acklamNormalQuantile(0.5), 0);
+    assert.ok(Math.abs(QE.acklamNormalQuantile(0.975) - 1.959964) < 1e-4);
+    assert.ok(Math.abs(QE.acklamNormalQuantile(0.025) + 1.959964) < 1e-4);
+    const sampler = QE.createHaltonQmcSampler(42, 4);
+    const u0 = sampler.sampleUniformVector(0);
+    const u1 = sampler.sampleUniformVector(1);
+    assert.equal(u0.length, 4);
+    assert.ok(u0.every(v => v > 0 && v < 1));
+    assert.notDeepEqual(u0, u1);
+    const sums = [0, 0, 0, 0];
+    for (let i = 0; i < 1024; i++) {
+      const v = sampler.sampleUniformVector(i);
+      for (let d = 0; d < 4; d++) sums[d] += v[d];
+    }
+    for (const s of sums) assert.ok(Math.abs(s / 1024 - 0.5) < 0.01, `Halton mean should be near 0.5, got ${s / 1024}`);
+    const pair = sampler.sampleAntitheticNormalPair(2, 1);
+    assert.ok(Math.abs(pair[0] + pair[1]) < 1e-12);
+    assert.ok(pair[0] !== 0);
+    const bridgeSampler = QE.InDashboardUpgrades.getHaltonSampler(7, 2);
+    assert.equal(bridgeSampler.sampleUniformVector(0).length, 2);
+
+    const poisson = QE.evalExactDiscretePropLine(2.5, 2.5, 1.5, "poisson");
+    assert.equal(poisson.distributionUsed, "Poisson_ExactPMF");
+    assert.equal(poisson.zeroMonteCarloError, true);
+    assert.ok(Math.abs(poisson.pOverRaw - 0.7127025048) < 1e-6);
+    assert.ok(Math.abs(poisson.pOverRaw + poisson.pUnderRaw + poisson.pPush - 1) < 1e-9);
+    const whole = QE.evalExactDiscretePropLine(2.5, 2.5, 2, "poisson");
+    assert.ok(Math.abs(whole.pPush - 0.2565156207) < 1e-6);
+    assert.ok(Math.abs(whole.pOverRaw - 0.4561868841) < 1e-6);
+    assert.ok(Math.abs(whole.pOverConditionalNoPush - whole.pOverRaw / (1 - whole.pPush)) < 1e-9);
+    const logn = QE.evalExactDiscretePropLine(3, 2, 2.5, "lognormal");
+    assert.equal(logn.distributionUsed, "LogNormal_ExactCDF");
+    assert.equal(logn.pPush, 0);
+    assert.ok(logn.pOverRaw > 0.55 && logn.pUnderRaw > 0.4);
+    assert.ok(Math.abs(logn.pOverRaw + logn.pUnderRaw - 1) < 1e-9);
+    const norm = QE.evalExactDiscretePropLine(20, 25, 20.5, "normal");
+    assert.equal(norm.distributionUsed, "Normal_ExactCDF");
+    assert.ok(Math.abs(norm.pOverRaw - 0.4601721627) < 1e-5);
+    assert.ok(Math.abs(norm.pUnderRaw - 0.5398278373) < 1e-5);
+    assert.equal(QE.evalExactDiscretePropLine(2.1, 1.5, 2.5, "poisson_binomial"), null);
+    const pb = QE.InDashboardUpgrades.evaluateSinglePropExact(2.1, 1.5, 2, "poisson_binomial", "3-PT Made", "basketball");
+    assert.equal(pb.distributionUsed, "PoissonBinomial_ExactDP");
+    assert.ok(pb.pPush > 0);
+    assert.ok(Math.abs(pb.pOverRaw + pb.pUnderRaw + pb.pPush - 1) < 1e-9);
+    assert.ok(pb.pOverConditionalNoPush > pb.pOverRaw);
+    assert.ok(pb.pUnderConditionalNoPush > pb.pUnderRaw);
+    assert.ok(Math.abs(pb.pOverConditionalNoPush + pb.pUnderConditionalNoPush - 1) < 1e-9);
+
+    const logs = Array.from({ length: 12 }, (_, i) => ({ pts: 10 + i, ast: 2 * (10 + i) }));
+    const corr = sandbox.window.PropCalibration.computeEmpiricalPropCorrelation(logs, "pts", "ast", 0.1);
+    assert.equal(corr.source, "empirical_ledoit_wolf");
+    assert.equal(corr.sampleSize, 12);
+    assert.ok(Math.abs(corr.empiricalRho - 0.95) < 1e-9);
+    assert.ok(corr.rho > 0.1 && corr.rho < 0.95);
+    assert.ok(Number.isFinite(corr.standardError));
+    const sparse = sandbox.window.PropCalibration.computeEmpiricalPropCorrelation(logs.slice(0, 2), "pts", "ast", 0.2);
+    assert.equal(sparse.source, "prior_fallback");
+    assert.equal(sparse.rho, 0.2);
+    assert.equal(sparse.sampleSize, 2);
+    const flat = sandbox.window.PropCalibration.computeEmpiricalPropCorrelation(logs.map((_, i) => ({ pts: 1, ast: i })), "pts", "ast", 0.1);
+    assert.equal(flat.source, "degenerate_variance");
+    assert.equal(flat.sampleSize, 12);
+    assert.equal(flat.rho, 0.1);
+    const bridgeCorr = QE.InDashboardUpgrades.getEmpiricalPropCorrelation(logs, "pts", "ast", -0.2);
+    assert.ok(bridgeCorr.rho > -0.2 && bridgeCorr.rho < 0.486);
+  });
+
+  it("aggregates multi-book consensus with best executable lines and ledger feedback haircuts through the bridge", () => {
+    const { QE, sandbox, root, state } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(root, "ledger-controller.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    assert.ok(sandbox.EspnMultiBookAggregator);
+    assert.ok(sandbox.LedgerExecutionFeedback);
+    assert.ok(typeof EHO.aggregateMultiBookProviders === "function");
+    assert.ok(typeof sandbox.window.LedgerController.computeLedgerExecutionFeedback === "function");
+
+    const providers = [
+      { provider: { name: "Book A" }, homeTeamOdds: { moneyLine: -150, spreadOdds: -110 }, awayTeamOdds: { moneyLine: 130, spreadOdds: -110 }, spread: -3, overUnder: 220 },
+      { providerName: "Book B", homeMl: -140, awayMl: 120, spread: -3, overUnder: 221 },
+      { provider: { name: "Book C" }, homeTeamOdds: { moneyLine: null, spreadOdds: -105 }, awayTeamOdds: { moneyLine: null }, spread: null, overUnder: null },
+      { provider: { name: "Book EVEN" }, homeTeamOdds: { moneyLine: "EVEN" }, awayTeamOdds: { moneyLine: -110 }, spread: "PK" }
+    ];
+    const agg = QE.InDashboardUpgrades.getMultiBookConsensus(providers);
+    assert.equal(agg.providerCount, 3);
+    assert.equal(agg.books.length, 4);
+    assert.equal(agg.books[2].spread, null);
+    assert.equal(agg.books[2].homeMl, null);
+    assert.equal(agg.books[3].homeMl, 100);
+    assert.equal(agg.books[3].spread, 0);
+    assert.equal(agg.bestExecutableHomeMl, 100);
+    assert.equal(agg.bestExecutableAwayMl, 130);
+    assert.equal(agg.bestHomeBook, "Book EVEN");
+    assert.equal(agg.bestAwayBook, "Book A");
+    assert.ok(agg.books[0].pHomeFair > agg.books[0].pAwayFair);
+    assert.ok(Math.abs(agg.books[0].pHomeFair + agg.books[0].pAwayFair - 1) < 1e-9);
+    assert.ok(agg.dispersionBps > 0);
+    assert.ok(Math.abs(agg.consensusHomeProb + agg.consensusAwayProb - 1) < 1e-9);
+    assert.equal(QE.InDashboardUpgrades.getMultiBookConsensus([]), null);
+    const eq = EHO.devigTwoWayPower(0.6, 0.6);
+    assert.ok(Math.abs(eq.pHome - 0.5) < 1e-9);
+    assert.equal(EHO.americanToImpliedProbRaw("EVEN"), 0.5);
+    assert.equal(EHO.americanToImpliedProbRaw(null), null);
+
+    const rows = Array.from({ length: 12 }, (_, i) => ({
+      id: `l${i}`, sport: "basketball", type: "MARKET", odds: -120, closingOdds: -110,
+      modelProb: 0.58, status: i % 2 ? "WIN" : "LOSS"
+    }));
+    const fb = sandbox.window.LedgerController.computeLedgerExecutionFeedback(rows);
+    const bucket = fb.buckets["basketball::market"];
+    assert.equal(bucket.sampleSize, 12);
+    assert.equal(bucket.status, "active_feedback");
+    assert.ok(bucket.avgRealizedClv < 0);
+    assert.ok(bucket.edgeHaircutProb > 0);
+    assert.ok(bucket.kellyMultiplierDampener < 1 && bucket.kellyMultiplierDampener >= 0.35);
+    assert.ok(Number.isFinite(bucket.realizedBrier));
+    const adjusted = QE.InDashboardUpgrades.applyLedgerFeedbackHaircut(0.05, 10, "basketball", "market", rows);
+    assert.equal(adjusted.feedbackMeta.status, "active_feedback");
+    assert.ok(adjusted.netEdge < 0.05 && adjusted.netEdge > 0);
+    assert.ok(adjusted.netStake < 10 && adjusted.netStake > 0);
+    assert.ok(Math.abs(adjusted.netEdge - (0.05 - bucket.edgeHaircutProb)) < 1e-9);
+    assert.ok(Math.abs(adjusted.netStake - 10 * bucket.kellyMultiplierDampener) < 1e-9);
+
+    const thin = QE.InDashboardUpgrades.applyLedgerFeedbackHaircut(0.05, 10, "basketball", "market", rows.slice(0, 3));
+    assert.equal(thin.feedbackMeta.status, "insufficient_sample");
+    assert.equal(thin.netEdge, 0.05);
+    assert.equal(thin.netStake, 10);
+    assert.equal(thin.feedbackMeta.kellyMultiplierDampener, 1);
+
+    const altRows = Array.from({ length: 8 }, (_, i) => ({
+      sport: "football", betType: "Spread", takenImpliedProb: 0.52, closingImpliedProb: 0.50,
+      modelProb: 0.57, result: i % 2 ? "WIN" : "LOSS"
+    }));
+    const altFb = sandbox.window.LedgerController.computeLedgerExecutionFeedback(altRows);
+    const alt = altFb.getHaircutFor("football", "spread");
+    assert.equal(alt.sampleSize, 8);
+    assert.ok(alt.edgeHaircutProb > 0);
+    assert.ok(alt.kellyMultiplierDampener < 1);
+    assert.equal(EHO.aggregateMultiBookProviders([{ provider: { name: "NoOdds" }, spread: -3 }]), null);
+  });
 });

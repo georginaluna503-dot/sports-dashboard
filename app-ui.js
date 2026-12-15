@@ -62,7 +62,7 @@
     refreshEspnSinglePlayer, refreshAllTrackedPlayers, runEspnWalkForwardBacktest,
     fetchEspnHistoricalBacktest, parseEspnGolfTournaments, fetchEspnStandings,
     fetchEspnScoreboardWithFallback, fetchEspnGameSummaryWithFallback, fetchEspnCoreCalendar,
-    fetchEspnTeamHistory, fetchEspnLeagueStatistics, fetchEspnNowNews
+    fetchEspnTeamHistory, fetchEspnLeagueStatistics, fetchEspnNowNews, aggregateMultiBookProviders
   } = EHO;
 
   const {
@@ -70,7 +70,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, hydrateSettingsFromCache,
-    saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary
+    saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics
   } = DF;
 
   const {
@@ -132,7 +132,8 @@
   const oddsSyncTools = window.AppUiOddsSync.createOddsSyncTools(wire({
     SPORT_CONFIG, fetchEspnEventOdds, fetchEspnGameSummaryWithFallback, fetchEspnPropBets,
     fetchJsonWithTimeout, isGameConcluded, isGameLive, logTerminal, mapWithConcurrency,
-    parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore
+    parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore,
+    aggregateMultiBookProviders, recordSummaryMetrics
   }));
 
   const feedsSyncTools = window.AppUiSyncFeeds.createSyncFeedsTools(wire({
@@ -140,7 +141,7 @@
     fetchEspnGameSummaryWithFallback, fetchEspnLeagueStatistics, fetchEspnNowNews, fetchEspnProviders,
     fetchEspnStandings, fetchEspnTeamHistory, fetchJsonWithTimeout, fetchPrizePicksLiveViaProxy,
     feedsStore, logTerminal, mapWithConcurrency, parseEspnBoxScoreJson, parseEspnLeagueInjuriesJson,
-    parseEspnTeamBoxStatsJson, propsStore, scoresStore, settingsStore
+    parseEspnTeamBoxStatsJson, propsStore, scoresStore, settingsStore, recordSummaryMetrics
   }));
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({

@@ -1185,6 +1185,7 @@
       }
       snap.clv = computeSnapshotClv(snap);
       recorded++;
+      try { recordPointInTimeOddsSnapshot(g, nowMs).catch(() => {}); } catch (_) {}
     }
     const snapEntries = Object.entries(state.pregameSnapshots);
     if (snapEntries.length > 400) {
@@ -1248,8 +1249,330 @@
     };
   }
 
+  /* ───────────────────────────────────────────────────────────────
+   * 9. POINT-IN-TIME IDB SNAPSHOT STORE & RICH SUMMARY HARVEST
+   * ─────────────────────────────────────────────────────────────── */
+  const PIT_DB_NAME = "sports_dashboard_pit_v1";
+  const PIT_DB_VERSION = 1;
+  const PIT_MEMORY_FALLBACK = [];
+  const PIT_SUMMARY_MEMORY = new Map();
+  let _pitDbConn = null;
+  let _pitDbOpenPromise = null;
+
+  function openPitDatabase() {
+    if (_pitDbConn) return Promise.resolve(_pitDbConn);
+    if (_pitDbOpenPromise) return _pitDbOpenPromise;
+    _pitDbOpenPromise = new Promise((resolve) => {
+      if (typeof indexedDB === "undefined") { resolve(null); return; }
+      try {
+        const req = indexedDB.open(PIT_DB_NAME, PIT_DB_VERSION);
+        req.onupgradeneeded = (ev) => {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains("odds_snapshots")) {
+            const store = db.createObjectStore("odds_snapshots", { keyPath: "snapshotId" });
+            store.createIndex("by_event", "eventId", { unique: false });
+            store.createIndex("by_event_time", ["eventId", "capturedAtMs"], { unique: false });
+          }
+          if (!db.objectStoreNames.contains("summary_metrics")) {
+            const sStore = db.createObjectStore("summary_metrics", { keyPath: "eventId" });
+            sStore.createIndex("by_sport", "sport", { unique: false });
+          }
+        };
+        req.onsuccess = (ev) => {
+          const db = ev.target.result;
+          db.onversionchange = () => { try { db.close(); } catch (_) {} _pitDbConn = null; _pitDbOpenPromise = null; };
+          _pitDbConn = db;
+          resolve(db);
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) { resolve(null); }
+    }).finally(() => { if (!_pitDbConn) _pitDbOpenPromise = null; });
+    return _pitDbOpenPromise;
+  }
+
+  function finiteOpt(v) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  async function recordPointInTimeOddsSnapshot(eventObj, nowMs = Date.now()) {
+    if (!eventObj || !eventObj.id) return null;
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const kickoffRaw = Number(eventObj.startTimestamp);
+    const kickoffMs = Number.isFinite(kickoffRaw) && kickoffRaw > 0
+      ? kickoffRaw
+      : (typeof eventObj.startTimestamp === "string" && Number.isFinite(Date.parse(eventObj.startTimestamp))
+        ? Date.parse(eventObj.startTimestamp)
+        : (eventObj.date && Number.isFinite(Date.parse(eventObj.date)) ? Date.parse(eventObj.date) : null));
+    const statusState = String(eventObj.statusState || "").toLowerCase();
+    const statusTxt = String(eventObj.status || "").toLowerCase();
+    const concluded = Boolean(eventObj.completed) || statusState === "post" || /\b(final|completed|full time)\b/.test(statusTxt);
+    const live = statusState === "in" || /\b(live|in progress|halftime|1st half|2nd half|ot)\b/.test(statusTxt);
+    const isPreMatch = !concluded && !live && (Number.isFinite(kickoffMs) ? now < kickoffMs : true);
+    const primaryBook = Array.isArray(eventObj.allOdds) && eventObj.allOdds.length
+      ? (eventObj.allOdds.find(b => b && (b.providerId === "58" || b.provider?.id === "58" || b.provider?.name === "ESPN BET")) || eventObj.allOdds[0])
+      : null;
+    const spread = finiteOpt(eventObj.spread ?? eventObj.homeSpread ?? primaryBook?.spread ?? primaryBook?.homeSpread ?? primaryBook?.homeTeamOdds?.spread ?? primaryBook?.homeTeamOdds?.pointSpread?.line);
+    const total = finiteOpt(eventObj.total ?? eventObj.overUnder ?? primaryBook?.overUnder ?? primaryBook?.total);
+    const homeMl = finiteOpt(eventObj.homeMl ?? eventObj.homeOdds ?? primaryBook?.homeMl ?? primaryBook?.homeOdds ?? primaryBook?.homeTeamOdds?.moneyLine);
+    const awayMl = finiteOpt(eventObj.awayMl ?? eventObj.awayOdds ?? primaryBook?.awayMl ?? primaryBook?.awayOdds ?? primaryBook?.awayTeamOdds?.moneyLine);
+    const providerCountRaw = finiteOpt(eventObj.providerCount);
+    const providerCount = providerCountRaw !== null && providerCountRaw > 0
+      ? Math.round(providerCountRaw)
+      : (Array.isArray(eventObj.allOdds) && eventObj.allOdds.length ? eventObj.allOdds.length : 1);
+    const dispersionRaw = finiteOpt(eventObj.dispersionBps ?? eventObj.oddsConsensus?.dispersionBps);
+    const snapshot = {
+      snapshotId: `${eventObj.id}_${now}`,
+      eventId: String(eventObj.id),
+      sport: String(eventObj.sport || eventObj.league || "unknown"),
+      capturedAtMs: now,
+      kickoffMs: Number.isFinite(kickoffMs) ? kickoffMs : null,
+      isPreMatch,
+      spread,
+      total,
+      homeMl,
+      awayMl,
+      providerCount,
+      dispersionBps: dispersionRaw !== null ? dispersionRaw : 0
+    };
+    if (!PIT_MEMORY_FALLBACK.some(r => r.snapshotId === snapshot.snapshotId)) {
+      PIT_MEMORY_FALLBACK.push(snapshot);
+      if (PIT_MEMORY_FALLBACK.length > 2500) PIT_MEMORY_FALLBACK.shift();
+    }
+    const db = await openPitDatabase();
+    if (!db) return snapshot;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(["odds_snapshots"], "readwrite");
+        tx.objectStore("odds_snapshots").put(snapshot);
+        tx.oncomplete = () => resolve(snapshot);
+        tx.onerror = () => resolve(snapshot);
+        tx.onabort = () => resolve(snapshot);
+      } catch (_) { resolve(snapshot); }
+    });
+  }
+
+  async function getEventPitTrajectory(eventId, cutoffMs) {
+    const idStr = String(eventId || "");
+    const hasCutoff = cutoffMs !== null && cutoffMs !== undefined && cutoffMs !== "" && Number.isFinite(Number(cutoffMs));
+    const maxTs = hasCutoff ? Number(cutoffMs) : Infinity;
+    const db = await openPitDatabase();
+    let rows = [];
+    if (db) {
+      rows = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(["odds_snapshots"], "readonly");
+          const idx = tx.objectStore("odds_snapshots").index("by_event");
+          const req = idx.getAll(idStr);
+          req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+          req.onerror = () => resolve([]);
+        } catch (_) { resolve([]); }
+      });
+    }
+    const memRows = PIT_MEMORY_FALLBACK.filter(r => r.eventId === idStr);
+    const byId = new Map();
+    for (const r of [...rows, ...memRows]) if (r && r.snapshotId) byId.set(r.snapshotId, r);
+    const valid = Array.from(byId.values())
+      .filter(r => r.isPreMatch !== false && Number(r.capturedAtMs) <= maxTs)
+      .sort((a, b) => a.capturedAtMs - b.capturedAtMs);
+    if (!valid.length) return null;
+    const opener = valid[0];
+    const closer = valid[valid.length - 1];
+    const dtHours = Math.max(1 / 60, (closer.capturedAtMs - opener.capturedAtMs) / 3600000);
+    const openSpread = finiteOpt(opener.spread), closeSpread = finiteOpt(closer.spread);
+    const openTotal = finiteOpt(opener.total), closeTotal = finiteOpt(closer.total);
+    const spreadMove = (openSpread !== null && closeSpread !== null) ? closeSpread - openSpread : null;
+    const totalMove = (openTotal !== null && closeTotal !== null) ? closeTotal - openTotal : null;
+    return {
+      eventId: idStr,
+      snapshotCount: valid.length,
+      opener,
+      closer,
+      spreadMove,
+      totalMove,
+      steamVelocitySpreadPerHour: spreadMove !== null ? spreadMove / dtHours : null
+    };
+  }
+
+  function extractAdvancedSummaryFeatures(summaryJson, sport) {
+    if (!summaryJson || typeof summaryJson !== "object") return null;
+    const s = String(sport || "").toLowerCase();
+    const out = {
+      hasRichBoxscore: false,
+      hasPlayByPlay: false,
+      hasWinProbChart: false,
+      empiricalPacePossessions: null,
+      homeShotQualityXgProxy: null,
+      awayShotQualityXgProxy: null,
+      homeSuccessRate: null,
+      awaySuccessRate: null,
+      espnPreGameHomeWinProb: null,
+      pickcenterBooks: []
+    };
+    if (Array.isArray(summaryJson.pickcenter) && summaryJson.pickcenter.length > 0) {
+      out.pickcenterBooks = summaryJson.pickcenter.slice();
+    }
+    if (Array.isArray(summaryJson.winprobability) && summaryJson.winprobability.length > 0) {
+      out.hasWinProbChart = true;
+      const tick = summaryJson.winprobability.find(t => t && Number.isFinite(Number(t.homeWinPercentage)));
+      let v = tick ? Number(tick.homeWinPercentage) : null;
+      if (v !== null && v > 1 && v <= 100) v = v / 100;
+      if (v !== null && v >= 0 && v <= 1) out.espnPreGameHomeWinProb = v;
+    }
+    const headerComp = summaryJson.header?.competitions?.[0] || summaryJson.header?.competition || null;
+    const competitors = Array.isArray(headerComp?.competitors) ? headerComp.competitors : [];
+    const homeComp = competitors.find(c => c && c.homeAway === "home");
+    const awayComp = competitors.find(c => c && c.homeAway === "away");
+    const teams = summaryJson.boxscore && Array.isArray(summaryJson.boxscore.teams) ? summaryJson.boxscore.teams : [];
+    const teamIdOf = (entry) => (entry && entry.team && entry.team.id !== null && entry.team.id !== undefined) ? String(entry.team.id) : null;
+    let homeId = homeComp?.team?.id !== null && homeComp?.team?.id !== undefined ? String(homeComp.team.id) : null;
+    let awayId = awayComp?.team?.id !== null && awayComp?.team?.id !== undefined ? String(awayComp.team.id) : null;
+    const homeEntry = (homeId && teams.find(t => teamIdOf(t) === homeId)) || teams[0] || null;
+    const awayEntry = (awayId && teams.find(t => teamIdOf(t) === awayId)) || teams[1] || teams[0] || null;
+    if (!homeId) homeId = teamIdOf(homeEntry);
+    if (!awayId) awayId = teamIdOf(awayEntry);
+
+    if (teams.length >= 2) {
+      out.hasRichBoxscore = true;
+      const parseStatMap = (teamEntry) => {
+        const map = {};
+        const statsArr = Array.isArray(teamEntry?.statistics) ? teamEntry.statistics : [];
+        for (const st of statsArr) {
+          if (!st) continue;
+          const k = String(st.name || st.label || "").toLowerCase();
+          if (!k) continue;
+          const raw = String(st.displayValue ?? st.value ?? "");
+          if (raw.includes("-") && /(fg|ft|3pt|fieldgoal|freethrow)/.test(k)) {
+            const parts = raw.split("-").map(x => Number(x.trim()));
+            if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+              map[k + "_made"] = parts[0];
+              map[k + "_att"] = parts[1];
+            }
+          } else {
+            const num = parseFloat(raw);
+            if (Number.isFinite(num)) map[k] = num;
+          }
+        }
+        return map;
+      };
+      const mHome = parseStatMap(homeEntry);
+      const mAway = parseStatMap(awayEntry);
+      if (s.includes("nba") || s.includes("basket") || s.includes("ncaab")) {
+        const calcPoss = (m) => {
+          const fga = Number(m["fieldgoalsmade-fieldgoalsattempted_att"] ?? m.fieldgoalattempts ?? m.fga ?? 0) || 0;
+          const fta = Number(m["freethrowsmade-freethrowsattempted_att"] ?? m.freethrowattempts ?? m.fta ?? 0) || 0;
+          const orb = Number(m.offensiverebounds ?? m.offensiverebounds ?? m.oreb ?? 0) || 0;
+          const tov = Number(m.turnovers ?? m.to ?? 0) || 0;
+          if (!(fga > 0)) return null;
+          const poss = 0.96 * (fga + tov + 0.44 * fta - orb);
+          return poss > 0 ? poss : null;
+        };
+        const p0 = calcPoss(mHome), p1 = calcPoss(mAway);
+        if (p0 !== null && p1 !== null) out.empiricalPacePossessions = 0.5 * (p0 + p1);
+      } else if (s.includes("soccer") || s.includes("epl") || s.includes("mls") || s.includes("ucl")) {
+        const calcXgProxy = (m) => {
+          const shots = Number(m.totalshots ?? m.shots ?? 0) || 0;
+          const sot = Number(m.shotsontarget ?? m.shotsongoal ?? 0) || 0;
+          const corners = Number(m.woncorners ?? m.corners ?? 0) || 0;
+          const offTarget = Math.max(0, shots - sot);
+          return (sot > 0 || shots > 0) ? Number((0.31 * sot + 0.045 * offTarget + 0.025 * corners).toFixed(3)) : null;
+        };
+        out.homeShotQualityXgProxy = calcXgProxy(mHome);
+        out.awayShotQualityXgProxy = calcXgProxy(mAway);
+      }
+    }
+
+    const plays = Array.isArray(summaryJson.plays) ? summaryJson.plays : [];
+    if (plays.length > 10) {
+      out.hasPlayByPlay = true;
+      let hSucc = 0, hTot = 0, aSucc = 0, aTot = 0;
+      for (const p of plays) {
+        if (!p || typeof p !== "object") continue;
+        const yardsRaw = Number(p.statYardage);
+        const hasYards = p.statYardage !== null && p.statYardage !== undefined && p.statYardage !== "" && Number.isFinite(yardsRaw);
+        const scoring = Boolean(p.scoringPlay);
+        if (!hasYards && !scoring) continue;
+        const down = Number(p.start && p.start.down) || 1;
+        const dist = Number(p.start && p.start.distance) || 10;
+        const needed = down === 1 ? 0.45 * dist : (down === 2 ? 0.60 * dist : dist);
+        const success = (scoring || (hasYards && yardsRaw >= needed)) ? 1 : 0;
+        const tId = p.team && p.team.id !== null && p.team.id !== undefined ? String(p.team.id) : null;
+        if (tId && homeId && tId === homeId) { hTot += 1; hSucc += success; }
+        else if (tId && awayId && tId === awayId) { aTot += 1; aSucc += success; }
+      }
+      if (hTot >= 10) out.homeSuccessRate = hSucc / hTot;
+      if (aTot >= 10) out.awaySuccessRate = aSucc / aTot;
+    }
+    return out;
+  }
+
+  async function recordSummaryMetrics(eventId, summaryJson, sport = "") {
+    if (!eventId) return null;
+    const features = extractAdvancedSummaryFeatures(summaryJson, sport);
+    if (!features) return null;
+    const row = {
+      eventId: String(eventId),
+      sport: String(sport || summaryJson?.header?.competitions?.[0]?.sport?.slug || "unknown").toLowerCase(),
+      capturedAtMs: Date.now(),
+      features
+    };
+    PIT_SUMMARY_MEMORY.set(row.eventId, row);
+    if (PIT_SUMMARY_MEMORY.size > 500) {
+      const oldestKey = PIT_SUMMARY_MEMORY.keys().next().value;
+      if (oldestKey !== undefined) PIT_SUMMARY_MEMORY.delete(oldestKey);
+    }
+    const db = await openPitDatabase();
+    if (db) {
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(["summary_metrics"], "readwrite");
+          tx.objectStore("summary_metrics").put(row);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch (_) { resolve(); }
+      });
+    }
+    return features;
+  }
+
+  async function getSummaryMetrics(eventId) {
+    const idStr = String(eventId || "");
+    if (!idStr) return null;
+    const db = await openPitDatabase();
+    if (db) {
+      const row = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(["summary_metrics"], "readonly");
+          const req = tx.objectStore("summary_metrics").get(idStr);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch (_) { resolve(null); }
+      });
+      if (row) return row;
+    }
+    return PIT_SUMMARY_MEMORY.get(idStr) || null;
+  }
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.DashboardPitStore = {
+      recordPointInTimeOddsSnapshot,
+      getEventPitTrajectory,
+      extractAdvancedSummaryFeatures,
+      recordSummaryMetrics,
+      getSummaryMetrics
+    };
+  }
+
   return Object.freeze({
     configure,
+    recordPointInTimeOddsSnapshot,
+    getEventPitTrajectory,
+    extractAdvancedSummaryFeatures,
+    recordSummaryMetrics,
+    getSummaryMetrics,
     recordClientOddsSnapshots,
     computeSnapshotClv,
     getClientClvSummary,

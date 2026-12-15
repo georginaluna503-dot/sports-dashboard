@@ -29,7 +29,9 @@
       parseEspnBoxScoreJson,
       parseEspnSummaryInjuriesAndLineups,
       parseEspnTeamBoxStatsJson,
-      settingsStore
+      settingsStore,
+      aggregateMultiBookProviders,
+      recordSummaryMetrics
     } = ctx;
 
     function selectGamesForOddsEnrichment(scoresList) {
@@ -69,6 +71,10 @@
       g.closeSpread = primary.closeSpread ?? g.closeSpread ?? null; g.closeTotal = primary.closeTotal ?? g.closeTotal ?? null;
       g.homeSpreadOdds = primary.homeSpreadOdds; g.awaySpreadOdds = primary.awaySpreadOdds;
       g.bookName = primary.providerName;
+      if (typeof aggregateMultiBookProviders === "function") {
+        const cons = aggregateMultiBookProviders(bookOdds);
+        if (cons) g.oddsConsensus = { ...cons, isSynthetic: true };
+      }
       return true;
     }
 
@@ -94,6 +100,9 @@
               const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
               if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
               const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
+              if (typeof recordSummaryMetrics === "function") {
+                Promise.resolve(recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport)).catch(() => {});
+              }
               if (count > 0 || injCount > 0 || lineupCount > 0) {
                 logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);
               }

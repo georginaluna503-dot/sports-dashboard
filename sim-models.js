@@ -27,6 +27,90 @@
     for (let i = 0; i < count; i++) first[i] = sampleStandardNormal(rng);
     return [first, first.map(z => -z)];
   }
+
+  /* Randomized Cranley-Patterson shifted Halton QMC sampler. */
+  const HALTON_PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97];
+  function radicalInverse(index, base) {
+    const b = Math.floor(Number(base));
+    let i = Math.floor(Number(index));
+    if (!(b >= 2) || !(i > 0)) return 0;
+    let result = 0, f = 1 / b;
+    while (i > 0) {
+      result += f * (i % b);
+      i = Math.floor(i / b);
+      f /= b;
+    }
+    return result;
+  }
+  function acklamNormalQuantile(p) {
+    const raw = Number(p);
+    if (!Number.isFinite(raw)) return NaN;
+    const u = Math.max(1e-12, Math.min(1 - 1e-12, raw));
+    const a = [
+      -3.969683028665376e+01, 2.209460984245205e+02,
+      -2.759285104469687e+02, 1.383577518672690e+02,
+      -3.066479806614716e+01, 2.506628277459239e+00
+    ];
+    const b = [
+      -5.447609879822406e+01, 1.615858368580409e+02,
+      -1.556989798598866e+02, 6.680131188771972e+01,
+      -1.328068155288572e+01
+    ];
+    const c = [
+      -7.784894002430293e-03, -3.223964580411365e-01,
+      -2.400758277161838e+00, -2.549732539343734e+00,
+      4.374664141464968e+00, 2.938163982698783e+00
+    ];
+    const d = [
+      7.784695709041462e-03, 3.224671290700398e-01,
+      2.445134137142996e+00, 3.754408661907416e+00
+    ];
+    const pLow = 0.02425;
+    const pHigh = 1 - pLow;
+    let q, r;
+    if (u < pLow) {
+      q = Math.sqrt(-2 * Math.log(u));
+      return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+        ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    }
+    if (u <= pHigh) {
+      q = u - 0.5;
+      r = q * q;
+      return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q /
+        (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    }
+    q = Math.sqrt(-2 * Math.log(1 - u));
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  function createHaltonQmcSampler(seed = 1337, dimensions = 4) {
+    const dims = Math.max(1, Math.min(HALTON_PRIMES.length, Math.round(Number(dimensions) || 4)));
+    let s = (Number(seed) >>> 0) || 1337;
+    const nextShift = () => {
+      s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+      return (s & 0x0fffffff) / 0x10000000;
+    };
+    const shifts = Array.from({ length: dims }, nextShift);
+    return {
+      dimensions: dims,
+      sampleUniformVector(trialIndex) {
+        const idx = Math.max(1, (Number(trialIndex) | 0) + 1);
+        const vec = new Array(dims);
+        for (let d = 0; d < dims; d++) {
+          const u = (radicalInverse(idx, HALTON_PRIMES[d]) + shifts[d]) % 1;
+          vec[d] = Math.max(1e-9, Math.min(1 - 1e-9, u));
+        }
+        return vec;
+      },
+      sampleAntitheticNormalPair(trialIndex, dim = 0) {
+        const d = ((Math.max(0, Math.floor(Number(dim) || 0)) % dims) + dims) % dims;
+        const idx = Math.max(1, (Number(trialIndex) | 0) + 1);
+        const u = Math.max(1e-9, Math.min(1 - 1e-9, (radicalInverse(idx, HALTON_PRIMES[d]) + shifts[d]) % 1));
+        const z = acklamNormalQuantile(u);
+        return [z, -z];
+      }
+    };
+  }
   const { footballSimSoccerRates, zengmSoccerRates, dcLowScoreWeight, pointsShareFromWinProb } = _SOCCER;
 
   /* Tennis Markov math lives in sim-tennis.js and is re-exported here. */
@@ -535,7 +619,14 @@
   }
 
 
+  if (typeof globalThis !== "undefined") {
+    globalThis.HaltonQmcEngine = { radicalInverse, acklamNormalQuantile, createHaltonQmcSampler };
+  }
+
   return {
+    radicalInverse,
+    acklamNormalQuantile,
+    createHaltonQmcSampler,
     tennisPointToGameProb,
     tennisTiebreakProb,
     tennisSuperTiebreakProb,

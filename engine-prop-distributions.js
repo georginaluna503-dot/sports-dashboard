@@ -14,6 +14,100 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
+  function exactNormalCdf(x) {
+    const z = Number(x);
+    if (!Number.isFinite(z)) return z > 0 ? 1 : 0;
+    const xx = Math.abs(z) / Math.SQRT2;
+    const t = 1 / (1 + 0.3275911 * xx);
+    const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    const erf = 1 - poly * Math.exp(-xx * xx);
+    return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+  }
+
+  function evalExactDiscretePropLine(mean, variance, line, distType = "auto") {
+    const mu = Math.max(0.01, Number(mean) || 0.01);
+    const rawV = Number(variance);
+    const v = Number.isFinite(rawV) && rawV > 0 ? rawV : mu;
+    const L = Number(line);
+    if (!Number.isFinite(L) || L < 0) return null;
+    const dtype = String(distType || "auto").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (dtype === "poisson_binomial" || dtype === "poissonbinomial" || dtype === "pb") return null;
+
+    const finalize = (pUnder, pPush, distributionUsed) => {
+      const pu = Math.max(0, Math.min(1, pUnder));
+      const pp = Math.max(0, Math.min(1 - pu, pPush));
+      const po = Math.max(0, 1 - pu - pp);
+      const nonPushMass = Math.max(1e-9, po + pu);
+      return {
+        pOverRaw: po,
+        pUnderRaw: pu,
+        pPush: pp,
+        pOverConditionalNoPush: po / nonPushMass,
+        pUnderConditionalNoPush: pu / nonPushMass,
+        distributionUsed,
+        zeroMonteCarloError: true
+      };
+    };
+
+    if (dtype === "lognormal" || dtype === "log_normal") {
+      const sig2 = v > 1e-12 ? Math.log(1 + v / (mu * mu)) : 0;
+      if (!(sig2 > 1e-12)) {
+        const pOver = L > mu ? 1 : (L < mu ? 0 : 0);
+        return finalize(1 - pOver, 0, "LogNormal_ExactCDF");
+      }
+      const sig = Math.sqrt(sig2);
+      const logMu = Math.log(mu) - 0.5 * sig2;
+      const pUnder = L <= 0 ? 0 : exactNormalCdf((Math.log(L) - logMu) / sig);
+      return finalize(pUnder, 0, "LogNormal_ExactCDF");
+    }
+    if (dtype === "normal" || dtype === "gaussian") {
+      const sd = Math.sqrt(Math.max(1e-12, v));
+      const pUnder = exactNormalCdf((L - mu) / sd);
+      return finalize(pUnder, 0, "Normal_ExactCDF");
+    }
+    const forcedPoisson = dtype === "poisson";
+    const forcedNegBin = dtype === "negbin" || dtype === "neg_binomial" || dtype === "negativebinomial";
+    if (!forcedPoisson && !forcedNegBin && dtype !== "auto") return null;
+
+    const isWholeLine = Math.abs(L - Math.round(L)) < 1e-9;
+    const floorK = isWholeLine ? Math.round(L) - 1 : Math.floor(L);
+    const pushK = isWholeLine ? Math.round(L) : -1;
+    const needSupport = Math.ceil(mu + 12 * Math.sqrt(v));
+    if (needSupport > 50000) return null;
+    const maxSupport = Math.max(60, needSupport);
+    const useNegBin = forcedNegBin || (!forcedPoisson && dtype === "auto" && v > mu * 1.06);
+
+    let pUnder = 0, pPush = 0;
+    if (!useNegBin) {
+      let logPk = -mu;
+      for (let k = 0; k <= maxSupport; k++) {
+        if (k > 0) logPk += Math.log(mu) - Math.log(k);
+        const pk = Math.exp(logPk);
+        if (k <= floorK) pUnder += pk;
+        else if (k === pushK) pPush = pk;
+        if (k > mu && pk < 1e-15) break;
+      }
+    } else {
+      const vEff = Math.max(mu * 1.000001, v);
+      const r = Math.max(0.25, (mu * mu) / Math.max(1e-9, vEff - mu));
+      const p = r / (r + mu);
+      const q = 1 - p;
+      let logPk = r * Math.log(p);
+      for (let k = 0; k <= maxSupport; k++) {
+        if (k > 0) logPk += Math.log(k + r - 1) - Math.log(k) + Math.log(q);
+        const pk = Math.exp(logPk);
+        if (k <= floorK) pUnder += pk;
+        else if (k === pushK) pPush = pk;
+        if (k > mu && pk < 1e-15) break;
+      }
+    }
+    return finalize(pUnder, pPush, useNegBin ? "NegativeBinomial_ExactPMF" : "Poisson_ExactPMF");
+  }
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.ExactPropPmfEvaluator = { evalExactDiscretePropLine };
+  }
+
   function createPropDistributions(ctx) {
   const {
     _PC,
@@ -475,6 +569,7 @@
       selectPropDistribution,
       applyTeammateUsageRedistribution,
       computePropOverUnderProb,
+      evalExactDiscretePropLine,
       bayesianPropShrinkage,
       computeConjugatePropPosterior,
       runMcmcPropPosterior,
@@ -484,5 +579,5 @@
     });
   }
 
-  return Object.freeze({ createPropDistributions });
+  return Object.freeze({ createPropDistributions, evalExactDiscretePropLine });
 });

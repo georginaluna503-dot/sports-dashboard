@@ -655,6 +655,109 @@
     }
   }
 
+  function americanToImpliedProbRaw(odds) {
+    if (odds === null || odds === undefined || odds === "" || typeof odds === "boolean") return null;
+    if (typeof odds === "string" && /^\s*(EVEN|EV)\s*$/i.test(odds)) return 0.5;
+    const o = Number(typeof odds === "string" ? odds.trim().replace(/^\+/, "") : odds);
+    if (!Number.isFinite(o) || o === 0) return null;
+    return o > 0 ? 100 / (o + 100) : Math.abs(o) / (Math.abs(o) + 100);
+  }
+
+  function toFiniteLineValue(v) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+    if (typeof v === "string" && /^\s*(PK|EVEN|PICK'?EM)\s*$/i.test(v)) return 0;
+    const n = Number(typeof v === "string" ? v.trim().replace(/^\+/, "") : v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function toFiniteOddsValue(v) {
+    if (typeof v === "string" && /^\s*(EVEN|EV)\s*$/i.test(v)) return 100;
+    const n = toFiniteLineValue(v);
+    return n !== null && n !== 0 ? n : null;
+  }
+
+  function devigTwoWayPower(pHomeRaw, pAwayRaw) {
+    const pH0 = Number(pHomeRaw), pA0 = Number(pAwayRaw);
+    if (!(pH0 > 0 && pH0 < 1 && pA0 > 0 && pA0 < 1)) return null;
+    const sum = pH0 + pA0;
+    if (sum <= 1) return { pHome: pH0 / sum, pAway: pA0 / sum, overround: sum - 1 };
+    let lo = 1, hi = 2;
+    while (hi < 64 && Math.pow(pH0, hi) + Math.pow(pA0, hi) > 1) hi *= 2;
+    for (let iter = 0; iter < 60; iter++) {
+      const mid = (lo + hi) / 2;
+      if (Math.pow(pH0, mid) + Math.pow(pA0, mid) > 1) lo = mid; else hi = mid;
+    }
+    const k = (lo + hi) / 2;
+    const hK = Math.pow(pH0, k), aK = Math.pow(pA0, k);
+    const totalK = hK + aK;
+    const pHome = totalK > 0 ? hK / totalK : 0.5;
+    return { pHome, pAway: 1 - pHome, overround: sum - 1 };
+  }
+
+  function aggregateMultiBookProviders(providersArray) {
+    if (!Array.isArray(providersArray) || providersArray.length === 0) return null;
+    const pickOdds = (...vals) => {
+      for (const v of vals) { const o = toFiniteOddsValue(v); if (o !== null) return o; }
+      return null;
+    };
+    const pickLine = (...vals) => {
+      for (const v of vals) { const l = toFiniteLineValue(v); if (l !== null) return l; }
+      return null;
+    };
+    const parsedBooks = [];
+    for (let i = 0; i < providersArray.length; i++) {
+      const item = providersArray[i];
+      if (!item || typeof item !== "object") continue;
+      const provName = (item.provider && item.provider.name) ? String(item.provider.name)
+        : (item.providerName || item.book || item.name || (item.provider && item.provider.id ? `book_${item.provider.id}` : `book_${i}`));
+      const homeMl = pickOdds(item.homeTeamOdds?.moneyLine, item.homeTeamOdds?.current?.moneyLine?.american, item.homeMl, item.homeOdds, item.moneylineHome);
+      const awayMl = pickOdds(item.awayTeamOdds?.moneyLine, item.awayTeamOdds?.current?.moneyLine?.american, item.awayMl, item.awayOdds, item.moneylineAway);
+      const spread = pickLine(item.spread, item.homeSpread, item.homeTeamOdds?.spread, item.homeTeamOdds?.pointSpread?.line, item.pointSpread?.home?.close?.line, item.pointSpread?.home?.open?.line);
+      const totalObj = item.total && typeof item.total === "object" ? item.total : null;
+      const overUnder = pickLine(item.overUnder, item.total, totalObj?.over?.close?.line, totalObj?.over?.open?.line, totalObj?.over?.line);
+      const pH = americanToImpliedProbRaw(homeMl);
+      const pA = americanToImpliedProbRaw(awayMl);
+      const devig = (pH !== null && pA !== null) ? devigTwoWayPower(pH, pA) : null;
+      parsedBooks.push({
+        provider: provName,
+        homeMl, awayMl, spread, total: overUnder,
+        pHomeFair: devig ? devig.pHome : null,
+        pAwayFair: devig ? devig.pAway : null,
+        overround: devig ? Math.max(0.005, devig.overround) : 0.045
+      });
+    }
+    const validMlBooks = parsedBooks.filter(b => b.pHomeFair !== null && b.pAwayFair !== null);
+    if (!validMlBooks.length) return null;
+    let wSum = 0, wHomeProb = 0;
+    let bestHomeMl = null, bestAwayMl = null, bestHomeBook = null, bestAwayBook = null;
+    for (const b of validMlBooks) {
+      const w = 1 / Math.max(0.008, b.overround);
+      wSum += w;
+      wHomeProb += w * b.pHomeFair;
+      if (b.homeMl !== null && (bestHomeMl === null || b.homeMl > bestHomeMl)) { bestHomeMl = b.homeMl; bestHomeBook = b.provider; }
+      if (b.awayMl !== null && (bestAwayMl === null || b.awayMl > bestAwayMl)) { bestAwayMl = b.awayMl; bestAwayBook = b.provider; }
+    }
+    const consensusHomeProb = wSum > 0 ? wHomeProb / wSum : 0.5;
+    let varSum = 0;
+    for (const b of validMlBooks) {
+      const diff = b.pHomeFair - consensusHomeProb;
+      varSum += diff * diff;
+    }
+    const stdDevProb = validMlBooks.length > 1 ? Math.sqrt(varSum / (validMlBooks.length - 1)) : 0;
+    return {
+      providerCount: validMlBooks.length,
+      consensusHomeProb,
+      consensusAwayProb: 1 - consensusHomeProb,
+      dispersionStdProb: stdDevProb,
+      dispersionBps: Math.round(stdDevProb * 10000),
+      bestExecutableHomeMl: bestHomeMl,
+      bestExecutableAwayMl: bestAwayMl,
+      bestHomeBook,
+      bestAwayBook,
+      books: parsedBooks
+    };
+  }
+
   function parseEspnScoreboard(json, sportCat, league, espnLeagueSlug = "") {
     const events = Array.isArray(json?.events) ? json.events : [], games = [];
     const isIndividual = /^(tennis|mma|boxing|golf|racing)$/.test(sportCat);
@@ -767,6 +870,7 @@
           homeSpreadOdds: Number.isFinite(homeSpreadOdds) && homeSpreadOdds !== 0 ? homeSpreadOdds : null,
           awaySpreadOdds: Number.isFinite(awaySpreadOdds) && awaySpreadOdds !== 0 ? awaySpreadOdds : null,
           overUnder: Number.isFinite(overUnder) && overUnder > 0 ? overUnder : null,
+          oddsConsensus: aggregateMultiBookProviders(Array.isArray(comp.odds) ? comp.odds : []),
           openHomeMl: Number.isFinite(parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds)) ? parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds) : null,
           openAwayMl: Number.isFinite(parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds)) ? parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds) : null,
           openSpread: Number.isFinite(Number(oddsObj?.open?.spread)) ? Number(oddsObj.open.spread) : null,
@@ -1865,8 +1969,15 @@
     }
   }
 
+  if (typeof globalThis !== "undefined") {
+    globalThis.EspnMultiBookAggregator = { aggregateMultiBookProviders, devigTwoWayPower, americanToImpliedProbRaw };
+  }
+
   return Object.freeze({
     configure,
+    americanToImpliedProbRaw,
+    devigTwoWayPower,
+    aggregateMultiBookProviders,
     isValidHttpUrl,
     toHttpsUrl,
     espnRefCache,

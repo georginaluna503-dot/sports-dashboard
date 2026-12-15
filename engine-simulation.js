@@ -885,6 +885,16 @@
     return simResult;
   }
 
+    const qmcSrc = (_SIM && typeof _SIM.createHaltonQmcSampler === "function")
+      ? _SIM
+      : (typeof globalThis !== "undefined" ? globalThis.HaltonQmcEngine : null);
+    const qmcExports = (qmcSrc && typeof qmcSrc.createHaltonQmcSampler === "function")
+      ? {
+        radicalInverse: qmcSrc.radicalInverse,
+        acklamNormalQuantile: qmcSrc.acklamNormalQuantile,
+        createHaltonQmcSampler: qmcSrc.createHaltonQmcSampler
+      }
+      : {};
     return Object.freeze({
       simulateFootballSim,
       simulateFbSimCore,
@@ -892,7 +902,8 @@
       simulateZenGM,
       runGameMonteCarloSimulator,
       computeSituationalModifiers,
-      runEnsembleSimulationForMatchup
+      runEnsembleSimulationForMatchup,
+      ...qmcExports
     });
   }
 

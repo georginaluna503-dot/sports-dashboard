@@ -160,4 +160,144 @@ describe("Client-Side Odds Snapshot & CLV Collector", () => {
     assert.equal(recs[0].spreadMove, -2);
     assert.equal(recs[0].frozen, true);
   });
+
+  it("stores pre-match PIT snapshots, filters live/post snapshots, and keeps missing line moves null", async () => {
+    const { DF } = loadDataFeeds();
+    const t0 = 1797000000000;
+    const kickoff = t0 + 4 * 3600_000;
+    const base = {
+      id: "pit-1", sport: "basketball", league: "NBA", startTimestamp: kickoff, statusState: "pre",
+      homeSpread: -3.5, overUnder: 224.5, homeMl: -170, awayMl: 150,
+      oddsConsensus: { dispersionBps: 42 },
+      allOdds: [
+        { providerId: "58", providerName: "ESPN BET", homeSpread: -3.5, overUnder: 224.5, homeMl: -170, awayMl: 150, homeSpreadOdds: null, awaySpreadOdds: null },
+        { providerId: "42", providerName: "Book B", homeSpread: -3.5, overUnder: 225.5, homeMl: -165, awayMl: 145 }
+      ]
+    };
+    const s1 = await DF.recordPointInTimeOddsSnapshot(base, t0);
+    assert.equal(s1.isPreMatch, true);
+    assert.equal(s1.spread, -3.5);
+    assert.equal(s1.total, 224.5);
+    assert.equal(s1.homeMl, -170);
+    assert.equal(s1.awayMl, 150);
+    assert.equal(s1.providerCount, 2);
+    assert.equal(s1.dispersionBps, 42);
+
+    const s2 = await DF.recordPointInTimeOddsSnapshot({ ...base, homeSpread: -4.5, overUnder: 226, homeMl: -185, awayMl: 165 }, t0 + 2 * 3600_000);
+    assert.equal(s2.isPreMatch, true);
+    const traj = await DF.getEventPitTrajectory("pit-1");
+    assert.equal(traj.snapshotCount, 2);
+    assert.equal(traj.opener.spread, -3.5);
+    assert.equal(traj.closer.spread, -4.5);
+    assert.equal(traj.spreadMove, -1);
+    assert.equal(traj.totalMove, 1.5);
+    assert.equal(traj.steamVelocitySpreadPerHour, -0.5);
+
+    const cutoff = await DF.getEventPitTrajectory("pit-1", t0 + 3600_000);
+    assert.equal(cutoff.snapshotCount, 1);
+    assert.equal(cutoff.closer.spread, -3.5);
+
+    const liveSnap = await DF.recordPointInTimeOddsSnapshot({ ...base, statusState: "in", homeSpread: -10.5 }, kickoff + 10 * 60_000);
+    assert.equal(liveSnap.isPreMatch, false);
+    const postSnap = await DF.recordPointInTimeOddsSnapshot({ ...base, statusState: "post", completed: true }, kickoff + 3 * 3600_000);
+    assert.equal(postSnap.isPreMatch, false);
+    const afterLive = await DF.getEventPitTrajectory("pit-1");
+    assert.equal(afterLive.snapshotCount, 2);
+    assert.equal(afterLive.spreadMove, -1);
+
+    const noLines = await DF.recordPointInTimeOddsSnapshot({
+      id: "pit-nolines", sport: "basketball", startTimestamp: kickoff, statusState: "pre",
+      homeSpread: null, overUnder: null, homeMl: null, awayMl: null,
+      allOdds: [{ providerId: "58", homeTeamOdds: { moneyLine: null, spreadOdds: -110 }, awayTeamOdds: { moneyLine: null } }]
+    }, t0);
+    assert.equal(noLines.spread, null);
+    assert.equal(noLines.total, null);
+    assert.equal(noLines.homeMl, null);
+    assert.equal(noLines.awayMl, null);
+    const noLineTraj = await DF.getEventPitTrajectory("pit-nolines");
+    assert.equal(noLineTraj.spreadMove, null);
+    assert.equal(noLineTraj.totalMove, null);
+    assert.equal(noLineTraj.steamVelocitySpreadPerHour, null);
+
+    DF.recordClientOddsSnapshots([{ ...base, id: "pit-client" }], t0);
+    const clientTraj = await DF.getEventPitTrajectory("pit-client");
+    assert.ok(clientTraj && clientTraj.snapshotCount >= 1, "recordClientOddsSnapshots must feed the PIT store");
+  });
+
+  it("extracts advanced boxscore/play/winprob features and stores summary_metrics in memory", async () => {
+    const { DF } = loadDataFeeds();
+    const summary = {
+      header: { competitions: [{ competitors: [
+        { homeAway: "home", team: { id: "10" } },
+        { homeAway: "away", team: { id: "20" } }
+      ] }] },
+      winprobability: [{ homeWinPercentage: 61 }],
+      pickcenter: [{ provider: { name: "X" }, homeTeamOdds: { moneyLine: -150 } }],
+      boxscore: { teams: [
+        { team: { id: "20" }, statistics: [
+          { name: "fieldGoalsMade-fieldGoalsAttempted", displayValue: "35-80" },
+          { name: "freeThrowsMade-freeThrowsAttempted", displayValue: "10-20" },
+          { name: "offensiveRebounds", displayValue: "8" },
+          { name: "turnovers", displayValue: "15" }
+        ] },
+        { team: { id: "10" }, statistics: [
+          { name: "fieldGoalsMade-fieldGoalsAttempted", displayValue: "40-85" },
+          { name: "freeThrowsMade-freeThrowsAttempted", displayValue: "20-30" },
+          { name: "offensiveRebounds", displayValue: "12" },
+          { name: "turnovers", displayValue: "10" }
+        ] }
+      ] },
+      plays: [
+        ...Array.from({ length: 12 }, () => ({ team: { id: "10" }, statYardage: 5, start: { down: 1, distance: 10 } })),
+        ...Array.from({ length: 12 }, () => ({ team: { id: "20" }, statYardage: 2, start: { down: 1, distance: 10 } }))
+      ]
+    };
+    const f = DF.extractAdvancedSummaryFeatures(summary, "basketball");
+    assert.equal(f.hasRichBoxscore, true);
+    assert.equal(f.hasPlayByPlay, true);
+    assert.equal(f.hasWinProbChart, true);
+    assert.equal(f.espnPreGameHomeWinProb, 0.61);
+    assert.equal(f.pickcenterBooks.length, 1);
+    const homePoss = 0.96 * (85 + 10 + 0.44 * 30 - 12);
+    const awayPoss = 0.96 * (80 + 15 + 0.44 * 20 - 8);
+    assert.ok(Math.abs(f.empiricalPacePossessions - 0.5 * (homePoss + awayPoss)) < 1e-6);
+    assert.equal(f.homeSuccessRate, 1);
+    assert.equal(f.awaySuccessRate, 0);
+
+    const stored = await DF.recordSummaryMetrics("sum-1", summary, "basketball");
+    assert.equal(stored.homeSuccessRate, 1);
+    const row = await DF.getSummaryMetrics("sum-1");
+    assert.equal(row.eventId, "sum-1");
+    assert.equal(row.sport, "basketball");
+    assert.equal(row.features.empiricalPacePossessions, f.empiricalPacePossessions);
+
+    const soccer = DF.extractAdvancedSummaryFeatures({
+      header: { competitions: [{ competitors: [
+        { homeAway: "home", team: { id: "1" } },
+        { homeAway: "away", team: { id: "2" } }
+      ] }] },
+      boxscore: { teams: [
+        { team: { id: "2" }, statistics: [
+          { name: "totalShots", displayValue: "8" },
+          { name: "shotsOnTarget", displayValue: "2" },
+          { name: "wonCorners", displayValue: "3" }
+        ] },
+        { team: { id: "1" }, statistics: [
+          { name: "totalShots", displayValue: "12" },
+          { name: "shotsOnTarget", displayValue: "5" },
+          { name: "wonCorners", displayValue: "6" }
+        ] }
+      ] }
+    }, "soccer");
+    assert.ok(Math.abs(soccer.homeShotQualityXgProxy - (0.31 * 5 + 0.045 * 7 + 0.025 * 6)) < 1e-6);
+    assert.ok(Math.abs(soccer.awayShotQualityXgProxy - (0.31 * 2 + 0.045 * 6 + 0.025 * 3)) < 1e-6);
+
+    const empty = DF.extractAdvancedSummaryFeatures({ boxscore: { teams: [] }, plays: [], winprobability: [] }, "basketball");
+    assert.equal(empty.empiricalPacePossessions, null);
+    assert.equal(empty.homeSuccessRate, null);
+    assert.equal(empty.awaySuccessRate, null);
+    assert.equal(empty.espnPreGameHomeWinProb, null);
+    assert.equal(empty.homeShotQualityXgProxy, null);
+    assert.equal(empty.pickcenterBooks.length, 0);
+  });
 });

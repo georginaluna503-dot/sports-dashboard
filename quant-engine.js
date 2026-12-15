@@ -598,7 +598,7 @@
     studentTQuantile: _MATH.studentTQuantile
   });
   const {
-    selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, bayesianPropShrinkage,
+    selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, evalExactDiscretePropLine, bayesianPropShrinkage,
     runMcmcPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula, computeConjugatePropPosterior
   } = _propsModule;
 
@@ -614,7 +614,8 @@
   });
   const {
     computeSituationalModifiers, runEnsembleSimulationForMatchup, simulateFootballSim,
-    simulateFbSimCore, simulateBasketSim, simulateZenGM, runGameMonteCarloSimulator
+    simulateFbSimCore, simulateBasketSim, simulateZenGM, runGameMonteCarloSimulator,
+    radicalInverse, acklamNormalQuantile, createHaltonQmcSampler
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
@@ -636,9 +637,96 @@
     evaluateGolfTournament, evaluateAllMatchups
   } = _evalModule;
 
+  function getOptionalEngineModule(globalName, modulePath) {
+    const g = typeof globalThis !== "undefined" ? globalThis : null;
+    if (g && g[globalName]) return g[globalName];
+    if (typeof require === "function") {
+      try { return require(modulePath); } catch (_) {}
+    }
+    return null;
+  }
+
+  const InDashboardUpgradesBridge = Object.freeze({
+    version: "1.0.0-in-dashboard-institutional",
+    evaluateSinglePropExact(mean, variance, line, distType = "auto", market = "", sport = "") {
+      const dtype = String(distType || "auto").trim().toLowerCase();
+      if (dtype === "poisson_binomial" || dtype === "poissonbinomial" || dtype === "pb") {
+        const varianceNum = Number(variance);
+        const sd = Number.isFinite(varianceNum) && varianceNum > 0 ? Math.sqrt(varianceNum) : Math.max(0.5, Math.abs(Number(line) || 0) * 0.16);
+        const res = computePropOverUnderProb({ line, projection: mean, sd, market, sport, distOverride: "POISSON_BINOMIAL" });
+        const pPush = Math.max(0, Math.min(1, Number(res.pushProb) || 0));
+        const pOverCond = Math.max(0, Math.min(1, Number(res.overProb) || 0));
+        const pUnderCond = Math.max(0, Math.min(1, Number(res.underProb) || 0));
+        const nonPush = Math.max(0, 1 - pPush);
+        return {
+          pOverRaw: pOverCond * nonPush,
+          pUnderRaw: pUnderCond * nonPush,
+          pPush,
+          pOverConditionalNoPush: pOverCond,
+          pUnderConditionalNoPush: pUnderCond,
+          distributionUsed: "PoissonBinomial_ExactDP",
+          zeroMonteCarloError: true
+        };
+      }
+      const fn = typeof evalExactDiscretePropLine === "function"
+        ? evalExactDiscretePropLine
+        : (typeof globalThis !== "undefined" && globalThis.ExactPropPmfEvaluator ? globalThis.ExactPropPmfEvaluator.evalExactDiscretePropLine : null);
+      return typeof fn === "function" ? fn(mean, variance, line, dtype) : null;
+    },
+    getHaltonSampler(seed, dims) {
+      const fn = (_SIM && typeof _SIM.createHaltonQmcSampler === "function") ? _SIM.createHaltonQmcSampler
+        : (typeof globalThis !== "undefined" && globalThis.HaltonQmcEngine ? globalThis.HaltonQmcEngine.createHaltonQmcSampler : null);
+      return typeof fn === "function" ? fn(seed, dims) : null;
+    },
+    getMultiBookConsensus(providers) {
+      const eho = getOptionalEngineModule("EspnHistoricalOdds", "./espn-historical-odds.js");
+      if (eho && typeof eho.aggregateMultiBookProviders === "function") return eho.aggregateMultiBookProviders(providers);
+      const g = typeof globalThis !== "undefined" ? globalThis : null;
+      if (g && g.EspnMultiBookAggregator && typeof g.EspnMultiBookAggregator.aggregateMultiBookProviders === "function") {
+        return g.EspnMultiBookAggregator.aggregateMultiBookProviders(providers);
+      }
+      return null;
+    },
+    getEmpiricalPropCorrelation(logs, statA, statB, priorRho, shrinkageIntensity) {
+      if (_PC && typeof _PC.computeEmpiricalPropCorrelation === "function") {
+        return _PC.computeEmpiricalPropCorrelation(logs, statA, statB, priorRho, shrinkageIntensity);
+      }
+      const g = typeof globalThis !== "undefined" ? globalThis : null;
+      if (g && g.EmpiricalPropCorrelation && typeof g.EmpiricalPropCorrelation.computeEmpiricalPropCorrelation === "function") {
+        return g.EmpiricalPropCorrelation.computeEmpiricalPropCorrelation(logs, statA, statB, priorRho, shrinkageIntensity);
+      }
+      return { rho: Number(priorRho) || 0, source: "fallback" };
+    },
+    applyLedgerFeedbackHaircut(rawEdgeProb, rawKellyStake, sport, market, ledgerRows) {
+      const lc = getOptionalEngineModule("LedgerController", "./ledger-controller.js");
+      let fb = null;
+      if (lc && typeof lc.computeLedgerExecutionFeedback === "function" && Array.isArray(ledgerRows)) {
+        fb = lc.computeLedgerExecutionFeedback(ledgerRows);
+      } else if (Array.isArray(ledgerRows)) {
+        const g = typeof globalThis !== "undefined" ? globalThis : null;
+        if (g && g.LedgerExecutionFeedback && typeof g.LedgerExecutionFeedback.computeLedgerExecutionFeedback === "function") {
+          fb = g.LedgerExecutionFeedback.computeLedgerExecutionFeedback(ledgerRows);
+        }
+      }
+      if (fb) {
+        const adj = fb.getHaircutFor(sport, market);
+        const netEdge = Math.max(0, Number(rawEdgeProb || 0) - adj.edgeHaircutProb);
+        const netStake = Math.max(0, Number(rawKellyStake || 0) * adj.kellyMultiplierDampener);
+        return { netEdge, netStake, feedbackMeta: adj };
+      }
+      return { netEdge: Number(rawEdgeProb || 0), netStake: Number(rawKellyStake || 0), feedbackMeta: null };
+    }
+  });
+  if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
+
   return Object.freeze({
     version: "1.7.0-quant",
     configure,
+    InDashboardUpgrades: InDashboardUpgradesBridge,
+    evalExactDiscretePropLine,
+    radicalInverse,
+    acklamNormalQuantile,
+    createHaltonQmcSampler,
     ratingStore,
     DEFAULT_MC_TRIALS,
     LruMap,

@@ -17,6 +17,86 @@
 
   let _host = null;
 
+  function impliedProbFromOddsForFeedback(odds) {
+    if (odds === null || odds === undefined || odds === "" || typeof odds === "boolean") return null;
+    const o = Number(odds);
+    if (!Number.isFinite(o) || o === 0) return null;
+    return o > 0 ? 100 / (o + 100) : Math.abs(o) / (Math.abs(o) + 100);
+  }
+
+  function finiteProbabilityForFeedback(v) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
+  }
+
+  function computeLedgerExecutionFeedback(ledgerEntries, minSampleSize = 8) {
+    const rows = Array.isArray(ledgerEntries) ? ledgerEntries : [];
+    const minN = Math.max(1, Math.round(Number(minSampleSize) || 8));
+    const buckets = {};
+    for (const bet of rows) {
+      if (!bet || typeof bet !== "object") continue;
+      const sport = String(bet.sport || "all").toLowerCase();
+      const market = String(bet.market || bet.betType || bet.type || "all").toLowerCase();
+      const key = `${sport}::${market}`;
+      const pModel = finiteProbabilityForFeedback(bet.modelProb ?? bet.predictedProb);
+      const pTaken = finiteProbabilityForFeedback(bet.takenImpliedProb ?? bet.impliedProb) ?? impliedProbFromOddsForFeedback(bet.odds);
+      if (pModel === null || pTaken === null) continue;
+      const directClose = finiteProbabilityForFeedback(bet.closingImpliedProb ?? bet.closingProb) ?? impliedProbFromOddsForFeedback(bet.closingOdds);
+      const clvPctRaw = Number(bet.clvPct);
+      const hasClvPct = bet.clvPct !== null && bet.clvPct !== undefined && bet.clvPct !== "" && Number.isFinite(clvPctRaw);
+      const pClose = directClose !== null ? directClose : (hasClvPct ? Math.max(0, Math.min(1, pTaken + clvPctRaw / 100)) : null);
+      if (!buckets[key]) {
+        buckets[key] = { count: 0, clvCount: 0, sumPredictedEdge: 0, sumRealizedClv: 0, brierSum: 0, gradedCount: 0 };
+      }
+      const b = buckets[key];
+      b.count += 1;
+      b.sumPredictedEdge += (pModel - pTaken);
+      if (pClose !== null && pClose > 0 && pClose < 1) {
+        b.clvCount += 1;
+        b.sumRealizedClv += (pClose - pTaken);
+      }
+      const status = String(bet.status || bet.result || "").toUpperCase();
+      const isWin = bet.outcome === 1 || status === "WIN";
+      const isLoss = bet.outcome === 0 || status === "LOSS";
+      if (isWin || isLoss) {
+        const y = isWin ? 1 : 0;
+        b.brierSum += Math.pow(pModel - y, 2);
+        b.gradedCount += 1;
+      }
+    }
+    const adjustments = {};
+    for (const [k, b] of Object.entries(buckets)) {
+      if (b.clvCount < minN) {
+        adjustments[k] = { edgeHaircutProb: 0, kellyMultiplierDampener: 1, sampleSize: b.clvCount, status: "insufficient_sample" };
+        continue;
+      }
+      const avgPredEdge = b.sumPredictedEdge / b.count;
+      const avgRealizedClv = b.sumRealizedClv / b.clvCount;
+      const slippageGap = Math.max(0, avgPredEdge - avgRealizedClv);
+      const credibility = b.clvCount / (b.clvCount + 15);
+      const haircut = Math.max(0, Math.min(0.045, credibility * slippageGap));
+      const kellyDampener = avgRealizedClv < 0 ? Math.max(0.35, 1 - credibility * 0.5) : 1;
+      adjustments[k] = {
+        edgeHaircutProb: haircut,
+        kellyMultiplierDampener: kellyDampener,
+        avgPredictedEdge: avgPredEdge,
+        avgRealizedClv: avgRealizedClv,
+        realizedBrier: b.gradedCount > 0 ? (b.brierSum / b.gradedCount) : null,
+        sampleSize: b.clvCount,
+        status: "active_feedback"
+      };
+    }
+    return {
+      generatedAtMs: Date.now(),
+      buckets: adjustments,
+      getHaircutFor(sport, market) {
+        const k = `${String(sport || "all").toLowerCase()}::${String(market || "all").toLowerCase()}`;
+        return adjustments[k] || { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+      }
+    };
+  }
+
   function configure(host) {
     _host = host;
   }
@@ -277,5 +357,8 @@
     });
   }
 
-  return { configure, autoGradeBetLedger, init };
+  if (typeof globalThis !== "undefined") {
+    globalThis.LedgerExecutionFeedback = { computeLedgerExecutionFeedback };
+  }
+  return { configure, autoGradeBetLedger, init, computeLedgerExecutionFeedback };
 });
