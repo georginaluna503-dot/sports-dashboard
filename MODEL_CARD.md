@@ -68,10 +68,12 @@ the dashboard already reads:
   tiebreak, and match probabilities in the simulation output and odds modal.
   `runTennisCalibration` fits the serve-edge estimate (prior 0.07, bounds
   0.02-0.14) from stored local match odds, winners, and set scores on a
-  chronological 70/30 split, applies a shrunk edge only when at least 12 matches
-  and 5 holdout matches pass the gate, and stores observed Grand Slam format
-  overrides per tournament from stored results. `inferTennisFormat` uses those
-  overrides before falling back to the major/women heuristics.
+  chronological 70/30 split. It inverts the same two-server point-to-match chain
+  the engine uses, applies a shrunk edge only when at least 12 matches and 5
+  holdout matches pass the gate, and requires the holdout log-loss to improve
+  strictly. It stores observed Grand Slam format overrides per tournament from
+  stored results. `inferTennisFormat` uses those overrides before falling back
+  to the major/women heuristics.
 
 ## Evaluation protocol and gates
 

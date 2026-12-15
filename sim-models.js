@@ -30,6 +30,7 @@
   const tennisPointProbFromMatch = (...a) => _TENNIS.tennisPointProbFromMatch(...a);
   const tennisTwoServerMatchProb = (...a) => _TENNIS.tennisTwoServerMatchProb(...a);
   const tennisTwoServerMatchDetail = (...a) => _TENNIS.tennisTwoServerMatchDetail(...a);
+  const tennisPointProbFromTwoServerMatch = (...a) => _TENNIS.tennisPointProbFromTwoServerMatch(...a);
   const tennisMatchSetScoreProb = (...a) => _TENNIS.tennisMatchSetScoreProb(...a);
   const detectMajorTennisName = (...a) => _TENNIS.detectMajorTennisName(...a);
   const inferTennisFormat = (...a) => _TENNIS.inferTennisFormat(...a);
@@ -508,6 +509,7 @@
     tennisMatchProbFromPoint,
     tennisTwoServerMatchProb,
     tennisTwoServerMatchDetail,
+    tennisPointProbFromTwoServerMatch,
     tennisMatchSetScoreProb,
     detectMajorTennisName,
     inferTennisFormat,

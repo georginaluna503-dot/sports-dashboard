@@ -431,6 +431,10 @@ describe("Institutional wiring suite", () => {
     }
     const ppTwo = 0.5 * (tLo + tHi);
     assert.ok(Math.abs(SIM.tennisTwoServerMatchProb(ppTwo, false, true, 0.07) - twoServerTarget) < 0.002, "Two-server inversion must round-trip");
+    const ppTwoInverse = SIM.tennisPointProbFromTwoServerMatch(twoServerTarget, false, true, 0.07);
+    assert.ok(Math.abs(ppTwoInverse - ppTwo) < 1e-6, "Two-server inverse helper must match the bisection result");
+    const singleInverse = SIM.tennisPointProbFromMatch(twoServerTarget, false);
+    assert.ok(Math.abs(singleInverse - ppTwoInverse) > 1e-4, "Single-server and two-server inverses must differ");
     const detail = SIM.tennisTwoServerMatchDetail(ppTwo, false, true, 0.07);
     assert.ok(Math.abs(detail.pMatchHome - twoServerTarget) < 0.002);
     assert.ok(detail.pSetHome > 0.5 && detail.pTiebreakHome > 0.5, "Favorite must win more than half of sets and deciding tiebreaks");

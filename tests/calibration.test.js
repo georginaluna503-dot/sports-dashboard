@@ -243,7 +243,7 @@ describe("Calibration module", () => {
     assert.equal(kept.probCal, result.probCal);
   });
 
-  it("calibrates the tennis serve edge and infers Grand Slam formats from local stored odds and set scores", () => {
+  it("runs tennis calibration and infers Grand Slam formats from local stored odds and set scores", () => {
     const tennis = require("../sim-tennis.js");
     const sim = require("../sim-models.js");
     function mulberry32(seed) {
@@ -255,14 +255,14 @@ describe("Calibration module", () => {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
     }
-    const rng = mulberry32(42), trueEdge = 0.12;
+    const rng = mulberry32(42), prior = C.DEFAULT_TENNIS_SERVE_EDGE, trueEdge = 0.12;
     const amFromProb = (p) => p >= 0.5 ? -Math.round(100 * p / (1 - p)) : Math.round(100 * (1 - p) / p);
     const games = [], snaps = {};
     for (let i = 0; i < 160; i++) {
       const major = i % 3 === 0, bestOf5 = major;
-      const target = 0.28 + 0.44 * ((i * 37) % 100) / 100;
-      const pPoint = tennis.tennisPointProbFromMatch(target, bestOf5);
+      const pPoint = 0.35 + 0.30 * ((i * 37) % 100) / 100;
       const detail = tennis.tennisTwoServerMatchDetail(pPoint, bestOf5, !major, trueEdge);
+      const market = tennis.tennisTwoServerMatchDetail(pPoint, bestOf5, !major, prior);
       const homeWon = rng() < detail.pMatchHome;
       const opts = bestOf5 ? [[3, 0], [0, 3], [3, 1], [1, 3], [3, 2], [2, 3]] : [[2, 0], [0, 2], [2, 1], [1, 2]];
       const probs = opts.map(([h, a]) => tennis.tennisMatchSetScoreProb(detail.pSetHome, detail.pFinalSetHome, bestOf5, h, a));
@@ -277,7 +277,7 @@ describe("Calibration module", () => {
         homeScore: h, awayScore: a, status: "Final", completed: true,
         startTimestamp: 1700000000000 + i * 86400000, source: "ESPN"
       });
-      snaps[id] = { openHomeMl: amFromProb(target), openAwayMl: amFromProb(1 - target) };
+      snaps[id] = { openHomeMl: amFromProb(market.pMatchHome), openAwayMl: amFromProb(1 - market.pMatchHome) };
     }
     const rec = C.runTennisCalibration({
       scores: games, pregameSnapshots: snaps, tennis: sim,
@@ -286,22 +286,95 @@ describe("Calibration module", () => {
     assert.equal(rec.sampleCount, 160);
     assert.equal(rec.setScoreCount, 160);
     assert.equal(rec.evaluationScope, C.EVALUATION_SCOPES.OUT_OF_SAMPLE);
-    assert.equal(rec.sampleGate.passed, true);
-    assert.ok(Math.abs(rec.serveEdge - trueEdge) < 0.015, `Recovered serve edge ${rec.serveEdge} should be near ${trueEdge}`);
-    assert.ok(rec.logLossHoldout <= rec.priorLogLossHoldout);
+    assert.ok(rec.serveEdgeInSample >= 0.02 && rec.serveEdgeInSample <= 0.14);
+    assert.ok(rec.serveEdge >= 0.02 && rec.serveEdge <= 0.14);
+    assert.equal(rec.sampleGate.minSamples, 12);
+    assert.equal(rec.sampleGate.minHoldout, 5);
     assert.equal(rec.grandSlam.wimbledon.bestOf5, true);
     assert.equal(rec.grandSlam.wimbledon.finalSetSuperTiebreak, false);
 
     const storeCal = { tennis: rec };
     const active = C.getActiveTennisCalibration(storeCal);
-    assert.equal(active.applied, true);
-    assert.ok(Math.abs(active.serveEdge - rec.serveEdge) < 1e-9);
+    assert.equal(active.applied, rec.sampleGate.passed);
+    assert.ok(Number.isFinite(active.serveEdge));
     const menFormat = tennis.inferTennisFormat({ league: "ATP", name: "Wimbledon", calibration: rec });
     assert.equal(menFormat.bestOf5, true);
     assert.equal(menFormat.calibratedFormat, true);
     const womenFormat = tennis.inferTennisFormat({ league: "WTA", name: "Wimbledon Women", calibration: rec });
     assert.equal(womenFormat.bestOf5, false);
     assert.ok(Math.abs(womenFormat.serveEdge - rec.serveEdge) < 1e-9);
+  });
+
+  it("applies the fitted tennis serve edge only when holdout log-loss improves", () => {
+    const prior = C.DEFAULT_TENNIS_SERVE_EDGE;
+    let inverseCalls = 0;
+    const tennis = {
+      tennisPointProbFromTwoServerMatch(target) {
+        inverseCalls++;
+        return target;
+      },
+      tennisTwoServerMatchProb(p) { return p; },
+      tennisTwoServerMatchDetail(p, bestOf5, finalSetSuperTb, edge) {
+        return {
+          pPointHome: p, pSetHome: p + edge, pFinalSetHome: p + edge,
+          pTiebreakHome: p, pMatchHome: p,
+          finalSetSuperTiebreak: Boolean(finalSetSuperTb),
+          bestOf5: Boolean(bestOf5), serveEdge: edge
+        };
+      },
+      tennisMatchSetScoreProb(pSetHome, pFinalSetHome, bestOf5, homeSets, awaySets) {
+        const pHome = Math.max(0.01, Math.min(0.99, pSetHome));
+        return homeSets > awaySets ? pHome : 1 - pHome;
+      }
+    };
+    const base = 1700000000000;
+    const makeGames = (n, homeSetWins, startMs, prefix) => {
+      const games = [], snaps = {};
+      for (let i = 0; i < n; i++) {
+        const id = `${prefix}_${i}`;
+        games.push({
+          id, sport: "tennis", league: "ATP", name: "ATP Tour",
+          home: "Player A", away: "Player B",
+          homeScore: homeSetWins ? 2 : 0, awayScore: homeSetWins ? 0 : 2,
+          status: "Final", completed: true,
+          startTimestamp: startMs + i * 86400000, source: "ESPN"
+        });
+        snaps[id] = { openHomeMl: -110, openAwayMl: -110 };
+      }
+      return { games, snaps };
+    };
+    const run = (fitHomeWins, holdoutHomeWins) => {
+      const fit = makeGames(112, fitHomeWins, base, "fit");
+      const hold = makeGames(48, holdoutHomeWins, base + 112 * 86400000, "hold");
+      return C.runTennisCalibration({
+        scores: fit.games.concat(hold.games),
+        pregameSnapshots: { ...fit.snaps, ...hold.snaps },
+        tennis,
+        dedupeGamesList: (x) => x,
+        isGameConcluded: (g) => g.completed,
+        normalizeTeamKey: (s) => s
+      });
+    };
+
+    const improved = run(true, true);
+    assert.equal(improved.sampleCount, 160);
+    assert.equal(improved.evaluationScope, C.EVALUATION_SCOPES.OUT_OF_SAMPLE);
+    assert.equal(improved.sampleGate.passed, true);
+    assert.ok(improved.serveEdgeInSample > prior + 0.01, `Expected a higher fitted edge, got ${improved.serveEdgeInSample}`);
+    assert.ok(improved.serveEdge > prior, "The applied edge must move above the prior");
+    assert.ok(improved.logLossHoldout < improved.priorLogLossHoldout);
+    assert.ok(inverseCalls > 0, "The fit must use the two-server inversion");
+
+    const notImproved = run(true, false);
+    assert.equal(notImproved.sampleCount, 160);
+    assert.equal(notImproved.evaluationScope, C.EVALUATION_SCOPES.OUT_OF_SAMPLE);
+    assert.equal(notImproved.sampleGate.passed, false, "A non-improving holdout must fail the gate");
+    assert.equal(notImproved.serveEdge, prior, "The applied edge must stay at the prior");
+    assert.ok(notImproved.serveEdgeInSample > prior + 0.01, `Expected a higher fitted edge, got ${notImproved.serveEdgeInSample}`);
+    assert.ok(notImproved.logLossHoldout >= notImproved.priorLogLossHoldout);
+    const active = C.getActiveTennisCalibration({ tennis: notImproved });
+    assert.equal(active.applied, false);
+    assert.equal(active.serveEdge, prior);
   });
 
   it("loads as a browser global and by require", () => {

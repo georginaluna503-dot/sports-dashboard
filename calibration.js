@@ -332,6 +332,7 @@
     } = deps;
     if (!tennis || typeof tennis.tennisTwoServerMatchProb !== "function"
       || typeof tennis.tennisTwoServerMatchDetail !== "function"
+      || typeof tennis.tennisPointProbFromTwoServerMatch !== "function"
       || typeof tennis.tennisMatchSetScoreProb !== "function") {
       return existing || createTennisCalRecord();
     }
@@ -401,7 +402,7 @@
         pMarketHome: odds.pMarketHome,
         oddsSource: odds.source,
         homeWon: hs > as,
-        homeSets: hs, awaySets: as, hasSetScore: true,
+        homeSets: hs, awaySets: as,
         bestOf5, finalSetSuperTb, isMajor, isWomen
       });
     }
@@ -410,17 +411,15 @@
     const steps = Math.max(1, Math.round((serveEdgeMax - serveEdgeMin) / 0.005));
     for (let i = 0; i <= steps; i++) grid.push(Number((serveEdgeMin + i * 0.005).toFixed(4)));
     const logLossFor = (sample, edge) => {
-      // Stored market odds give the match-level target. Invert the single-server
-      // point->match chain to get a point strength, then score the two-server
-      // model (with candidate serveEdge) against the stored winner and set score.
-      const pPoint = tennis.tennisPointProbFromMatch
-        ? tennis.tennisPointProbFromMatch(sample.pMarketHome, sample.bestOf5)
-        : Math.max(0.001, Math.min(0.999, 0.5 + (sample.pMarketHome - 0.5) * 0.25));
-      const pMatch = tennis.tennisTwoServerMatchProb(pPoint, sample.bestOf5, sample.finalSetSuperTb, edge);
+      // The engine maps a base point strength through the two-server chain.
+      // Invert that same chain at the candidate edge so the fit scores the
+      // model the engine uses. Market odds anchor the match probability; the
+      // stored set score identifies the serve edge.
+      const pPoint = tennis.tennisPointProbFromTwoServerMatch(sample.pMarketHome, sample.bestOf5, sample.finalSetSuperTb, edge);
+      const detail = tennis.tennisTwoServerMatchDetail(pPoint, sample.bestOf5, sample.finalSetSuperTb, edge);
+      const pMatch = detail.pMatchHome;
       const pSide = Math.max(1e-9, Math.min(1 - 1e-9, sample.homeWon ? pMatch : (1 - pMatch)));
       const matchLoss = -Math.log(pSide);
-      if (!sample.hasSetScore) return matchLoss;
-      const detail = tennis.tennisTwoServerMatchDetail(pPoint, sample.bestOf5, sample.finalSetSuperTb, edge);
       let prob = tennis.tennisMatchSetScoreProb(detail.pSetHome, detail.pFinalSetHome, sample.bestOf5, sample.homeSets, sample.awaySets);
       if (!(prob > 0)) prob = sample.homeWon ? detail.pMatchHome : (1 - detail.pMatchHome);
       const setLoss = -Math.log(Math.min(1, Math.max(1e-9, prob)));
@@ -456,9 +455,11 @@
         evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
         holdoutLoss = avgLogLoss(holdRows, fitEdge);
         priorHoldoutLoss = avgLogLoss(holdRows, prior);
+        // Apply the fitted edge only when it lowers holdout log-loss. A tie
+        // keeps the prior edge.
         gatePassed = holdRows.length >= 5 && samples.length >= 12
           && Number.isFinite(holdoutLoss) && Number.isFinite(priorHoldoutLoss)
-          && holdoutLoss <= priorHoldoutLoss + 0.001;
+          && holdoutLoss < priorHoldoutLoss;
       } else {
         evaluationScope = EVALUATION_SCOPES.IN_SAMPLE;
       }

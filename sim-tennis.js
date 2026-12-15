@@ -127,6 +127,18 @@
   function tennisTwoServerMatchProb(pPoint, bestOf5 = false, finalSetSuperTb = false, serveEdge = 0.07) {
     return tennisTwoServerMatchDetail(pPoint, bestOf5, finalSetSuperTb, serveEdge).pMatchHome;
   }
+  function tennisPointProbFromTwoServerMatch(targetProb, bestOf5 = false, finalSetSuperTb = false, serveEdge = 0.07) {
+    // Invert the same two-server point -> game -> set -> match chain that the
+    // engine uses. The market match probability anchors the match-level
+    // strength; the serve edge changes the set-score distribution.
+    const target = clampProb(targetProb);
+    let lo = 0.001, hi = 0.999;
+    for (let i = 0; i < 60; i++) {
+      const mid = 0.5 * (lo + hi);
+      if (tennisTwoServerMatchProb(mid, bestOf5, finalSetSuperTb, serveEdge) < target) lo = mid; else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
   function tennisPointProbFromMatch(targetProb, bestOf5 = false) {
     // Invert the point -> game -> set -> match chain. The match-level input is
     // preserved instead of being amplified by the steep tennis curve.
@@ -210,6 +222,7 @@
     tennisMatchProbFromPoint,
     tennisTwoServerMatchProb,
     tennisTwoServerMatchDetail,
+    tennisPointProbFromTwoServerMatch,
     tennisPointProbFromMatch,
     tennisMatchSetScoreProb,
     detectMajorTennisName,
