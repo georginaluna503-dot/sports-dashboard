@@ -752,5 +752,8 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   assert.equal(cm.bestExecutableHomeMl, -140);
   assert.equal(cm.bestExecutableAwayMl, 130);
   assert.match(cm.label, /Multi-book consensus/);
-  assert.match(harness.getEl("marketsTableBody").innerHTML, /Synthetic consensus \(not live Pinnacle\)/);
+  assert.ok(cm.dispersionBps > 0, "Refresh fixture must have nonzero cross-book dispersion");
+  const marketsHtml = harness.getEl("marketsTableBody").innerHTML;
+  assert.match(marketsHtml, /Synthetic consensus \(not live Pinnacle\)/);
+  assert.ok(marketsHtml.includes(`Dispersion ${cm.dispersionBps} bps`), "Market rows must show dispersion from unified consensus metadata");
 });

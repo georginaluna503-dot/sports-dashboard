@@ -549,10 +549,11 @@ describe("UI & HTML Regression Suite", () => {
       impliedAwayTot: 110.5, impliedHomeTot: 115.0, awayOuProb: 0.52, homeOuProb: 0.55,
       bestEdgePct: 3.4, bestEv: 4.1, bestKelly: 1.25,
       weakEv: false, evQualityLabel: "OK",
-      consensusMeta: { synthetic: true, label: "Synthetic sharp consensus (not live Pinnacle)", bookCount: 2 }
+      consensusMeta: { synthetic: true, label: "Synthetic sharp consensus (not live Pinnacle)", bookCount: 2, dispersionBps: 42, marketDispersionSd: 0.0042 }
     }]);
     const mkt = getEl("marketsTableBody").innerHTML;
     assert.ok(mkt.includes("Synthetic consensus (not live Pinnacle)"));
+    assert.ok(mkt.includes("Dispersion 42 bps"));
     assert.ok(!mkt.includes("WEAK EV"));
 
     AR.renderPropsTable([{
