@@ -323,29 +323,31 @@ describe("Calibration module", () => {
         };
       },
       tennisMatchSetScoreProb(pSetHome, pFinalSetHome, bestOf5, homeSets, awaySets) {
+        if (bestOf5) return 0.5;
         const pHome = Math.max(0.01, Math.min(0.99, pSetHome));
         return homeSets > awaySets ? pHome : 1 - pHome;
       }
     };
     const base = 1700000000000;
-    const makeGames = (n, homeSetWins, startMs, prefix) => {
+    const makeGames = (n, homeSetWins, startMs, prefix, bestOf = 3) => {
       const games = [], snaps = {};
+      const winSets = bestOf === 5 ? 3 : 2;
       for (let i = 0; i < n; i++) {
         const id = `${prefix}_${i}`;
         games.push({
           id, sport: "tennis", league: "ATP", name: "ATP Tour",
           home: "Player A", away: "Player B",
-          homeScore: homeSetWins ? 2 : 0, awayScore: homeSetWins ? 0 : 2,
-          status: "Final", completed: true,
+          homeScore: homeSetWins ? winSets : 0, awayScore: homeSetWins ? 0 : winSets,
+          bestOf, status: "Final", completed: true,
           startTimestamp: startMs + i * 86400000, source: "ESPN"
         });
         snaps[id] = { openHomeMl: -110, openAwayMl: -110 };
       }
       return { games, snaps };
     };
-    const run = (fitHomeWins, holdoutHomeWins) => {
-      const fit = makeGames(112, fitHomeWins, base, "fit");
-      const hold = makeGames(48, holdoutHomeWins, base + 112 * 86400000, "hold");
+    const run = (fitHomeWins, holdoutHomeWins, holdoutBestOf5 = false) => {
+      const fit = makeGames(112, fitHomeWins, base, "fit", 3);
+      const hold = makeGames(48, holdoutHomeWins, base + 112 * 86400000, "hold", holdoutBestOf5 ? 5 : 3);
       return C.runTennisCalibration({
         scores: fit.games.concat(hold.games),
         pregameSnapshots: { ...fit.snaps, ...hold.snaps },
@@ -375,6 +377,16 @@ describe("Calibration module", () => {
     const active = C.getActiveTennisCalibration({ tennis: notImproved });
     assert.equal(active.applied, false);
     assert.equal(active.serveEdge, prior);
+
+    // Tie case: the fitted edge has the same holdout loss as the prior edge.
+    // The old +0.001 tolerance would pass this; the strict gate must not.
+    const tied = run(true, true, true);
+    assert.equal(tied.sampleCount, 160);
+    assert.equal(tied.evaluationScope, C.EVALUATION_SCOPES.OUT_OF_SAMPLE);
+    assert.equal(tied.sampleGate.passed, false, "A tied holdout must fail the strict gate");
+    assert.equal(tied.serveEdge, prior, "A tied holdout must keep the prior edge");
+    assert.equal(tied.logLossHoldout, tied.priorLogLossHoldout, "The tie case must have equal holdout losses");
+    assert.ok(tied.serveEdgeInSample > prior + 0.01, `Expected a higher fitted edge, got ${tied.serveEdgeInSample}`);
   });
 
   it("loads as a browser global and by require", () => {
