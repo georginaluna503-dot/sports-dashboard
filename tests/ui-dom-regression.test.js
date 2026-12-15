@@ -93,11 +93,15 @@ function loadRenderersHarness(stateOverrides = {}) {
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "app-renderers.js"), "utf8"), sandbox);
+  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
+  for (const f of ["renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js", "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
 
   const QE = sandbox.window.QuantEngine;
   QE.configure({
@@ -363,9 +367,9 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(getEl("ledgerTableBody").innerHTML.includes("BOS ML"));
   });
 
-  it("toggles tab-ledger visibility in app-ui.js and renders null ledger metrics as em-dash", () => {
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes('"lab", "ledger", "sources"'), "app-ui.js must toggle tab-ledger visibility");
+  it("toggles tab-ledger visibility in app-ui-render.js and renders null ledger metrics as em-dash", () => {
+    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-render.js"), "utf8");
+    assert.ok(appUiSrc.includes('"lab", "ledger", "sources"'), "app-ui-render.js must toggle tab-ledger visibility");
     const { AR, state, getEl } = loadRenderersHarness();
     state.betLedger = [{
       id: "led-null-1", createdAt: "2026-12-12T10:00:00Z", type: "PROP",
@@ -449,6 +453,7 @@ describe("UI & HTML Regression Suite", () => {
 
   it("renders the Lab calibration target and scope labels and the KPI scope", () => {
     const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    const CAL = sandbox.window.Calibration;
     sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
     QE.ratingStore.calibration.probCal = {
       target: "home-win-or-expected-points-share",
@@ -465,29 +470,41 @@ describe("UI & HTML Regression Suite", () => {
     AR.renderLab();
     const lab = getEl("labWeightsBox").innerHTML;
     assert.ok(lab.includes("Calibration Target") && lab.includes("Home win | Soccer points share"), "Expected the Lab target label");
-    assert.ok(lab.includes("Evaluation Scope") && lab.includes("Out-of-sample (70/30)"), "Expected the Lab scope label");
+    assert.ok(lab.includes("Evaluation Scope") && lab.includes(CAL.getScopeLabel(CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE)), "Expected the Lab scope label");
+    assert.ok(lab.includes("text-emerald-300"), "Expected the out-of-sample scope highlight");
 
-    // The KPI renderer is exposed by app-ui.js as window.AppUI.renderKpi.
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes("window.AppUI.renderKpi = renderCalibrationKpis"), "app-ui.js must expose renderKpi for the KPI test");
-    const kpiSrc = appUiSrc.slice(appUiSrc.indexOf("function renderCalibrationKpis()"));
-    const kpiBody = kpiSrc.slice(0, kpiSrc.indexOf("\n  }\n") + 5);
-    const kpiSandbox = {
-      window: {},
-      document: { getElementById: getEl },
-      console, Math, Date, Number, String, Array, Object, Map, Set, JSON
-    };
-    kpiSandbox.window = kpiSandbox;
-    vm.createContext(kpiSandbox);
-    vm.runInContext(`const ratingStore = { calibration: { probCal: ${JSON.stringify(QE.ratingStore.calibration.probCal)} } };\n${kpiBody}\nrenderCalibrationKpis();`, kpiSandbox);
+    // The KPI renderer comes from the Calibration module, not a source slice.
+    CAL.renderCalibrationKpis(QE.ratingStore.calibration.probCal, { getElementById: getEl });
     const kpi = getEl("kpiEce").textContent;
     assert.ok(kpi.includes("OOS"), `Expected the KPI scope OOS, got ${kpi}`);
     assert.ok(kpi.includes("ECE 4.0%"), `Expected the KPI ECE, got ${kpi}`);
     assert.equal(getEl("kpiBrier").textContent, "0.2100");
   });
 
+  it("shows the applied post-shrinkage calibration values in the Lab", () => {
+    const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
+    QE.ratingStore.calibration.probCal = {
+      sampleCount: 40, temp: 1.4, bias: 0.1,
+      evaluationScope: "out-of-sample-chronological-holdout",
+      sourceLabel: "ESPN (40G · 1S)"
+    };
+    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    const applied = QE.getActiveCalibrationParams();
+    assert.equal(applied.temp, 1.2667);
+    assert.equal(applied.bias, 0.0667);
+    AR.renderLab();
+    const lab = getEl("labWeightsBox").innerHTML;
+    assert.ok(lab.includes("T=1.267 / b=+0.067"), `Expected applied shrinkage params, got ${lab}`);
+    assert.ok(!lab.includes("T=1.400"), "The Lab must not show the raw pre-shrinkage temperature");
+    const appliedSoccer = QE.getActiveCalibrationParams("soccer");
+    const soccerBias = `${appliedSoccer.bias >= 0 ? "+" : ""}${appliedSoccer.bias.toFixed(2)}`;
+    assert.ok(lab.includes(`SOC:T=${appliedSoccer.temp.toFixed(2)}/b=${soccerBias}`), "Expected the applied per-sport temperature and bias");
+  });
+
   it("renders the Lab and KPI with old calibration data without throwing", () => {
     const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    const CAL = sandbox.window.Calibration;
     sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
     QE.ratingStore.calibration.probCal = {};
     AR.renderLab();
@@ -495,24 +512,19 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(lab.includes("T=1.000") && lab.includes("b=+0.000"), "Expected finite calibration fallbacks");
     assert.ok(lab.includes("Baseline"), "Expected the baseline source and scope");
 
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    const kpiSrc = appUiSrc.slice(appUiSrc.indexOf("function renderCalibrationKpis()"));
-    const kpiBody = kpiSrc.slice(0, kpiSrc.indexOf("\n  }\n") + 5);
-    const kpiSandbox = {
-      window: {},
-      document: { getElementById: getEl },
-      console, Math, Date, Number, String, Array, Object, Map, Set, JSON
-    };
-    kpiSandbox.window = kpiSandbox;
-    vm.createContext(kpiSandbox);
-    vm.runInContext(`const ratingStore = { calibration: { probCal: {} } };\n${kpiBody}\nrenderCalibrationKpis();`, kpiSandbox);
+    CAL.renderCalibrationKpis({}, { getElementById: getEl });
     assert.equal(getEl("kpiBrier").textContent, "—");
     assert.equal(getEl("kpiEce").textContent, "ECE: —");
+
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, evaluationScope: "out-of-sample-chronological-holdout", temp: -2, bias: 0.05, sourceLabel: "ESPN" };
+    AR.renderLab();
+    const badTempLab = getEl("labWeightsBox").innerHTML;
+    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.033"), "Non-positive saved temp must display neutral T=1.000 with applied bias");
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
-    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(appUiSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui.js");
+    const ledgerSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-ledger-tools.js"), "utf8");
+    assert.ok(ledgerSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
+    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(ledgerSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui-ledger-tools.js");
   });
 });

@@ -47,10 +47,12 @@ function loadQuantEngine(customState = {}) {
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "kelly-optimizer.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
+  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
   const QE = sandbox.window.QuantEngine;
   QE.configure({
     getState: () => state,
@@ -837,6 +839,87 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(bySport.soccer.evaluationScope, "out-of-sample-chronological-holdout");
   });
 
+  it("reports in-sample calibration counts honestly when no holdout exists", () => {
+    const now = Date.now();
+    const teams = ["ARS", "CHE", "MCI", "LIV", "TOT", "MUN"];
+    const scores = [];
+    for (let i = 0; i < 30; i++) {
+      const home = teams[i % teams.length], away = teams[(i + 1 + (i % 3)) % teams.length];
+      scores.push({
+        id: `cal_in_${i}`, sport: "soccer", league: "EPL",
+        home, away, homeFull: home, awayFull: away,
+        homeScore: (i * 7) % 4, awayScore: (i * 3) % 3,
+        status: "Final", completed: true,
+        startTimestamp: now - 86400000 * (30 - i), source: "ESPN"
+      });
+    }
+    const { QE } = loadQuantEngine({ scores });
+    const cal = QE.runEspnCalibration({ log: false });
+    assert.equal(cal.evaluationScope, "in-sample-not-held-out", "30 samples give only 9 holdout games, below the 10-game minimum");
+    assert.equal(cal.sampleCount, 30);
+    assert.equal(cal.fitCount, 30, "In-sample calibration fits all samples, not just the 70% split");
+    assert.equal(cal.holdoutCount, 0, "In-sample calibration has no holdout");
+    const binCount = (cal.bins || []).reduce((acc, b) => acc + (Number(b.count) || 0), 0);
+    assert.equal(binCount, 30, "In-sample bins cover all fitted samples");
+    const sp = QE.ratingStore.calibration.bySport?.soccer;
+    assert.ok(sp, "Expected per-sport soccer calibration");
+    assert.equal(sp.evaluationScope, "in-sample-not-held-out");
+    assert.equal(sp.fitCount, 30);
+    assert.equal(sp.holdoutCount, 0);
+  });
+
+  it("handles corrupt saved calibration values without flattening probabilities or throwing", () => {
+    const { QE } = loadQuantEngine();
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: "bad", bias: "bad", evaluationScope: "out-of-sample-chronological-holdout" };
+    const params = QE.getActiveCalibrationParams();
+    assert.equal(params.temp, 1);
+    assert.equal(params.bias, 0);
+    assert.ok(Math.abs(QE.calibrateProbability(0.6) - 0.6) < 1e-9, "Corrupt calibration must not flatten 0.6 to 0.5");
+
+    QE.ratingStore.calibration.probCal = { sampleCount: "bad", temp: 1.4, bias: 0.1 };
+    const missingCount = QE.getActiveCalibrationParams();
+    assert.equal(missingCount.temp, 1);
+    assert.equal(missingCount.bias, 0);
+    assert.ok(Math.abs(QE.calibrateProbability(0.6) - 0.6) < 1e-9);
+
+    for (const badTemp of [0, -2]) {
+      QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: badTemp, bias: 0.1 };
+      const p = QE.getActiveCalibrationParams();
+      assert.equal(p.temp, 1, `Non-positive temp ${badTemp} must fall back to 1`);
+      assert.ok(Number.isFinite(p.bias));
+    }
+
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: 1.4, bias: 0.1 };
+    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: "bad", bias: null } };
+    const sportParams = QE.getActiveCalibrationParams("soccer");
+    assert.ok(Number.isFinite(sportParams.temp) && Number.isFinite(sportParams.bias));
+    assert.ok(sportParams.temp > 1 && sportParams.temp < 1.4);
+  });
+
+  it("keeps 3-way probabilities within bounds and sums to 1 at extreme inputs", () => {
+    const { QE } = loadQuantEngine();
+    const cases = [
+      [1, 0, 0], [0, 1, 0], [0, 0, 1],
+      [0.9999, 0.00005, 0.00005],
+      [0.999, 0.0005, 0.0005],
+      [0.5, 0.5, 0],
+      [NaN, 0.4, 0.6],
+      [0, 0, 0]
+    ];
+    for (const raw of cases) {
+      const out = QE.normalizeBoundedThreeWay(...raw);
+      const sum = out.reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(sum - 1) < 1e-12, `Expected sum 1 for ${raw}, got ${sum}`);
+      for (const p of out) {
+        assert.ok(p >= 0.0015 - 1e-12 && p <= 0.9985 + 1e-12, `Out of bounds for ${raw}: ${p}`);
+      }
+    }
+    const normal = [0.5, 0.3, 0.2];
+    QE.normalizeBoundedThreeWay(...normal).forEach((p, i) => {
+      assert.ok(Math.abs(p - normal[i]) < 1e-12, "Normal probabilities must be preserved");
+    });
+  });
+
   it("normalizes ESPN Box and GameLog sampleKeys into shared keyedVals eventIds for empirical copula", () => {
     const { QE } = loadQuantEngine();
     for (let i = 1; i <= 6; i++) {
@@ -865,6 +948,8 @@ describe("QuantEngine Regression Suite", () => {
     qe.ratingStore.calibration.sigmaBySport.basketball = { sigma: 8.0, sampleCount: 40 };
     const pTight = qe.spreadCoverProb(-3.5, "basketball", 0, 224);
     assert.ok(pCal > pTight, `Expected calibrated sigma=16 (${pCal}) > sigma=8 (${pTight}) at totalPts=224`);
+    qe.ratingStore.calibration.sigmaBySport.basketball = { sigma: 16.0 };
+    assert.equal(qe.getCalibratedMarginSigma("basketball", 10.8), 10.8, "Missing sampleCount must use the static sigma");
 
     const ehoCode = fs.readFileSync(path.join(__dirname, "..", "espn-historical-odds.js"), "utf8");
     assert.ok(!ehoCode.includes("return Number(homeMl) < Number(awayMl) ? -2.5 : 2.5"), "Must not synthesize ±2.5 spread from ML");

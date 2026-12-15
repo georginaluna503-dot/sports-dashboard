@@ -1,0 +1,285 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-renderers-markets.js — Markets & Player Props Renderers (UMD)
+ * Domain renderer split from app-renderers.js. Host access and shared helpers
+ * come from renderer-core.js; app-renderers.js composes the public API.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./renderer-core.js"));
+  } else {
+    root.AppRenderersMarkets = factory(root.RendererCore);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
+  "use strict";
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge } = core;
+
+  function renderMarketsTable(rows) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
+    const tbody = document.getElementById("marketsTableBody");
+    const mlTopEl = document.getElementById("topProbableMoneylinesBody");
+    const spTopEl = document.getElementById("topProbableSpreadsBody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No matchups match the current sport or edge filter.</td></tr>`;
+      if (mlTopEl) mlTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active matchups available.</div>`;
+      if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
+      return;
+    }
+    if (mlTopEl) {
+      const topMls = rows.map(m => {
+        const pA = Number.isFinite(m.mlAwayProb) ? m.mlAwayProb : (Number.isFinite(m.mlRecProb) ? 1 - m.mlRecProb : 0.5);
+        const pH = Number.isFinite(m.mlHomeProb) ? m.mlHomeProb : (Number.isFinite(m.mlRecProb) ? m.mlRecProb : 0.5);
+        const homeFav = pH >= pA;
+        return {
+          id: m.id, league: m.league, matchup: `${m.away} @ ${m.home}`,
+          team: homeFav ? (m.homeFull || m.home) : (m.awayFull || m.away),
+          shortTeam: homeFav ? m.home : m.away,
+          prob: Math.max(pA, pH),
+          odds: homeFav ? m.effHomeMl : m.effAwayMl,
+          drawProb: (m.sport === "soccer" && Number.isFinite(m.mlDrawProb)) ? m.mlDrawProb : null
+        };
+      }).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      mlTopEl.innerHTML = topMls.map((x, idx) => `
+        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-sky-500/40 transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
+            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(x.league)}</span>
+            <div class="min-w-0">
+              <div class="truncate font-semibold text-white">${escapeHtml(x.team)} ${x.odds ? `<span class="text-sky-300">(${fmtOdds(x.odds)})</span>` : ""}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.id)}</div>
+        </div>
+      `).join("");
+    }
+    if (spTopEl) {
+      const topSpreads = rows.filter(m => m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) && Number.isFinite(m.spHomeCov) && Number.isFinite(m.spAwayCov))
+        .map(m => {
+          const homeFav = m.spHomeCov >= m.spAwayCov;
+          const line = homeFav ? Number(m.effHomeSpread) : -Number(m.effHomeSpread);
+          return {
+            id: m.id, league: m.league, matchup: `${m.away} @ ${m.home}`,
+            team: homeFav ? m.home : m.away,
+            line,
+            prob: Math.max(m.spHomeCov, m.spAwayCov)
+          };
+        }).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      spTopEl.innerHTML = topSpreads.length ? topSpreads.map((x, idx) => `
+        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-indigo-500/40 transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
+            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">${escapeHtml(x.league)}</span>
+            <div class="min-w-0">
+              <div class="truncate font-semibold text-white">${escapeHtml(x.team)} <span class="text-indigo-300">${fmtSpread(x.line)}</span></div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.id)}</div>
+        </div>
+      `).join("") : `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
+    }
+    tbody.innerHTML = rows.map(m => {
+      const edgeCls = m.bestEdgePct >= 2 ? "text-emerald-400" : (m.bestEdgePct >= 0 ? "text-sky-400" : "text-slate-400");
+      const awayBadgeCls = m.awayOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
+      const homeBadgeCls = m.homeOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
+      return `
+        <tr data-game-id="${escapeHtml(m.id)}" class="market-row cursor-pointer hover:bg-slate-800/40 transition">
+          <td class="px-4 py-3">
+            <div class="flex items-center gap-2">
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
+              <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(m.bookName || "ESPN BET")}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${(m.allOdds?.length || 1)} Books</span></div>
+          </td>
+          <td class="px-3 py-3 tabular-nums">
+            ${(() => {
+              const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
+              const pH = m.mlHomeProb ?? m.mlRecProb;
+              const favTeam = pH >= pA ? m.home : m.away;
+              const favProb = Math.max(pA, pH);
+              const hasDraw = m.sport === "soccer" && Number.isFinite(m.mlDrawProb);
+              return `
+                <span class="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/40">${escapeHtml(favTeam)} ${(favProb * 100).toFixed(1)}% Most Probable</span>
+                <div class="mt-0.5 text-[10px] text-slate-300">${escapeHtml(m.away)} ${(pA * 100).toFixed(1)}%${m.effAwayMl ? ` (${fmtOdds(m.effAwayMl)})` : ""} · ${escapeHtml(m.home)} ${(pH * 100).toFixed(1)}%${m.effHomeMl ? ` (${fmtOdds(m.effHomeMl)})` : ""}</div>
+                ${hasDraw ? `<div class="text-[10px] text-amber-300">Draw Prob: ${(m.mlDrawProb * 100).toFixed(1)}%${m.drawMl ? ` (${fmtOdds(m.drawMl)})` : ""}</div>` : ""}
+              `;
+            })()}
+          </td>
+          <td class="px-3 py-3 text-right tabular-nums text-[11px]">
+            <div class="${(m.mlAwayProb ?? 0) > (m.mlHomeProb ?? 0) ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.away)} ${((m.mlAwayProb ?? (1 - m.mlRecProb)) * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvAway ?? m.nvAway ?? 0.5) * 100).toFixed(1)}%)</span></div>
+            <div class="${(m.mlHomeProb ?? 0) >= (m.mlAwayProb ?? 0) ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.home)} ${((m.mlHomeProb ?? m.mlRecProb) * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvHome ?? m.nvHome ?? 0.5) * 100).toFixed(1)}%)</span></div>
+            ${m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? `<div class="text-[10px] text-amber-300">Draw ${(m.mlDrawProb * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvDraw ?? m.mlDrawProb) * 100).toFixed(1)}%)</span></div>` : ""}
+          </td>
+          <td class="px-3 py-3 tabular-nums text-[11px]">
+            ${m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) ? `
+            <div class="${m.spAwayCov >= m.spHomeCov ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.away)} ${fmtSpread(-m.effHomeSpread)} <span class="text-slate-300">(${(m.spAwayCov * 100).toFixed(1)}%)</span></div>
+            <div class="${m.spHomeCov > m.spAwayCov ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.home)} ${fmtSpread(m.effHomeSpread)} <span class="text-slate-300">(${(m.spHomeCov * 100).toFixed(1)}%)</span></div>` : '<span class="text-slate-500">—</span>'}
+          </td>
+          <td class="px-3 py-3 tabular-nums">
+            ${m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) ? (() => {
+              const homeMostProb = m.spHomeCov >= m.spAwayCov;
+              const mpTeam = homeMostProb ? m.home : m.away;
+              const mpLine = homeMostProb ? Number(m.effHomeSpread) : -Number(m.effHomeSpread);
+              const mpProb = Math.max(m.spHomeCov, m.spAwayCov);
+              return `
+                <span class="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-300">${escapeHtml(mpTeam)} ${fmtSpread(mpLine)}</span>
+                <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${(mpProb * 100).toFixed(1)}% Most Probable</div>
+              `;
+            })() : '<span class="text-xs text-slate-500">No Spread</span>'}
+          </td>
+          <td class="px-3 py-3 tabular-nums">
+            ${/^(basketball|football|baseball|hockey|soccer)$/.test(m.sport) ? `
+            ${m.totalIsEstimate
+              ? `<div class="text-[11px] font-semibold text-slate-400">No O/U (${m.sim.mktTotal}) <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30" title="Estimated team/game total (no sportsbook O/U line)">EST</span></div>`
+              : `<div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%</div>`}
+            <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide} ${m.impliedAwayTot} (${(m.awayOuProb * 100).toFixed(0)}%) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide} ${m.impliedHomeTot} (${(m.homeOuProb * 100).toFixed(0)}%)</span></div>` : '<span class="text-xs text-slate-500">—</span>'}
+          </td>
+          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${m.bestEdgePct.toFixed(1)}% <span class="text-[10px] text-slate-400">(${m.bestEv >= 0 ? "+" : ""}${m.bestEv.toFixed(1)}% EV)</span>`}</td>
+          <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function renderPropMarketPills(marketCounts, totalCount) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const wrap = document.getElementById("propMarketPills");
+    const toggleBtn = document.getElementById("btnToggleAllMarkets");
+    if (!wrap) return;
+    const sorted = Array.from(marketCounts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const limit = state.showAllMarkets ? sorted.length : 14;
+    const visible = sorted.slice(0, limit);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("hidden", sorted.length <= 14);
+      toggleBtn.textContent = state.showAllMarkets ? "Collapse markets" : `Show all ${sorted.length} markets`;
+    }
+    const pillCls = (active) => active
+      ? "prop-market-pill rounded-full bg-[#A8C7FA] px-3 py-1 text-[11px] font-semibold text-[#062E6F] transition"
+      : "prop-market-pill rounded-full bg-[#282A31] px-3 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white";
+    wrap.innerHTML = `<button type="button" data-market="ALL" class="${pillCls(state.filters.propMarket === "ALL")}">All Markets (${totalCount.toLocaleString()})</button>`
+      + visible.map(([mkt, cnt]) => `<button type="button" data-market="${escapeHtml(mkt)}" class="${pillCls(state.filters.propMarket === mkt)}">${escapeHtml(mkt)} <span class="opacity-70">(${cnt})</span></button>`).join("");
+  }
+
+
+  function renderPropsTable(rows) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    document.getElementById("propsCountBadge").textContent = `${rows.length.toLocaleString()} props`;
+    const resolvedCount = Array.from(ratingStore.playerStats.values()).filter(p => p.espnResolved).length;
+    document.getElementById("parsedPlayersCount").textContent = `${resolvedCount} / ${ratingStore.playerStats.size}`;
+
+    const tbody = document.getElementById("propsTableBody");
+    const pageInfo = document.getElementById("propsPageInfo");
+    const showingText = document.getElementById("propsShowingText");
+    const btnPrev = document.getElementById("btnPropsPrev");
+    const btnNext = document.getElementById("btnPropsNext");
+
+    if (!rows.length) {
+      if (pageInfo) pageInfo.textContent = "";
+      if (showingText) showingText.textContent = "Showing 0 of 0";
+      if (btnPrev) btnPrev.disabled = true;
+      if (btnNext) btnNext.disabled = true;
+      const hasAnyProps = state.props.length > 0;
+      const msg = hasAnyProps
+        ? `No player props match the current filters (Book: ${escapeHtml(state.filters.propBook)}, Sport: ${escapeHtml(state.sportCat)}, Market: ${escapeHtml(state.filters.propMarket)}).`
+        : "No player props loaded yet. Click Refresh ESPN or Import PrizePicks JSON.";
+      tbody.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">${msg}${hasAnyProps ? ` <button id="btnResetPropFilters" type="button" class="ml-2 rounded-full bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-500/30">Reset Prop Filters</button>` : ""}</td></tr>`;
+      return;
+    }
+
+    state._lastFilteredProps = rows;
+    const scrollWrap = document.getElementById("propsVirtualScrollWrap");
+    const ROW_H = 74;
+    const OVERSCAN = 10;
+    let startIdx = 0, endIdx = Math.min(rows.length, 60), topSpacerH = 0, bottomSpacerH = 0;
+    if (scrollWrap && scrollWrap.clientHeight > 0) {
+      const maxScroll = Math.max(0, rows.length * ROW_H - scrollWrap.clientHeight);
+      if ((scrollWrap.scrollTop || 0) > maxScroll) scrollWrap.scrollTop = 0;
+      const sTop = Math.max(0, scrollWrap.scrollTop || 0);
+      const vCount = Math.max(12, Math.ceil(scrollWrap.clientHeight / ROW_H));
+      startIdx = Math.min(Math.max(0, rows.length - 1), Math.max(0, Math.floor(sTop / ROW_H) - OVERSCAN));
+      endIdx = Math.min(rows.length, startIdx + vCount + OVERSCAN * 2);
+      topSpacerH = startIdx * ROW_H;
+      bottomSpacerH = Math.max(0, (rows.length - endIdx) * ROW_H);
+      if (btnPrev) btnPrev.disabled = true;
+      if (btnNext) btnNext.disabled = true;
+    } else {
+      const totalPages = Math.max(1, Math.ceil(rows.length / state.propsPageSize));
+      if (state.propsPage > totalPages) state.propsPage = totalPages;
+      if (state.propsPage < 1) state.propsPage = 1;
+      startIdx = (state.propsPage - 1) * state.propsPageSize;
+      endIdx = Math.min(rows.length, startIdx + state.propsPageSize);
+      if (btnPrev) btnPrev.disabled = state.propsPage <= 1;
+      if (btnNext) btnNext.disabled = state.propsPage >= totalPages;
+    }
+    const pageRows = rows.slice(startIdx, endIdx);
+    if (pageInfo) pageInfo.textContent = (scrollWrap && scrollWrap.clientHeight > 0) ? `Virtualized (${pageRows.length} DOM rows)` : `Page ${state.propsPage} / ${Math.max(1, Math.ceil(rows.length / state.propsPageSize))}`;
+    if (showingText) showingText.textContent = `Showing ${(startIdx + 1).toLocaleString()}–${endIdx.toLocaleString()} of ${rows.length.toLocaleString()}`;
+
+    const topSpacer = topSpacerH > 0 ? `<tr aria-hidden="true" style="height:${topSpacerH}px"><td colspan="9"></td></tr>` : "";
+    const bottomSpacer = bottomSpacerH > 0 ? `<tr aria-hidden="true" style="height:${bottomSpacerH}px"><td colspan="9"></td></tr>` : "";
+
+    tbody.innerHTML = topSpacer + pageRows.map(p => {
+      const sigBadge = formatPlayRecBadge(p);
+
+      const statusBtn = p.espnResolved
+        ? `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 tabular-nums">● ESPN (GP ${p.gamesPlayed})</button>`
+        : `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/25 tabular-nums">○ Sync ESPN</button>`;
+
+      const projNum = Number(p.projection), lineNum = Number(p.line);
+      const diff = (Number.isFinite(projNum) && Number.isFinite(lineNum)) ? (projNum - lineNum) : 0;
+      const diffStr = (Number.isFinite(projNum) && Number.isFinite(lineNum)) ? `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}` : "—";
+      const hasEv = p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
+      const evNum = hasEv ? Number(p.evPct) : null;
+      const evCls = !hasEv ? "text-slate-500" : (evNum >= 2 ? "text-emerald-400" : (evNum > 0 ? "text-sky-400" : "text-slate-400"));
+      const chosenNum = Number.isFinite(Number(p.chosenProb)) ? Number(p.chosenProb) : 0.5;
+      const probPct = (chosenNum * 100).toFixed(1);
+      const barColor = p.sideLean === "OVER" ? "bg-emerald-400" : "bg-rose-400";
+
+      return `
+        <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
+          <td class="px-4 py-3">
+            <div class="flex items-center gap-2">
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">${escapeHtml(p.league)}</span>
+              <span class="font-semibold text-white">${escapeHtml(p.player)}</span>${infoBtnProp(p.id)}${p.injuryBadge ? ` <span class="ml-1 rounded px-1 py-0.5 text-[9px] font-bold ${p.injuryBadge.cls}" title="${escapeHtml(p.injuryBadge.title)}">${p.injuryBadge.label}</span>` : ""}${p.lineupBadge ? ` <span class="ml-1 rounded px-1 py-0.5 text-[9px] font-semibold ${p.lineupBadge.cls}">${p.lineupBadge.label}</span>` : ""}
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(p.matchup)} | ${escapeHtml(p.gameDateTime)}</div>
+          </td>
+          <td class="px-3 py-3">${statusBtn}</td>
+          <td class="px-3 py-3 tabular-nums">
+            ${p.gamesPlayed > 0 || p.recentVals?.length ? `
+              <div class="text-[11px] font-semibold text-slate-200">Avg ${(Number.isFinite(Number(p.seasonAvg)) ? Number(p.seasonAvg) : 0).toFixed(1)} <span class="text-slate-400 font-normal">| sd ${p.sd} | ${p.gamesPlayed} GP</span></div>
+              <div class="mt-0.5 flex flex-wrap gap-1">${(p.recentVals || []).slice(-5).map(v => `<span class="rounded px-1 py-0.5 text-[10px] font-bold ${v > p.line ? "bg-emerald-500/20 text-emerald-300" : v < p.line ? "bg-rose-500/20 text-rose-300" : "bg-slate-800 text-slate-300"}">${v}</span>`).join("")}</div>
+            ` : `<span class="text-[11px] text-slate-500">Click Sync ESPN</span>`}
+          </td>
+          <td class="px-3 py-3">
+            <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
+            <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${p.line}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
+          </td>
+          <td class="px-3 py-3 text-right tabular-nums">
+            <div class="font-bold text-white">${Number.isFinite(Number(p.projection)) ? Number(p.projection).toFixed(2) : "—"}</div>
+            <div class="text-[11px] ${diff >= 0 ? "text-emerald-400" : "text-rose-400"}">${diffStr} vs line | ${p.dist}</div>
+          </td>
+          <td class="px-3 py-3 tabular-nums">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-white">${probPct}% ${p.sideLean}</span>
+              <span class="text-[10px] font-semibold text-sky-300">${p.confidenceLabel}</span>
+            </div>
+            <div class="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
+              <div class="h-full rounded-full ${barColor}" style="width:${Math.min(100, Math.max(8, Number(probPct)))}%"></div>
+            </div>
+            <div class="mt-0.5 text-[10px] text-slate-400">O ${((Number.isFinite(Number(p.blendedOver)) ? Number(p.blendedOver) : 0.5) * 100).toFixed(1)}% · U ${((Number.isFinite(Number(p.blendedUnder)) ? Number(p.blendedUnder) : 0.5) * 100).toFixed(1)}%</div>
+          </td>
+          <td class="px-3 py-3 text-right tabular-nums">
+            <div class="font-semibold text-slate-200">${(Number.isFinite(Number(p.hitRate)) ? Number(p.hitRate) : 50).toFixed(0)}%</div>
+            <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel)}</div>
+          </td>
+          <td class="px-3 py-3 text-center">${sigBadge}</td>
+          <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
+        </tr>
+      `;
+    }).join("") + bottomSpacer;
+  }
+
+  return Object.freeze({ renderMarketsTable, renderPropMarketPills, renderPropsTable });
+});

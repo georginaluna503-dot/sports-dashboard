@@ -1,0 +1,506 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-renderers-betbetter.js — BetBetter Page Renderer (UMD)
+ * Domain renderer split from app-renderers.js. Host access and shared helpers
+ * come from renderer-core.js; app-renderers.js composes the public API.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./renderer-core.js"));
+  } else {
+    root.AppRenderersBetBetter = factory(root.RendererCore);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
+  "use strict";
+  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge } = core;
+
+  let chartBbProbOutcome = null;
+
+  function buildBetBetterGamesView(evaluatedMarkets) {
+    const state = getState(), ratingStore = getQE().ratingStore;
+    const q = (state.filters.bbSearch || "").toLowerCase();
+    const sigF = state.filters.bbSignal || "ALL";
+    const matchScope = (sp, lg) => {
+      if (state.sportCat !== "all" && sp !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(lg || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      return true;
+    };
+
+    const rows = [];
+    const livePreds = (state.betBetterPredictions || []).filter(p => matchScope(p.sportCat, p.league));
+    for (const p of livePreds) {
+      let away = p.away || p.away_team || p.visitor || "";
+      let home = p.home || p.home_team || "";
+      if ((!away || !home) && (p.game || p.matchup)) {
+        const parts = String(p.game || p.matchup).split(/\s+(?:@|vs\.?)\s+/i);
+        if (parts.length === 2) { away = parts[0].trim(); home = parts[1].trim(); }
+      }
+      const matchup = (away && home) ? `${away} @ ${home}` : (p.matchup || p.game || p.team || "Matchup");
+      let isSwapped = false;
+      const linked = evaluatedMarkets.find(m => {
+        if (m.sport !== p.sportCat) return false;
+        if (away && home) {
+          if (teamsMatchFuzzy(m.homeFull || m.home, home) && teamsMatchFuzzy(m.awayFull || m.away, away)) {
+            isSwapped = false;
+            return true;
+          }
+          if (teamsMatchFuzzy(m.homeFull || m.home, away) && teamsMatchFuzzy(m.awayFull || m.away, home)) {
+            isSwapped = true;
+            return true;
+          }
+          return false;
+        }
+        return (home && teamsMatchFuzzy(m.homeFull || m.home, home)) || (away && teamsMatchFuzzy(m.awayFull || m.away, away));
+      });
+      if (linked && isGameConcluded(linked)) continue;
+      const startTs = linked?.startTimestamp || getGameTimeMs(p, 0);
+      if (!linked && startTs > 0 && startTs < Date.now() - 6 * 3600 * 1000) continue;
+
+      const displayAway = linked ? (linked.awayFull || linked.away) : away;
+      const displayHome = linked ? (linked.homeFull || linked.home) : home;
+      const displayMatchup = (displayAway && displayHome) ? `${displayAway} @ ${displayHome}` : matchup;
+
+      let aSc = parseFloat(p.away_score ?? p.predicted_away ?? p.away_proj);
+      let hSc = parseFloat(p.home_score ?? p.predicted_home ?? p.home_proj);
+      if (isSwapped) { const tmp = aSc; aSc = hSc; hSc = tmp; }
+      if (linked?.sim) {
+        aSc = Number.isFinite(aSc) ? Number((0.45 * aSc + 0.55 * Number(linked.sim.simAwayScore)).toFixed(p.sportCat === "soccer" ? 1 : 0)) : linked.sim.simAwayScore;
+        hSc = Number.isFinite(hSc) ? Number((0.45 * hSc + 0.55 * Number(linked.sim.simHomeScore)).toFixed(p.sportCat === "soccer" ? 1 : 0)) : linked.sim.simHomeScore;
+      }
+      if (p.sportCat === "soccer") {
+        if (Number.isFinite(aSc)) aSc = Number(clamp(aSc, 0.2, 4.2).toFixed(1));
+        if (Number.isFinite(hSc)) hSc = Number(clamp(hSc, 0.2, 4.2).toFixed(1));
+      }
+      const parsedBbProb = parseFloat(p.win_prob ?? p.prob);
+      let rawMlProb = (Number.isFinite(parsedBbProb) && parsedBbProb > 0) ? (parsedBbProb > 1 ? parsedBbProb / 100 : parsedBbProb) : (linked ? linked.mlRecProb : 0.5);
+      if (linked && Number.isFinite(parsedBbProb) && parsedBbProb > 0) {
+        const pPick = p.team || p.pick || "";
+        if (pPick && linked.mlRecTeam && !teamsMatchFuzzy(pPick, linked.mlRecTeam)) {
+          if (teamsMatchFuzzy(pPick, displayAway) || teamsMatchFuzzy(pPick, displayHome)) {
+            rawMlProb = 1 - rawMlProb;
+          }
+        }
+      }
+      const bbCalProb = calibrateProbability(clampProb(rawMlProb), p.sportCat);
+      const normProb = linked ? blendLogitProbability(linked.mlRecProb, bbCalProb, 0.40) : bbCalProb;
+      const edgeNum = parseFloat(p.edge ?? p.ev);
+      const effEdge = linked ? Number((((normProb - linked.mlNoVig) * 100) * 0.6 + (Number.isFinite(edgeNum) ? edgeNum * 0.4 : linked.bestEdgePct * 0.4)).toFixed(1)) : (Number.isFinite(edgeNum) ? edgeNum : 0);
+      const hitRate = getEmpiricalBinConfidence(normProb);
+      const hNorm = canonicalTeamKey(displayHome), aNorm = canonicalTeamKey(displayAway);
+      const srsH = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${hNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${hNorm}`))?.rating;
+      const srsA = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${aNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${aNorm}`))?.rating;
+      const srsDiff = (Number.isFinite(srsH) && Number.isFinite(srsA)) ? Number((srsH - srsA).toFixed(2)) : null;
+
+      rows.push({
+        gameId: linked?.id || "",
+        league: p.league || linked?.league || "",
+        matchup: displayMatchup,
+        startTimestamp: startTs > 0 ? startTs : Number.MAX_SAFE_INTEGER,
+        gameDateTime: linked?.gameDateTime || (startTs > 0 ? fmtGameDateTime(startTs) : (p.game_time || p.date || "Upcoming")),
+        awayScore: Number.isFinite(aSc) ? aSc : "—",
+        homeScore: Number.isFinite(hSc) ? hSc : "—",
+        awayName: linked?.away || away || "Away",
+        homeName: linked?.home || home || "Home",
+        awayMl: linked?.awayMl ?? p.away_ml ?? null,
+        homeMl: linked?.homeMl ?? p.home_ml ?? null,
+        sport: p.sportCat || linked?.sport || "",
+        mlAwayProb: linked?.mlAwayProb ?? ((p.team && teamsMatchFuzzy(p.team, displayAway)) ? normProb : (1 - normProb)),
+        mlHomeProb: linked?.mlHomeProb ?? ((p.team && teamsMatchFuzzy(p.team, displayAway)) ? (1 - normProb) : normProb),
+        mlDrawProb: linked?.mlDrawProb ?? null,
+        mlTeam: linked ? ((linked.mlHomeProb ?? 0.5) >= (linked.mlAwayProb ?? 0.5) ? linked.home : linked.away) : (p.team || displayHome || "Pick"),
+        mlIsUnderdogPlay: false,
+        mlProb: linked ? Math.max(linked.mlHomeProb ?? 0.5, linked.mlAwayProb ?? 0.5) : Math.max(normProb, 1 - normProb),
+        spRecTeam: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? (linked.spHomeCov >= linked.spAwayCov ? linked.home : linked.away) : "",
+        spRecLine: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? (linked.spHomeCov >= linked.spAwayCov ? Number(linked.effHomeSpread) : -Number(linked.effHomeSpread)) : null,
+        spProb: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? Math.max(linked.spHomeCov, linked.spAwayCov) : null,
+        spreadTxt: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? `${linked.spHomeCov >= linked.spAwayCov ? linked.home : linked.away} ${fmtSpread(linked.spHomeCov >= linked.spAwayCov ? Number(linked.effHomeSpread) : -Number(linked.effHomeSpread))} (${(Math.max(linked.spHomeCov, linked.spAwayCov) * 100).toFixed(1)}%)` : (p.spread || "—"),
+        totalVal: linked?.sim?.mktTotal ?? (parseFloat(p.total) || null),
+        ouSide: linked?.gameOuSide || null,
+        ouProb: linked?.gameOuProb ?? null,
+        totalTxt: linked?.sim?.mktTotal ? (linked.totalIsEstimate ? `No O/U (EST ${linked.sim.mktTotal})` : `O/U ${linked.sim.mktTotal}: ${linked.gameOuSide} ${(linked.gameOuProb * 100).toFixed(1)}%`) : (p.total ? `O/U ${p.total}` : "—"),
+        pickTxt: linked ? `Win: ${(linked.mlHomeProb ?? 0.5) >= (linked.mlAwayProb ?? 0.5) ? linked.home : linked.away} (${(Math.max(linked.mlHomeProb ?? 0.5, linked.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${linked.sport === "soccer" && Number.isFinite(linked.mlDrawProb) ? ` · Draw ${(linked.mlDrawProb * 100).toFixed(1)}%` : ""}` : `Win: ${home} (${(normProb * 100).toFixed(1)}%)`,
+        hitRate,
+        edgePct: effEdge,
+        srsDiff,
+        isLiveBb: true
+      });
+    }
+
+    if (!rows.length) {
+      for (const m of evaluatedMarkets) {
+        if (!matchScope(m.sport, m.league)) continue;
+        const hNorm = canonicalTeamKey(m.homeFull || m.home), aNorm = canonicalTeamKey(m.awayFull || m.away);
+        const srsH = (ratingStore.betBetterSrs?.get(`${m.sport}:${String(m.league || "").toUpperCase()}:${hNorm}`) ?? ratingStore.betBetterSrs?.get(`${m.sport}:${hNorm}`))?.rating;
+        const srsA = (ratingStore.betBetterSrs?.get(`${m.sport}:${String(m.league || "").toUpperCase()}:${aNorm}`) ?? ratingStore.betBetterSrs?.get(`${m.sport}:${aNorm}`))?.rating;
+        const srsDiff = (Number.isFinite(srsH) && Number.isFinite(srsA)) ? Number((srsH - srsA).toFixed(2)) : null;
+        rows.push({
+          gameId: m.id,
+          league: m.league,
+          matchup: `${m.awayFull || m.away} @ ${m.homeFull || m.home}`,
+          startTimestamp: getGameTimeMs(m),
+          gameDateTime: m.gameDateTime,
+          awayScore: m.sim.simAwayScore,
+          homeScore: m.sim.simHomeScore,
+          awayName: m.away,
+          homeName: m.home,
+          awayMl: m.awayMl,
+          homeMl: m.homeMl,
+          sport: m.sport,
+          mlAwayProb: m.mlAwayProb,
+          mlHomeProb: m.mlHomeProb,
+          mlDrawProb: m.mlDrawProb,
+          mlTeam: m.mlRecTeam,
+          mlIsUnderdogPlay: false,
+          mlProb: Math.max(m.mlHomeProb ?? m.mlRecProb, m.mlAwayProb ?? (1 - m.mlRecProb)),
+          spRecTeam: m.spHomeCov >= m.spAwayCov ? m.home : m.away,
+          spRecLine: m.effHomeSpread !== null && Number.isFinite(Number(m.effHomeSpread)) ? (m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread)) : null,
+          spProb: Math.max(m.spHomeCov, m.spAwayCov),
+          spreadTxt: m.effHomeSpread !== null && Number.isFinite(Number(m.effHomeSpread)) ? `${m.spHomeCov >= m.spAwayCov ? m.home : m.away} ${fmtSpread(m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread))} (${(Math.max(m.spHomeCov, m.spAwayCov) * 100).toFixed(1)}%)` : "—",
+          totalVal: m.sim.mktTotal,
+          ouSide: m.gameOuSide,
+          ouProb: m.gameOuProb,
+          totalTxt: m.sim.mktTotal ? (m.totalIsEstimate ? `No O/U (EST ${m.sim.mktTotal})` : `O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%`) : "—",
+          pickTxt: `Win: ${(m.mlHomeProb ?? 0.5) >= (m.mlAwayProb ?? 0.5) ? m.home : m.away} (${(Math.max(m.mlHomeProb ?? 0.5, m.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? ` · Draw ${(m.mlDrawProb * 100).toFixed(1)}%` : ""}`,
+          hitRate: m.sim.modelPct,
+          edgePct: m.bestEdgePct,
+          srsDiff,
+          isLiveBb: false
+        });
+      }
+    }
+
+    const bbSort = state.tableSort.bbGames;
+    return rows.filter(r => {
+      if (sigF === "ACTIONABLE" && r.mlProb < 0.55) return false;
+      if (sigF === "HIGH_HIT" && r.hitRate < 58) return false;
+      if (q && !`${r.league} ${r.matchup} ${r.pickTxt}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => {
+      const dir = bbSort.dir === "asc" ? 1 : -1;
+      if (bbSort.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || ((b.edgePct || 0) - (a.edgePct || 0)));
+      if (bbSort.col === "matchup") return dir * String(a.matchup).localeCompare(String(b.matchup));
+      if (bbSort.col === "score") return dir * (((Number(a.awayScore) || 0) + (Number(a.homeScore) || 0)) - ((Number(b.awayScore) || 0) + (Number(b.homeScore) || 0)));
+      if (bbSort.col === "mlProb") return dir * ((a.mlProb || 0) - (b.mlProb || 0));
+      if (bbSort.col === "spread") return dir * ((a.spProb || 0) - (b.spProb || 0));
+      if (bbSort.col === "pick") return dir * String(a.pickTxt).localeCompare(String(b.pickTxt));
+      if (bbSort.col === "hitRate") return dir * ((a.hitRate || 0) - (b.hitRate || 0));
+      if (bbSort.col === "edge") return dir * ((a.edgePct || 0) - (b.edgePct || 0));
+      return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.edgePct || 0) - (a.edgePct || 0));
+    });
+  }
+
+  function renderBetBetterPage(evaluatedMarkets = []) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const typeF = state.filters.bbType || "ALL";
+    const sigF = state.filters.bbSignal || "ALL";
+    const q = (state.filters.bbSearch || "").toLowerCase();
+
+    document.querySelectorAll(".bb-nav-pill").forEach(btn => {
+      const active = btn.dataset.bbType === typeF;
+      btn.className = active
+        ? "bb-nav-pill rounded-full bg-[#A8C7FA] px-3.5 py-1.5 text-xs font-semibold text-[#062E6F] transition"
+        : "bb-nav-pill rounded-full bg-[#282A31] px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white";
+    });
+    const bbTypeSel = document.getElementById("filterBetBetterType");
+    if (bbTypeSel && bbTypeSel.value !== typeF) bbTypeSel.value = typeF;
+    document.getElementById("bbTopProbableSection")?.classList.toggle("hidden", typeF !== "ALL" && typeF !== "GAMES");
+    document.getElementById("bbGamesSection")?.classList.toggle("hidden", typeF !== "ALL" && typeF !== "GAMES");
+    document.getElementById("bbPropsSection")?.classList.toggle("hidden", typeF !== "ALL" && typeF !== "PROPS");
+    document.getElementById("bbSrsSection")?.classList.toggle("hidden", typeF !== "ALL" && typeF !== "SRS");
+
+    const gameRows = buildBetBetterGamesView(evaluatedMarkets);
+    const bbScoreIdx = buildScoreLookupIndex(state.scores);
+    const liveBbProps = (state.betBetterProps || []).filter(p => !isPropGameConcluded(p, bbScoreIdx));
+    const getBbConfScore = (p) => {
+      const c = String(p.bbConfidence || "").trim();
+      if (c) {
+        const num = parseFloat(c.replace(/%/g, ""));
+        if (Number.isFinite(num)) return num <= 1 ? num * 100 : num;
+        if (/high|strong|lock|max/i.test(c)) return 80;
+        if (/med|good|mod/i.test(c)) return 62;
+        if (/lean/i.test(c)) return 55;
+        if (/low|weak/i.test(c)) return 45;
+      }
+      return Number(p.hitRate) || 0;
+    };
+    const propRows = liveBbProps.filter(p => {
+      if (state.sportCat !== "all" && p.sport !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      const isBbActionable = p.bbVerdict ? !/^(PASS|SKIP|AVOID|NO|FOLD)/i.test(String(p.bbVerdict).trim()) : false;
+      if (sigF === "ACTIONABLE" && p.signal === "PASS" && !isBbActionable) return false;
+      if (sigF === "HIGH_HIT" && getBbConfScore(p) < 58) return false;
+      if (q && !`${p.player} ${p.selection || ""} ${p.game || ""} ${p.team} ${p.matchup} ${p.market} ${p.league}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).map(p => {
+      const resolvedTs = Number.isFinite(Number(p.startTimestamp)) && Number(p.startTimestamp) > 0
+        ? Number(p.startTimestamp)
+        : (resolveGameTimestampForProp(p, bbScoreIdx) || getGameTimeMs(p));
+      const displayTime = (Number.isFinite(resolvedTs) && resolvedTs < Number.MAX_SAFE_INTEGER)
+        ? fmtGameDateTime(resolvedTs, p.dateIso || "", p.gameDateTime || "Upcoming")
+        : (p.gameDateTime || "Upcoming");
+      return { ...p, startTimestamp: resolvedTs, displayDateTime: displayTime };
+    }).sort((a, b) => {
+      const ps = state.tableSort.bbProps, dir = ps.dir === "asc" ? 1 : -1;
+      if (ps.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)));
+      if (ps.col === "player") return dir * String(a.selection || a.player).localeCompare(String(b.selection || b.player));
+      if (ps.col === "line") return dir * ((a.line || 0) - (b.line || 0));
+      if (ps.col === "projection") return dir * ((a.projection || 0) - (b.projection || 0));
+      if (ps.col === "prob") return dir * ((a.chosenProb || 0) - (b.chosenProb || 0));
+      if (ps.col === "hit") return dir * (getBbConfScore(a) - getBbConfScore(b));
+      if (ps.col === "signal") return dir * String(a.bbVerdict || a.playRec || a.signal).localeCompare(String(b.bbVerdict || b.playRec || b.signal));
+      if (ps.col === "ev") return dir * ((a.evPct || 0) - (b.evPct || 0));
+      return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0));
+    });
+
+    let srsRows = (state.betBetterRankings || []).filter(r => {
+      if (state.sportCat !== "all" && r.sportCat !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(r.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      if (q && !`${r.team} ${r.league}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!srsRows.length) {
+      const derived = [];
+      for (const m of evaluatedMarkets) {
+        for (const side of [
+          { team: m.awayFull || m.away, rec: m.awayRecord, atk: getTeamFeature(m.sport, m.awayFull || m.away, m.league) },
+          { team: m.homeFull || m.home, rec: m.homeRecord, atk: getTeamFeature(m.sport, m.homeFull || m.home, m.league) }
+        ]) {
+          const elo = getEloState(`${m.sport}:${normalizeTeamKey(side.team)}`);
+          const pfNum = Number.isFinite(side.atk?.avgFor) ? side.atk.avgFor.toFixed(1) : "--";
+          const paNum = Number.isFinite(side.atk?.avgAgainst) ? side.atk.avgAgainst.toFixed(1) : "--";
+          derived.push({ sportCat: m.sport, league: m.league, rank: 0, team: side.team, record: side.rec || "--", rating: Number(((elo - 1500) / 25).toFixed(2)), pf: pfNum, pa: paNum });
+        }
+      }
+      const uniq = new Map();
+      for (const d of derived) if (!uniq.has(`${d.league}:${canonicalTeamKey(d.team)}`)) uniq.set(`${d.league}:${canonicalTeamKey(d.team)}`, d);
+      srsRows = Array.from(uniq.values()).sort((a, b) => b.rating - a.rating).map((r, idx) => ({ ...r, rank: idx + 1 }));
+    }
+
+    const hasLiveBb = (state.betBetterPredictions?.length || 0) > 0 || liveBbProps.length > 0 || (state.betBetterRankings?.length || 0) > 0;
+    const srcBadge = document.getElementById("betBetterSourceBadge");
+    if (srcBadge) srcBadge.textContent = hasLiveBb ? "BetBetter: Live Feed" : "BetBetter: Model-Derived Fallback";
+
+    const avgHit = propRows.length ? (propRows.reduce((s, p) => s + getBbConfScore(p), 0) / propRows.length).toFixed(1) + "%" : (gameRows.length ? (gameRows.reduce((s, g) => s + g.hitRate, 0) / gameRows.length).toFixed(1) + "%" : "—");
+    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, g.mlHomeProb ?? g.mlProb ?? 0, g.mlAwayProb ?? 0), 0);
+    document.getElementById("bbKpiGames").textContent = String(gameRows.length);
+    document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)`;
+    document.getElementById("bbKpiProps").textContent = String(propRows.length);
+    document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => p.signal === "OVER").length} OVER / ${propRows.filter(p => p.signal === "UNDER").length} UNDER`;
+    document.getElementById("bbKpiHitRate").textContent = avgHit;
+    document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";
+    const bbMlTopEl = document.getElementById("bbTopProbableMoneylinesBody");
+    const bbSpTopEl = document.getElementById("bbTopProbableSpreadsBody");
+    if (bbMlTopEl) {
+      const topBbMl = gameRows.map(g => {
+        const baseP = Number.isFinite(g.mlProb) ? g.mlProb : 0.5;
+        const pA = Number.isFinite(g.mlAwayProb) ? g.mlAwayProb : (1 - baseP);
+        const pH = Number.isFinite(g.mlHomeProb) ? g.mlHomeProb : baseP;
+        const homeFav = pH >= pA;
+        return {
+          gameId: g.gameId, league: g.league, matchup: g.matchup,
+          team: homeFav ? g.homeName : g.awayName,
+          prob: Math.max(pA, pH),
+          drawProb: (g.sport === "soccer" && Number.isFinite(g.mlDrawProb)) ? g.mlDrawProb : null
+        };
+      }).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      bbMlTopEl.innerHTML = topBbMl.length ? topBbMl.map((x, idx) => `
+        <div data-game-id="${escapeHtml(x.gameId || "")}" class="bb-game-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 ${x.gameId ? "cursor-pointer hover:border-sky-500/40" : ""} transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
+            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">${escapeHtml(x.league)}</span>
+            <div class="min-w-0">
+              <div class="truncate font-semibold text-white">${escapeHtml(x.team)}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.gameId)}</div>
+        </div>
+      `).join("") : `<div class="text-slate-400 py-3 text-center">No BetBetter matchups available.</div>`;
+    }
+    if (bbSpTopEl) {
+      const topBbSp = gameRows.filter(g => g.spRecLine !== null && g.spRecLine !== undefined && Number.isFinite(g.spProb))
+        .map(g => ({
+          gameId: g.gameId, league: g.league, matchup: g.matchup,
+          team: g.spRecTeam, line: g.spRecLine, prob: g.spProb
+        })).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      bbSpTopEl.innerHTML = topBbSp.length ? topBbSp.map((x, idx) => `
+        <div data-game-id="${escapeHtml(x.gameId || "")}" class="bb-game-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 ${x.gameId ? "cursor-pointer hover:border-indigo-500/40" : ""} transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
+            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">${escapeHtml(x.league)}</span>
+            <div class="min-w-0">
+              <div class="truncate font-semibold text-white">${escapeHtml(x.team)} <span class="text-indigo-300">${fmtSpread(x.line)}</span></div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.gameId)}</div>
+        </div>
+      `).join("") : `<div class="text-slate-400 py-3 text-center">No BetBetter spread lines available.</div>`;
+    }
+    if (typeof Chart !== "undefined") {
+      const bbCanvas = document.getElementById("chartBbProbOutcome");
+      if (bbCanvas && typeof Chart === "function") {
+        const bbSlice = gameRows.slice(0, 10);
+        const bbLabels = bbSlice.map(g => g.matchup.length > 26 ? g.matchup.slice(0, 26) + "…" : g.matchup);
+        const bbWinData = bbSlice.map(g => {
+          const pA = g.mlAwayProb ?? (1 - (g.mlProb ?? 0.5));
+          const pH = g.mlHomeProb ?? (g.mlProb ?? 0.5);
+          return Number((Math.max(pA, pH) * 100).toFixed(1));
+        });
+        const bbDrawData = bbSlice.map(g => g.sport === "soccer" && Number.isFinite(g.mlDrawProb) ? Number((g.mlDrawProb * 100).toFixed(1)) : 0);
+        const bbSpData = bbSlice.map(g => Number.isFinite(g.spProb) ? Number((g.spProb * 100).toFixed(1)) : null);
+        const bbMeta = bbSlice.map(g => {
+          const pA = g.mlAwayProb ?? (1 - (g.mlProb ?? 0.5));
+          const pH = g.mlHomeProb ?? (g.mlProb ?? 0.5);
+          const favTeam = pH >= pA ? g.homeName : g.awayName;
+          return {
+            favTeam, away: g.awayName, home: g.homeName,
+            pA: (pA * 100).toFixed(1), pH: (pH * 100).toFixed(1),
+            hasDraw: g.sport === "soccer",
+            spLabel: g.spRecLine !== null && g.spRecLine !== undefined ? `${g.spRecTeam} ${fmtSpread(g.spRecLine)}` : "No Spread"
+          };
+        });
+        if (chartBbProbOutcome) {
+          chartBbProbOutcome.data.labels = bbLabels;
+          chartBbProbOutcome.data.datasets[0].data = bbWinData;
+          chartBbProbOutcome.data.datasets[1].data = bbDrawData;
+          chartBbProbOutcome.data.datasets[2].data = bbSpData;
+          chartBbProbOutcome.$probMeta = bbMeta;
+          applyChartTheme(chartBbProbOutcome);
+      chartBbProbOutcome.update("none");
+        } else {
+          chartBbProbOutcome = new Chart(bbCanvas.getContext("2d"), {
+            type: "bar",
+            data: {
+              labels: bbLabels,
+              datasets: [
+                { label: "More Probable Winner %", data: bbWinData, backgroundColor: "rgba(56, 189, 248, 0.85)", borderRadius: 4 },
+                { label: "Draw Prob % (Soccer)", data: bbDrawData, backgroundColor: "rgba(251, 191, 36, 0.8)", borderRadius: 4 },
+                { label: "Most Probable Spread Cover %", data: bbSpData, backgroundColor: "rgba(129, 140, 248, 0.8)", borderRadius: 4 }
+              ]
+            },
+            options: {
+              responsive: true, maintainAspectRatio: false,
+              plugins: {
+                legend: { labels: { color: "#cbd5e1", font: { size: 11 } } },
+                tooltip: {
+                  callbacks: {
+                    label: (ctx) => {
+                      const meta = (ctx.chart.$probMeta || [])[ctx.dataIndex];
+                      if (!meta) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
+                      if (ctx.datasetIndex === 0) return `More Probable Winner: ${meta.favTeam} (${ctx.parsed.y}%) [${meta.away} ${meta.pA}% vs ${meta.home} ${meta.pH}%]`;
+                      if (ctx.datasetIndex === 1) return meta.hasDraw ? `Draw Probability: ${ctx.parsed.y}%` : "Draw Probability: N/A (Non-draw sport)";
+                      return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)`;
+                    }
+                  }
+                }
+              },
+              scales: { x: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { display: false } }, y: { min: 0, max: 100, ticks: { color: "#94a3b8", font: { size: 10 }, callback: v => `${v}%` }, grid: { color: "rgba(51,65,85,0.4)" } } }
+            }
+          });
+          chartBbProbOutcome.$probMeta = bbMeta;
+        }
+      }
+    }
+    document.getElementById("bbKpiSrs").textContent = String(srsRows.length);
+    const setPillTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setPillTxt("bbPillCountGames", gameRows.length);
+    setPillTxt("bbPillCountProps", propRows.length);
+    setPillTxt("bbPillCountSrs", srsRows.length);
+    setPillTxt("bbPillCountAll", gameRows.length + propRows.length + srsRows.length);
+
+    document.getElementById("bbGamesBadge").textContent = `${gameRows.length} matchups`;
+    const predBody = document.getElementById("betBetterPredBody");
+    if (predBody) {
+      predBody.innerHTML = gameRows.length ? gameRows.map(g => `
+        <tr data-game-id="${escapeHtml(g.gameId)}" class="bb-game-row ${g.gameId ? "cursor-pointer hover:bg-slate-800/40" : ""} transition tabular-nums">
+          <td class="px-4 py-3">
+            <div class="flex items-center gap-1.5">
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">${escapeHtml(g.league)}</span>
+              <span class="font-semibold text-white">${escapeHtml(g.matchup)}</span>
+              ${infoBtnGame(g.gameId)}
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-400">${g.isLiveBb ? "BetBetter Live" : "QuantEngine"}</div>
+          </td>
+          <td class="px-3 py-3 text-[11px] text-slate-300 whitespace-nowrap">${escapeHtml(g.gameDateTime)}</td>
+          <td class="px-3 py-3">
+            <div class="font-semibold text-sky-300">${escapeHtml(g.mlTeam)} (${(g.mlProb * 100).toFixed(1)}%)</div>
+            <div class="text-[11px] text-slate-400">${g.awayMl ? `${fmtOdds(g.awayMl)} / ${fmtOdds(g.homeMl)}` : "—"}</div>
+            ${Number.isFinite(g.mlAwayProb) && Number.isFinite(g.mlHomeProb) ? `<div class="text-[10px] text-slate-400">${escapeHtml(g.awayName)} ${(g.mlAwayProb * 100).toFixed(1)}% · ${escapeHtml(g.homeName)} ${(g.mlHomeProb * 100).toFixed(1)}%</div>` : ""}
+          </td>
+          <td class="px-3 py-3 text-[11px]">
+            <div class="text-indigo-300">${escapeHtml(g.spreadTxt)}</div>
+            <div class="text-slate-400">${escapeHtml(g.totalTxt)}</div>
+          </td>
+          <td class="px-3 py-3"><span class="rounded-md bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200">${escapeHtml(g.pickTxt)}</span>${g.mlIsUnderdogPlay ? ` <span class="inline-flex items-center rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-300 ring-1 ring-fuchsia-400/40">UNDERDOG</span>` : ""}</td>
+          <td class="px-3 py-3 text-right font-semibold text-emerald-400">${(Number.isFinite(Number(g.hitRate)) ? Number(g.hitRate) : 50).toFixed(1)}%</td>
+          <td class="px-4 py-3 text-right">
+            <div class="font-semibold ${g.edgePct >= 0 ? "text-emerald-400" : "text-slate-400"}">${g.edgePct >= 0 ? "+" : ""}${g.edgePct.toFixed(1)}%</div>
+            <div class="text-[10px] text-slate-400">${g.srsDiff !== null ? `SRS ${g.srsDiff >= 0 ? "+" : ""}${g.srsDiff}` : "—"}</div>
+          </td>
+        </tr>`).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">No matchups match the current BetBetter filter.</td></tr>`;
+    }
+
+    document.getElementById("bbPropsBadge").textContent = `${propRows.length} props`;
+    const propsBody = document.getElementById("betBetterPropsBody");
+    if (propsBody) {
+      propsBody.innerHTML = propRows.length ? propRows.map(p => {
+        const safeChosenProb = Number.isFinite(Number(p.chosenProb)) ? Number(p.chosenProb) : 0.5;
+        const safeHitRate = Number.isFinite(Number(p.hitRate)) ? Number(p.hitRate) : 50;
+        const hasBbEv = p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
+        const safeEvPct = hasBbEv ? Number(p.evPct) : null;
+        const safeProjTxt = Number.isFinite(Number(p.projection)) ? Number(p.projection).toFixed(2) : "—";
+        const displayProbPct = p.bbWinProbabilityPct !== null && p.bbWinProbabilityPct !== undefined && !p.espnCalibrated ? Number(p.bbWinProbabilityPct).toFixed(1) : (safeChosenProb * 100).toFixed(1);
+        const displayFairOdds = Number.isFinite(Number(p.bbFairOdds)) ? fmtOdds(p.bbFairOdds) : (Number.isFinite(Number(p.fairOdds)) ? fmtOdds(p.fairOdds) : fmtOdds(probToAmerican(safeChosenProb)));
+        const confTxt = p.bbConfidence ? escapeHtml(p.bbConfidence) : `${safeHitRate.toFixed(0)}%`;
+        const verdictBadge = p.bbVerdict
+          ? `<span class="rounded-md ${/PASS|SKIP|AVOID|NO/i.test(p.bbVerdict) ? "bg-slate-800 text-slate-400" : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"} px-2 py-0.5 text-[11px] font-semibold">${escapeHtml(p.bbVerdict)}</span>`
+          : formatPlayRecBadge(p);
+        return `
+        <tr data-prop-id="${escapeHtml(p.id)}" class="bb-prop-row cursor-pointer hover:bg-slate-800/40 transition tabular-nums">
+          <td class="px-4 py-3">
+            <div class="flex items-center gap-1.5">
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">${escapeHtml(p.league)}</span>
+              <span class="font-semibold text-white">${escapeHtml(p.selection || p.player)}</span>
+              ${infoBtnProp(p.id)}
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-400">${escapeHtml(p.game || p.matchup)} · ${p.espnCalibrated ? "ESPN Calibrated" : (p.importedBb ? "BetBetter Imported" : "BetBetter Model")}</div>
+          </td>
+          <td class="px-3 py-3 text-[11px] text-slate-300 whitespace-nowrap">${escapeHtml(p.displayDateTime || p.gameDateTime || "Upcoming")}</td>
+          <td class="px-3 py-3">
+            <div class="font-medium text-slate-200">${escapeHtml(p.market)} (${p.line})</div>
+            <div class="text-[11px] text-violet-300">Fair Odds: ${displayFairOdds}</div>
+          </td>
+          <td class="px-3 py-3 text-right font-bold text-white">${safeProjTxt}</td>
+          <td class="px-3 py-3 font-semibold text-sky-300">${displayProbPct}% ${escapeHtml(p.sideLean || "OVER")}</td>
+          <td class="px-3 py-3 text-right"><div class="font-semibold text-emerald-400">${confTxt}</div><div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div></td>
+          <td class="px-3 py-3 text-center">${verdictBadge}</td>
+          <td class="px-4 py-3 text-right"><div class="font-semibold ${hasBbEv && safeEvPct >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasBbEv ? `${safeEvPct >= 0 ? "+" : ""}${safeEvPct.toFixed(1)}%` : "—"}</div><div class="text-[10px] text-amber-300">${(p.propKelly ?? 0).toFixed(2)}% Kelly</div></td>
+        </tr>`;
+      }).join("") : `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No BetBetter props loaded (isolated from PrizePicks). Click + Import BetBetter Props or Sync BetBetter Live.</td></tr>`;
+    }
+
+    const ss = state.tableSort.bbSrs, sDir = ss.dir === "asc" ? 1 : -1;
+    srsRows.sort((a, b) => {
+      if (ss.col === "rank") return sDir * ((a.rank || 0) - (b.rank || 0));
+      if (ss.col === "team") return sDir * String(a.team).localeCompare(String(b.team));
+      if (ss.col === "record") return sDir * ((parseRecordWinPct(a.record)?.winPct || 0) - (parseRecordWinPct(b.record)?.winPct || 0));
+      if (ss.col === "pf") return sDir * ((parseFloat(a.pf) || 0) - (parseFloat(b.pf) || 0));
+      return sDir * ((a.rating || 0) - (b.rating || 0));
+    });
+    const srsBody = document.getElementById("betBetterSrsBody");
+    const badge = document.getElementById("betBetterCountBadge");
+    if (badge) badge.textContent = `${srsRows.length} SRS`;
+    if (srsBody) {
+      srsBody.innerHTML = srsRows.length ? srsRows.map(r => `
+        <tr class="hover:bg-slate-800/30">
+          <td class="px-4 py-2 text-slate-300 tabular-nums"><span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">${escapeHtml(r.league)}</span> #${r.rank}</td>
+          <td class="px-3 py-2 font-medium text-white">${escapeHtml(r.team)}</td>
+          <td class="px-3 py-2 text-slate-300 tabular-nums">${escapeHtml(r.record)}</td>
+          <td class="px-3 py-2 text-right font-semibold ${r.rating >= 0 ? "text-emerald-400" : "text-rose-400"} tabular-nums">${r.rating > 0 ? "+" : ""}${r.rating.toFixed(2)}</td>
+          <td class="px-4 py-2 text-right text-slate-400 tabular-nums">${escapeHtml(String(r.pf))} / ${escapeHtml(String(r.pa))}</td>
+        </tr>`).join("") : `<tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No SRS power rankings available for this filter.</td></tr>`;
+    }
+  }
+
+  return Object.freeze({ renderBetBetterPage });
+});

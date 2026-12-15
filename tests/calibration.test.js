@@ -1,0 +1,237 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const C = require("../calibration.js");
+
+describe("Calibration module", () => {
+  it("owns the default probCal and propCal records with fresh nested state", () => {
+    const a = C.createDefaultCalibration();
+    const b = C.createDefaultCalibration();
+    assert.deepEqual(a.probCal, {
+      temp: 1.0, bias: 0.0, brierCal: null, eceCal: null,
+      brierInSample: null, eceInSample: null,
+      tempInSample: 1.0, biasInSample: 0.0,
+      sampleCount: 0, espnCount: 0, fitCount: 0, holdoutCount: 0,
+      sourceLabel: "Baseline",
+      evaluationScope: C.EVALUATION_SCOPES.BASELINE,
+      target: C.CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
+      bins: []
+    });
+    assert.deepEqual(a.propCal, {
+      temp: 1.0, bias: 0.0, brierCal: null, eceCal: null,
+      sampleCount: 0, sourceLabel: "Unfitted (Need >=30 held-out props)", bins: []
+    });
+    assert.deepEqual(a.elo, { logLossSum: 0, correct: 0, count: 0 });
+    assert.deepEqual(a.glicko2, { logLossSum: 0, correct: 0, count: 0 });
+    assert.deepEqual(a.lightgbm, { logLossSum: 0, correct: 0, count: 0 });
+    assert.deepEqual(a.bySport, {});
+    assert.deepEqual(a.sigmaBySport, {});
+    assert.deepEqual(a.propBySport, {});
+
+    a.probCal.bins.push({ count: 1 });
+    a.probCal.sampleCount = 5;
+    a.elo.count = 3;
+    assert.equal(b.probCal.bins.length, 0, "Default bins must not be shared");
+    assert.equal(b.probCal.sampleCount, 0);
+    assert.equal(b.elo.count, 0);
+    assert.notEqual(a.probCal, b.probCal);
+  });
+
+  it("builds a probCal record from defaults plus overrides", () => {
+    const record = C.createProbCalRecord({
+      evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE,
+      target: C.CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
+      temp: 0.92, bias: -0.03, fitCount: 42, holdoutCount: 18,
+      bins: [{ count: 18 }]
+    });
+    assert.equal(record.evaluationScope, "out-of-sample-chronological-holdout");
+    assert.equal(record.temp, 0.92);
+    assert.equal(record.bias, -0.03);
+    assert.equal(record.fitCount, 42);
+    assert.equal(record.holdoutCount, 18);
+    assert.equal(record.tempInSample, 1.0, "Unspecified fields keep their defaults");
+    assert.equal(record.sourceLabel, "Baseline");
+    assert.equal(record.bins.length, 1);
+    assert.notEqual(record.bins, C.createProbCalRecord().bins);
+  });
+
+  it("owns the scope enum, scope labels and the out-of-sample flag", () => {
+    assert.equal(C.EVALUATION_SCOPES.BASELINE, "baseline");
+    assert.equal(C.EVALUATION_SCOPES.IN_SAMPLE, "in-sample-not-held-out");
+    assert.equal(C.EVALUATION_SCOPES.OUT_OF_SAMPLE, "out-of-sample-chronological-holdout");
+
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.OUT_OF_SAMPLE, { short: true }), "OOS");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.OUT_OF_SAMPLE), "Out-of-sample (70/30)");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.IN_SAMPLE, { short: true }), "In-sample");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.IN_SAMPLE), "In-sample");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.BASELINE, { short: true }), "Baseline");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.BASELINE), "Baseline");
+    assert.equal(C.getScopeLabel("unknown-scope"), "Baseline");
+    assert.equal(C.getScopeLabel(undefined, { short: true }), "Baseline");
+    assert.equal(C.getScopeInfo(C.EVALUATION_SCOPES.OUT_OF_SAMPLE).outOfSample, true);
+    assert.equal(C.getScopeInfo(C.EVALUATION_SCOPES.IN_SAMPLE).outOfSample, false);
+    assert.equal(C.getScopeInfo(undefined).outOfSample, false);
+  });
+
+  it("owns the target labels", () => {
+    assert.equal(C.getTargetLabel(C.CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE), "Home win | Soccer points share");
+    assert.equal(C.getTargetLabel(C.CALIBRATION_TARGETS.SOCCER_POINTS_SHARE), "Soccer points share");
+    assert.equal(C.getTargetLabel(C.CALIBRATION_TARGETS.HOME_WIN), "Home win");
+    assert.equal(C.getTargetLabel("other"), "Home win");
+    assert.equal(C.getTargetLabel(undefined), "Home win");
+  });
+
+  it("validates saved temperatures and biases before applying shrinkage", () => {
+    const check = (temp, bias, expectedTemp, expectedBias) => {
+      const calibration = C.createDefaultCalibration();
+      calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp, bias });
+      const applied = C.getActiveCalibrationParams(calibration);
+      assert.equal(applied.temp, expectedTemp, `temp ${String(temp)}`);
+      assert.equal(applied.bias, expectedBias, `bias ${String(bias)}`);
+    };
+    const w = 40 / 60;
+    for (const badTemp of [0, -2, "bad", null, undefined, ""]) {
+      check(badTemp, 0, 1, 0);
+    }
+    const shrunkValidTemp = Number((w * 1.25 + (1 - w) * 1).toFixed(4));
+    const shrunkBias = (b) => Number((w * b).toFixed(4));
+    check("1.25", "0.1", shrunkValidTemp, shrunkBias(0.1));
+    check(1.4, "bad", 1.2667, 0);
+    check(1.4, undefined, 1.2667, 0);
+    check(1.4, -0.2, 1.2667, shrunkBias(-0.2));
+  });
+
+  it("renders the KPI calibration text for fitted and old data", () => {
+    const els = {};
+    const doc = { getElementById: (id) => (els[id] ||= { textContent: "" }) };
+
+    C.renderCalibrationKpis({
+      evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE,
+      sourceLabel: "ESPN (60G · 1S)", brierCal: 0.21, eceCal: 0.04
+    }, doc);
+    assert.equal(els.kpiBrier.textContent, "0.2100");
+    assert.equal(els.kpiEce.textContent, "ESPN (60G · 1S) · OOS · ECE 4.0%");
+
+    C.renderCalibrationKpis({
+      evaluationScope: C.EVALUATION_SCOPES.IN_SAMPLE,
+      sourceLabel: "ESPN (12G · 1S)", brierCal: 0.3, eceCal: 0.05
+    }, doc);
+    assert.equal(els.kpiBrier.textContent, "0.3000");
+    assert.equal(els.kpiEce.textContent, "ESPN (12G · 1S) · In-sample · ECE 5.0%");
+
+    C.renderCalibrationKpis({}, doc);
+    assert.equal(els.kpiBrier.textContent, "—");
+    assert.equal(els.kpiEce.textContent, "ECE: —");
+
+    C.renderCalibrationKpis({ brierCal: NaN, eceCal: Infinity, evaluationScope: C.EVALUATION_SCOPES.IN_SAMPLE }, doc);
+    assert.equal(els.kpiBrier.textContent, "—");
+    assert.equal(els.kpiEce.textContent, "ECE: —");
+
+    C.renderCalibrationKpis(null, doc);
+    assert.equal(els.kpiBrier.textContent, "—");
+    assert.equal(els.kpiEce.textContent, "ECE: —");
+
+    // Missing document or missing output elements must not throw.
+    C.renderCalibrationKpis(undefined, null);
+    C.renderCalibrationKpis({}, {});
+    C.renderCalibrationKpis({}, { getElementById: () => null });
+  });
+
+  it("computes the applied shrinkage parameters and calibrated probabilities", () => {
+    const calibration = C.createDefaultCalibration();
+    calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp: 1.4, bias: 0.1 });
+    const applied = C.getActiveCalibrationParams(calibration);
+    assert.equal(applied.temp, 1.2667);
+    assert.equal(applied.bias, 0.0667);
+    assert.equal(applied.count, 40);
+    assert.equal(applied.sport, "global");
+
+    calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    const soccer = C.getActiveCalibrationParams(calibration, "soccer");
+    assert.equal(soccer.temp, 1.4222);
+    assert.equal(soccer.bias, 0.1556);
+    assert.equal(soccer.sport, "soccer");
+
+    const empty = C.createDefaultCalibration();
+    const neutral = C.getActiveCalibrationParams(empty);
+    assert.equal(neutral.temp, 1);
+    assert.equal(neutral.bias, 0);
+    assert.ok(Math.abs(C.calibrateProbability(empty, 0.6) - 0.6) < 1e-12, "No samples must leave the probability unchanged");
+    const expected = 1 / (1 + Math.exp(-(applied.temp * Math.log(0.6 / 0.4) + applied.bias)));
+    assert.ok(Math.abs(C.calibrateProbability(calibration, 0.6) - expected) < 1e-12);
+
+    empty.sigmaBySport = { basketball: { sigma: 12, sampleCount: 40 } };
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 11.333);
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10) > 10, true);
+    empty.sigmaBySport.basketball = { sigma: 12 };
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 10);
+  });
+
+  it("normalizes 3-way probabilities into the bounded simplex", () => {
+    for (const raw of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.9999, 0.00005, 0.00005], [0, 0, 0]]) {
+      const out = C.normalizeBoundedThreeWay(...raw);
+      assert.ok(Math.abs(out.reduce((a, b) => a + b, 0) - 1) < 1e-12);
+      for (const p of out) assert.ok(p >= 0.0015 - 1e-12 && p <= 0.9985 + 1e-12);
+    }
+    const normal = [0.5, 0.3, 0.2];
+    C.normalizeBoundedThreeWay(...normal).forEach((p, i) => assert.ok(Math.abs(p - normal[i]) < 1e-12));
+  });
+
+  it("fits calendar records inside the module and keeps old calibration when no ESPN games arrive", () => {
+    const ratingStore = { calibration: C.createDefaultCalibration() };
+    const deps = {
+      ratingStore,
+      scores: [{
+        id: "g1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL",
+        homeFull: "Boston Celtics", awayFull: "Los Angeles Lakers",
+        homeScore: 110, awayScore: 100, status: "Final", completed: true,
+        startTimestamp: 1000, source: "ESPN"
+      }],
+      isGameConcluded: (g) => Boolean(g.completed),
+      normalizeTeamKey: (s) => String(s).toLowerCase().replace(/\s+/g, ""),
+      getSportHfa: () => 60,
+      sportPythExp: { basketball: 13.91 },
+      getLeagueScoringBaseline: () => ({ avg: 110, homeAdv: 3 }),
+      toPointsShare: (p) => p,
+      poissonPMF: () => 0,
+      glicko2Step: (p) => p,
+      fitCalibrationTemperature: () => ({ temp: 1.1, bias: 0.02 }),
+      computeReliabilityBins: () => ({ brierCal: 0.2, eceCal: 0.03, bins: [{ rangeLabel: "50-60%", count: 1 }] })
+    };
+    const result = C.runEspnCalibration(deps);
+    assert.equal(result.changed, true);
+    assert.equal(ratingStore.calibration.probCal, result.probCal);
+    assert.equal(result.probCal.temp, 1.1);
+    assert.equal(result.probCal.bias, 0.02);
+    assert.equal(result.probCal.sampleCount, 1);
+    assert.equal(result.probCal.espnCount, 1);
+    assert.equal(result.probCal.fitCount, 1);
+    assert.equal(result.probCal.holdoutCount, 0);
+    assert.equal(result.probCal.evaluationScope, C.EVALUATION_SCOPES.IN_SAMPLE);
+    assert.equal(result.probCal.sourceLabel, "ESPN (1G · 0S)");
+
+    const kept = C.runEspnCalibration({ ratingStore, scores: [], isGameConcluded: () => true });
+    assert.equal(kept.changed, false);
+    assert.equal(kept.probCal, result.probCal);
+  });
+
+  it("loads as a browser global and by require", () => {
+    const sandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "calibration.js"), "utf8"), sandbox);
+    const browserC = sandbox.window.Calibration;
+    assert.ok(browserC, "Expected window.Calibration");
+    assert.equal(browserC.getScopeLabel(browserC.EVALUATION_SCOPES.OUT_OF_SAMPLE, { short: true }), "OOS");
+    assert.equal(browserC.getTargetLabel(browserC.CALIBRATION_TARGETS.SOCCER_POINTS_SHARE), "Soccer points share");
+    assert.ok(Object.isFrozen(browserC));
+    assert.ok(Object.isFrozen(browserC.EVALUATION_SCOPES));
+    assert.ok(Object.isFrozen(browserC.SCOPE_INFO));
+    assert.ok(Object.isFrozen(C));
+  });
+});

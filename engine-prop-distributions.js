@@ -1,0 +1,361 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * engine-prop-distributions.js — Prop Distributions, Bayes Shrinkage, MCMC & Copula (UMD)
+ *
+ * Developer Notes:
+ * - Extracted from quant-engine.js. Requires math, betting math, and player-key helpers from ctx.
+ * - Owns the prop CDF memo cache; resetEngine calls clearCaches().
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.EnginePropDistributions = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createPropDistributions(ctx) {
+  const {
+    _PC,
+    ratingStore,
+    logMath,
+    seededHash,
+    mulberry32,
+    sampleStandardNormal,
+    samplePoisson,
+    sampleGamma,
+    sampleNegBin,
+    poissonBinomialPMF,
+    clamp,
+    clampProb,
+    normalCDF,
+    probit,
+    logGamma,
+    poissonPMF,
+    poissonCDF,
+    negBinPMF,
+    negBinomialCDF,
+    logNormalCDF,
+    projectCorrelationToPSD,
+    canonicalPlayerKey,
+    normalizePlayerStatKey,
+    LruMap,
+    choleskyDecompose,
+    studentTQuantile
+  } = ctx;
+  const cdfMemoCache = new LruMap(8000);
+
+  const PROP_DIST_EXPLICIT = new Map(Object.entries({
+    goals: "POISSON", home_runs: "POISSON", aces: "POISSON", touchdowns: "POISSON",
+    steals: "POISSON", blocks: "POISSON", threes: "POISSON", hits: "POISSON", rbis: "POISSON", strikeouts: "POISSON",
+    dunks: "POISSON", fg_made: "POISSON_BINOMIAL", two_pt_made: "POISSON_BINOMIAL",
+    quarters_3pt: "POISSON_BINOMIAL", quarters_5pt: "POISSON_BINOMIAL",
+    assists: "NEGBIN", rebounds: "NEGBIN", shots_on_goal: "NEGBIN", shots_on_target: "NEGBIN",
+    saves: "NEGBIN", receptions: "NEGBIN", total_bases: "NEGBIN", tackles: "NEGBIN", clearances: "NEGBIN",
+    passing_yards: "LOGNORMAL", rushing_yards: "LOGNORMAL", receiving_yards: "LOGNORMAL"
+  }));
+  function selectPropDistribution(market = "", override = "AUTO", projection = null, sport = "") {
+    if (override && override !== "AUTO") return override;
+    const norm = normalizePlayerStatKey(market, sport);
+    if (PROP_DIST_EXPLICIT.has(norm)) return PROP_DIST_EXPLICIT.get(norm);
+    const m = String(market).toUpperCase();
+    if (/QUARTERS WITH|FG MADE|FREE THROWS MADE|TWO POINTERS MADE|FIELD GOALS MADE/.test(m)) return "POISSON_BINOMIAL";
+    if (/\b(YARDS|YDS|LONGEST)\b/.test(m)) return "LOGNORMAL";
+    if (/\b(ASSISTS|REBOUNDS|STRIKEOUTS|SHOTS ON GOAL|SOG|SHOTS ON TARGET|SAVES|RECEPTIONS|TOTAL BASES|TACKLES|CLEARANCES|PASSES ATTEMPTED|DRIBBLES|PUNCHES)\b/.test(m)) return "NEGBIN";
+    if (/\b(GOALS|HOME RUNS|HR|ACES|TOUCHDOWNS|TD|STEALS|BLOCKS|3-PT|3PM|THREES|HITS|RBI|DUNKS|FOULS|TURNOVERS)\b/.test(m)) return "POISSON";
+    if (sport === "esports" && /KILLS/.test(m)) return "NEGBIN";
+    return "NORMAL";
+  }
+
+  function buildPoissonBinomialTrials(meanProj, line, sport = "", market = "") {
+    const m = String(market).toUpperCase();
+    let nTrials = 4;
+    if (/QUARTERS/.test(m)) nTrials = 4;
+    else if (/3-PT|FG MADE|FREE THROWS/.test(m)) nTrials = Math.max(4, Math.min(24, Math.round(Math.max(meanProj, line) * 2.1)));
+    else if (/KILLS/.test(m) && sport === "esports") nTrials = 12;
+    else nTrials = Math.max(4, Math.min(18, Math.round(Math.max(meanProj, line) * 1.8)));
+    const avgP = clamp(meanProj / nTrials, 0.04, 0.94);
+    const probs = [];
+    for (let i = 0; i < nTrials; i++) {
+      const tilt = ((i / Math.max(1, nTrials - 1)) - 0.5) * 0.16;
+      probs.push(clamp(avgP + tilt, 0.02, 0.96));
+    }
+    return probs;
+  }
+
+  function computePropOverUnderProb({ line, projection, sd, market, sport = "", distOverride = "AUTO", rSpecific = null }) {
+    const safeLine = Number.isFinite(Number(line)) ? Number(line) : 0;
+    const safeProj = Number.isFinite(Number(projection)) ? Math.max(0.01, Number(projection)) : Math.max(0.01, safeLine);
+    const dist = selectPropDistribution(market, distOverride, safeProj, sport);
+    const safeSd = Number.isFinite(Number(sd)) && Number(sd) > 0 ? Number(sd) : Math.max(0.5, Math.abs(safeLine) * 0.16);
+    const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
+    const marketTag = String(market || "").trim().toLowerCase();
+    const memoKey = `${dist}|${marketTag}|${sport}|${safeLine.toFixed(4)}|${safeProj.toFixed(4)}|${safeSd.toFixed(4)}|${rTag}`;
+    if (cdfMemoCache.has(memoKey)) return cdfMemoCache.get(memoKey);
+
+    let overProb, pushProb = 0;
+    const isWholeLine = Math.abs(safeLine - Math.round(safeLine)) < 1e-9, kFloor = Math.floor(safeLine);
+    if (dist === "POISSON_BINOMIAL") {
+      const trials = buildPoissonBinomialTrials(safeProj, safeLine, sport, market);
+      const pmf = poissonBinomialPMF(trials);
+      if (isWholeLine) {
+        const kInt = Math.round(safeLine);
+        pushProb = (kInt >= 0 && kInt < pmf.length) ? pmf[kInt] : 0;
+        let cdf = 0; for (let i = 0; i <= Math.min(kInt, pmf.length - 1); i++) cdf += pmf[i];
+        overProb = Math.max(0, 1 - cdf) / Math.max(1e-6, 1 - pushProb);
+      } else {
+        let cdf = 0; for (let i = 0; i <= Math.min(kFloor, pmf.length - 1); i++) cdf += pmf[i];
+        overProb = 1 - cdf;
+      }
+    } else if (dist === "POISSON") {
+      if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = poissonPMF(kInt, safeProj); overProb = Math.max(0, 1 - poissonCDF(kInt, safeProj)) / Math.max(1e-6, 1 - pushProb); }
+      else overProb = 1 - poissonCDF(kFloor, safeProj);
+    } else if (dist === "NEGBIN") {
+      const spfR = Number(rSpecific);
+      const varNB = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0) ? Math.max(safeProj * 1.12, safeProj + (safeProj * safeProj) / spfR) : Math.max(safeProj * 1.2, safeSd * safeSd);
+      if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = negBinPMF(kInt, safeProj, varNB); overProb = Math.max(0, 1 - negBinomialCDF(kInt, safeProj, varNB)) / Math.max(1e-6, 1 - pushProb); }
+      else overProb = 1 - negBinomialCDF(kFloor, safeProj, varNB);
+    } else if (dist === "LOGNORMAL") overProb = 1 - logNormalCDF(safeLine, safeProj, safeSd);
+    else overProb = 1 - normalCDF(safeLine, safeProj, safeSd);
+
+    const clampedOver = clampProb(overProb), underProb = clampProb(1 - clampedOver);
+    const equation = dist === "POISSON_BINOMIAL" ? `P(X > ${safeLine}) via Poisson-Binomial(μ=${safeProj.toFixed(2)})`
+      : dist === "POISSON" ? `P(X > ${safeLine}) via Poisson(λ=${safeProj.toFixed(2)})`
+      : dist === "NEGBIN" ? `P(X > ${safeLine}) via NegBin(μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
+      : dist === "LOGNORMAL" ? `1 - Φ_LN(${safeLine}; μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
+      : `1 - Φ((${safeLine} - ${safeProj.toFixed(2)}) / ${safeSd.toFixed(2)})`;
+    const res = { dist, overProb: clampedOver, underProb, pushProb: Number(pushProb.toFixed(4)), equation };
+    cdfMemoCache.set(memoKey, res);
+    return res;
+  }
+
+  const SPORT_BAYES_KAPPA = {
+    basketball: 5.0, football: 3.0, hockey: 6.0, baseball: 8.0,
+    soccer: 5.0, tennis: 4.0, mma: 2.5, boxing: 2.5, golf: 4.0, racing: 4.0, esports: 4.0
+  };
+  function computeEwmaMean(vals = [], alpha = 0.25) {
+    if (!vals.length) return NaN;
+    let ewma = vals[0];
+    for (let i = 1; i < vals.length; i++) ewma = alpha * vals[i] + (1 - alpha) * ewma;
+    return ewma;
+  }
+
+  function bayesianPropShrinkage({ line, profile, sport, market }) {
+    const kappa = SPORT_BAYES_KAPPA[sport] || 4.5;
+    if (!profile || profile.count < 1) {
+      return { bayesMean: line, priorWeight: 1.0, obsWeight: 0.0 };
+    }
+    const recent = Array.isArray(profile.recentVals) && profile.recentVals.length ? profile.recentVals : [];
+    const ewma = recent.length >= 2 ? computeEwmaMean(recent, 0.25) : profile.avg;
+    const obsMean = recent.length ? (0.65 * ewma + 0.35 * profile.avg) : profile.avg;
+    const nEff = Math.min(24, Math.max(profile.count, recent.length));
+    const obsWeight = nEff / (nEff + kappa);
+    const bayesMean = obsWeight * obsMean + (1 - obsWeight) * line;
+    return { bayesMean, priorWeight: 1 - obsWeight, obsWeight };
+  }
+
+  function runMcmcPropPosterior({ line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "" }) {
+    if (dist === "POISSON_BINOMIAL") {
+      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market: "", sport, distOverride: dist });
+      return { postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd, mcmcOverProb: analytic.overProb, rHat: null, converged: false, disabledReason: "Poisson-binomial posterior requires explicit trial likelihood" };
+    }
+    const priorMean = Math.max(0.05, bayesMean);
+    const priorSd = Math.max(0.5, sd * 1.5);
+    const obs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
+    const obsSd = Math.max(0.35, sd);
+    const stepSd = Math.max(0.15, obsSd * 0.35);
+    const isDiscrete = dist === "POISSON" || dist === "NEGBIN" || dist === "POISSON_BINOMIAL";
+    const isWholeLine = Math.abs(Number(line) - Math.round(Number(line))) < 1e-9;
+
+    const runChain = (initTheta, salt) => {
+      const rng = mulberry32(seededHash(seedKey + salt));
+      let theta = Math.max(0.05, initTheta);
+      const obsVar = Math.max(0.15, obsSd * obsSd);
+      const logPost = (th) => {
+        if (th <= 0 && !/k\/d/i.test(seedKey)) return -1e9;
+        const safeTh = Math.max(0.05, th);
+        let lp = -0.5 * Math.pow((th - priorMean) / priorSd, 2);
+        for (let i = 0; i < obs.length; i++) {
+          const y = Math.max(0, obs[i]);
+          if (dist === "POISSON" || dist === "POISSON_BINOMIAL") {
+            const k = Math.round(y);
+            lp += k * Math.log(safeTh) - safeTh - logGamma(k + 1);
+          } else if (dist === "NEGBIN") {
+            const k = Math.round(y);
+            const vNB = Math.max(safeTh * 1.15, obsVar);
+            const rNB = Math.max(0.05, (safeTh * safeTh) / (vNB - safeTh));
+            const pNB = rNB / (rNB + safeTh);
+            lp += (logGamma(k + rNB) - logGamma(k + 1) - logGamma(rNB)) + rNB * Math.log(pNB) + k * Math.log(1 - pNB);
+          } else if (dist === "LOGNORMAL") {
+            const yPos = Math.max(0.05, y);
+            const sig2 = Math.log(1 + obsVar / (safeTh * safeTh));
+            const muL = Math.log(safeTh) - 0.5 * sig2;
+            lp -= 0.5 * Math.pow(Math.log(yPos) - muL, 2) / sig2 + Math.log(yPos) + 0.5 * Math.log(sig2);
+          } else {
+            lp -= 0.5 * Math.pow((obs[i] - th) / obsSd, 2);
+          }
+        }
+        return lp;
+      };
+      let curLp = logPost(theta), overHits = 0, pushHits = 0;
+      const draws = [];
+      for (let s = 0; s < 240; s++) {
+        const propTh = theta + sampleStandardNormal(rng) * stepSd;
+        const propLp = logPost(propTh);
+        if (Math.log(Math.max(1e-9, rng())) < propLp - curLp) { theta = propTh; curLp = propLp; }
+        if (s >= 80) {
+          draws.push(theta);
+          const safeTh = Math.max(0.05, theta);
+          let yDraw;
+          if (dist === "POISSON") yDraw = samplePoisson(rng, safeTh);
+          else if (dist === "NEGBIN") yDraw = sampleNegBin(rng, safeTh, obsSd * obsSd);
+          else if (dist === "LOGNORMAL") {
+            const sig2 = Math.log(1 + (obsSd * obsSd) / (safeTh * safeTh));
+            yDraw = Math.exp(Math.log(safeTh) - 0.5 * sig2 + sampleStandardNormal(rng) * Math.sqrt(sig2));
+          } else yDraw = theta + sampleStandardNormal(rng) * obsSd;
+          if (yDraw > line) overHits++;
+          else if (isDiscrete && isWholeLine && yDraw === Math.round(Number(line))) pushHits++;
+        }
+      }
+      return { draws, overHits, pushHits };
+    };
+
+    const c1 = runChain(bayesMean * 0.85, "|mcmc1");
+    const c2 = runChain(bayesMean * 1.15, "|mcmc2");
+    const n = c1.draws.length;
+    const m1 = c1.draws.reduce((a, b) => a + b, 0) / n;
+    const m2 = c2.draws.reduce((a, b) => a + b, 0) / n;
+    const grandMean = 0.5 * (m1 + m2);
+    const B = n * (Math.pow(m1 - grandMean, 2) + Math.pow(m2 - grandMean, 2));
+    const w1 = c1.draws.reduce((a, b) => a + Math.pow(b - m1, 2), 0) / Math.max(1, n - 1);
+    const w2 = c2.draws.reduce((a, b) => a + Math.pow(b - m2, 2), 0) / Math.max(1, n - 1);
+    const W = Math.max(1e-8, 0.5 * (w1 + w2));
+    const rHat = Number(Math.sqrt((((n - 1) / n) * W + (1 / n) * B) / W).toFixed(3));
+    const converged = rHat <= 1.1;
+    if (!converged) logMath(`[MCMC] rHat=${rHat} for ${seedKey} — chains may not have converged`, "warn");
+    const draws = [...c1.draws, ...c2.draws].sort((a, b) => a - b);
+    return {
+      postMean: grandMean,
+      ciLow: draws[Math.floor(draws.length * 0.05)] ?? bayesMean,
+      ciHigh: draws[Math.floor(draws.length * 0.95)] ?? bayesMean,
+      mcmcOverProb: clampProb((c1.overHits + c2.overHits) / Math.max(1, (2 * n) - (c1.pushHits + c2.pushHits))),
+      rHat,
+      converged
+    };
+  }
+
+  function runPropMonteCarlo({ line, projection, sd, sport, dist, market = "", seedKey, trials = 500 }) {
+    const rng = mulberry32(seededHash(seedKey + "|mc"));
+    let overCount = 0, pushCount = 0, sumY = 0;
+    const safeMean = Math.max(0.05, projection);
+    const safeSd = Math.max(0.25, sd);
+    const logSig2 = Math.log(1 + (safeSd * safeSd) / (safeMean * safeMean));
+    const logMu = Math.log(safeMean) - 0.5 * logSig2;
+    const logSig = Math.sqrt(logSig2);
+    const pbTrials = dist === "POISSON_BINOMIAL"
+      ? buildPoissonBinomialTrials(safeMean, line, sport, market)
+      : null;
+    const isDiscrete = dist === "POISSON" || dist === "NEGBIN" || dist === "POISSON_BINOMIAL";
+    const isWholeLine = Math.abs(Number(line) - Math.round(Number(line))) < 1e-9;
+    const roundedLine = Math.round(Number(line));
+    let cachedZ = null;
+    for (let i = 0; i < trials; i++) {
+      let y;
+      if (dist === "LOGNORMAL") {
+        const z = (cachedZ !== null) ? -cachedZ : (cachedZ = sampleStandardNormal(rng));
+        if (i % 2 === 1) cachedZ = null;
+        y = Math.exp(logMu + z * logSig);
+      } else if (dist === "POISSON") {
+        y = samplePoisson(rng, safeMean);
+      } else if (dist === "NEGBIN") {
+        y = sampleNegBin(rng, safeMean, safeSd * safeSd);
+      } else if (dist === "POISSON_BINOMIAL") {
+        let s = 0;
+        for (const p of pbTrials) if (rng() < p) s++;
+        y = s;
+      } else {
+        const z = (cachedZ !== null) ? -cachedZ : (cachedZ = sampleStandardNormal(rng));
+        if (i % 2 === 1) cachedZ = null;
+        y = safeMean + z * safeSd;
+      }
+      sumY += y;
+      if (y > line) overCount++;
+      else if (isDiscrete && isWholeLine && y === roundedLine) pushCount++;
+    }
+    const denom = Math.max(1, trials - pushCount);
+    return { mcOverProb: clampProb(overCount / denom), mcMean: sumY / trials, mcPushProb: Number((pushCount / trials).toFixed(4)) };
+  }
+
+  function simulateCorrelatedPropsCopula(legs = [], {trials = 2000, df = 6, seedKey = "copula"} = {}) {
+    if (!Array.isArray(legs)) throw new TypeError("legs must be an array");
+    trials = Math.floor(Number(trials));
+    if (!Number.isFinite(trials) || trials < 100 || trials > 100000) throw new RangeError("trials must be 100..100000");
+    const m = legs.length;
+    if (m > 64) throw new RangeError("At most 64 copula legs supported");
+    if (!m) return {jointWinProb:0, independentProb:0, copulaLiftPct:0, legWinProbs:[], minEigBefore:1};
+    const probs = legs.map(l => {
+      if (!l || l.line === null || l.line === "" || !Number.isFinite(Number(l.line)) || l.projection === null || l.projection === "" || !Number.isFinite(Number(l.projection))) throw new TypeError("Each leg needs a real line and projection");
+      const res = computePropOverUnderProb({line:Number(l.line), projection:Number(l.projection), sd:l.sd, market:l.market || "", sport:l.sport || "", distOverride:l.dist || "AUTO", rSpecific:l.rSpecific});
+      // Joint win means every leg wins outright; pushes are not wins.
+      return (String(l.side || "OVER").toUpperCase() === "UNDER" ? res.underProb : res.overProb) * (1 - res.pushProb);
+    });
+    const R = new Float64Array(m*m);
+    let empiricalPairs = 0, totalPairs = 0;
+    for (let i=0;i<m;i++) {
+      R[i*m+i]=1;
+      for(let j=i+1;j<m;j++) {
+        const a=legs[i], b=legs[j];
+        const sameGame = a.gameId && a.gameId === b.gameId;
+        const samePlayer = canonicalPlayerKey(a.player) && canonicalPlayerKey(a.player) === canonicalPlayerKey(b.player);
+        let rho = sameGame ? (samePlayer ? 0.55 : (a.team && a.team === b.team ? 0.18 : 0.08)) : 0;
+        if(sameGame && samePlayer && normalizePlayerStatKey(a.market,a.sport) === normalizePlayerStatKey(b.market,b.sport)) {
+          rho=0.9999;
+        } else if (sameGame && _PC?.estimateEmpiricalLegCorrelation) {
+          const emp = _PC.estimateEmpiricalLegCorrelation(a, b, {
+            ratingStore, canonicalPlayerKey, normalizePlayerStatKey, structuralPrior: rho
+          });
+          rho = emp.rho;
+          if (emp.empirical) empiricalPairs++;
+        }
+        totalPairs++;
+        const opp = String(a.side || "OVER").toUpperCase() !== String(b.side || "OVER").toUpperCase();
+        if(opp) rho=-rho;
+        R[i*m+j]=R[j*m+i]=rho;
+      }
+    }
+    const psd=projectCorrelationToPSD(R,m,1e-6), L=choleskyDecompose(psd.matrix,m);
+    const nu = (df !== null && df !== undefined && Number.isFinite(Number(df)) && Number(df) >= 2) ? Number(df) : null;
+    const copulaFamily = nu !== null ? "STUDENT_T" : "GAUSSIAN";
+    const rng=mulberry32(seededHash(seedKey)), hits=new Int32Array(m);
+    const thresholds=probs.map(p => nu !== null ? studentTQuantile(p, nu) : probit(p));
+    let joint=0;
+    for(let t=0;t<trials;t++) {
+      const z=Array.from({length:m},()=>sampleStandardNormal(rng));
+      const scale = nu !== null ? Math.sqrt(nu / Math.max(1e-9, sampleGamma(rng, 0.5 * nu, 2))) : 1;
+      let all=true;
+      for(let i=0;i<m;i++) {
+        let v=0; for(let j=0;j<=i;j++) v+=L[i*m+j]*z[j];
+        const win=(v * scale)<thresholds[i]; if(win) hits[i]++; else all=false;
+      }
+      if(all) joint++;
+    }
+    const independentProb=probs.reduce((a,b)=>a*b,1), jointWinProb=joint/trials;
+    return {jointWinProb, independentProb, copulaLiftPct:independentProb ? 100*(jointWinProb-independentProb)/independentProb : 0,
+      legWinProbs:Array.from(hits,h=>h/trials), targetLegWinProbs:probs, minEigBefore:psd.minEigBefore, projected:psd.projected,
+      copulaFamily, df: nu, requestedDf:df, correlationSource: empiricalPairs > 0 ? "EMPIRICAL_SHRINKAGE" : "HEURISTIC_NOT_FITTED", empiricalPairs, totalPairs, settlement:"ALL_LEGS_OUTRIGHT_WIN", standardError:Math.sqrt(jointWinProb*(1-jointWinProb)/trials)};
+  }
+
+    function clearCaches() { cdfMemoCache.clear(); }
+    return Object.freeze({
+      selectPropDistribution,
+      computePropOverUnderProb,
+      bayesianPropShrinkage,
+      runMcmcPropPosterior,
+      runPropMonteCarlo,
+      simulateCorrelatedPropsCopula,
+      clearCaches
+    });
+  }
+
+  return Object.freeze({ createPropDistributions });
+});

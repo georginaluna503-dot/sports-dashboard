@@ -1,0 +1,264 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-render.js — Dashboard Language, KPI & Full Re-Render Loop (UMD)
+ *
+ * Developer Notes:
+ * - Extracted from app-ui.js. Receives live state and renderer wrappers from ctx.
+ * - Owns the tab visibility list (markets, props, live, lab, ledger, sources).
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiRender = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createRenderTools(ctx) {
+    const {
+      ALL_ESPN_LEAGUES,
+      CAL,
+      SPORT_CONFIG,
+      buildScoreLookupIndex,
+      cmpNullableNum,
+      cmpNullableOdds,
+      escapeHtml,
+      evaluateAllMatchups,
+      getGameTimeMs,
+      getSportEmoji,
+      isGameLive,
+      isGamePlayingSoon,
+      isPropGameConcluded,
+      ratingStore,
+      renderBetBetterPage,
+      renderBetLedger,
+      renderCalendarTab,
+      renderCharts,
+      renderDataSourcesTab,
+      renderFuturesTab,
+      renderGolfTab,
+      renderLab,
+      renderLiveScoresTab,
+      renderMarketsTable,
+      renderPropMarketPills,
+      renderPropsTable,
+      renderProviderSyncBadge,
+      renderRecapAndStandingsTab,
+      state,
+      updateCacheUi
+    } = ctx;
+  const _I18N = (typeof window !== "undefined" && window.DashboardI18n) ? window.DashboardI18n : null;
+  function applyDashboardLanguage(lang = state.lang) {
+    if (_I18N?.applyDashboardLanguage) return _I18N.applyDashboardLanguage(lang, (c) => { state.lang = c; });
+  }
+
+  function renderCalibrationKpis() {
+    if (CAL && typeof CAL.renderCalibrationKpis === "function") {
+      CAL.renderCalibrationKpis(ratingStore.calibration?.probCal, document);
+    }
+  }
+
+  function renderAll() {
+    document.querySelectorAll(".sport-pill").forEach(btn => {
+      const active = btn.dataset.sport === state.sportCat;
+      btn.className = active
+        ? "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#A8C7FA] px-3 py-1.5 text-[#062E6F] text-xs font-semibold transition"
+        : "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white";
+    });
+    const leagueBox = document.getElementById("leaguePills");
+    if (leagueBox) {
+      const visibleLeagues = state.sportCat === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === state.sportCat);
+      const btns = [{ label: "ALL", text: "All Leagues" }, ...visibleLeagues.map(l => ({ label: l.label, text: l.label }))];
+      const golfStatPill = state.sportCat === "golf"
+        ? `<button type="button" id="btnSubbarGolfStats" class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${state.activeTab === "golf" ? "bg-emerald-500 text-slate-950" : "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"}">⛳ Golf Stats &amp; Sim</button>`
+        : "";
+      leagueBox.innerHTML = golfStatPill + btns.map(b => {
+        const active = state.leagueFilter === b.label;
+        return `<button type="button" data-league="${escapeHtml(b.label)}" class="league-pill rounded px-2 py-0.5 text-[11px] font-semibold transition ${active ? "bg-indigo-500 text-white" : "bg-slate-800/70 text-slate-400 hover:bg-slate-800 hover:text-slate-200"}">${escapeHtml(b.text)}</button>`;
+      }).join("");
+    }
+    document.querySelectorAll(".nav-tab").forEach(btn => {
+      const active = btn.dataset.tab === state.activeTab;
+      btn.className = active
+        ? "nav-tab shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition"
+        : "nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-200";
+    });
+    document.querySelectorAll("#mobileBottomNav [data-mobile-tab]").forEach(btn => {
+      const active = btn.dataset.mobileTab === state.activeTab;
+      btn.classList.toggle("text-sky-300", active);
+      btn.classList.toggle("text-slate-300", !active);
+    });
+    ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
+
+    const emojiEl = document.getElementById("sportEmojiBox");
+    if (emojiEl) emojiEl.textContent = getSportEmoji(state.sportCat);
+    const mwEl = document.getElementById("inputModelWeight");
+    if (mwEl) { mwEl.value = String(Math.round(state.settings.bbWeight * 100)); document.getElementById("lblModelWeight").textContent = `${mwEl.value}%`; }
+    const kmEl = document.getElementById("inputKellyMult");
+    if (kmEl) { kmEl.value = String(Math.round(state.settings.kellyMult * 100)); const lblKm = document.getElementById("lblKellyMult"); if (lblKm) lblKm.textContent = `${(Number.isFinite(Number(state.settings?.kellyMult)) ? Number(state.settings.kellyMult) : 0.25).toFixed(2)}x`; }
+    const meEl = document.getElementById("selectMinEdge");
+    if (meEl && meEl.value !== String(state.settings.minEdge)) meEl.value = String(state.settings.minEdge);
+    const sbEl = document.getElementById("selectSportsbook");
+    if (sbEl && state.filters.sportsbook && sbEl.value !== state.filters.sportsbook) sbEl.value = state.filters.sportsbook;
+    document.getElementById("dataTerminalPanel")?.classList.toggle("hidden", !state.terminalVisible);
+    document.getElementById("toggleTerminalLabel").textContent = state.terminalVisible ? "Hide Terminal" : "Show Terminal";
+    document.getElementById("dataSourceBadge").textContent = state.dataSource;
+    renderProviderSyncBadge();
+    document.getElementById("statusMessage").textContent =
+      `Showing ${state.sportCat === "all" ? "all 11 sports" : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;
+
+    const evaluatedMarkets = evaluateAllMatchups();
+    const filteredMarkets = evaluatedMarkets.filter(m => {
+      if (state.sportCat !== "all" && m.sport !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      if (state.filters.playingSoonOnly && !isGamePlayingSoon(m, 3) && !isGameLive(m)) return false;
+      if (m.bestEdgePct < state.settings.minEdge) return false;
+      const ouF = state.filters.teamOu || "ALL";
+      if (ouF === "TEAM_REC" && Math.max(m.homeOuProb, m.awayOuProb) < 0.55) return false;
+      if (ouF === "TEAM_OVER" && m.homeOuSide !== "OVER" && m.awayOuSide !== "OVER") return false;
+      if (ouF === "TEAM_UNDER" && m.homeOuSide !== "UNDER" && m.awayOuSide !== "UNDER") return false;
+      if (ouF === "GAME_REC" && m.gameOuProb < 0.55) return false;
+      if (state.filters.marketSearch && state.filters.marketSearch.trim()) {
+        const tokens = state.filters.marketSearch.trim().toLowerCase().split(/\s+/);
+        const hay = `${m.away} ${m.awayFull} ${m.home} ${m.homeFull} ${m.league} ${m.espnLeague || ""} ${m.sport} ${SPORT_CONFIG[m.sport]?.label || ""} ${m.bookName || ""} ${m.mlRecTeam || ""} ${m.spRecTeam || ""}`.toLowerCase();
+        if (!tokens.every(tok => hay.includes(tok))) return false;
+      }
+      return true;
+    });
+    const mSort = state.tableSort.markets;
+    filteredMarkets.sort((a, b) => {
+      const dir = mSort.dir === "asc" ? 1 : -1;
+      if (mSort.col === "matchup") return dir * `${a.awayFull || a.away}@${a.homeFull || a.home}`.localeCompare(`${b.awayFull || b.away}@${b.homeFull || b.home}`);
+      if (mSort.col === "projTotal") return dir * ((a.sim.simAwayScore + a.sim.simHomeScore) - (b.sim.simAwayScore + b.sim.simHomeScore));
+      if (mSort.col === "mlOdds") return dir * (Math.max(a.mlHomeProb ?? a.mlRecProb, a.mlAwayProb ?? (1 - a.mlRecProb)) - Math.max(b.mlHomeProb ?? b.mlRecProb, b.mlAwayProb ?? (1 - b.mlRecProb)));
+      if (mSort.col === "mlProb") return dir * (Math.max(a.mlHomeProb ?? a.mlRecProb, a.mlAwayProb ?? (1 - a.mlRecProb)) - Math.max(b.mlHomeProb ?? b.mlRecProb, b.mlAwayProb ?? (1 - b.mlRecProb)));
+      if (mSort.col === "spread") return cmpNullableNum(a.effHomeSpread, b.effHomeSpread, dir);
+      if (mSort.col === "spProb") return dir * (Math.max(a.spHomeCov ?? 0, a.spAwayCov ?? 0) - Math.max(b.spHomeCov ?? 0, b.spAwayCov ?? 0));
+      if (mSort.col === "ouProb") return dir * (Math.max(a.awayOuProb, a.homeOuProb) - Math.max(b.awayOuProb, b.homeOuProb));
+      if (mSort.col === "kelly") return dir * (a.bestKelly - b.bestKelly);
+      if (mSort.col === "edge") return dir * (a.bestEdgePct - b.bestEdgePct);
+      const mode = state.filters.sortMarkets;
+      if (mode === "EDGE_DESC") return b.bestEdgePct - a.bestEdgePct;
+      if (mode === "KELLY_DESC") return b.bestKelly - a.bestKelly;
+      if (mode === "OU_PROB_DESC") return Math.max(b.gameOuProb, b.homeOuProb, b.awayOuProb) - Math.max(a.gameOuProb, a.homeOuProb, a.awayOuProb);
+      if (mode === "TIME_ASC") return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
+      if (mode === "TIME_DESC") return (getGameTimeMs(b, 0) - getGameTimeMs(a, 0)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
+      if (mode === "ML_ODDS_ASC") return cmpNullableOdds(a.mlRecOdds, b.mlRecOdds, 1);
+      if (mode === "ML_ODDS_DESC") return cmpNullableOdds(a.mlRecOdds, b.mlRecOdds, -1);
+      if (mode === "CAT_LEAGUE") {
+        return String(a.sport).localeCompare(String(b.sport))
+          || String(a.league).localeCompare(String(b.league))
+          || (getGameTimeMs(a) - getGameTimeMs(b));
+      }
+      return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
+    });
+
+    const bookSelAll = document.getElementById("filterPropBook");
+    if (bookSelAll) {
+      const existingOpts = new Set(Array.from(bookSelAll.options).map(o => o.value));
+      for (const p of state.props) {
+        if (p?.sportsbook && !existingOpts.has(p.sportsbook)) {
+          const opt = document.createElement("option");
+          opt.value = p.sportsbook; opt.textContent = p.sportsbook;
+          bookSelAll.appendChild(opt);
+          existingOpts.add(p.sportsbook);
+        }
+      }
+    }
+    const activeScoreIdx = buildScoreLookupIndex(state.scores);
+    const baseBookSportProps = state.props.filter(p => {
+      if (isPropGameConcluded(p, activeScoreIdx)) return false;
+      if (state.sportCat !== "all" && p.sport !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      if (state.filters.propBook !== "ALL" && (p.sportsbook || "ESPN BET") !== state.filters.propBook) return false;
+      return true;
+    });
+
+    const marketCounts = new Map();
+    for (const p of baseBookSportProps) {
+      marketCounts.set(p.market, (marketCounts.get(p.market) || 0) + 1);
+    }
+    if (state.filters.propMarket !== "ALL" && !marketCounts.has(state.filters.propMarket)) {
+      state.filters.propMarket = "ALL";
+    }
+    renderPropMarketPills(marketCounts, baseBookSportProps.length);
+
+    const filteredProps = baseBookSportProps.filter(p => {
+      if (state.filters.propSignal === "HIGH_HIT" && !(p.signal !== "PASS" && (p.hitRate >= 60 || (p.chosenProb >= 0.58 && p.evPct >= 2)))) return false;
+      if (state.filters.propSignal === "OVER" && p.signal !== "OVER") return false;
+      if (state.filters.propSignal === "UNDER" && p.signal !== "UNDER") return false;
+      if (state.filters.propSignal === "ACTIONABLE" && p.signal === "PASS") return false;
+      if (state.filters.propMarket !== "ALL" && p.market !== state.filters.propMarket) return false;
+      if (state.filters.propSearch) {
+        const q = state.filters.propSearch.toLowerCase();
+        if (!`${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+    const pSort = state.tableSort.props;
+    filteredProps.sort((a, b) => {
+      const dir = pSort.dir === "asc" ? 1 : -1;
+      if (pSort.col === "player") return dir * String(a.player).localeCompare(String(b.player));
+      if (pSort.col === "espn") return dir * ((a.espnResolved ? 1 : 0) - (b.espnResolved ? 1 : 0));
+      if (pSort.col === "avg") return dir * ((a.seasonAvg || 0) - (b.seasonAvg || 0));
+      if (pSort.col === "line") return dir * ((a.line || 0) - (b.line || 0));
+      if (pSort.col === "projection") return dir * ((a.projection || 0) - (b.projection || 0));
+      if (pSort.col === "prob") return dir * (a.chosenProb - b.chosenProb);
+      if (pSort.col === "hit") return dir * (a.hitRate - b.hitRate);
+      if (pSort.col === "signal") return dir * String(a.signal).localeCompare(String(b.signal));
+      const evNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) ? Number(v) : -Infinity;
+      if (pSort.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player)));
+      if (pSort.col === "ev") return dir * (evNum(a.evPct) - evNum(b.evPct));
+      const mode = state.filters.sortProps;
+      if (mode === "TIME_ASC") return (getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
+      if (mode === "TIME_DESC") return (getGameTimeMs(b, 0) - getGameTimeMs(a, 0)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
+      if (mode === "EV_DESC") return evNum(b.evPct) - evNum(a.evPct);
+      if (mode === "PROB_DESC") return b.chosenProb - a.chosenProb;
+      if (mode === "HIT_DESC") return b.hitRate - a.hitRate;
+      if (mode === "CAT_LEAGUE") return String(a.sport).localeCompare(String(b.sport)) || String(a.league).localeCompare(String(b.league)) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player));
+      return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
+    });
+
+    const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${new Set(ALL_ESPN_LEAGUES.map(l => l.sportCat)).size} sports · ${ALL_ESPN_LEAGUES.length} leagues`;
+    document.getElementById("kpiGames").textContent = String(filteredMarkets.length);
+    document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
+    const topWinProb = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);
+    document.getElementById("kpiTopEdge").textContent = topWinProb > 0 ? `Top Win Prob: ${(topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —";
+    document.getElementById("kpiProps").textContent = String(filteredProps.length);
+    document.getElementById("kpiPropSplit").textContent = `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
+
+    renderCalibrationKpis();
+
+    // Update Live tab nav badge cheaply; only render full DOM for the active tab
+    const liveNavCount = (state.scores || []).filter(g => isGameLive(g)).length;
+    const liveBadgeEl = document.getElementById("liveTabBadge");
+    if (liveBadgeEl) liveBadgeEl.textContent = String(liveNavCount);
+    const liveDotEl = document.getElementById("liveNavDot");
+    if (liveDotEl) liveDotEl.className = liveNavCount ? "h-2 w-2 rounded-full bg-emerald-400 animate-pulse" : "h-2 w-2 rounded-full bg-slate-500";
+
+    if (state.activeTab === "live") renderLiveScoresTab();
+    else if (state.activeTab === "markets") { renderMarketsTable(filteredMarkets); renderCharts(filteredMarkets); }
+    else if (state.activeTab === "props") renderPropsTable(filteredProps);
+    else if (state.activeTab === "betbetter") renderBetBetterPage(filteredMarkets);
+    else if (state.activeTab === "calendar") renderCalendarTab();
+    else if (state.activeTab === "recap") renderRecapAndStandingsTab();
+    else if (state.activeTab === "golf") renderGolfTab();
+    else if (state.activeTab === "futures") renderFuturesTab();
+    else if (state.activeTab === "lab") { renderLab(); renderCharts(filteredMarkets); }
+    else if (state.activeTab === "ledger") renderBetLedger();
+    else if (state.activeTab === "sources") { renderDataSourcesTab(); window.ComplianceCredits?.renderComplianceSection(document.getElementById("complianceCreditsSection")); }
+    updateCacheUi();
+    window.ComplianceCredits?.renderFooterBanner(document.getElementById("dashboardComplianceFooter"));
+    applyDashboardLanguage(state.lang);
+  }
+
+
+    return Object.freeze({
+      applyDashboardLanguage,
+      renderCalibrationKpis,
+      renderAll
+    });
+  }
+
+  return Object.freeze({ createRenderTools });
+});
