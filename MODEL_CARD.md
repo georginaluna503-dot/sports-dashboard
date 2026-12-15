@@ -52,9 +52,10 @@ the dashboard already reads:
 - De-vigging: `noVigMultiWay` fits a power-probability model with Newton-Raphson;
   `noVigTwoWay` uses the same method. Asymmetric odds keep the overround without
   the equal-margin shortcut.
-- Antithetic Monte Carlo: game simulators pair each normal draw z with -z for
-  the same RNG; prop Monte Carlo also uses antithetic pairs for normal and
-  lognormal outcomes.
+- Antithetic Monte Carlo: game simulators pair each independent normal stream
+  z with -z across consecutive trials; home and away shocks stay separate
+  streams. Prop Monte Carlo also uses antithetic pairs for normal and lognormal
+  outcomes.
 - Rating seeding: chronological seeding builds prior team features from
   same-sport past games in one pass, instead of rescanning all past games for
   each game.

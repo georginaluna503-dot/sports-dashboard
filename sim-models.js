@@ -18,23 +18,14 @@
   if (!_TENNIS) throw new Error("sim-models.js requires sim-tennis.js to load first");
   if (!_SOCCER) throw new Error("sim-models.js requires engine-soccer.js to load first");
   const { clamp, clampProb, seededHash, mulberry32, samplePoisson, sampleNegBin } = _MATH;
-  const _rawSampleStandardNormal = _MATH.sampleStandardNormal;
-  /* Antithetic variates: pair every normal draw z with -z for the same RNG. */
-  let _avLastRng = null;
-  let _avToggle = false;
-  let _avCachedZ = 0;
-  function sampleStandardNormal(rng) {
-    if (rng !== _avLastRng) {
-      _avLastRng = rng;
-      _avToggle = false;
-    }
-    if (_avToggle) {
-      _avToggle = false;
-      return -_avCachedZ;
-    }
-    _avCachedZ = _rawSampleStandardNormal(rng);
-    _avToggle = true;
-    return _avCachedZ;
+  const sampleStandardNormal = _MATH.sampleStandardNormal;
+  /* Draw independent normal streams for two consecutive trials. The second
+     trial gets the negated shocks of the first trial for the same stream.
+     Home and away shocks stay separate streams in the same trial. */
+  function drawAntitheticStreams(rng, count) {
+    const first = new Array(count);
+    for (let i = 0; i < count; i++) first[i] = sampleStandardNormal(rng);
+    return [first, first.map(z => -z)];
   }
   const { footballSimSoccerRates, zengmSoccerRates, dcLowScoreWeight, pointsShareFromWinProb } = _SOCCER;
 
@@ -161,10 +152,10 @@
       return rng() < 0.86 ? 3 : 0;
     };
 
-    for (let t = 0; t < nTrials; t++) {
+    const runTrial = (zh, za) => {
       let h = 0, a = 0;
-      const paceH = clamp(1 + sampleStandardNormal(rng) * 0.18, 0.55, 1.55);
-      const paceA = clamp(1 + sampleStandardNormal(rng) * 0.18, 0.55, 1.55);
+      const paceH = clamp(1 + zh * 0.18, 0.55, 1.55);
+      const paceA = clamp(1 + za * 0.18, 0.55, 1.55);
       for (let d = 0; d < nDrives; d++) {
         const resH = simDrive(targetH * paceH, edgeH);
         if (resH < 0) a += 7; else h += resH;
@@ -179,6 +170,11 @@
       if (h > a) hWins++;
       const tot = h + a;
       if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
+    };
+    for (let t = 0; t < nTrials; t += 2) {
+      const [first, second] = drawAntitheticStreams(rng, 2);
+      runTrial(first[0], first[1]);
+      if (t + 1 < nTrials) runTrial(second[0], second[1]);
     }
     return {
       engine: "fbsimcore",
@@ -225,8 +221,8 @@
       return pts;
     };
 
-    for (let t = 0; t < nTrials; t++) {
-      const nP = Math.max(55, Math.round(basePoss + sampleStandardNormal(rng) * 3.1));
+    const runTrial = (zPace) => {
+      const nP = Math.max(55, Math.round(basePoss + zPace * 3.1));
       let h = simHalfPoss(nP, pppH, pTovH);
       let a = simHalfPoss(nP, pppA, pTovA);
       if (h === a) {
@@ -239,6 +235,11 @@
       if (h > a) hWins++;
       const tot = h + a;
       if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
+    };
+    for (let t = 0; t < nTrials; t += 2) {
+      const [first, second] = drawAntitheticStreams(rng, 1);
+      runTrial(first[0]);
+      if (t + 1 < nTrials) runTrial(second[0]);
     }
     return {
       engine: "basket-simulation",
@@ -304,9 +305,10 @@
     const sd = sdMap[sportCat] || 6.0;
     const strength = strengthMap[sportCat] || (sd * 0.42);
     let hWins = 0;
-    for (let t = 0; t < nTrials; t++) {
-      const marginNoise = sampleStandardNormal(rng) * sd;
-      if (diff * strength + marginNoise > 0) hWins++;
+    for (let t = 0; t < nTrials; t += 2) {
+      const [first, second] = drawAntitheticStreams(rng, 1);
+      if (diff * strength + first[0] * sd > 0) hWins++;
+      if (t + 1 < nTrials && diff * strength + second[0] * sd > 0) hWins++;
     }
     return {
       engine: "ZenGM",
@@ -356,18 +358,18 @@
       const effSd = Math.max(0.04, (baseSigma / Math.SQRT2) / basePoss);
       const fhSd = Math.max(1.5, (Number.isFinite(Number(baseSigma)) ? Number(baseSigma) : 10.8) * 0.5);
 
-      for (let i = 0; i < nTrials; i++) {
-        const poss = Math.max(52, Math.round(basePoss + sampleStandardNormal(rng) * possSd));
-        const rateH = clamp(pppH + sampleStandardNormal(rng) * effSd, 0.55, 1.55);
-        const rateA = clamp(pppA + sampleStandardNormal(rng) * effSd, 0.55, 1.55);
-        let h = Math.round(poss * rateH + sampleStandardNormal(rng) * 2.1);
-        let a = Math.round(poss * rateA + sampleStandardNormal(rng) * 2.1);
+      const runTrial = ([zPoss, zRateH, zRateA, zH, zA, zOtH, zOtA, zFh]) => {
+        const poss = Math.max(52, Math.round(basePoss + zPoss * possSd));
+        const rateH = clamp(pppH + zRateH * effSd, 0.55, 1.55);
+        const rateA = clamp(pppA + zRateA * effSd, 0.55, 1.55);
+        let h = Math.round(poss * rateH + zH * 2.1);
+        let a = Math.round(poss * rateA + zA * 2.1);
         const regH = h, regA = a;
         if (h === a) {
           otGames++;
           const otPoss = 10;
-          const otH = Math.round(otPoss * rateH + sampleStandardNormal(rng) * 1.4);
-          const otA = Math.round(otPoss * rateA + sampleStandardNormal(rng) * 1.4);
+          const otH = Math.round(otPoss * rateH + zOtH * 1.4);
+          const otA = Math.round(otPoss * rateA + zOtA * 1.4);
           h += Math.max(0, otH);
           a += Math.max(0, otA);
           if (h === a) { if (rng() < clampProb(0.5 + (pppH - pppA) * 0.8)) h += 2; else a += 2; }
@@ -375,7 +377,7 @@
         sumH += h; sumA += a;
         recordDerivatives(h, a);
         // First-half margin given the regulation margin: mean M/2, SD sigma/2 (no OT bias).
-        if (0.5 * (regH - regA) + sampleStandardNormal(rng) * fhSd > 0) fhHomeWins++;
+        if (0.5 * (regH - regA) + zFh * fhSd > 0) fhHomeWins++;
         if (h > a) homeWins++; else if (h < a) awayWins++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
@@ -385,6 +387,11 @@
           const tot = h + a;
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
+      };
+      for (let i = 0; i < nTrials; i += 2) {
+        const [first, second] = drawAntitheticStreams(rng, 8);
+        runTrial(first);
+        if (i + 1 < nTrials) runTrial(second);
       }
     } else if (sportCat === "football") {
       // Drive-level Monte Carlo simulator (captures NFL/NCAAF key numbers 3, 7, 10, 14)
@@ -405,9 +412,9 @@
         if (u < pTd + pFg + pSafety) return 2;
         return 0;
       };
-      for (let i = 0; i < nTrials; i++) {
-        const multH = clamp(1 + sampleStandardNormal(rng) * 0.22, 0.45, 1.65);
-        const multA = clamp(1 + sampleStandardNormal(rng) * 0.22, 0.45, 1.65);
+      const runTrial = ([zMultH, zMultA, zFh]) => {
+        const multH = clamp(1 + zMultH * 0.22, 0.45, 1.65);
+        const multA = clamp(1 + zMultA * 0.22, 0.45, 1.65);
         let h = 0, a = 0;
         for (let d = 0; d < nDrives; d++) {
           h += driveOutcome(ptsPerDriveH * multH);
@@ -422,7 +429,7 @@
         }
         sumH += h; sumA += a;
         recordDerivatives(h, a);
-        if (0.5 * (regH - regA) + sampleStandardNormal(rng) * fhSd > 0) fhHomeWins++;
+        if (0.5 * (regH - regA) + zFh * fhSd > 0) fhHomeWins++;
         if (h > a) homeWins++; else if (h < a) awayWins++; else ties++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
@@ -432,6 +439,11 @@
           const tot = h + a;
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
+      };
+      for (let i = 0; i < nTrials; i += 2) {
+        const [first, second] = drawAntitheticStreams(rng, 3);
+        runTrial(first);
+        if (i + 1 < nTrials) runTrial(second);
       }
     } else if (sportCat === "soccer" || sportCat === "hockey" || sportCat === "baseball") {
       const lH = Math.max(0.2, Number(lamH) || (projTotal + expectedMargin) * 0.5);
@@ -441,7 +453,7 @@
       const dcMaxW = dcActive ? Math.max(1, 1 - lH * lA * rhoNum, 1 - rhoNum, 1 + lA * rhoNum, 1 + lH * rhoNum) : 1;
       const fhFallbackSd = sportCat === "soccer" ? 1.3 : (sportCat === "hockey" ? 2.2 : 3.2);
       const fhSd = Math.max(1.0, (Number.isFinite(Number(baseSigma)) && Number(baseSigma) > 0 ? Number(baseSigma) : fhFallbackSd) * 0.5);
-      for (let i = 0; i < nTrials; i++) {
+      const runTrial = (zFh) => {
         let h = 0, a = 0;
         for (let tries = 0; tries < 40; tries++) {
           h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + 0.14 * lH)) : samplePoisson(rng, lH);
@@ -449,7 +461,7 @@
           if (!dcActive || rng() <= dcLowScoreWeight(h, a, lH, lA, rhoNum) / dcMaxW) break;
         }
         const regH = h, regA = a;
-        if (0.5 * (regH - regA) + sampleStandardNormal(rng) * fhSd > 0) fhHomeWins++;
+        if (0.5 * (regH - regA) + zFh * fhSd > 0) fhHomeWins++;
         let shootoutOnly = false;
         if (h === a && sportCat === "hockey") {
           // NHL OT/SO resolves the winner; a shootout goal does not count in totals.
@@ -487,6 +499,11 @@
           const tot = h + a - (shootoutOnly ? 1 : 0);
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
+      };
+      for (let i = 0; i < nTrials; i += 2) {
+        const [first, second] = drawAntitheticStreams(rng, 1);
+        runTrial(first[0]);
+        if (i + 1 < nTrials) runTrial(second[0]);
       }
     } else {
       return null;

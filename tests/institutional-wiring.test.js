@@ -80,10 +80,10 @@ describe("Institutional wiring suite", () => {
     assert.ok(Math.abs(row.consensusMeta.marketDispersionSd - direct.marketDispersionSd) < 1e-9);
 
     const a = QE.evaluateAllMatchups([game({
-      id: "g_cons_a", homeMl: -160, awayMl: 140,
+      id: "g_cons_a", homeMl: -130, awayMl: 115,
       allOdds: [
         { providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 },
-        { providerName: "ESPN BET", homeMl: -160, awayMl: 140, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 }
+        { providerName: "ESPN BET", homeMl: -130, awayMl: 115, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 }
       ]
     })])[0];
     const b = QE.evaluateAllMatchups([game({

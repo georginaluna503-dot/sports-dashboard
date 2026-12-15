@@ -1138,4 +1138,42 @@ describe("QuantEngine Regression Suite", () => {
     const neg = QE.solvePortfolioKelly([{ ev: 0.0002, prob: 0.5001, odds: 100, sport: "basketball", gameId: "g-kelly-2", quoteAgeMin: 60 }], 0.25, 0.25)[0];
     assert.equal(neg.portfolioKellyPct, 0, "Post-haircut negative edge must produce zero stake");
   });
+
+  it("pairs antithetic normal streams across trials, not across home and away shocks", () => {
+    const repoRoot = path.join(__dirname, "..");
+    const realMath = require(path.join(repoRoot, "engine-math.js"));
+    const loadSimModels = (rngValue) => {
+      const stubMath = {
+        ...realMath,
+        mulberry32: () => () => rngValue,
+        sampleStandardNormal: () => 1
+      };
+      const sandbox = {
+        window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON,
+        isNaN, isFinite, parseFloat, parseInt,
+        EngineMath: stubMath, SimTennis: {}, EngineSoccer: {}
+      };
+      sandbox.window = sandbox;
+      vm.createContext(sandbox);
+      vm.runInContext(fs.readFileSync(path.join(repoRoot, "sim-models.js"), "utf8"), sandbox);
+      return sandbox.SimModels;
+    };
+
+    const football = loadSimModels(0.55).simulateFbSimCore({
+      featH: { atk: 1, def: 1 }, featA: { atk: 1, def: 1 }, eloH: 1500, eloA: 1500,
+      leagueCode: "NFL", projTotal: 70, expectedMargin: 0, trials: 2, seedKey: "anti-test"
+    });
+    assert.ok(football.avgAway > 30, "Away pace must not be forced opposite to home pace");
+    assert.ok(football.avgHome < 45, "Home pace must be paired across trials, not doubled in every trial");
+    assert.ok(football.overProb > 0.1 && football.overProb < 0.9, "Home and away pace shocks must vary independently");
+
+    const basketball = loadSimModels(0.5).runGameMonteCarloSimulator({
+      awayName: "A", homeName: "H", sportCat: "basketball", leagueCode: "NBA",
+      projTotal: 224, expectedMargin: 0, baseSigma: 10.8, mktTotal: 224, trials: 150, seedKey: "anti-test"
+    });
+    assert.ok(Math.abs(basketball.mcHome - basketball.mcAway) < 5,
+      "Basketball game MC must keep home and away rate shocks independent");
+    assert.ok(basketball.mcOverProb > 0.1 && basketball.mcOverProb < 0.9,
+      "Basketball totals must use paired trial shocks, not alternating within-trial signs");
+  });
 });
