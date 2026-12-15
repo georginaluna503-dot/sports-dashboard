@@ -1,0 +1,140 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-status.js — Terminal Log, Progress Bar & Sync Status Badge (UMD)
+ *
+ * Developer Notes:
+ * - Extracted from app-ui.js. Owns terminal log sequencing/rendering,
+ *   progress bar updates, the provider sync badge and sync status pill.
+ * - Receives live state, league config and escapeHtml as narrow dependencies.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiStatus = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createStatusTools(ctx) {
+    const {
+      state,
+      ALL_ESPN_LEAGUES,
+      escapeHtml
+    } = ctx;
+
+    let _termLogSeq = 0;
+    let _termRafId = null;
+    let _lastRenderedTermSeq = 0;
+
+    function renderProviderSyncBadge() {
+      const el = document.getElementById("providerSyncBadge");
+      if (!el) return;
+      const ps = state.providerSync;
+      const chip = (label, item) => {
+        const cls = item.status === "ok"
+          ? "text-emerald-400"
+          : item.status === "warn"
+            ? "text-amber-400"
+            : item.status === "syncing"
+              ? "text-sky-400"
+              : "text-slate-400";
+        const dot = item.status === "ok" ? "●" : item.status === "warn" ? "○" : item.status === "syncing" ? "◌" : "·";
+        return `<span class="${cls}" title="${escapeHtml(label)}: ${escapeHtml(item.detail)}">${dot} ${escapeHtml(label)}: ${escapeHtml(item.detail)}</span>`;
+      };
+      const espnLoadedLeagues = new Set((state.scores || []).filter(g => /ESPN/i.test(String(g.source || ""))).map(g => `${g.sport}:${g.espnLeague || g.league}`)).size;
+      const espnFallbackPct = Math.min(100, Math.round((espnLoadedLeagues / Math.max(1, ALL_ESPN_LEAGUES.length)) * 100));
+      const espnItem = (ps.espnSite?.detail && /%/.test(ps.espnSite.detail)) ? ps.espnSite : { status: espnLoadedLeagues > 0 ? "ok" : (ps.espnSite?.status || "idle"), detail: `${espnFallbackPct}% (${espnLoadedLeagues}/${ALL_ESPN_LEAGUES.length})` };
+      const hasBbCached = (state.betBetterRankings?.length || 0) > 0 || (state.betBetterProps?.length || 0) > 0 || (state.betBetterPredictions?.length || 0) > 0;
+      const bbItem = (ps.betbetter?.detail && /%/.test(ps.betbetter.detail)) ? ps.betbetter : { status: hasBbCached ? "ok" : "warn", detail: hasBbCached ? `Cached (${state.betBetterRankings?.length || 0} SRS)` : "0% (ESPN Fallback)" };
+      el.innerHTML = [
+        chip("ESPN", espnItem),
+        chip("Core v2", ps.espnCore),
+        chip("Stats", ps.espnStats),
+        chip("BetBetter", bbItem)
+      ].join('<span class="text-slate-600"> | </span>');
+    }
+
+    function setSyncStatus(mode, text) {
+      const dot = document.getElementById("syncStatusDot");
+      const lbl = document.getElementById("syncStatusText");
+      if (!dot || !lbl) return;
+      dot.className = mode === "syncing"
+        ? "h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"
+        : mode === "ok"
+          ? "h-1.5 w-1.5 rounded-full bg-emerald-400"
+          : mode === "warn"
+            ? "h-1.5 w-1.5 rounded-full bg-rose-400"
+            : "h-1.5 w-1.5 rounded-full bg-slate-400";
+      lbl.textContent = text;
+    }
+
+    function renderTerminal(forceReset = false) {
+      const box = document.getElementById("terminalOutput");
+      if (!box) return;
+      if (forceReset || !state.terminalLogs.length) {
+        box.innerHTML = "";
+        _lastRenderedTermSeq = 0;
+      }
+      const tagColors = {
+        REQ: "bg-sky-500/20 text-sky-300",
+        RES: "bg-indigo-500/20 text-indigo-300",
+        PARSE: "bg-emerald-500/20 text-emerald-300",
+        CACHE: "bg-amber-500/20 text-amber-300",
+        ENGINE: "bg-purple-500/20 text-purple-300",
+        WARN: "bg-rose-500/20 text-rose-300"
+      };
+      const newEntries = state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
+      if (!newEntries.length) return;
+      const frag = document.createDocumentFragment();
+      for (const entry of newEntries) {
+        const cls = tagColors[entry.tag] || (entry.level === "warn" ? tagColors.WARN : "bg-slate-800 text-slate-300");
+        const div = document.createElement("div");
+        div.className = "break-words";
+        div.innerHTML = `<span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>`;
+        frag.appendChild(div);
+        _lastRenderedTermSeq = entry.seq || _lastRenderedTermSeq;
+      }
+      box.appendChild(frag);
+      while (box.childElementCount > 200) box.removeChild(box.firstElementChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function logTerminal(tag, message, level = "info") {
+      const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
+      state.terminalLogs.push({ seq: ++_termLogSeq, ts, tag, message, level });
+      if (state.terminalLogs.length > 200) state.terminalLogs.shift();
+      if (!_termRafId && typeof requestAnimationFrame === "function") {
+        _termRafId = requestAnimationFrame(() => { _termRafId = null; renderTerminal(); });
+      } else if (typeof requestAnimationFrame !== "function") {
+        renderTerminal();
+      }
+    }
+    function logMath(msg, level = "info") { logTerminal("ENGINE", msg, level); }
+
+    function setTerminalProgress(pct, label = "", active = true) {
+      const wrap = document.getElementById("terminalProgressWrap");
+      const bar = document.getElementById("terminalProgressBar");
+      const lbl = document.getElementById("terminalProgressLabel");
+      const pctEl = document.getElementById("terminalProgressPct");
+      if (!wrap) return;
+      if (!active) { wrap.classList.add("hidden"); return; }
+      wrap.classList.remove("hidden");
+      const c = Math.max(0, Math.min(100, Math.round(pct)));
+      if (bar) bar.style.width = `${c}%`;
+      if (lbl && label) lbl.textContent = label;
+      if (pctEl) pctEl.textContent = `${c}%`;
+      if (c >= 100) setTimeout(() => wrap.classList.add("hidden"), 1500);
+    }
+
+    return Object.freeze({
+      logTerminal,
+      logMath,
+      setTerminalProgress,
+      renderTerminal,
+      renderProviderSyncBadge,
+      setSyncStatus
+    });
+  }
+
+  return Object.freeze({ createStatusTools });
+});

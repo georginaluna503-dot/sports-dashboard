@@ -2,9 +2,8 @@
  * app-ui-events-data.js — Data Settings, Modal & PrizePicks Listeners (UMD)
  *
  * Developer Notes:
- * - Extracted from app-ui.js. Binds data settings, odds/prop/PP modal,
- *   table sorting, ledger auto-grade and window error listeners.
- * - Receives live state, modal elements and active-game accessors through ctx.
+ * - Binds data settings, odds/prop/PP modal, table sorting and window error listeners.
+ * - Receives live state, modal elements and active-game accessors through narrow deps.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -17,12 +16,10 @@
 
   function createDataBindings(ctx) {
     const {
-      applyDashboardLanguage, canonicalPlayerKey, clamp, downloadJsonFile, evaluateAllMatchups, evaluateAllProps,
-      findPropByIdAnyStore, getActiveOddsModalGameId, impliedProb, ingestPrizePicksRaw, isGameConcluded,
-      logTerminal, normalizePlayerStatKey, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
-      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderBetLedger,
-      renderPropsTable, runEspnCalibration, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId,
-      setLedgerController, state, syncDataSettingsForm,
+      applyDashboardLanguage, clamp, evaluateAllProps, findPropByIdAnyStore, getActiveOddsModalGameId,
+      ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
+      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable, runEspnCalibration,
+      saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
 
     function bindEvents() {
@@ -128,28 +125,6 @@
           if (Array.isArray(state._lastFilteredProps)) renderPropsTable(state._lastFilteredProps);
         });
       });
-
-      const _LC = (typeof window !== "undefined" && window.LedgerController) ? window.LedgerController : null;
-      if (_LC) {
-        setLedgerController(_LC);
-        _LC.configure({
-          getState: () => state,
-          ratingStore,
-          isGameConcluded,
-          impliedProb,
-          canonicalPlayerKey,
-          canonicalPropMarketKey: normalizePlayerStatKey,
-          evaluateAllMatchups,
-          findPropByIdAnyStore,
-          saveDataCache,
-          renderAll,
-          renderBetLedger,
-          downloadJsonFile,
-          logTerminal
-        });
-        _LC.init();
-      }
-
 
       document.getElementById("propsTableBody").addEventListener("click", async e => {
         if (e.target.closest("#btnResetPropFilters")) {

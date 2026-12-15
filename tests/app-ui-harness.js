@@ -219,6 +219,7 @@ function loadAppUi(options = {}) {
     "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js",
     "app-renderers.js", "dashboard-i18n.js", "ledger-controller.js",
+    "app-ui-state.js", "app-ui-status.js", "app-ui-live.js", "app-ui-ledger-tools.js",
     "app-ui-render.js", "app-ui-actions.js", "app-ui-refresh.js",
     "app-ui-settings.js", "app-ui-modals.js",
     "app-ui-events-core.js", "app-ui-events-data.js", "app-ui.js"

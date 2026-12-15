@@ -2,7 +2,8 @@
  * app-ui-modals.js — Odds, Prop & PrizePicks Modal Views (UMD)
  *
  * Developer Notes:
- * - Extracted from app-ui.js. Modal DOM elements are passed directly; the active game id is set through ctx.
+ * - Owns the active odds-modal game id for the dashboard.
+ * - Modal DOM elements are passed directly; open/close listeners live in app-ui-events-data.js.
  * - Modal open/close event listeners live in app-ui-events-data.js.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
@@ -37,9 +38,11 @@
       refreshAllTrackedPlayers,
       renderAll,
       saveDataCache,
-      setActiveOddsModalGameId,
       state
     } = ctx;
+  let activeOddsModalGameId = null;
+  const getActiveOddsModalGameId = () => activeOddsModalGameId;
+  const setActiveOddsModalGameId = (v) => { activeOddsModalGameId = v; };
   function openOddsModalForGameId(gameId) {
     const g = state.scores.find(s => s.id === gameId);
     if (!g) return false;
@@ -200,7 +203,9 @@
     return Object.freeze({
       openOddsModalForGameId,
       openPropModalById,
-      ingestPrizePicksRaw
+      ingestPrizePicksRaw,
+      getActiveOddsModalGameId,
+      setActiveOddsModalGameId
     });
   }
 

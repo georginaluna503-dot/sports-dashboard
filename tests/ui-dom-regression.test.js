@@ -523,8 +523,8 @@ describe("UI & HTML Regression Suite", () => {
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {
-    const eventsSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-events-data.js"), "utf8");
-    assert.ok(eventsSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
-    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(eventsSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui-events-data.js");
+    const ledgerSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-ledger-tools.js"), "utf8");
+    assert.ok(ledgerSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
+    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(ledgerSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui-ledger-tools.js");
   });
 });

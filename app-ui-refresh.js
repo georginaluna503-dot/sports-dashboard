@@ -2,7 +2,7 @@
  * app-ui-refresh.js — ESPN Sync, Odds Refresh & Dashboard Hydration (UMD)
  *
  * Developer Notes:
- * - Extracted from app-ui.js. Uses ctx.getIsRefreshing()/setIsRefreshing() for the shared refresh lock.
+ * - Owns the main refresh lock and the auto-refresh timer schedule.
  * - Cache hydration, calibration, snapshots, and feature-store rebuild behavior is unchanged.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
@@ -42,7 +42,6 @@
       fetchJsonWithTimeout,
       fetchPrizePicksLiveViaProxy,
       getClientClvSummary,
-      getIsRefreshing,
       hydrateSettingsFromCache,
       idbReadPayload,
       isGameConcluded,
@@ -68,12 +67,14 @@
       sanitizeCachedProp,
       saveDataCache,
       seedRatingsFromGames,
-      setIsRefreshing,
       setSyncStatus,
       setTerminalProgress,
       state,
       yyyymmddOffset
     } = ctx;
+  let isRefreshing = false;
+  const getIsRefreshing = () => isRefreshing;
+  const setIsRefreshing = (v) => { isRefreshing = v; };
   function selectGamesForOddsEnrichment(scoresList) {
     const nowMs = Date.now();
     const activeUpcoming = (Array.isArray(scoresList) ? scoresList : [])
@@ -691,10 +692,27 @@
     refreshFromEspn();
   }
 
+    function scheduleAutoRefresh() {
+      if (state.autoRefreshTimer) { clearInterval(state.autoRefreshTimer); state.autoRefreshTimer = null; }
+      const dot = document.getElementById("autoRefreshDot");
+      const lbl = document.getElementById("autoRefreshLabel");
+      if (state.autoRefreshOn) {
+        const sec = Math.max(15, Math.min(600, Number(state.dataSettings?.autoRefreshSec) || 60));
+        if (dot) dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+        if (lbl) lbl.textContent = `Auto: ${sec}s`;
+        state.autoRefreshTimer = setInterval(() => refreshFromEspn(), sec * 1000);
+      } else {
+        if (dot) dot.className = "h-2 w-2 rounded-full bg-slate-500";
+        if (lbl) lbl.textContent = "Auto: Off";
+      }
+    }
+
     return Object.freeze({
       refreshFromEspn,
       refreshOddsOnly,
-      initDashboardData
+      initDashboardData,
+      getIsRefreshing,
+      scheduleAutoRefresh
     });
   }
 

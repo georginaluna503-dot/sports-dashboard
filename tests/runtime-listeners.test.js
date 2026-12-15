@@ -70,6 +70,9 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.equal(sw.state.skipWaitingCalls, 1);
     assert.ok(sw.opened.length >= 1 && sw.opened.every(n => n === "quant-sports-v1.9.6"));
     assert.ok(sw.added.includes("./index.html"));
+    assert.ok(sw.added.includes("./app-ui-state.js"));
+    assert.ok(sw.added.includes("./app-ui-live.js"));
+    assert.ok(sw.added.includes("./app-ui-ledger-tools.js"));
     assert.ok(sw.added.includes("./app-ui.js"));
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
     assert.ok(sw.added.length > 20, "install must request every shell asset");

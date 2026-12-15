@@ -931,29 +931,53 @@ describe("App UI listeners (DOM stub)", () => {
     await waitFor(() => !getEl("btnRefreshBetBetter").disabled, 600);
   });
 
-  it("wires every UI module through one shared context without duplicated callsite lists", () => {
+  it("wires each UI module with a narrow dependency object matching its declared keys", () => {
     const root = path.join(__dirname, "..");
     const appUiSrc = fs.readFileSync(path.join(root, "app-ui.js"), "utf8");
-    assert.ok(!/create\w+\(\{/.test(appUiSrc), "module factories must receive one shared uiCtx object, not per-call object literals");
-    const ctxMatch = appUiSrc.match(/const uiCtx = \{([\s\S]*?)\n  \};/);
-    assert.ok(ctxMatch, "app-ui.js must declare the shared uiCtx object");
-    const ctxKeys = new Set(ctxMatch[1].split(",").map(x => x.trim()).filter(Boolean).map(x => x.split(":").shift().trim()));
-    for (const m of appUiSrc.matchAll(/Object\.assign\(uiCtx, \{([^}]*)\}\)/g)) {
-      for (const entry of m[1].split(",").map(x => x.trim()).filter(Boolean)) {
-        ctxKeys.add(entry.split(":").shift().trim());
-      }
-    }
-    const modules = [
-      "app-ui-render.js", "app-ui-actions.js", "app-ui-refresh.js", "app-ui-settings.js",
-      "app-ui-modals.js", "app-ui-events-core.js", "app-ui-events-data.js"
-    ];
-    for (const file of modules) {
+    assert.ok(!appUiSrc.includes("uiCtx"), "app-ui.js must not use a shared uiCtx bag");
+    assert.ok(!appUiSrc.includes("Object.assign(uiCtx"), "app-ui.js must not mutate a shared context");
+    assert.ok(!/function\s+logTerminal\b/.test(appUiSrc), "terminal logging belongs in app-ui-status.js");
+    assert.ok(!/function\s+refreshLiveScoresFromEspn\b/.test(appUiSrc), "live refresh belongs in app-ui-live.js");
+    assert.ok(!/const\s+state\s*=\s*\{/.test(appUiSrc), "state defaults belong in app-ui-state.js");
+    const lineCount = appUiSrc.trim().split("\n").length;
+    assert.ok(lineCount < 300, `app-ui.js must stay a slim composition root, got ${lineCount} lines`);
+
+    const factories = {
+      createRenderTools: "app-ui-render.js",
+      createActionTools: "app-ui-actions.js",
+      createRefreshTools: "app-ui-refresh.js",
+      createSettingsTools: "app-ui-settings.js",
+      createModalTools: "app-ui-modals.js",
+      createCoreBindings: "app-ui-events-core.js",
+      createDataBindings: "app-ui-events-data.js",
+      createLedgerTools: "app-ui-ledger-tools.js",
+      createStatusTools: "app-ui-status.js",
+      createLiveTools: "app-ui-live.js"
+    };
+    const seen = new Set();
+    const wireCalls = [...appUiSrc.matchAll(/create\w+\(wire\(\{/g)];
+    assert.equal(wireCalls.length, 10, "every module factory must receive a frozen narrow dependency object");
+    for (const match of appUiSrc.matchAll(/create(\w+)\(wire\(\{([\s\S]*?)\}\)\)/g)) {
+      const factory = `create${match[1]}`;
+      const file = factories[factory];
+      assert.ok(file, `unexpected factory call ${factory}`);
+      assert.ok(!seen.has(factory), `${factory} must be wired once`);
+      seen.add(factory);
+      const wiredEntries = match[2].split(",").map(x => x.trim()).filter(Boolean);
+      const wiredKeys = wiredEntries.map(x => x.split(":")[0].trim());
+      assert.equal(new Set(wiredKeys).size, wiredKeys.length, `${factory} dependency object must not repeat keys`);
       const src = fs.readFileSync(path.join(root, file), "utf8");
-      const match = src.match(/const \{([\s\S]*?)\} = ctx;/);
-      assert.ok(match, `${file} must destructure its dependencies from ctx`);
-      const required = match[1].split(",").map(x => x.trim()).filter(Boolean).map(x => x.split(":").pop().trim());
-      const missing = required.filter(key => !ctxKeys.has(key));
-      assert.deepEqual(missing, [], `${file} requires keys missing from uiCtx: ${missing.join(", ")}`);
+      const destructure = src.match(/const \{([\s\S]*?)\} = ctx;/);
+      assert.ok(destructure, `${file} must destructure its dependencies from ctx`);
+      const declaredKeys = destructure[1].split(",").map(x => x.trim()).filter(Boolean).map(x => x.split(":")[0].trim());
+      assert.deepEqual(
+        wiredKeys.slice().sort(),
+        declaredKeys.slice().sort(),
+        `${file} dependency object must contain exactly the keys the module declares`
+      );
+    }
+    for (const factory of Object.keys(factories)) {
+      assert.ok(seen.has(factory), `${factory} must be wired in app-ui.js`);
     }
   });
 
