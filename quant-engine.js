@@ -168,7 +168,8 @@
   /* Betting math is owned by betting-math.js; blendLogitProbability binds state defaults here. */
   const {
     parseAmericanOdds, impliedProb, decimalFromAmerican, probToAmerican,
-    noVigMultiWay, noVigTwoWay, shinNoVig, toPointsShare
+    noVigMultiWay, noVigTwoWay, shinNoVig, toPointsShare,
+    expectedValueAsianQuarterLine, computeSyntheticPinnacleConsensus, detectMarketSteamMove
   } = _BET;
   function blendLogitProbability(mktProb, modProb, w = state.settings.bbWeight) {
     return _BET.blendLogitProbability(mktProb, modProb, w);
@@ -532,13 +533,14 @@
      after the core bindings exist so every dependency refers to the same objects. */
   const _featuresModule = _FEAT.createFeatures({
     state, canonicalTeamKey, DEFAULT_LGB_TREES, ratingStore, clamp, clampProb,
-    evalLgbTree, SPORT_PYTH_EXP, bumpEngineVersion: () => { _engineVersion++; }
+    evalLgbTree, SPORT_PYTH_EXP, bumpEngineVersion: () => { _engineVersion++; },
+    teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {
     canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue, recordPlayerStatSample,
     getPlayerStatProfile, getPropSignalForMatchup, buildTeamAndPropFeatureStore,
-    getTeamFeature, getTeamEfficiencyAdj, computePlayerCompositeValue, rebuildSpforgeAgg,
-    getSpforgeTeamAggAdjustment, predictLightGBM, predictXGBoost, getEmpiricalWeights,
+    getTeamFeature, getTeamEfficiencyAdj, computePlayerCompositeValue, computeRosterScratchEloDelta,
+    rebuildSpforgeAgg, getSpforgeTeamAggAdjustment, predictLightGBM, predictXGBoost, getEmpiricalWeights,
     getOuterBlendWeights, resolveLeagueStatsAvg, getLeagueScoringBaseline, parseRecordWinPct
   } = _featuresModule;
 
@@ -546,11 +548,12 @@
     _PC, ratingStore, logMath, seededHash, mulberry32, sampleStandardNormal, samplePoisson,
     sampleGamma, sampleNegBin, poissonBinomialPMF, clamp, clampProb, normalCDF, probit, logGamma,
     poissonPMF, poissonCDF, negBinPMF, negBinomialCDF, logNormalCDF, projectCorrelationToPSD,
-    canonicalPlayerKey, normalizePlayerStatKey, LruMap, choleskyDecompose,
+    canonicalTeamKey, canonicalPlayerKey, normalizePlayerStatKey, LruMap, choleskyDecompose,
+    teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus,
     studentTQuantile: _MATH.studentTQuantile
   });
   const {
-    selectPropDistribution, computePropOverUnderProb, bayesianPropShrinkage,
+    selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, bayesianPropShrinkage,
     runMcmcPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula
   } = _propsModule;
 
@@ -628,6 +631,11 @@
     blendLogitProbability,
     spreadCoverProb,
     expectedValue,
+    expectedValueAsianQuarterLine,
+    computeSyntheticPinnacleConsensus,
+    detectMarketSteamMove,
+    computeRosterScratchEloDelta,
+    applyTeammateUsageRedistribution,
     kellyFraction,
     quantKellySizing,
     jacobiEigenSymmetric,

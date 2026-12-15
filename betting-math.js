@@ -244,6 +244,111 @@
   }
 
 
+  function computeSyntheticPinnacleConsensus(bookQuotes = [], sharpWeights = {}) {
+    if (!Array.isArray(bookQuotes) || !bookQuotes.length) return null;
+    const normBookKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const customWeights = new Map();
+    if (sharpWeights && typeof sharpWeights === "object") {
+      for (const [k, v] of Object.entries(sharpWeights)) {
+        const nv = Number(v);
+        if (Number.isFinite(nv) && nv > 0) customWeights.set(normBookKey(k), nv);
+      }
+    }
+    const validBooks = [];
+    for (const bq of bookQuotes) {
+      const h = bq?.homeOdds, a = bq?.awayOdds;
+      const hasPair = h !== null && h !== undefined && h !== "" && a !== null && a !== undefined && a !== ""
+        && Number.isFinite(Number(h)) && Number(h) !== 0 && Number.isFinite(Number(a)) && Number(a) !== 0;
+      const oddsArr = Array.isArray(bq?.odds) ? bq.odds : (hasPair ? [h, a] : null);
+      if (!oddsArr || oddsArr.length < 2) continue;
+      const imp = oddsArr.map(impliedProb);
+      if (imp.some(p => p === null || !Number.isFinite(p) || p <= 0)) continue;
+      const overround = imp.reduce((sum, p) => sum + p, 0);
+      const hold = Math.max(0.008, overround - 1);
+      const fair = shinNoVig(oddsArr);
+      if (!fair.length || fair.some(p => p === null || !Number.isFinite(p))) continue;
+      const bookKey = normBookKey(bq.book || bq.provider || "unknown");
+      const customRank = customWeights.get(bookKey);
+      const sharpRank = customRank !== undefined ? customRank
+        : (/pinnacle|circa|bookmaker|betcris|betfair/.test(bookKey) ? 3.2 : (/fanduel|draftkings/.test(bookKey) ? 1.4 : 1.0));
+      const weight = sharpRank / Math.pow(hold, 2);
+      validBooks.push({ book: bq.book || bq.provider || "Book", fair, hold, weight });
+    }
+    if (!validBooks.length) return null;
+    const k = validBooks[0].fair.length;
+    const consensus = new Float64Array(k);
+    let wSum = 0, holdWeighted = 0, contributing = 0;
+    for (const vb of validBooks) {
+      if (vb.fair.length !== k) continue;
+      contributing++;
+      wSum += vb.weight;
+      holdWeighted += vb.weight * vb.hold;
+      for (let i = 0; i < k; i++) consensus[i] += vb.weight * vb.fair[i];
+    }
+    if (!(wSum > 0)) return null;
+    const normProbs = Array.from(consensus, v => v / wSum);
+    const pSum = normProbs.reduce((sum, p) => sum + p, 0);
+    if (!(pSum > 0)) return null;
+    const finalProbs = normProbs.map(p => p / pSum);
+    let var0 = 0;
+    if (validBooks.length >= 2) {
+      for (const vb of validBooks) {
+        if (vb.fair.length === k) var0 += vb.weight * Math.pow(vb.fair[0] - finalProbs[0], 2);
+      }
+      var0 /= wSum;
+    }
+    return {
+      consensusProbs: finalProbs,
+      marketDispersionSd: Number(Math.sqrt(Math.max(0, var0)).toFixed(4)),
+      effectiveHold: Number((holdWeighted / wSum).toFixed(4)),
+      bookCount: contributing
+    };
+  }
+
+  function detectMarketSteamMove(snapshots = [], windowMs = 1800000, thresholdProbDelta = 0.015) {
+    const neutral = { steamDetected: false, deltaImpliedProb: 0, direction: "NEUTRAL", booksMoved: 0 };
+    if (!Array.isArray(snapshots) || snapshots.length < 2) return neutral;
+    const sorted = snapshots
+      .filter(s => s && Number.isFinite(Number(s.ts)))
+      .map(s => ({ ...s, ts: Number(s.ts) }))
+      .sort((a, b) => a.ts - b.ts);
+    if (sorted.length < 2) return neutral;
+    const latest = sorted[sorted.length - 1];
+    const winMs = Math.max(60000, Number(windowMs) || 1800000);
+    const thRaw = Number(thresholdProbDelta);
+    const threshold = Number.isFinite(thRaw) && thRaw > 0 ? thRaw : 0.015;
+    const cutoff = latest.ts - winMs;
+    const inWindow = sorted.filter(s => s.ts >= cutoff);
+    if (inWindow.length < 2) return neutral;
+    const anchor = inWindow[0];
+    const finiteProb = (obj, key) => obj && obj[key] !== null && obj[key] !== undefined && obj[key] !== "" && Number.isFinite(Number(obj[key])) ? Number(obj[key]) : null;
+    const pStart = finiteProb(anchor, "homeProb") ?? impliedProb(anchor.homeOdds);
+    const pEnd = finiteProb(latest, "homeProb") ?? impliedProb(latest.homeOdds);
+    if (pStart === null || pEnd === null || !Number.isFinite(pStart) || !Number.isFinite(pEnd)) return neutral;
+    const delta = Number((pEnd - pStart).toFixed(4));
+    const movedRaw = Number(latest.booksMoved);
+    const booksMoved = Number.isFinite(movedRaw) && movedRaw > 0 ? movedRaw : (Math.abs(delta) >= threshold ? 1 : 0);
+    const steamDetected = Math.abs(delta) >= threshold;
+    return {
+      steamDetected,
+      deltaImpliedProb: delta,
+      direction: steamDetected ? (delta > 0 ? "HOME_STEAM" : "AWAY_STEAM") : "NEUTRAL",
+      booksMoved
+    };
+  }
+
+  function expectedValueAsianQuarterLine({ pFullWin = 0, pHalfWin = 0, pPush = 0, pHalfLoss = 0, pFullLoss = 0, odds } = {}) {
+    const dec = decimalFromAmerican(odds);
+    if (!Number.isFinite(dec)) return null;
+    const probs = [pFullWin, pHalfWin, pPush, pHalfLoss, pFullLoss].map(Number);
+    if (probs.some(p => !Number.isFinite(p) || p < 0)) return null;
+    const [fw, hw, pp, hl, fl] = probs;
+    const tot = fw + hw + pp + hl + fl;
+    if (!(tot > 0)) return null;
+    const b = dec - 1;
+    return ((fw * b) + (hw * 0.5 * b) - (hl * 0.5) - fl) / tot;
+  }
+
   return Object.freeze({
     parseAmericanOdds,
     impliedProb,
@@ -255,6 +360,9 @@
     blendLogitProbability,
     toPointsShare,
     expectedValue,
+    expectedValueAsianQuarterLine,
+    computeSyntheticPinnacleConsensus,
+    detectMarketSteamMove,
     kellyFraction,
     quantKellySizing,
     jacobiEigenSymmetric,

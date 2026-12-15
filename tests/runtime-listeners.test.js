@@ -42,10 +42,13 @@ function loadServiceWorker(options = {}) {
     location: { origin: "https://app.example" },
     addEventListener(type, fn) { listeners.set(type, fn); },
     skipWaiting: async () => { state.skipWaitingCalls += 1; },
-    clients: { claim: async () => { state.claimCalls += 1; } }
+    clients: {
+      claim: async () => { state.claimCalls += 1; },
+      matchAll: async () => (options.clients || [])
+    }
   };
   const sandbox = {
-    self, caches, Response, URL, Promise, console, Math, Error,
+    self, caches, Response, URL, Promise, console, Math, Date, Error,
     fetch: (req) => state.fetchImpl(req)
   };
   vm.createContext(sandbox);
@@ -168,6 +171,45 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     const offlineOut = await offlineEv.responded;
     assert.equal(offlineOut.status, 503);
     assert.match(offlineOut.body, /Offline: resource unavailable/);
+  });
+
+  it("service worker periodicsync posts CLV closing ticks to window clients", async () => {
+    const posted = [];
+    const sw = loadServiceWorker({ clients: [{ postMessage: (msg) => posted.push(msg) }] });
+    const periodic = sw.listeners.get("periodicsync");
+    assert.equal(typeof periodic, "function", "sw.js must register periodicsync");
+    let waitPromise = null;
+    periodic({ tag: "other-tag", waitUntil(p) { waitPromise = p; } });
+    assert.equal(waitPromise, null, "Unrelated periodic sync tags must be ignored");
+    periodic({ tag: "clv-snapshot-sync", waitUntil(p) { waitPromise = p; } });
+    assert.ok(waitPromise, "CLV periodic sync must call waitUntil");
+    await waitPromise;
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].type, "CLV_CLOSING_SNAPSHOT_TICK");
+    assert.ok(Number.isFinite(posted[0].ts));
+  });
+
+  it("app-ui-live prioritises games starting within 15 minutes and ignores live/completed games", () => {
+    const { loadAppUi } = require("./app-ui-harness");
+    const harness = loadAppUi();
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const games = [
+      { id: "soon", startTimestamp: now + 10 * 60000, completed: false, statusState: "pre", status: "Scheduled" },
+      { id: "later", startTimestamp: now + 20 * 60000, completed: false, statusState: "pre", status: "Scheduled" },
+      { id: "live", startTimestamp: now + 5 * 60000, completed: false, statusState: "in", status: "In Progress" },
+      { id: "done", startTimestamp: now + 5 * 60000, completed: true, statusState: "post", status: "Final" },
+      { id: "past", startTimestamp: now - 60000, completed: false, statusState: "pre", status: "Scheduled" }
+    ];
+    const live = harness.sandbox.window.AppUiLive.createLiveTools({
+      ALL_ESPN_LEAGUES: [], ESPN_SCOREBOARD_LIMIT: 50, autoGradeBetLedger: () => {},
+      fetchJsonWithTimeout: async () => ({}), getActiveOddsModalGameId: () => null,
+      getIsRefreshing: () => false, isGameLive: (g) => g.statusState === "in",
+      logTerminal: () => {}, mapWithConcurrency: async () => {}, openOddsModalForGameId: () => {},
+      parseEspnScoreboard: () => [], recordClientOddsSnapshots: () => {}, renderLiveScoresTab: () => {},
+      scoresStore: { getScores: () => games }, state: { dataSettings: {}, liveLastUpdated: 0 }
+    });
+    assert.deepEqual(live.getPriorityClosingGames(games, now).map(g => g.id), ["soon"]);
+    assert.deepEqual(live.getPriorityClosingGames(undefined, now).map(g => g.id), ["soon"], "Default scores source must use scoresStore, not state.scores");
   });
 
   it("data-feeds flushes the pending IndexedDB cache write on pagehide and cancels the deferred save", async () => {

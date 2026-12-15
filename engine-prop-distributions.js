@@ -37,8 +37,11 @@
     negBinomialCDF,
     logNormalCDF,
     projectCorrelationToPSD,
+    canonicalTeamKey,
     canonicalPlayerKey,
     normalizePlayerStatKey,
+    teamNamesMatch,
+    normalizeInjuryStatus,
     LruMap,
     choleskyDecompose,
     studentTQuantile
@@ -345,9 +348,41 @@
       copulaFamily, df: nu, requestedDf:df, correlationSource: empiricalPairs > 0 ? "EMPIRICAL_SHRINKAGE" : "HEURISTIC_NOT_FITTED", empiricalPairs, totalPairs, settlement:"ALL_LEGS_OUTRIGHT_WIN", standardError:Math.sqrt(jointWinProb*(1-jointWinProb)/trials)};
   }
 
+    function applyTeammateUsageRedistribution({ projection, player = "", team = "", sport = "", market = "" } = {}) {
+      const baseProj = Number(projection);
+      if (!Number.isFinite(baseProj) || baseProj <= 0 || !ratingStore.injuries || !ratingStore.injuries.size) {
+        return { adjustedProjection: baseProj, usageBoostPct: 0, scratchedTeammates: 0 };
+      }
+      const teamKeyOf = (t) => typeof canonicalTeamKey === "function"
+        ? canonicalTeamKey(t || "")
+        : String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const pkSelf = canonicalPlayerKey(player);
+      const tk = teamKeyOf(team);
+      if (!tk) return { adjustedProjection: baseProj, usageBoostPct: 0, scratchedTeammates: 0 };
+      let missingShare = 0, scratchedTeammates = 0;
+      for (const [pk, inj] of ratingStore.injuries.entries()) {
+        if (pk === pkSelf || (inj?.player && canonicalPlayerKey(inj.player) === pkSelf)) continue;
+        const injTeam = inj?.team || "";
+        if (!teamNamesMatch(injTeam, team) && teamKeyOf(injTeam) !== tk) continue;
+        const w = normalizeInjuryStatus(inj?.statusCode || inj?.status || "").weight;
+        if (w <= 0) continue;
+        scratchedTeammates++;
+        missingShare += 0.045 * w;
+      }
+      const usageBoostPct = clamp(missingShare * 0.65, 0, 0.18);
+      const isEfficiencyStat = /pct|percent|%|average|avg\b|era|whip/i.test(String(market || ""));
+      const adjustedProjection = isEfficiencyStat ? baseProj : Number((baseProj * (1 + usageBoostPct)).toFixed(3));
+      return {
+        adjustedProjection,
+        usageBoostPct: Number((usageBoostPct * 100).toFixed(2)),
+        scratchedTeammates
+      };
+    }
+
     function clearCaches() { cdfMemoCache.clear(); }
     return Object.freeze({
       selectPropDistribution,
+      applyTeammateUsageRedistribution,
       computePropOverUnderProb,
       bayesianPropShrinkage,
       runMcmcPropPosterior,

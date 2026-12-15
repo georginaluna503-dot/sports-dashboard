@@ -68,6 +68,45 @@
     }
     return clampProb(pWin);
   }
+  function tennisSuperTiebreakProb(p, targetPts = 10) {
+    const q = 1 - p, N = Math.max(7, Math.min(15, Math.round(Number(targetPts) || 10)));
+    const dp = Array.from({ length: N + 1 }, () => new Float64Array(N + 1));
+    dp[0][0] = 1;
+    let pWin = 0;
+    const pDeuce = (p * p) / Math.max(1e-9, p * p + q * q);
+    for (let a = 0; a <= N - 1; a++) {
+      for (let b = 0; b <= N - 1; b++) {
+        const cur = dp[a][b]; if (!cur) continue;
+        if (a === N - 1 && b === N - 1) { pWin += cur * pDeuce; continue; }
+        if (a + 1 === N && b <= N - 2) pWin += cur * p; else if (a + 1 <= N - 1) dp[a + 1][b] += cur * p;
+        if (b + 1 <= N - 1) dp[a][b + 1] += cur * q;
+      }
+    }
+    return clampProb(pWin);
+  }
+  function tennisTwoServerSetProb(pPointServerA, pPointServerB, useSuperTb = false) {
+    const pHoldA = tennisPointToGameProb(clampProb(pPointServerA));
+    const pBreakB = 1 - tennisPointToGameProb(clampProb(pPointServerB));
+    const pAvgPoint = clampProb(0.5 * (clampProb(pPointServerA) + (1 - clampProb(pPointServerB))));
+    const pTb = useSuperTb ? tennisSuperTiebreakProb(pAvgPoint, 10) : tennisTiebreakProb(pAvgPoint);
+    const dp = Array.from({ length: 8 }, () => new Float64Array(8));
+    dp[0][0] = 1;
+    let pWin = 0;
+    for (let a = 0; a <= 7; a++) {
+      for (let b = 0; b <= 7; b++) {
+        const cur = dp[a][b]; if (!cur) continue;
+        if (a === 6 && b === 6) { pWin += cur * pTb; continue; }
+        if ((a === 6 && b <= 4) || (a === 7 && b === 5)) { pWin += cur; continue; }
+        if ((b === 6 && a <= 4) || (b === 7 && a === 5)) continue;
+        const aServes = ((a + b) % 2 === 0);
+        const pG = aServes ? pHoldA : pBreakB;
+        const qG = 1 - pG;
+        if (a + 1 <= 7) dp[a + 1][b] += cur * pG;
+        if (b + 1 <= 7) dp[a][b + 1] += cur * qG;
+      }
+    }
+    return clampProb(pWin);
+  }
   function tennisGameToSetProb(pG, pTb) {
     const qG = 1 - pG;
     const dp = Array.from({ length: 8 }, () => new Float64Array(8));
@@ -406,9 +445,21 @@
     const rng = mulberry32(seededHash(seedKey || `${sportCat}|${awayName}@${homeName}|${projTotal}|${expectedMargin}`));
     const lg = String(leagueCode || "").toUpperCase();
     let homeWins = 0, ties = 0, otGames = 0, spreadCoversHome = 0, spreadPushes = 0, overHits = 0, ouPushes = 0;
-    let sumH = 0, sumA = 0;
+    let sumH = 0, sumA = 0, ttHomeOver = 0, ttHomePush = 0, ttAwayOver = 0, ttAwayPush = 0, fhHomeWins = 0, fhTies = 0;
     const hasSp = Number.isFinite(spreadNum);
     const hasTot = Number.isFinite(mktTotal) && mktTotal > 0;
+    const expMarginNum = Number(expectedMargin), projTotalNum = Number(projTotal);
+    const marginGuess = Number.isFinite(expMarginNum) ? expMarginNum : 0;
+    const hasTeamTotBasis = hasTot || (Number.isFinite(projTotalNum) && projTotalNum > 0);
+    const totalGuess = hasTot ? mktTotal : (hasTeamTotBasis ? projTotalNum : 0);
+    const homeEdge = hasSp ? -spreadNum : marginGuess;
+    const impliedTeamTotH = 0.5 * (totalGuess + homeEdge);
+    const impliedTeamTotA = 0.5 * (totalGuess - homeEdge);
+    const recordDerivatives = (totH, totA) => {
+      if (!hasTeamTotBasis) return;
+      if (totH > impliedTeamTotH + 1e-6) ttHomeOver++; else if (Math.abs(totH - impliedTeamTotH) < 1e-6) ttHomePush++;
+      if (totA > impliedTeamTotA + 1e-6) ttAwayOver++; else if (Math.abs(totA - impliedTeamTotA) < 1e-6) ttAwayPush++;
+    };
 
     if (sportCat === "basketball") {
       // Possession-level Monte Carlo simulator (NBA ~99 poss, WNBA ~78, NCAAB ~68)
@@ -435,6 +486,8 @@
           if (h === a) { if (rng() < clampProb(0.5 + (pppH - pppA) * 0.8)) h += 2; else a += 2; }
         }
         sumH += h; sumA += a;
+        recordDerivatives(h, a);
+        if (h * 0.5 + sampleStandardNormal(rng) * 3.5 > a * 0.5) fhHomeWins++;
         if (h > a) homeWins++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
@@ -478,6 +531,8 @@
           else { if (rng() < 0.5) h += 6; else a += 6; }
         }
         sumH += h; sumA += a;
+        recordDerivatives(h, a);
+        if (h * 0.5 + sampleStandardNormal(rng) * 4.2 > a * 0.5) fhHomeWins++;
         if (h > a) homeWins++; else if (h === a) ties++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
@@ -494,6 +549,11 @@
       for (let i = 0; i < nTrials; i++) {
         let h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + 0.14 * lH)) : samplePoisson(rng, lH);
         let a = sportCat === "baseball" ? sampleNegBin(rng, lA, lA * (1 + 0.14 * lA)) : samplePoisson(rng, lA);
+        const fhLamH = sportCat === "baseball" ? lH * (5 / 9) : lH * 0.48;
+        const fhLamA = sportCat === "baseball" ? lA * (5 / 9) : lA * 0.48;
+        const fhH = sportCat === "baseball" ? sampleNegBin(rng, fhLamH, fhLamH * (1 + 0.14 * fhLamH)) : samplePoisson(rng, fhLamH);
+        const fhA = sportCat === "baseball" ? sampleNegBin(rng, fhLamA, fhLamA * (1 + 0.14 * fhLamA)) : samplePoisson(rng, fhLamA);
+        if (fhH > fhA) fhHomeWins++; else if (fhH === fhA) fhTies++;
         let shootoutOnly = false;
         if (h === a && sportCat === "hockey") {
           // NHL OT/SO resolves the winner; a shootout goal does not count in totals.
@@ -519,6 +579,9 @@
           }
         }
         sumH += h; sumA += a;
+        const totH = h - (shootoutOnly && h > a ? 1 : 0);
+        const totA = a - (shootoutOnly && a > h ? 1 : 0);
+        recordDerivatives(totH, totA);
         if (h > a) homeWins++; else if (h === a) ties++;
         if (hasSp) {
           const diff = (h - a) + spreadNum;
@@ -543,7 +606,15 @@
       mcDrawProb: clampProb(ties / nTrials),
       mcSpreadCoverHome: hasSp ? clampProb(spreadCoversHome / spDenom) : null,
       mcOverProb: hasTot ? clampProb(overHits / ouDenom) : null,
-      mcOtPct: Number(((otGames / nTrials) * 100).toFixed(1))
+      mcOtPct: Number(((otGames / nTrials) * 100).toFixed(1)),
+      derivatives: {
+        teamTotalHomeLine: Number(impliedTeamTotH.toFixed(1)),
+        teamTotalAwayLine: Number(impliedTeamTotA.toFixed(1)),
+        teamTotalHomeOverProb: hasTeamTotBasis ? clampProb(ttHomeOver / Math.max(1, nTrials - ttHomePush)) : null,
+        teamTotalAwayOverProb: hasTeamTotBasis ? clampProb(ttAwayOver / Math.max(1, nTrials - ttAwayPush)) : null,
+        firstHalfHomeWinProb: clampProb((fhHomeWins + 0.5 * fhTies) / nTrials),
+        dnbHomeProb: clampProb(homeWins / Math.max(1, nTrials - ties))
+      }
     };
   }
 
@@ -551,6 +622,8 @@
   return {
     tennisPointToGameProb,
     tennisTiebreakProb,
+    tennisSuperTiebreakProb,
+    tennisTwoServerSetProb,
     tennisGameToSetProb,
     tennisMatchProbFromPoint,
     tennisPointProbFromMatch,

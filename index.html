@@ -1546,7 +1546,11 @@
 <script src="./app-ui.js"></script>
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
+        reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
+      }
+    }).catch(() => {});
   }
 </script>
 </body>
