@@ -1,0 +1,153 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-hydrate.js — Cache Hydration & Dashboard Startup (UMD)
+ *
+ * Developer Notes:
+ * - Hydrates refresh data and ratings from IndexedDB or local cache.
+ * - Calls the supplied refresh function after first paint or when empty.
+ * - Reads and writes refresh data only through the refresh store.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiHydrate = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createHydrateTools(ctx) {
+    const {
+      buildTeamAndPropFeatureStore,
+      canonicalTeamKey,
+      dedupeGamesList,
+      dedupePropsList,
+      evaluateAllProps,
+      hydrateSettingsFromCache,
+      idbReadPayload,
+      loadDataCache,
+      logTerminal,
+      ratingStore,
+      rebuildSpforgeAgg,
+      rebuildTeamInjuriesFromStore,
+      cacheStore,
+      feedsStore,
+      propsStore,
+      providersStore,
+      renderAll,
+      runEspnCalibration,
+      sanitizeCachedGame,
+      sanitizeCachedProp,
+      scoresStore,
+      seedRatingsFromGames
+    } = ctx;
+
+    async function initDashboardData(forceRefresh = false, refreshFromEspn) {
+      let hasCache = false;
+      if (!forceRefresh) {
+        const idbData = await idbReadPayload();
+        if (idbData && (idbData.scores?.length || idbData.props?.length || idbData.standings?.length || idbData.betBetterRankings?.length)) {
+          scoresStore.setScores(Array.isArray(idbData.scores) ? dedupeGamesList(idbData.scores.map(sanitizeCachedGame).filter(Boolean)) : []);
+          propsStore.setProps(Array.isArray(idbData.props) ? dedupePropsList(idbData.props.map(sanitizeCachedProp).filter(Boolean)) : []);
+          propsStore.setBetBetterProps(Array.isArray(idbData.betBetterProps) ? dedupePropsList(idbData.betBetterProps.map(sanitizeCachedProp).filter(Boolean)) : []);
+          if (propsStore.getBetBetterProps().length) propsStore.setProps(dedupePropsList([...propsStore.getProps().filter(p => p.sportsbook !== "BetBetter"), ...propsStore.getBetBetterProps()]));
+          hydrateSettingsFromCache(idbData);
+          if (idbData.pregameSnapshots && typeof idbData.pregameSnapshots === "object") cacheStore.setPregameSnapshots(idbData.pregameSnapshots);
+          if (Array.isArray(idbData.betLedger)) cacheStore.setBetLedger(idbData.betLedger);
+          if (idbData.backtestResults) cacheStore.setBacktestResults(idbData.backtestResults);
+          providersStore.setProviders(Array.isArray(idbData.providers) ? idbData.providers : []);
+          providersStore.setFutures(Array.isArray(idbData.futures) ? idbData.futures : []);
+          cacheStore.setBetBetterRankings(Array.isArray(idbData.betBetterRankings) ? idbData.betBetterRankings : []);
+          cacheStore.setBetBetterPredictions(Array.isArray(idbData.betBetterPredictions) ? idbData.betBetterPredictions : []);
+          scoresStore.setGolfTournaments(Array.isArray(idbData.golfTournaments) ? idbData.golfTournaments : []);
+          feedsStore.setStandings(Array.isArray(idbData.standings) ? idbData.standings : []);
+          feedsStore.setTeamHistory((idbData.teamHistory && typeof idbData.teamHistory === "object") ? idbData.teamHistory : {});
+          feedsStore.setLeagueStats((idbData.leagueStats && typeof idbData.leagueStats === "object") ? idbData.leagueStats : {});
+          feedsStore.setNews(Array.isArray(idbData.news) ? idbData.news : []);
+          if (idbData.calibration && typeof idbData.calibration === "object") {
+            if (idbData.calibration.probCal) ratingStore.calibration.probCal = idbData.calibration.probCal;
+            if (idbData.calibration.bySport) ratingStore.calibration.bySport = idbData.calibration.bySport;
+            if (idbData.calibration.sigmaBySport) ratingStore.calibration.sigmaBySport = idbData.calibration.sigmaBySport;
+          }
+          if (idbData.dcParams && typeof idbData.dcParams === "object") {
+            ratingStore.dcParams = {};
+            for (const [sp, dc] of Object.entries(idbData.dcParams)) {
+              if (!dc) continue;
+              ratingStore.dcParams[sp] = {
+                mu0: dc.mu0,
+                homeAdv: dc.homeAdv,
+                rho: dc.rho,
+                atkMap: new Map(Array.isArray(dc.atkMap) ? dc.atkMap : []),
+                defMap: new Map(Array.isArray(dc.defMap) ? dc.defMap : [])
+              };
+            }
+          }
+          for (const r of cacheStore.getBetBetterRankings()) {
+            if (r?.sportCat && r?.team && Number.isFinite(r.rating)) {
+              ratingStore.betBetterSrs.set(`${r.sportCat}:${String(r.league || "").toUpperCase()}:${canonicalTeamKey(r.team)}`, r);
+              if (!ratingStore.betBetterSrs.has(`${r.sportCat}:${canonicalTeamKey(r.team)}`)) ratingStore.betBetterSrs.set(`${r.sportCat}:${canonicalTeamKey(r.team)}`, r);
+            }
+          }
+          scoresStore.setLastUpdated(idbData.savedAt || Date.now());
+          scoresStore.setDataSource((idbData.dataSource || "IndexedDB").replace(/\s*\(IndexedDB\)$/, "") + " (IndexedDB)");
+          if (Array.isArray(idbData.playerStats)) {
+            ratingStore.playerStats.clear();
+            for (const kv of idbData.playerStats) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.playerStats.set(kv[0], kv[1]);
+            if (Array.isArray(idbData.injuries)) {
+              ratingStore.injuries.clear();
+              for (const [k, v] of idbData.injuries) ratingStore.injuries.set(k, v);
+              rebuildTeamInjuriesFromStore();
+            }
+            if (Array.isArray(idbData.lineups)) {
+              ratingStore.lineups.clear();
+              for (const [k, v] of idbData.lineups) ratingStore.lineups.set(k, v);
+            }
+            if (Array.isArray(idbData.teamEfficiency)) {
+              if (!ratingStore.teamEfficiency) ratingStore.teamEfficiency = new Map();
+              ratingStore.teamEfficiency.clear();
+              for (const [k, v] of idbData.teamEfficiency) ratingStore.teamEfficiency.set(k, v);
+            }
+            rebuildSpforgeAgg();
+          }
+          hasCache = true;
+          logTerminal("CACHE", `Hydrated ${scoresStore.getScores().length} games & ${propsStore.getProps().length} props from IndexedDB.`);
+        } else {
+          hasCache = loadDataCache();
+        }
+      }
+      if (!hasCache) {
+        scoresStore.setScores([]);
+        propsStore.setProps([]);
+        providersStore.setProviders([]);
+        providersStore.setFutures([]);
+        scoresStore.setDataSource("Connecting to ESPN API...");
+        scoresStore.setLastUpdated(Date.now());
+        renderAll();
+        await refreshFromEspn();
+        return;
+      }
+      evaluateAllProps();
+      buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
+      seedRatingsFromGames(scoresStore.getScores());
+      runEspnCalibration({ log: false });
+      const bookSel = document.getElementById("filterPropBook");
+      if (bookSel) {
+        const existingOpts = new Set(Array.from(bookSel.options).map(o => o.value));
+        for (const p of propsStore.getProps()) {
+          if (p?.sportsbook && !existingOpts.has(p.sportsbook)) {
+            const opt = document.createElement("option");
+            opt.value = p.sportsbook; opt.textContent = p.sportsbook;
+            bookSel.appendChild(opt);
+            existingOpts.add(p.sportsbook);
+          }
+        }
+      }
+      renderAll();
+      // Always sync live ESPN APIs at launch after hydrating cache for instant first paint
+      refreshFromEspn();
+    }
+
+    return Object.freeze({ initDashboardData });
+  }
+
+  return Object.freeze({ createHydrateTools });
+});

@@ -8,6 +8,7 @@ const vm = require("node:vm");
 const { loadAppUi, waitReady, settle, waitFor, gameFixture } = require("./app-ui-harness");
 
 const root = path.join(__dirname, "..");
+const SW_CACHE_NAME = fs.readFileSync(path.join(root, "sw.js"), "utf8").match(/const CACHE_NAME = "([^"]+)"/)[1];
 
 function loadServiceWorker(options = {}) {
   const listeners = new Map();
@@ -68,11 +69,19 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.ok(waitPromise, "install must call waitUntil");
     await waitPromise;
     assert.equal(sw.state.skipWaitingCalls, 1);
-    assert.ok(sw.opened.length >= 1 && sw.opened.every(n => n === "quant-sports-v1.9.6"));
+    assert.ok(sw.opened.length >= 1 && sw.opened.every(n => n === SW_CACHE_NAME));
     assert.ok(sw.added.includes("./index.html"));
     assert.ok(sw.added.includes("./app-ui-state.js"));
     assert.ok(sw.added.includes("./app-ui-live.js"));
     assert.ok(sw.added.includes("./app-ui-ledger-tools.js"));
+    assert.ok(sw.added.includes("./app-ui-refresh-store.js"));
+    assert.ok(sw.added.includes("./app-ui-scoreboard-sync.js"));
+    assert.ok(sw.added.includes("./app-ui-odds-sync.js"));
+    assert.ok(sw.added.includes("./app-ui-sync-feeds.js"));
+    assert.ok(sw.added.includes("./app-ui-hydrate.js"));
+    assert.ok(sw.added.includes("./app-ui-auto-refresh.js"));
+    assert.ok(sw.added.includes("./app-ui-events-controls.js"));
+    assert.ok(sw.added.includes("./app-ui-events-io.js"));
     assert.ok(sw.added.includes("./app-ui.js"));
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
     assert.ok(sw.added.length > 20, "install must request every shell asset");
@@ -80,7 +89,7 @@ describe("Runtime listeners (service worker and pagehide)", () => {
 
   it("service worker activate deletes old quant-sports caches and claims clients", async () => {
     const sw = loadServiceWorker({
-      keys: ["quant-sports-v0.9", "quant-sports-v1.9.6", "other-app-cache"]
+      keys: ["quant-sports-v0.9", SW_CACHE_NAME, "other-app-cache"]
     });
     const activate = sw.listeners.get("activate");
     assert.equal(typeof activate, "function", "sw.js must register activate");

@@ -1,0 +1,239 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-events-io.js — Dataset, Backup & BetBetter Import Listeners (UMD)
+ *
+ * Developer Notes:
+ * - Binds ESPN dataset import/export, dashboard backup import/export and
+ *   BetBetter JSON import/clear listeners.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiEventsIo = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createIoBindings(ctx) {
+    const {
+      BETBETTER_LEAGUES,
+      cacheStore,
+      dedupePropsList,
+      downloadJsonFile,
+      evaluateAllProps,
+      extractBetBetterArray,
+      logTerminal,
+      mergeImportedGamesIntoScores,
+      parseBetBetterProps,
+      propsStore,
+      refreshAllTrackedPlayers,
+      renderAll,
+      renderProviderSyncBadge,
+      runEspnCalibration,
+      runEspnWalkForwardBacktest,
+      saveDataCache,
+      scoresStore,
+      state,
+      syncDataSettingsForm
+    } = ctx;
+
+    function bindEvents() {
+      document.getElementById("btnImportBacktestDataset")?.addEventListener("click", () => {
+        document.getElementById("btDatasetFileInput")?.click();
+      });
+
+      document.getElementById("btDatasetFileInput")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const raw = JSON.parse(await file.text());
+          const games = Array.isArray(raw) ? raw : (Array.isArray(raw?.games) ? raw.games : []);
+          if (!games.length) {
+            logTerminal("WARN", `${file.name}: no games array found in backtest dataset JSON.`, "warn");
+            return;
+          }
+          mergeImportedGamesIntoScores(games);
+          const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
+          cacheStore.setBacktestResults(runEspnWalkForwardBacktest(games, minEdge));
+          runEspnCalibration({ log: true });
+          evaluateAllProps();
+          saveDataCache();
+          renderAll();
+          logTerminal("BACKTEST", `Imported historical dataset (${games.length} games from ${file.name}).`);
+        } catch (err) {
+          logTerminal("WARN", `Dataset import error: ${err?.message || err}`, "warn");
+        } finally {
+          e.target.value = "";
+        }
+      });
+      document.getElementById("btnExportBacktestDataset")?.addEventListener("click", () => {
+        const games = scoresStore.getScores().filter(g => /ESPN/i.test(String(g.source || "")));
+        if (!games.length) {
+          logTerminal("WARN", "No ESPN games loaded yet. Run ESPN Backtest, Refresh ESPN, or import a dataset first.", "warn");
+          return;
+        }
+        const dayTag = new Date().toISOString().slice(0, 10);
+        downloadJsonFile(`espn-historical-dataset-${dayTag}.json`, {
+          schemaVersion: "1.4.0-quant",
+          exportedAt: new Date().toISOString(),
+          source: "ESPN",
+          games
+        });
+        logTerminal("EXPORT", `Exported ${games.length} historical/slate ESPN games to JSON.`);
+      });
+
+      document.getElementById("btnExportDashboardBackup")?.addEventListener("click", () => {
+        const dayTag = new Date().toISOString().slice(0, 10);
+        const backup = {
+          schemaVersion: "1.4.0-quant",
+          exportedAt: new Date().toISOString(),
+          dataSettings: state.dataSettings,
+          settings: state.settings,
+          pregameSnapshots: cacheStore.getPregameSnapshots(),
+          scores: scoresStore.getScores().slice(-1500),
+          betBetterProps: propsStore.getBetBetterProps(),
+          prizePicksProps: propsStore.getProps().filter(p => p.sportsbook === "PrizePicks"),
+          betLedger: cacheStore.getBetLedger()
+        };
+        downloadJsonFile(`sports-analytics-backup-${dayTag}.json`, backup);
+        const fb = document.getElementById("dsSettingsFeedback");
+        if (fb) fb.textContent = `Exported dashboard backup JSON (${dayTag}).`;
+        logTerminal("EXPORT", `Exported dashboard backup JSON (${Object.keys(backup.pregameSnapshots).length} snapshots).`);
+      });
+      document.getElementById("btnImportDashboardBackup")?.addEventListener("click", () => {
+        document.getElementById("backupFileInput")?.click();
+      });
+      document.getElementById("backupFileInput")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const fb = document.getElementById("dsSettingsFeedback");
+        try {
+          const parsed = JSON.parse(await file.text());
+          if (!parsed || typeof parsed !== "object") throw new Error("Expected backup JSON object");
+          if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
+            Object.assign(state.dataSettings, parsed.dataSettings);
+            syncDataSettingsForm();
+          }
+          const importedSettings = (parsed.settings && typeof parsed.settings === "object")
+            ? parsed.settings
+            : (parsed.modelParams && typeof parsed.modelParams === "object" ? parsed.modelParams : null);
+          if (importedSettings) {
+            Object.assign(state.settings, importedSettings);
+          }
+          const importedSnaps = (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object")
+            ? parsed.pregameSnapshots
+            : (parsed.clientOddsSnapshots && typeof parsed.clientOddsSnapshots === "object" ? parsed.clientOddsSnapshots : null);
+          if (importedSnaps) {
+            cacheStore.setPregameSnapshots({ ...(cacheStore.getPregameSnapshots() || {}), ...importedSnaps });
+          }
+          if (Array.isArray(parsed.scores) && parsed.scores.length) {
+            mergeImportedGamesIntoScores(parsed.scores);
+          }
+          if (Array.isArray(parsed.espnHistoricalDataset?.games) && parsed.espnHistoricalDataset.games.length) {
+            mergeImportedGamesIntoScores(parsed.espnHistoricalDataset.games);
+            const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
+            cacheStore.setBacktestResults(runEspnWalkForwardBacktest(parsed.espnHistoricalDataset.games, minEdge));
+          }
+
+          if (Array.isArray(parsed.betBetterProps) && parsed.betBetterProps.length) {
+            propsStore.setBetBetterProps(dedupePropsList([...parsed.betBetterProps, ...propsStore.getBetBetterProps()]).slice(0, 5000));
+            propsStore.setProps(dedupePropsList([...propsStore.getProps().filter(p => p.sportsbook !== "BetBetter"), ...propsStore.getBetBetterProps()]));
+          }
+          if (Array.isArray(parsed.prizePicksProps) && parsed.prizePicksProps.length) {
+            propsStore.setProps(dedupePropsList([...parsed.prizePicksProps, ...propsStore.getProps()]));
+          }
+          if (Array.isArray(parsed.betLedger) && parsed.betLedger.length) {
+            cacheStore.setBetLedger(parsed.betLedger);
+          }
+          evaluateAllProps();
+          saveDataCache();
+          renderAll();
+          if (fb) fb.textContent = `Imported backup from ${file.name}.`;
+          logTerminal("IMPORT", `Restored dashboard backup from ${file.name}.`);
+        } catch (err) {
+          if (fb) fb.textContent = `Backup import error: ${err?.message || err}`;
+          logTerminal("WARN", `Backup import error: ${err?.message || err}`, "warn");
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      async function ingestBetBetterPropsJson(rawInput, leaguePath) {
+        const fb = document.getElementById("bbImportFeedback");
+        try {
+          const parsedJson = typeof rawInput === "string" ? JSON.parse(rawInput) : rawInput;
+          const arr = extractBetBetterArray(parsedJson);
+          if (!arr.length) {
+            if (fb) fb.textContent = "Valid JSON, but no picks/props array found (expected { picks: [...] }).";
+            return 0;
+          }
+          const cfg = BETBETTER_LEAGUES.find(l => l.path === leaguePath) || { path: leaguePath || "soccer/epl", sportCat: String(leaguePath || "").startsWith("soccer") ? "soccer" : "basketball", league: String(leaguePath || "EPL").split("/").pop().toUpperCase() };
+          const parsed = parseBetBetterProps(arr, { ...cfg, imported: true });
+          if (!parsed.length) {
+            if (fb) fb.textContent = "No valid BetBetter prop picks could be parsed.";
+            return 0;
+          }
+          propsStore.setBetBetterProps(dedupePropsList([...parsed, ...propsStore.getBetBetterProps()]).slice(0, 5000));
+          const nonBbProps = propsStore.getProps().filter(p => p.sportsbook !== "BetBetter");
+          propsStore.setProps(dedupePropsList([...nonBbProps, ...propsStore.getBetBetterProps()]));
+          if (state.dataSettings.enableEspnStats) {
+            await refreshAllTrackedPlayers(parsed, 24, false).catch(() => {});
+          }
+          evaluateAllProps();
+          saveDataCache();
+          renderProviderSyncBadge();
+          renderAll();
+          if (fb) fb.textContent = `Imported ${parsed.length} BetBetter props into BetBetter page!`;
+          logTerminal("PARSE", `Imported ${parsed.length} BetBetter props (${cfg.league}) into BetBetter page.`);
+          return parsed.length;
+        } catch (err) {
+          if (fb) fb.textContent = `Invalid JSON: ${err.message}`;
+          return 0;
+        }
+      }
+
+      document.getElementById("btnToggleBbImport")?.addEventListener("click", () => {
+        document.getElementById("bbImportPanel")?.classList.toggle("hidden");
+      });
+      document.getElementById("btnImportBbProps")?.addEventListener("click", async () => {
+        const txt = document.getElementById("bbPropsJsonInput")?.value?.trim();
+        const lg = document.getElementById("bbImportLeague")?.value || "soccer/epl";
+        if (!txt) {
+          const fb = document.getElementById("bbImportFeedback");
+          if (fb) fb.textContent = "Paste BetBetter JSON ({ picks: [...] }) or choose a JSON file first.";
+          return;
+        }
+        await ingestBetBetterPropsJson(txt, lg);
+      });
+      document.getElementById("bbPropsFileInput")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const fb = document.getElementById("bbImportFeedback");
+        try {
+          const txt = await file.text();
+          const area = document.getElementById("bbPropsJsonInput");
+          if (area) area.value = txt;
+          const lg = document.getElementById("bbImportLeague")?.value || "soccer/epl";
+          await ingestBetBetterPropsJson(txt, lg);
+        } catch (err) {
+          if (fb) fb.textContent = `File read error: ${err?.message || err}`;
+        } finally {
+          e.target.value = "";
+        }
+      });
+      document.getElementById("btnClearBbImported")?.addEventListener("click", () => {
+        propsStore.setBetBetterProps([]);
+        propsStore.setProps(propsStore.getProps().filter(p => p.sportsbook !== "BetBetter"));
+        saveDataCache();
+        renderProviderSyncBadge();
+        renderAll();
+        const fb = document.getElementById("bbImportFeedback");
+        if (fb) fb.textContent = "Cleared BetBetter props.";
+      });
+    }
+
+    return Object.freeze({ bindEvents });
+  }
+
+  return Object.freeze({ createIoBindings });
+});

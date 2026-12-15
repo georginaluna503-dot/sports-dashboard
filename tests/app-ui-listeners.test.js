@@ -945,10 +945,18 @@ describe("App UI listeners (DOM stub)", () => {
     const factories = {
       createRenderTools: "app-ui-render.js",
       createActionTools: "app-ui-actions.js",
+      createRefreshStore: "app-ui-refresh-store.js",
+      createScoreboardSyncTools: "app-ui-scoreboard-sync.js",
+      createOddsSyncTools: "app-ui-odds-sync.js",
+      createSyncFeedsTools: "app-ui-sync-feeds.js",
+      createHydrateTools: "app-ui-hydrate.js",
+      createAutoRefreshTools: "app-ui-auto-refresh.js",
       createRefreshTools: "app-ui-refresh.js",
       createSettingsTools: "app-ui-settings.js",
       createModalTools: "app-ui-modals.js",
       createCoreBindings: "app-ui-events-core.js",
+      createControlBindings: "app-ui-events-controls.js",
+      createIoBindings: "app-ui-events-io.js",
       createDataBindings: "app-ui-events-data.js",
       createLedgerTools: "app-ui-ledger-tools.js",
       createStatusTools: "app-ui-status.js",
@@ -956,7 +964,7 @@ describe("App UI listeners (DOM stub)", () => {
     };
     const seen = new Set();
     const wireCalls = [...appUiSrc.matchAll(/create\w+\(wire\(\{/g)];
-    assert.equal(wireCalls.length, 10, "every module factory must receive a frozen narrow dependency object");
+    assert.equal(wireCalls.length, Object.keys(factories).length, "every module factory must receive a frozen narrow dependency object");
     for (const match of appUiSrc.matchAll(/create(\w+)\(wire\(\{([\s\S]*?)\}\)\)/g)) {
       const factory = `create${match[1]}`;
       const file = factories[factory];
@@ -967,6 +975,8 @@ describe("App UI listeners (DOM stub)", () => {
       const wiredKeys = wiredEntries.map(x => x.split(":")[0].trim());
       assert.equal(new Set(wiredKeys).size, wiredKeys.length, `${factory} dependency object must not repeat keys`);
       const src = fs.readFileSync(path.join(root, file), "utf8");
+      const moduleLines = src.trim().split("\n").length;
+      assert.ok(moduleLines < 300, `${file} must stay a small module, got ${moduleLines} lines`);
       const destructure = src.match(/const \{([\s\S]*?)\} = ctx;/);
       assert.ok(destructure, `${file} must destructure its dependencies from ctx`);
       const declaredKeys = destructure[1].split(",").map(x => x.trim()).filter(Boolean).map(x => x.split(":")[0].trim());

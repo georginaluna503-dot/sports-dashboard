@@ -26,10 +26,29 @@
     resetUiState: () => {}
   };
 
+  const OWNER_SETTERS = {
+    scores: "scores", props: "props", providers: "providers", futures: "providers",
+    golfTournaments: "scores", standings: "feeds", teamHistory: "feeds", leagueStats: "feeds",
+    news: "feeds", dataSource: "scores", lastUpdated: "scores", betBetterProps: "props",
+    betBetterRankings: "cache", betBetterPredictions: "cache", pregameSnapshots: "cache",
+    betLedger: "cache", backtestResults: "cache"
+  };
   const state = new Proxy({}, {
     get: (_, p) => _host.getState()[p],
-    set: (_, p, v) => { _host.getState()[p] = v; return true; }
+    set: (_, p, v) => {
+      const ownerName = OWNER_SETTERS[p];
+      const owner = ownerName && _host.refreshStores?.[ownerName];
+      const setter = owner && owner[`set${p[0].toUpperCase()}${p.slice(1)}`];
+      if (typeof setter === "function") setter(v);
+      else _host.getState()[p] = v;
+      return true;
+    }
   });
+  function setProviderSyncEntry(key, value) {
+    const owner = _host.refreshStores?.providers;
+    if (owner) owner.setProviderSyncEntry(key, value);
+    else state.providerSync[key] = value;
+  }
 
   function configure(opts = {}) {
     _host = { ..._host, ...opts };
@@ -318,14 +337,14 @@
 
   async function fetchBetBetterFeeds({ log = true, evaluate = true } = {}) {
     if (!state.dataSettings.enableBetBetter) {
-      state.providerSync.betbetter = { status: "idle", detail: "Disabled" };
+      setProviderSyncEntry("betbetter", { status: "idle", detail: "Disabled" });
       renderProviderSyncBadge();
       return { okHits: 0, srsCount: 0, propsCount: 0, predsCount: 0 };
     }
     const bbBase = String(state.dataSettings.betBetterBaseUrl || getBetBetterBase()).replace(/\/+$/, "");
     const bbConc = Math.max(2, Math.min(12, Number(state.dataSettings.maxConcurrency) || 6));
     const bbTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings.requestTimeoutMs) || 6500));
-    state.providerSync.betbetter = { status: "syncing", detail: "Fetching..." };
+    setProviderSyncEntry("betbetter", { status: "syncing", detail: "Fetching..." });
     renderProviderSyncBadge();
     const allBbLeagues = getBetBetterLeagues();
     const allBbSports = getBetBetterSports();
@@ -487,11 +506,11 @@
     const totalBbTargets = Math.max(1, targetLeagues.length * 2 + targetSports.length * 2);
     const bbPct = Math.min(100, Math.round((okHits / totalBbTargets) * 100));
     const totalBbPropsCount = (state.betBetterProps || []).length;
-    state.providerSync.betbetter = okHits > 0
+    setProviderSyncEntry("betbetter", okHits > 0
       ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P)` }
       : (totalBbPropsCount > 0
         ? { status: "ok", detail: `Imported (${totalBbPropsCount}P · ESPN Fallback)` }
-        : { status: "warn", detail: "0% (ESPN Fallback)" });
+        : { status: "warn", detail: "0% (ESPN Fallback)" }));
     if (log) logTerminal(okHits > 0 ? "RES" : "WARN", `BetBetter sync: ${okHits} feeds, ${bbRankings.length} SRS teams, ${bbProps.length} props, ${bbPreds.length} predictions.`, okHits > 0 ? "ok" : "warn");
     renderProviderSyncBadge();
     return { okHits, srsCount: bbRankings.length, propsCount: bbProps.length, predsCount: bbPreds.length };
@@ -1059,7 +1078,11 @@
   }
   function recordClientOddsSnapshots(games = null, nowMs = Date.now()) {
     const state = _host.getState();
-    if (!state.pregameSnapshots || typeof state.pregameSnapshots !== "object") state.pregameSnapshots = {};
+    const cacheOwner = _host.refreshStores?.cache;
+    if (!state.pregameSnapshots || typeof state.pregameSnapshots !== "object") {
+      if (cacheOwner) cacheOwner.setPregameSnapshots({});
+      else state.pregameSnapshots = {};
+    }
     const list = Array.isArray(games) ? games : (state.scores || []);
     let recorded = 0;
     for (const g of list) {
@@ -1156,7 +1179,8 @@
         .filter(([, s]) => Number(s?.closeTs || s?.capturedAt || nowMs) >= cutoff)
         .sort((a, b) => Number(b[1]?.closeTs || b[1]?.capturedAt || 0) - Number(a[1]?.closeTs || a[1]?.capturedAt || 0))
         .slice(0, 600);
-      state.pregameSnapshots = Object.fromEntries(kept);
+      if (cacheOwner) cacheOwner.setPregameSnapshots(Object.fromEntries(kept));
+      else state.pregameSnapshots = Object.fromEntries(kept);
     }
     return recorded;
   }

@@ -9,8 +9,10 @@
  * - Live scoreboard refresh and countdown state live in app-ui-live.js.
  * - LedgerController host configuration lives in app-ui-ledger-tools.js.
  * - Feature logic lives in app-ui-render.js, app-ui-refresh.js,
- *   app-ui-actions.js, app-ui-settings.js, app-ui-modals.js,
- *   app-ui-events-core.js, and app-ui-events-data.js.
+ *   app-ui-actions.js, app-ui-settings.js, app-ui-modals.js, the split
+ *   app-ui-events-* listener modules, and app-ui-events-data.js.
+ * - Refresh is split into scoreboard sync, odds sync, supplemental feeds,
+ *   cache hydration, auto-refresh owner and refresh orchestrator modules.
  * - Invariants: Never wipe cached ESPN props when liveProps.length === 0;
  *   preserve null EV/edge/odds (render as "—", never "+0.0%").
  * ═══════════════════════════════════════════════════════════════════════ */
@@ -33,6 +35,12 @@
   const {
     logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus
   } = statusTools;
+
+  const refreshStore = window.AppUiRefreshStore.createRefreshStore(wire({ state }));
+  const {
+    scores: scoresStore, props: propsStore, providers: providersStore, feeds: feedsStore,
+    cache: cacheStore, autoRefresh: autoRefreshStore, settings: settingsStore
+  } = refreshStore;
 
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;
@@ -90,7 +98,7 @@
   const { applyDashboardLanguage, renderCalibrationKpis, renderAll } = renderTools;
 
   const { downloadJsonFile, mergeImportedGamesIntoScores, applyTheme, applyMobileViewState } =
-    window.AppUiActions.createActionTools(wire({ applyDashboardLanguage, state }));
+    window.AppUiActions.createActionTools(wire({ applyDashboardLanguage, scoresStore, state }));
 
   const { findPropByIdAnyStore, syncDataSettingsForm } =
     window.AppUiSettings.createSettingsTools(wire({ state }));
@@ -99,7 +107,7 @@
     applyDashboardLanguage, buildTeamAndPropFeatureStore, cmpNullableNum, cmpNullableOdds,
     dedupePropsList, escapeHtml, evaluateAllMatchups, evaluateAllProps, findPropByIdAnyStore,
     fmtGameDateTime, fmtOdds, fmtSpread, oddsModal, ppModal, propModal, logTerminal, noVigTwoWay,
-    parsePrizePicksProjectionsAsync, refreshAllTrackedPlayers, renderAll, saveDataCache, state
+    parsePrizePicksProjectionsAsync, propsStore, refreshAllTrackedPlayers, renderAll, saveDataCache, state
   }));
   const {
     openOddsModalForGameId, openPropModalById, ingestPrizePicksRaw,
@@ -113,26 +121,52 @@
   }));
   const { autoGradeBetLedger } = ledgerTools;
 
-  const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
-    ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, SPORT_CONFIG, autoGradeBetLedger,
-    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeFuturesList, dedupeGamesList, dedupePropsList,
-    dedupeProvidersList, evaluateAllProps, fetchBetBetterFeeds, fetchEspnCoreCalendar, fetchEspnEventOdds,
-    fetchEspnFutures, fetchEspnGameSummaryWithFallback, fetchEspnLeagueStatistics, fetchEspnNowNews,
-    fetchEspnPropBets, fetchEspnProviders, fetchEspnScoreboardWithFallback, fetchEspnStandings,
-    fetchEspnTeamHistory, fetchJsonWithTimeout, fetchPrizePicksLiveViaProxy, getClientClvSummary,
-    hydrateSettingsFromCache, idbReadPayload, isGameConcluded, isGameLive, loadDataCache, logTerminal,
-    mapWithConcurrency, parseEspnBoxScoreJson, parseEspnGolfTournaments, parseEspnLeagueInjuriesJson,
-    parseEspnScoreboard, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, ratingStore,
-    rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
-    renderAll, renderProviderSyncBadge, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp,
-    saveDataCache, seedRatingsFromGames, setSyncStatus, setTerminalProgress, state, yyyymmddOffset
+  const scoreboardSyncTools = window.AppUiScoreboardSync.createScoreboardSyncTools(wire({
+    ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, dedupeGamesList, fetchEspnCoreCalendar,
+    fetchEspnScoreboardWithFallback, fetchJsonWithTimeout, isGameConcluded, logTerminal,
+    mapWithConcurrency, parseEspnGolfTournaments, parseEspnScoreboard, providersStore,
+    recordClientOddsSnapshots, renderAll, renderProviderSyncBadge, scoresStore, seedRatingsFromGames,
+    setSyncStatus, setTerminalProgress, settingsStore, yyyymmddOffset
   }));
-  const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing, scheduleAutoRefresh } = refreshTools;
+
+  const oddsSyncTools = window.AppUiOddsSync.createOddsSyncTools(wire({
+    SPORT_CONFIG, fetchEspnEventOdds, fetchEspnGameSummaryWithFallback, fetchEspnPropBets,
+    fetchJsonWithTimeout, isGameConcluded, isGameLive, logTerminal, mapWithConcurrency,
+    parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore
+  }));
+
+  const feedsSyncTools = window.AppUiSyncFeeds.createSyncFeedsTools(wire({
+    SPORT_CONFIG, canonicalTeamKey, dedupePropsList, fetchBetBetterFeeds, fetchEspnFutures,
+    fetchEspnGameSummaryWithFallback, fetchEspnLeagueStatistics, fetchEspnNowNews, fetchEspnProviders,
+    fetchEspnStandings, fetchEspnTeamHistory, fetchJsonWithTimeout, fetchPrizePicksLiveViaProxy,
+    feedsStore, logTerminal, mapWithConcurrency, parseEspnBoxScoreJson, parseEspnLeagueInjuriesJson,
+    parseEspnTeamBoxStatsJson, propsStore, scoresStore, settingsStore
+  }));
+
+  const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
+    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps,
+    cacheStore, feedsStore, hydrateSettingsFromCache, idbReadPayload, loadDataCache, logTerminal,
+    propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, renderAll,
+    runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
+  }));
+
+  const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
+    autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList,
+    dedupeProvidersList, evaluateAllProps, feedsSyncTools, getClientClvSummary, hydrateTools, logTerminal,
+    oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
+    renderAll, renderProviderSyncBadge, runEspnCalibration, saveDataCache, scoreboardSyncTools,
+    scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore
+  }));
+  const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;
+
+  const autoRefreshTools = window.AppUiAutoRefresh.createAutoRefreshTools(wire({ autoRefreshStore, refreshFromEspn }));
+  const { scheduleAutoRefresh, toggleAutoRefresh } = autoRefreshTools;
 
   const liveTools = window.AppUiLive.createLiveTools(wire({
     ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, fetchJsonWithTimeout,
     getActiveOddsModalGameId, getIsRefreshing, isGameLive, logTerminal, mapWithConcurrency,
-    openOddsModalForGameId, parseEspnScoreboard, recordClientOddsSnapshots, renderLiveScoresTab, state
+    openOddsModalForGameId, parseEspnScoreboard, recordClientOddsSnapshots, renderLiveScoresTab,
+    scoresStore, state
   }));
   const {
     refreshLiveScoresFromEspn, getLiveCountdownSec, setLiveCountdownSec,
@@ -175,6 +209,7 @@
     SHORT_CACHE_TTL_MS,
     getQE: () => QE,
     getEHO: () => EHO,
+    refreshStores: { scores: scoresStore, props: propsStore, providers: providersStore, feeds: feedsStore, cache: cacheStore },
     log: (tag, msg, level) => logTerminal(tag, msg, level),
     renderProviderSyncBadge,
     renderAll,
@@ -208,27 +243,38 @@
    * 3. EVENT BINDINGS
    * ─────────────────────────────────────────────────────────────── */
   const eventsCore = window.AppUiEventsCore.createCoreBindings(wire({
-    BETBETTER_LEAGUES, applyDashboardLanguage, applyMobileViewState, applyTheme,
-    buildTeamAndPropFeatureStore, clearDataCache, debounce, dedupePropsList, downloadJsonFile,
-    evaluateAllProps, extractBetBetterArray, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
-    getLiveCountdownSec, getLiveRefreshIntervalSec, logTerminal, mergeImportedGamesIntoScores,
-    openOddsModalForGameId, openPropModalById, parseBetBetterProps, refreshAllTrackedPlayers,
-    refreshFromEspn, refreshLiveScoresFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
-    renderCalendarTab, renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLiveScoresTab,
-    renderProviderSyncBadge, renderRecapAndStandingsTab, renderTerminal, runEspnCalibration,
-    runEspnWalkForwardBacktest, saveDataCache, scheduleAutoRefresh, setLiveCountdownSec, state,
-    syncDataSettingsForm
+    applyDashboardLanguage, autoRefreshStore, debounce, getLiveCountdownSec, getLiveRefreshIntervalSec,
+    openOddsModalForGameId, openPropModalById, refreshLiveScoresFromEspn, renderAll,
+    renderBacktestPanel, renderCalendarTab, renderDataSourcesTab, renderFuturesTab, renderGolfTab,
+    renderLiveScoresTab, renderRecapAndStandingsTab, setLiveCountdownSec, state
   }));
   eventsCore.bindEvents();
+
+  const eventsControls = window.AppUiEventsControls.createControlBindings(wire({
+    applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
+    cacheStore, clearDataCache, debounce, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
+    refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
+    renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
+    toggleAutoRefresh
+  }));
+  eventsControls.bindEvents();
+
+  const eventsIo = window.AppUiEventsIo.createIoBindings(wire({
+    BETBETTER_LEAGUES, cacheStore, dedupePropsList, downloadJsonFile, evaluateAllProps,
+    extractBetBetterArray, logTerminal, mergeImportedGamesIntoScores, parseBetBetterProps, propsStore,
+    refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge, runEspnCalibration,
+    runEspnWalkForwardBacktest, saveDataCache, scoresStore, state, syncDataSettingsForm
+  }));
+  eventsIo.bindEvents();
 
   ledgerTools.init();
 
   const eventsData = window.AppUiEventsData.createDataBindings(wire({
-    applyDashboardLanguage, clamp, evaluateAllProps, getActiveOddsModalGameId,
+    applyDashboardLanguage, autoRefreshStore, clamp, evaluateAllProps, getActiveOddsModalGameId,
     ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal,
-    propModal, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable,
-    runEspnCalibration, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state,
-    syncDataSettingsForm
+    propModal, propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll,
+    renderPropsTable, runEspnCalibration, saveDataCache, scheduleAutoRefresh,
+    setActiveOddsModalGameId, state, syncDataSettingsForm
   }));
   eventsData.bindEvents();
 

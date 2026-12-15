@@ -18,6 +18,7 @@
   function createModalTools(ctx) {
     const {
       applyDashboardLanguage,
+      propsStore,
       buildTeamAndPropFeatureStore,
       cmpNullableNum,
       cmpNullableOdds,
@@ -180,11 +181,11 @@
     }
     updatePpProgress(84, `Evaluating ${parsed.length.toLocaleString()} props...`);
     await new Promise(r => setTimeout(r, 0));
-    state.props = dedupePropsList([...parsed, ...state.props]);
+    propsStore.setProps(dedupePropsList([...parsed, ...propsStore.getProps()]));
     evaluateAllProps();
     updatePpProgress(94, "Updating feature store & IndexedDB...");
     await new Promise(r => setTimeout(r, 0));
-    buildTeamAndPropFeatureStore(state.scores, state.props);
+    buildTeamAndPropFeatureStore(state.scores, propsStore.getProps());
     saveDataCache();
     state.filters.propBook = "PrizePicks";
     document.getElementById("filterPropBook").value = "PrizePicks";

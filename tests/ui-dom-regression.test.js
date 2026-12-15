@@ -5,31 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-
-function createStubElement(id = "") {
-  return {
-    id,
-    innerHTML: "",
-    textContent: "",
-    value: "ALL",
-    disabled: false,
-    options: [],
-    classList: {
-      _set: new Set(),
-      add(...cls) { cls.forEach(c => this._set.add(c)); },
-      remove(...cls) { cls.forEach(c => this._set.delete(c)); },
-      toggle(c, force) {
-        if (force === undefined) {
-          if (this._set.has(c)) this._set.delete(c); else this._set.add(c);
-        } else if (force) this._set.add(c);
-        else this._set.delete(c);
-      },
-      contains(c) { return this._set.has(c); }
-    },
-    addEventListener() {},
-    appendChild(opt) { this.options.push(opt); }
-  };
-}
+const { createStubElement } = require("./app-ui-harness");
 
 function loadRenderersHarness(stateOverrides = {}) {
   const root = path.join(__dirname, "..");

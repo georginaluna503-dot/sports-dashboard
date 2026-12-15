@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════
- * app-ui-events-core.js — Navigation, Filters, Refresh & Settings Listeners (UMD)
+ * app-ui-events-core.js — Navigation, Filters, Tables & Modal Clicks (UMD)
  *
  * Developer Notes:
- * - Extracted from app-ui.js. Binds DOM listeners for navigation, tables,
- *   backtest, settings, import/export and live-score controls.
- * - Receives live state, renderers and refresh actions through ctx.
+ * - Binds navigation pills, search/filter inputs, table sorting, live-tab
+ *   row clicks, pagination and BetBetter filter/modal listeners.
+ * - Refresh, calibration and import/export listeners live in sibling modules.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -17,15 +17,24 @@
 
   function createCoreBindings(ctx) {
     const {
-      BETBETTER_LEAGUES, applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
-      clearDataCache, debounce, dedupePropsList, downloadJsonFile, evaluateAllProps, extractBetBetterArray,
-      fetchBetBetterFeeds, fetchEspnHistoricalBacktest, getLiveCountdownSec, getLiveRefreshIntervalSec, logTerminal,
-      mergeImportedGamesIntoScores, openOddsModalForGameId, openPropModalById, parseBetBetterProps,
-      refreshAllTrackedPlayers, refreshFromEspn, refreshLiveScoresFromEspn, refreshOddsOnly, renderAll,
-      renderBacktestPanel, renderCalendarTab,
-      renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLiveScoresTab, renderProviderSyncBadge,
-      renderRecapAndStandingsTab, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache,
-      scheduleAutoRefresh, setLiveCountdownSec, state, syncDataSettingsForm,
+      applyDashboardLanguage,
+      autoRefreshStore,
+      debounce,
+      getLiveCountdownSec,
+      getLiveRefreshIntervalSec,
+      openOddsModalForGameId,
+      openPropModalById,
+      refreshLiveScoresFromEspn,
+      renderAll,
+      renderBacktestPanel,
+      renderCalendarTab,
+      renderDataSourcesTab,
+      renderFuturesTab,
+      renderGolfTab,
+      renderLiveScoresTab,
+      renderRecapAndStandingsTab,
+      setLiveCountdownSec,
+      state
     } = ctx;
 
     function bindEvents() {
@@ -64,23 +73,6 @@
         state.selectedGolfTournamentId = btn.dataset.golfId;
         renderGolfTab();
       });
-      document.getElementById("btnRefreshData").addEventListener("click", () => refreshFromEspn());
-      document.getElementById("btnRefreshBetBetter")?.addEventListener("click", async () => {
-        const btn = document.getElementById("btnRefreshBetBetter"), txt = document.getElementById("refreshBetBetterText");
-        if (btn) btn.disabled = true;
-        if (txt) txt.textContent = "Syncing...";
-        try {
-          await fetchBetBetterFeeds({ log: true, evaluate: false });
-          evaluateAllProps();
-          buildTeamAndPropFeatureStore(state.scores, state.props);
-          saveDataCache();
-          renderAll();
-        } finally {
-          if (btn) btn.disabled = false;
-          if (txt) txt.textContent = "Sync BetBetter";
-        }
-      });
-      document.getElementById("btnRefreshOdds").addEventListener("click", () => refreshOddsOnly());
 
       const bindTableSort = (theadId, tableKey, onSortDone) => {
         const thead = document.getElementById(theadId);
@@ -132,7 +124,7 @@
           if (cdEl) cdEl.textContent = "Paused";
           return;
         }
-        if (state.activeTab !== "live" && !state.autoRefreshOn) {
+        if (state.activeTab !== "live" && !autoRefreshStore.getAutoRefreshOn()) {
           if (cdEl) cdEl.textContent = "Standby";
           return;
         }
@@ -144,199 +136,7 @@
           refreshLiveScoresFromEspn({ silent: true });
         }
       }, 1000);
-      document.getElementById("btnClearCache").addEventListener("click", () => clearDataCache());
-      document.getElementById("selectCalibrationSource").addEventListener("change", e => {
-        state.calibrationMode = e.target.value;
-        runEspnCalibration({ log: true });
-        saveDataCache(); renderAll();
-      });
-      document.getElementById("selectBacktestMinEdge")?.addEventListener("change", () => {
-        const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
-        state.backtestResults = runEspnWalkForwardBacktest(state.scores, minEdge);
-        renderBacktestPanel();
-      });
-      document.getElementById("btnRunEspnBacktest")?.addEventListener("click", () => {
-        const days = Number(document.getElementById("selectBacktestDays")?.value || 14);
-        const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
-        fetchEspnHistoricalBacktest(days, minEdge);
-      });
 
-
-      document.getElementById("btnImportBacktestDataset")?.addEventListener("click", () => {
-        document.getElementById("btDatasetFileInput")?.click();
-      });
-
-      document.getElementById("btDatasetFileInput")?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try {
-          const raw = JSON.parse(await file.text());
-          const games = Array.isArray(raw) ? raw : (Array.isArray(raw?.games) ? raw.games : []);
-          if (!games.length) {
-            logTerminal("WARN", `${file.name}: no games array found in backtest dataset JSON.`, "warn");
-            return;
-          }
-          mergeImportedGamesIntoScores(games);
-          const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
-          state.backtestResults = runEspnWalkForwardBacktest(games, minEdge);
-          runEspnCalibration({ log: true });
-          evaluateAllProps();
-          saveDataCache();
-          renderAll();
-          logTerminal("BACKTEST", `Imported historical dataset (${games.length} games from ${file.name}).`);
-        } catch (err) {
-          logTerminal("WARN", `Dataset import error: ${err?.message || err}`, "warn");
-        } finally {
-          e.target.value = "";
-        }
-      });
-      document.getElementById("btnExportBacktestDataset")?.addEventListener("click", () => {
-        const games = (state.scores || []).filter(g => /ESPN/i.test(String(g.source || "")));
-        if (!games.length) {
-          logTerminal("WARN", "No ESPN games loaded yet. Run ESPN Backtest, Refresh ESPN, or import a dataset first.", "warn");
-          return;
-        }
-        const dayTag = new Date().toISOString().slice(0, 10);
-        downloadJsonFile(`espn-historical-dataset-${dayTag}.json`, {
-          schemaVersion: "1.4.0-quant",
-          exportedAt: new Date().toISOString(),
-          source: "ESPN",
-          games
-        });
-        logTerminal("EXPORT", `Exported ${games.length} historical/slate ESPN games to JSON.`);
-      });
-
-      document.getElementById("btnExportDashboardBackup")?.addEventListener("click", () => {
-        const dayTag = new Date().toISOString().slice(0, 10);
-        const backup = {
-          schemaVersion: "1.4.0-quant",
-          exportedAt: new Date().toISOString(),
-          dataSettings: state.dataSettings,
-          settings: state.settings,
-          pregameSnapshots: state.pregameSnapshots || {},
-          scores: (state.scores || []).slice(-1500),
-          betBetterProps: state.betBetterProps || [],
-          prizePicksProps: (state.props || []).filter(p => p.sportsbook === "PrizePicks"),
-          betLedger: state.betLedger || []
-        };
-        downloadJsonFile(`sports-analytics-backup-${dayTag}.json`, backup);
-        const fb = document.getElementById("dsSettingsFeedback");
-        if (fb) fb.textContent = `Exported dashboard backup JSON (${dayTag}).`;
-        logTerminal("EXPORT", `Exported dashboard backup JSON (${Object.keys(backup.pregameSnapshots).length} snapshots).`);
-      });
-      document.getElementById("btnImportDashboardBackup")?.addEventListener("click", () => {
-        document.getElementById("backupFileInput")?.click();
-      });
-      document.getElementById("backupFileInput")?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const fb = document.getElementById("dsSettingsFeedback");
-        try {
-          const parsed = JSON.parse(await file.text());
-          if (!parsed || typeof parsed !== "object") throw new Error("Expected backup JSON object");
-          if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-            Object.assign(state.dataSettings, parsed.dataSettings);
-            syncDataSettingsForm();
-          }
-          const importedSettings = (parsed.settings && typeof parsed.settings === "object")
-            ? parsed.settings
-            : (parsed.modelParams && typeof parsed.modelParams === "object" ? parsed.modelParams : null);
-          if (importedSettings) {
-            Object.assign(state.settings, importedSettings);
-          }
-          const importedSnaps = (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object")
-            ? parsed.pregameSnapshots
-            : (parsed.clientOddsSnapshots && typeof parsed.clientOddsSnapshots === "object" ? parsed.clientOddsSnapshots : null);
-          if (importedSnaps) {
-            state.pregameSnapshots = { ...(state.pregameSnapshots || {}), ...importedSnaps };
-          }
-          if (Array.isArray(parsed.scores) && parsed.scores.length) {
-            mergeImportedGamesIntoScores(parsed.scores);
-          }
-          if (Array.isArray(parsed.espnHistoricalDataset?.games) && parsed.espnHistoricalDataset.games.length) {
-            mergeImportedGamesIntoScores(parsed.espnHistoricalDataset.games);
-            const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
-            state.backtestResults = runEspnWalkForwardBacktest(parsed.espnHistoricalDataset.games, minEdge);
-          }
-          if (Array.isArray(parsed.betBetterProps) && parsed.betBetterProps.length) {
-            state.betBetterProps = dedupePropsList([...parsed.betBetterProps, ...(state.betBetterProps || [])]).slice(0, 5000);
-            state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter"), ...state.betBetterProps]);
-          }
-          if (Array.isArray(parsed.prizePicksProps) && parsed.prizePicksProps.length) {
-            state.props = dedupePropsList([...parsed.prizePicksProps, ...(state.props || [])]);
-          }
-          if (Array.isArray(parsed.betLedger) && parsed.betLedger.length) {
-            state.betLedger = parsed.betLedger;
-          }
-          evaluateAllProps();
-          saveDataCache();
-          renderAll();
-          if (fb) fb.textContent = `Imported backup from ${file.name}.`;
-          logTerminal("IMPORT", `Restored dashboard backup from ${file.name}.`);
-        } catch (err) {
-          if (fb) fb.textContent = `Backup import error: ${err?.message || err}`;
-          logTerminal("WARN", `Backup import error: ${err?.message || err}`, "warn");
-        } finally {
-          e.target.value = "";
-        }
-      });
-      document.getElementById("btnRunCalibration").addEventListener("click", () => {
-        state.calibrationMode = "ESPN";
-        document.getElementById("selectCalibrationSource").value = "ESPN";
-        runEspnCalibration({ log: true }); saveDataCache(); renderAll();
-      });
-      document.getElementById("btnRefreshAllProps").addEventListener("click", () => {
-        const scoped = state.props.filter(p => {
-          if (state.sportCat !== "all" && p.sport !== state.sportCat) return false;
-          if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
-          if (state.filters.propBook !== "ALL" && (p.sportsbook || "ESPN BET") !== state.filters.propBook) return false;
-          if (state.filters.propMarket !== "ALL" && p.market !== state.filters.propMarket) return false;
-          return true;
-        });
-        refreshAllTrackedPlayers(scoped.length ? scoped : state.props, 40, true);
-      });
-
-      applyTheme(state.theme, false);
-      document.getElementById("btnToggleTheme")?.addEventListener("click", () => {
-        const next = state.theme === "light" ? "dark" : "light";
-        applyTheme(next, true);
-        renderAll();
-      });
-
-      applyMobileViewState();
-      document.getElementById("btnToggleMobileView")?.addEventListener("click", () => {
-        state.mobileView = !state.mobileView;
-        try { localStorage.setItem("sa_mobile_view", state.mobileView ? "1" : "0"); } catch {}
-        applyMobileViewState();
-      });
-      document.getElementById("selectLanguage")?.addEventListener("change", (e) => {
-        const lang = e.target.value || "en";
-        state.lang = lang;
-        try { localStorage.setItem("sa_dashboard_lang", lang); } catch {}
-        applyDashboardLanguage(lang);
-      });
-      document.getElementById("btnToggleTerminal").addEventListener("click", () => { state.terminalVisible = !state.terminalVisible; renderAll(); });
-      document.getElementById("btnCloseTerminal").addEventListener("click", () => { state.terminalVisible = false; renderAll(); });
-      document.getElementById("btnClearTerminal").addEventListener("click", () => { state.terminalLogs = []; renderTerminal(true); });
-
-      document.getElementById("btnAutoRefresh").addEventListener("click", () => {
-        state.autoRefreshOn = !state.autoRefreshOn;
-        scheduleAutoRefresh();
-      });
-
-      const debouncedSliderUpdate = debounce(() => { saveDataCache(); renderAll(); }, 90);
-      document.getElementById("inputModelWeight").addEventListener("input", e => {
-        state.settings.bbWeight = Number(e.target.value) / 100;
-        document.getElementById("lblModelWeight").textContent = `${e.target.value}%`;
-        debouncedSliderUpdate();
-      });
-      document.getElementById("inputKellyMult").addEventListener("input", e => {
-        state.settings.kellyMult = Number(e.target.value) / 100;
-        const lblKm = document.getElementById("lblKellyMult"); if (lblKm) lblKm.textContent = `${(Number.isFinite(Number(state.settings?.kellyMult)) ? Number(state.settings.kellyMult) : 0.25).toFixed(2)}x`;
-        debouncedSliderUpdate();
-      });
-      document.getElementById("selectMinEdge").addEventListener("change", e => { state.settings.minEdge = Number(e.target.value); renderAll(); });
-      document.getElementById("selectSportsbook").addEventListener("change", e => { state.filters.sportsbook = e.target.value; renderAll(); });
       const syncSearchMarketsClearBtn = () => {
         const inp = document.getElementById("searchMarkets");
         const clr = document.getElementById("btnClearSearchMarkets");
@@ -423,79 +223,6 @@
         }
         const row = e.target.closest(".bb-prop-row");
         if (row && row.dataset.propId) openPropModalById(row.dataset.propId);
-      });
-
-      async function ingestBetBetterPropsJson(rawInput, leaguePath) {
-        const fb = document.getElementById("bbImportFeedback");
-        try {
-          const parsedJson = typeof rawInput === "string" ? JSON.parse(rawInput) : rawInput;
-          const arr = extractBetBetterArray(parsedJson);
-          if (!arr.length) {
-            if (fb) fb.textContent = "Valid JSON, but no picks/props array found (expected { picks: [...] }).";
-            return 0;
-          }
-          const cfg = BETBETTER_LEAGUES.find(l => l.path === leaguePath) || { path: leaguePath || "soccer/epl", sportCat: String(leaguePath || "").startsWith("soccer") ? "soccer" : "basketball", league: String(leaguePath || "EPL").split("/").pop().toUpperCase() };
-          const parsed = parseBetBetterProps(arr, { ...cfg, imported: true });
-          if (!parsed.length) {
-            if (fb) fb.textContent = "No valid BetBetter prop picks could be parsed.";
-            return 0;
-          }
-          state.betBetterProps = dedupePropsList([...parsed, ...(state.betBetterProps || [])]).slice(0, 5000);
-          const nonBbProps = (state.props || []).filter(p => p.sportsbook !== "BetBetter");
-          state.props = dedupePropsList([...nonBbProps, ...state.betBetterProps]);
-          if (state.dataSettings.enableEspnStats) {
-            await refreshAllTrackedPlayers(parsed, 24, false).catch(() => {});
-          }
-          evaluateAllProps();
-          saveDataCache();
-          renderProviderSyncBadge();
-          renderAll();
-          if (fb) fb.textContent = `Imported ${parsed.length} BetBetter props into BetBetter page!`;
-          logTerminal("PARSE", `Imported ${parsed.length} BetBetter props (${cfg.league}) into BetBetter page.`);
-          return parsed.length;
-        } catch (err) {
-          if (fb) fb.textContent = `Invalid JSON: ${err.message}`;
-          return 0;
-        }
-      }
-
-      document.getElementById("btnToggleBbImport")?.addEventListener("click", () => {
-        document.getElementById("bbImportPanel")?.classList.toggle("hidden");
-      });
-      document.getElementById("btnImportBbProps")?.addEventListener("click", async () => {
-        const txt = document.getElementById("bbPropsJsonInput")?.value?.trim();
-        const lg = document.getElementById("bbImportLeague")?.value || "soccer/epl";
-        if (!txt) {
-          const fb = document.getElementById("bbImportFeedback");
-          if (fb) fb.textContent = "Paste BetBetter JSON ({ picks: [...] }) or choose a JSON file first.";
-          return;
-        }
-        await ingestBetBetterPropsJson(txt, lg);
-      });
-      document.getElementById("bbPropsFileInput")?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const fb = document.getElementById("bbImportFeedback");
-        try {
-          const txt = await file.text();
-          const area = document.getElementById("bbPropsJsonInput");
-          if (area) area.value = txt;
-          const lg = document.getElementById("bbImportLeague")?.value || "soccer/epl";
-          await ingestBetBetterPropsJson(txt, lg);
-        } catch (err) {
-          if (fb) fb.textContent = `File read error: ${err?.message || err}`;
-        } finally {
-          e.target.value = "";
-        }
-      });
-      document.getElementById("btnClearBbImported")?.addEventListener("click", () => {
-        state.betBetterProps = [];
-        state.props = (state.props || []).filter(p => p.sportsbook !== "BetBetter");
-        saveDataCache();
-        renderProviderSyncBadge();
-        renderAll();
-        const fb = document.getElementById("bbImportFeedback");
-        if (fb) fb.textContent = "Cleared BetBetter props.";
       });
     }
 
