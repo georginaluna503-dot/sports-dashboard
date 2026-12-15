@@ -17,6 +17,7 @@
   function createEvaluation(ctx) {
   const {
     DEFAULT_MC_TRIALS,
+    resolveMcTrialBudget,
     _CAL,
     _cacheContentSignature,
     bayesianPropShrinkage,
@@ -210,7 +211,8 @@
         }
       }
 
-      const mcCount = Math.max(100, Math.min(2000, Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450));
+      const mcPlan = typeof resolveMcTrialBudget === "function" ? resolveMcTrialBudget(state.dataSettings?.mcTrials, "", {}) : null;
+      const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450)));
       const probRes = computePropOverUnderProb({ line, projection, sd, market: p.market, sport: p.sport, rSpecific });
       const seedKey = `${p.player}|${p.market}|${line}|${p.sport}`;
       let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [projection - sd, projection + sd], mcmcRhat = 1.000;

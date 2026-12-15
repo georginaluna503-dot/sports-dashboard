@@ -962,6 +962,9 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(SM.SPORT_MODELS.basketball.mcTrialCap, 300);
     assert.equal(SM.SPORT_MODELS.hockey.otDecisionProb, 0.60);
     assert.equal(QE.DEFAULT_MC_TRIALS, 450);
+    assert.deepEqual(SM.resolveMcTrialBudget(1000, "basketball"), { simTrials: 300, mcTrials: 1000 });
+    assert.deepEqual(SM.resolveMcTrialBudget(1000, "soccer"), { simTrials: 1000, mcTrials: 1000 });
+    assert.deepEqual(SM.resolveMcTrialBudget(undefined, "soccer"), { simTrials: 450, mcTrials: 450 });
     const featH = { atk: 1.15, def: 0.95, pyth: 0.56 };
     const featA = { atk: 0.95, def: 1.10, pyth: 0.46 };
 
@@ -983,12 +986,13 @@ describe("QuantEngine Regression Suite", () => {
     const hockey = QE.runGameMonteCarloSimulator({
       awayName: "A", homeName: "B", sportCat: "hockey", leagueCode: "NHL",
       projTotal: 6, expectedMargin: 0.2, baseSigma: 1.85, lamH: 3, lamA: 3,
-      trials: 1200, seedKey: "hockey-ot-check"
+      spreadNum: -1, mktTotal: 6, trials: 1200, seedKey: "hockey-ot-check"
     });
     assert.ok(hockey.mcOtPct > 8, `Expected hockey OT games, got ${hockey.mcOtPct}%`);
     assert.ok(hockey.mcDrawProb < 0.01, "Hockey ties must be resolved in OT/shootout");
     assert.ok(hockey.mcWinProbHome > 0.45 && hockey.mcWinProbHome < 0.55);
-    assert.ok(hockey.mcHome + hockey.mcAway > 5.5 && hockey.mcHome + hockey.mcAway < 6.5, "Hockey averages must exclude shootout-only goals");
+    assert.ok(hockey.mcHome + hockey.mcAway > 5.5 && hockey.mcHome + hockey.mcAway < 6.5, "Hockey averages must resolve tied games");
+    assert.ok(Number.isFinite(hockey.mcSpreadCoverHome) && Number.isFinite(hockey.mcOverProb), "Hockey spread and total must stay finite when shootouts occur");
 
     const baseball = QE.runGameMonteCarloSimulator({
       awayName: "A", homeName: "B", sportCat: "baseball", leagueCode: "MLB",
