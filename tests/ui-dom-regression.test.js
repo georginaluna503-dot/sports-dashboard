@@ -96,9 +96,12 @@ function loadRenderersHarness(stateOverrides = {}) {
   vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "app-renderers.js"), "utf8"), sandbox);
+  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
+  for (const f of ["renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js", "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
 
   const QE = sandbox.window.QuantEngine;
   QE.configure({
@@ -364,9 +367,9 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(getEl("ledgerTableBody").innerHTML.includes("BOS ML"));
   });
 
-  it("toggles tab-ledger visibility in app-ui.js and renders null ledger metrics as em-dash", () => {
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes('"lab", "ledger", "sources"'), "app-ui.js must toggle tab-ledger visibility");
+  it("toggles tab-ledger visibility in app-ui-render.js and renders null ledger metrics as em-dash", () => {
+    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-render.js"), "utf8");
+    assert.ok(appUiSrc.includes('"lab", "ledger", "sources"'), "app-ui-render.js must toggle tab-ledger visibility");
     const { AR, state, getEl } = loadRenderersHarness();
     state.betLedger = [{
       id: "led-null-1", createdAt: "2026-12-12T10:00:00Z", type: "PROP",
@@ -520,8 +523,8 @@ describe("UI & HTML Regression Suite", () => {
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
-    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(appUiSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui.js");
+    const eventsSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-events-data.js"), "utf8");
+    assert.ok(eventsSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
+    assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(eventsSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui-events-data.js");
   });
 });

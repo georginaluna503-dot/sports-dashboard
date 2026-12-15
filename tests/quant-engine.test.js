@@ -50,8 +50,9 @@ function loadQuantEngine(customState = {}) {
   vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
-  vm.runInContext(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8"), sandbox);
+  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
+  }
   const QE = sandbox.window.QuantEngine;
   QE.configure({
     getState: () => state,

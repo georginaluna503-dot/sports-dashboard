@@ -1,0 +1,264 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-events-data.js — Data Settings, Modal & PrizePicks Listeners (UMD)
+ *
+ * Developer Notes:
+ * - Extracted from app-ui.js. Binds data settings, odds/prop/PP modal,
+ *   table sorting, ledger auto-grade and window error listeners.
+ * - Receives live state, modal elements and active-game accessors through ctx.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiEventsData = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createDataBindings(ctx) {
+    const {
+      applyDashboardLanguage, canonicalPlayerKey, clamp, downloadJsonFile, evaluateAllMatchups, evaluateAllProps,
+      findPropByIdAnyStore, getActiveOddsModalGameId, impliedProb, ingestPrizePicksRaw, isGameConcluded,
+      logTerminal, normalizePlayerStatKey, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
+      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, refreshFromEspn, renderAll, renderBetLedger,
+      renderPropsTable, runEspnCalibration, saveDataCache, setActiveOddsModalGameId, setLedgerController, state,
+      syncDataSettingsForm,
+    } = ctx;
+
+    function bindEvents() {
+      syncDataSettingsForm();
+
+      document.getElementById("btnSaveDataSettings")?.addEventListener("click", () => {
+        const numVal = (id, def) => { const v = Number(document.getElementById(id)?.value); return Number.isFinite(v) ? v : def; };
+        const chkVal = (id) => Boolean(document.getElementById(id)?.checked);
+        Object.assign(state.dataSettings, {
+          enableEspnSite: chkVal("dsEnableEspnSite"),
+          enableEspnCore: chkVal("dsEnableEspnCore"),
+          enableEspnStats: chkVal("dsEnableEspnStats"),
+          enableBetBetter: chkVal("dsEnableBetBetter"),
+          enablePrizePicks: chkVal("dsEnablePrizePicks"),
+          cacheTtlMin: clamp(numVal("dsCacheTtlMin", 15), 1, 240),
+          autoRefreshSec: clamp(numVal("dsAutoRefreshSec", 60), 15, 600),
+          espnLookbackDays: clamp(numVal("dsLookbackDays", 3), 1, 7),
+          espnUpcomingDays: clamp(numVal("dsUpcomingDays", 7), 1, 14),
+          maxConcurrency: clamp(numVal("dsConcurrency", 8), 2, 12),
+          requestTimeoutMs: clamp(numVal("dsTimeoutMs", 6500), 2000, 15000),
+          minEvPct: clamp(numVal("dsMinEvPct", 1.5), 0, 20),
+          minWinProbPct: clamp(numVal("dsMinProbPct", 52.5), 50, 80),
+          strongHitRatePct: clamp(numVal("dsStrongHitPct", 60), 50, 90),
+          mcTrials: clamp(numVal("dsMcTrials", 450), 100, 2000),
+          betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
+          corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim()
+        });
+        if (state.autoRefreshOn) {
+          if (state.autoRefreshTimer) clearInterval(state.autoRefreshTimer);
+          const sec = state.dataSettings.autoRefreshSec;
+          state.autoRefreshTimer = setInterval(() => refreshFromEspn(), sec * 1000);
+          const lbl = document.getElementById("autoRefreshLabel");
+          if (lbl) lbl.textContent = `Auto: ${sec}s`;
+        }
+        evaluateAllProps();
+        saveDataCache();
+        renderAll();
+        const fb = document.getElementById("dsSettingsFeedback");
+        if (fb) fb.textContent = `Settings saved & applied at ${new Date().toLocaleTimeString()}.`;
+      });
+
+      document.getElementById("btnResetDataSettings")?.addEventListener("click", () => {
+        Object.assign(state.dataSettings, {
+          enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true,
+          cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 8,
+          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 450, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
+        });
+        syncDataSettingsForm();
+        evaluateAllProps();
+        saveDataCache();
+        renderAll();
+        const fb = document.getElementById("dsSettingsFeedback");
+        if (fb) fb.textContent = "Data settings reset to defaults.";
+      });
+
+      document.getElementById("btnRecalibrateAllEspn")?.addEventListener("click", async () => {
+        const fb = document.getElementById("dsSettingsFeedback");
+        if (fb) fb.textContent = "Calibrating BetBetter & Imported Props with ESPN data and stats...";
+        runEspnCalibration({ log: true });
+        if (state.dataSettings.enableEspnStats) {
+          await refreshAllTrackedPlayers(state.props, 30, false).catch(() => {});
+          await refreshAllTrackedPlayers(state.betBetterProps || [], 30, false).catch(() => {});
+        }
+        evaluateAllProps();
+        saveDataCache();
+        renderAll();
+        if (fb) fb.textContent = `ESPN calibration complete (${ratingStore.playerStats.size} player profiles).`;
+      });
+
+      document.getElementById("oddsModalBody")?.addEventListener("click", e => {
+        const th = e.target.closest("#oddsModalThead th[data-sort-col]");
+        if (!th || !getActiveOddsModalGameId()) return;
+        const col = th.dataset.sortCol;
+        const cur = state.tableSort.oddsModal;
+        if (cur.col === col) cur.dir = cur.dir === "asc" ? "desc" : "asc";
+        else { cur.col = col; cur.dir = col === "book" ? "asc" : "desc"; }
+        openOddsModalForGameId(getActiveOddsModalGameId());
+      });
+    ["marketsTableBody", "topProbableMoneylinesBody", "topProbableSpreadsBody", "espnOddsTableBody", "calendarGridContainer", "matchRecapContainer"].forEach(cid => {
+        document.getElementById(cid)?.addEventListener("click", e => {
+          const infoBtn = e.target.closest(".btn-game-info");
+          if (infoBtn && infoBtn.dataset.infoGameId) {
+            e.stopPropagation();
+            openOddsModalForGameId(infoBtn.dataset.infoGameId);
+            return;
+          }
+          const row = e.target.closest(".market-row, .odds-row");
+          if (row && row.dataset.gameId) openOddsModalForGameId(row.dataset.gameId);
+        });
+      });
+      document.getElementById("dashboardComplianceFooter")?.addEventListener("click", e => {
+        if (e.target.closest("#btnOpenComplianceSources")) {
+          state.activeTab = "sources";
+          renderAll();
+          document.getElementById("complianceCreditsSection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+      document.getElementById("btnCloseOddsModal")?.addEventListener("click", () => { setActiveOddsModalGameId(null); oddsModal.classList.add("hidden"); oddsModal.classList.remove("flex"); });
+
+      // Virtualized Prop Table scroll listener (throttled via requestAnimationFrame)
+      let _propsScrollRaf = false;
+      document.getElementById("propsVirtualScrollWrap")?.addEventListener("scroll", () => {
+        if (_propsScrollRaf || state.activeTab !== "props") return;
+        _propsScrollRaf = true;
+        const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+        raf(() => {
+          _propsScrollRaf = false;
+          if (Array.isArray(state._lastFilteredProps)) renderPropsTable(state._lastFilteredProps);
+        });
+      });
+
+      const _LC = (typeof window !== "undefined" && window.LedgerController) ? window.LedgerController : null;
+      if (_LC) {
+        setLedgerController(_LC);
+        _LC.configure({
+          getState: () => state,
+          ratingStore,
+          isGameConcluded,
+          impliedProb,
+          canonicalPlayerKey,
+          canonicalPropMarketKey: normalizePlayerStatKey,
+          evaluateAllMatchups,
+          findPropByIdAnyStore,
+          saveDataCache,
+          renderAll,
+          renderBetLedger,
+          downloadJsonFile,
+          logTerminal
+        });
+        _LC.init();
+      }
+
+
+      document.getElementById("propsTableBody").addEventListener("click", async e => {
+        if (e.target.closest("#btnResetPropFilters")) {
+          state.sportCat = "all"; state.leagueFilter = "ALL";
+          state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = "";
+          document.getElementById("filterPropSignal").value = "ALL";
+          document.getElementById("filterPropBook").value = "ALL";
+          document.getElementById("searchProps").value = "";
+          state.propsPage = 1;
+          renderAll();
+          return;
+        }
+        const statusBtn = e.target.closest(".btn-espn-status");
+        if (statusBtn) {
+          e.stopPropagation();
+          statusBtn.textContent = "Syncing...";
+          await refreshEspnSinglePlayer(statusBtn.dataset.espnPlayer, statusBtn.dataset.espnSport, statusBtn.dataset.espnLeague, statusBtn.dataset.espnTeam, statusBtn.dataset.espnAthleteId);
+          evaluateAllProps(); saveDataCache(); renderAll(); return;
+        }
+        const infoBtn = e.target.closest(".btn-prop-info");
+        if (infoBtn && infoBtn.dataset.infoPropId) {
+          e.stopPropagation();
+          openPropModalById(infoBtn.dataset.infoPropId);
+          return;
+        }
+        const row = e.target.closest(".prop-row"); if (!row) return;
+        openPropModalById(row.dataset.propId);
+      });
+      document.getElementById("btnClosePropModal").addEventListener("click", () => { propModal.classList.add("hidden"); propModal.classList.remove("flex"); });
+
+      // PrizePicks Modal, Loading Bar & Hide Controls
+
+      document.getElementById("btnOpenPrizePicks").addEventListener("click", () => {
+        ppModal.classList.remove("hidden"); ppModal.classList.add("flex");
+        document.getElementById("ppFloatingProgress")?.classList.add("hidden");
+        applyDashboardLanguage(state.lang);
+      });
+      document.getElementById("btnClosePpModal").addEventListener("click", () => {
+        ppModal.classList.add("hidden"); ppModal.classList.remove("flex");
+      });
+      document.getElementById("btnHidePpModal").addEventListener("click", () => {
+        ppModal.classList.add("hidden"); ppModal.classList.remove("flex");
+        const pct = document.getElementById("ppProgressPct")?.textContent || "";
+        if (!state.ppImportHideBar && pct && pct !== "0%" && pct !== "100%") {
+          document.getElementById("ppFloatingProgress")?.classList.remove("hidden");
+        }
+      });
+      document.getElementById("btnHidePpProgress").addEventListener("click", () => {
+        state.ppImportHideBar = true;
+        document.getElementById("ppProgressWrap")?.classList.add("hidden");
+      });
+      document.getElementById("btnHidePpFloat").addEventListener("click", () => {
+        state.ppImportHideBar = true;
+        document.getElementById("ppFloatingProgress")?.classList.add("hidden");
+      });
+      document.getElementById("btnShowPpModal").addEventListener("click", () => {
+        document.getElementById("ppFloatingProgress")?.classList.add("hidden");
+        ppModal.classList.remove("hidden"); ppModal.classList.add("flex");
+        applyDashboardLanguage(state.lang);
+      });
+      document.getElementById("ppFileInput")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const fb = document.getElementById("ppFeedback");
+        try {
+          const text = await file.text();
+          await ingestPrizePicksRaw(JSON.parse(text), `File (${file.name})`);
+        } catch (err) {
+          if (fb) fb.textContent = `File parse error: ${err?.message || err}`;
+        } finally {
+          e.target.value = "";
+        }
+      });
+      document.getElementById("btnParsePrizePicksJson").addEventListener("click", async () => {
+        const raw = document.getElementById("ppRawJson").value.trim();
+        const fb = document.getElementById("ppFeedback");
+        if (!raw) { fb.textContent = "Paste PrizePicks JSON first."; return; }
+        try {
+          await ingestPrizePicksRaw(JSON.parse(raw), "Pasted JSON");
+        } catch (err) {
+          fb.textContent = `Invalid JSON: ${err.message}`;
+        }
+      });
+
+      [oddsModal, propModal, ppModal].forEach(m => {
+        m.addEventListener("click", e => { if (e.target === m) { if (m === oddsModal) setActiveOddsModalGameId(null); m.classList.add("hidden"); m.classList.remove("flex"); } });
+      });
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape") { setActiveOddsModalGameId(null); [oddsModal, propModal, ppModal].forEach(m => { m.classList.add("hidden"); m.classList.remove("flex"); }); }
+      });
+
+
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("error", (ev) => {
+          try { logTerminal("WARN", `Runtime error: ${ev?.message || "Unknown error"}`, "warn"); } catch (_) {}
+        });
+        window.addEventListener("unhandledrejection", (ev) => {
+          try { logTerminal("WARN", `Async error: ${ev?.reason?.message || ev?.reason || "Unhandled rejection"}`, "warn"); } catch (_) {}
+        });
+      }
+    }
+
+    return Object.freeze({ bindEvents });
+  }
+
+  return Object.freeze({ createDataBindings });
+});

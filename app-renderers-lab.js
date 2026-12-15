@@ -1,0 +1,358 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-renderers-lab.js — Data Sources, Backtest, Lab & Charts Renderers (UMD)
+ * Domain renderer split from app-renderers.js. Host access and shared helpers
+ * come from renderer-core.js; app-renderers.js composes the public API.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./renderer-core.js"), require("./calibration.js"));
+  } else {
+    root.AppRenderersLab = factory(root.RendererCore, root.Calibration);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
+  "use strict";
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme } = core;
+  const _CAL = calibration;
+
+  let chartProbOutcome = null;
+  let chartModelVsMarket = null;
+  let chartSportEdges = null;
+  let chartCalibration = null;
+  let chartBacktestEquity = null;
+
+  function renderDataSourcesTab() {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const grid = document.getElementById("dataSourcesStatusGrid");
+    const tbody = document.getElementById("dataSourcesEndpointBody");
+    if (!grid || !tbody) return;
+    const ps = state.providerSync || {};
+    const espnDone = (state.scores || []).filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || ""))).length;
+    const ppCount = (state.props || []).filter(p => /PrizePicks/i.test(String(p.source || p.sportsbook || ""))).length;
+    const bbCount = (state.betBetterProps || []).length;
+    const cards = [
+      { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
+      { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
+      { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: ps.espnStats?.detail || "Idle", sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
+      { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${(state.betBetterPredictions || []).length} pred` },
+      { title: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", detail: `${ppCount} props`, sub: "Chunked O(N) parser · sport-scoped team IDs" },
+      { title: "IndexedDB Cache", status: state.lastUpdated ? "ok" : "idle", detail: state.lastUpdated ? new Date(state.lastUpdated).toLocaleTimeString() : "Empty", sub: "Offline persistence (SportsAnalyticsDB)" }
+    ];
+    grid.innerHTML = cards.map(c => {
+      const badgeCls = c.status === "ok" ? "bg-emerald-500/15 text-emerald-300" : c.status === "warn" ? "bg-amber-500/15 text-amber-300" : "bg-slate-800 text-slate-300";
+      return `
+        <div class="rounded-xl border border-[#2F3139] bg-slate-950/60 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-white">${escapeHtml(c.title)}</span>
+            <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}">${escapeHtml(c.detail)}</span>
+          </div>
+          <div class="mt-1.5 text-[11px] text-slate-400">${escapeHtml(c.sub)}</div>
+        </div>`;
+    }).join("");
+
+    const rows = [
+      ["ESPN Site v2", "site.api.espn.com/apis/site/v2/sports/{sport}/{league}/scoreboard & summary", "Live + upcoming 7d slates, completed games (-3d) for ESPN calibration", ps.espnSite?.detail || "Idle"],
+      ["ESPN Core v2", "sports.core.api.espn.com/v2/.../odds, propBets, providers, futures", "Multi-book moneylines, spreads, totals, prop odds & futures", ps.espnCore?.detail || "Idle"],
+      ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", ps.espnStats?.detail || "Idle"],
+      ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
+      ["PrizePicks JSON", "Local file upload / paste (projections JSON)", "Player prop lines with league-scoped team_data.data.id resolution", `${ppCount} props`]
+    ];
+    const se = state.tableSort.sourcesEndpoints, seDir = se.dir === "asc" ? 1 : -1;
+    const colIdx = se.col === "endpoint" ? 1 : se.col === "role" ? 2 : se.col === "status" ? 3 : 0;
+    rows.sort((a, b) => seDir * String(a[colIdx]).localeCompare(String(b[colIdx])));
+    tbody.innerHTML = rows.map(r => `
+      <tr class="hover:bg-slate-800/30">
+        <td class="px-4 py-2.5 font-semibold text-white">${escapeHtml(r[0])}</td>
+        <td class="px-3 py-2.5 font-mono text-[11px] text-sky-300">${escapeHtml(r[1])}</td>
+        <td class="px-3 py-2.5 text-slate-300">${escapeHtml(r[2])}</td>
+        <td class="px-4 py-2.5 text-right text-slate-300 tabular-nums">${escapeHtml(r[3])}</td>
+      </tr>`).join("");
+
+  }
+
+  function renderBacktestPanel() {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const bt = state.backtestResults || runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
+    const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}`);
+    setTxt("btWinRate", bt.bets ? `${bt.winRatePct}%` : "—");
+    setTxt("btFlatRoi", bt.bets ? `${bt.flatRoiPct >= 0 ? "+" : ""}${bt.flatRoiPct}%` : "—");
+    setTxt("btKellyRoi", bt.bets ? `${bt.kellyRoiPct >= 0 ? "+" : ""}${bt.kellyRoiPct}%` : "—");
+    setTxt("btMaxDd", bt.bets ? `-${bt.maxDdPct}%` : "—");
+    const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${bt.clvPValue})` : "";
+    setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : "N/A (No Open)");
+    const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${bt.roiPValue})` : "";
+    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.sharpeRatio !== null && bt.sharpeRatio !== undefined ? ` · SR ${bt.sharpeRatio} · PF ${bt.profitFactor ?? "—"}` : ""}${roiSigTxt}` : "—");
+
+    const tbody = document.getElementById("backtestSportBody");
+    if (tbody) {
+      const bts = state.tableSort.backtestSport, bDir = bts.dir === "asc" ? 1 : -1;
+      const sportRows = [...(bt.bySport || [])].sort((a, b) => {
+        if (bts.col === "sport") return bDir * String(a.sport || "").localeCompare(String(b.sport || ""));
+        if (bts.col === "bets") return bDir * ((a.bets || 0) - (b.bets || 0));
+        if (bts.col === "winRate") return bDir * ((a.wins / Math.max(1, a.bets)) - (b.wins / Math.max(1, b.bets)));
+        return bDir * ((a.profit / Math.max(1, a.bets)) - (b.profit / Math.max(1, b.bets)));
+      });
+      tbody.innerHTML = sportRows.length ? sportRows.map(r => {
+        const wr = ((r.wins / Math.max(1, r.bets)) * 100).toFixed(1);
+        const roi = ((r.profit / Math.max(1, r.bets)) * 100).toFixed(1);
+        return `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 font-semibold text-white uppercase">${escapeHtml(r.sport)}</td><td class="px-2 py-2 text-right text-slate-300">${r.bets}</td><td class="px-2 py-2 text-right text-sky-300">${wr}%</td><td class="px-3 py-2 text-right font-semibold ${Number(roi) >= 0 ? "text-emerald-400" : "text-rose-400"}">${Number(roi) >= 0 ? "+" : ""}${roi}%</td></tr>`;
+      }).join("") : `<tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Click "Run ESPN Backtest" to evaluate historical ESPN slates.</td></tr>`;
+    }
+
+    const clvBody = document.getElementById("espnClvRecordsBody");
+    const clvBadge = document.getElementById("espnClvRecordsBadge");
+    if (clvBody) {
+      const scoreMap = new Map((state.scores || []).map(s => [String(s.id), s]));
+      const clvRecs = Object.entries(state.pregameSnapshots || {}).filter(([, s]) => {
+        // Exclude legacy records whose "open" was captured at or after kickoff.
+        if (!s || !s.frozen) return true;
+        if (s.openSource === "ESPN Core v2") return true;
+        const openTs = Number(s.openTs || s.capturedAt || 0);
+        const startTs = Number(s.startTimestamp || 0);
+        return !(startTs > 0 && openTs >= startTs - 60000);
+      }).map(([id, s]) => {
+        const g = scoreMap.get(String(id));
+        const oA = s.openAwayMl ?? null, oH = s.openHomeMl ?? null;
+        const cA = s.closeAwayMl ?? null, cH = s.closeHomeMl ?? null;
+        const clv = s.clv || ((oA && oH && cA && cH) ? (() => {
+          const [onA, onH] = noVigTwoWay(oA, oH);
+          const [cnA, cnH] = noVigTwoWay(cA, cH);
+          return { awayClvPct: Number(((cnA - onA) * 100).toFixed(2)), homeClvPct: Number(((cnH - onH) * 100).toFixed(2)) };
+        })() : {});
+        const sMove = (s.openSpread !== null && s.openSpread !== undefined && s.closeSpread !== null && s.closeSpread !== undefined && Number.isFinite(Number(s.openSpread)) && Number.isFinite(Number(s.closeSpread)))
+          ? Number((Number(s.closeSpread) - Number(s.openSpread)).toFixed(1)) : null;
+        return {
+          id, league: s.league || g?.league || "ESPN",
+          matchup: s.matchup || (g ? `${g.awayFull || g.away} @ ${g.homeFull || g.home}` : `Game #${id}`),
+          startTimestamp: Number(s.startTimestamp || g?.startTimestamp || 0),
+          oA, oH, cA, cH,
+          oSp: s.openSpread ?? null, cSp: s.closeSpread ?? null,
+          sMove,
+          awayClvPct: clv.awayClvPct ?? null,
+          homeClvPct: clv.homeClvPct ?? null,
+          frozen: Boolean(s.frozen),
+          openSource: s.openSource || "ESPN"
+        };
+      }).sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+      if (clvBadge) clvBadge.textContent = `${clvRecs.length} records`;
+      clvBody.innerHTML = clvRecs.length ? clvRecs.slice(0, 120).map(r => `
+        <tr class="hover:bg-slate-800/30">
+          <td class="px-3 py-2"><span class="mr-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(r.league)}</span><span class="font-semibold text-white">${escapeHtml(r.matchup)}</span></td>
+          <td class="px-3 py-2 text-slate-300">${fmtOdds(r.oA)} / ${fmtOdds(r.oH)}${r.oSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.oSp)}</span>` : ""}</td>
+          <td class="px-3 py-2 text-slate-200">${fmtOdds(r.cA)} / ${fmtOdds(r.cH)}${r.cSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.cSp)}</span>` : ""}</td>
+          <td class="px-3 py-2 text-right font-semibold ${r.sMove !== null && r.sMove !== 0 ? "text-amber-300" : "text-slate-400"}">${r.sMove !== null ? `${r.sMove > 0 ? "+" : ""}${r.sMove}` : "—"}</td>
+          <td class="px-3 py-2 text-right font-semibold">${r.homeClvPct !== null ? `<span class="${r.homeClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.homeClvPct >= 0 ? "+" : ""}${r.homeClvPct}%</span> / <span class="${r.awayClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.awayClvPct >= 0 ? "+" : ""}${r.awayClvPct}%</span>` : "—"}</td>
+          <td class="px-3 py-2 text-right text-[10px]"><span class="rounded px-1.5 py-0.5 font-semibold ${r.frozen ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"}">${r.frozen ? "FROZEN" : "OPEN"}</span> <span class="text-slate-400">${escapeHtml(r.openSource)}</span></td>
+        </tr>`).join("") : `<tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">Sync ESPN or run ESPN Backtest to capture open/close CLV records.</td></tr>`;
+    }
+
+    if (typeof Chart !== "undefined" && state.activeTab === "lab") {
+      const canvas = document.getElementById("chartBacktestEquity");
+      if (canvas && typeof Chart === "function") {
+        const pts = bt.equityCurve || [];
+        const btLabels = pts.map((_, idx) => idx === 0 ? "Start" : `#${idx}`);
+        const flatData = pts.map(p => p.flatUnits);
+        const kellyData = pts.map(p => p.kellyPct);
+        if (chartBacktestEquity) {
+          chartBacktestEquity.data.labels = btLabels;
+          chartBacktestEquity.data.datasets[0].data = flatData;
+          chartBacktestEquity.data.datasets[1].data = kellyData;
+          applyChartTheme(chartBacktestEquity);
+      chartBacktestEquity.update("none");
+        } else {
+        chartBacktestEquity = new Chart(canvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels: pts.map((_, idx) => idx === 0 ? "Start" : `#${idx}`),
+            datasets: [
+              { label: "Flat 1u Profit (u)", data: pts.map(p => p.flatUnits), borderColor: "#34d399", backgroundColor: "rgba(52,211,153,0.15)", tension: 0.25, pointRadius: 1.5 },
+              { label: "Kelly Bankroll Δ (%)", data: pts.map(p => p.kellyPct), borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0.25, pointRadius: 1.5 }
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
+            scales: { x: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { display: false } }, y: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { color: "rgba(51,65,85,0.35)" } } }
+          }
+        });
+        }
+      }
+    }
+  }
+
+  function renderLab() {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    renderBacktestPanel();
+    const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal || {};
+    const calTargetLabel = _CAL.getTargetLabel(cal.target);
+    const calScopeInfo = _CAL.getScopeInfo(cal.evaluationScope);
+    const calScopeLabel = calScopeInfo.label;
+    // Show the post-shrinkage values the engine actually applies.
+    const appliedCal = _CAL.getActiveCalibrationParams(ratingStore.calibration);
+    const calTempText = appliedCal.temp.toFixed(3);
+    const calBiasText = `${appliedCal.bias >= 0 ? "+" : ""}${appliedCal.bias.toFixed(3)}`;
+    document.getElementById("labWeightsBox").innerHTML = `
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>MOV-Elo Weight</span><span class="font-semibold text-sky-400 tabular-nums">${(empW.wElo * 100).toFixed(1)}%</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Glicko-2 Weight</span><span class="font-semibold text-indigo-400 tabular-nums">${(empW.wGlicko * 100).toFixed(1)}%</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>GBDT + XGBoost Weight</span><span class="font-semibold text-emerald-400 tabular-nums">${(empW.wLgb * 100).toFixed(1)}%</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Temp / Bias</span><span class="font-semibold text-amber-400 tabular-nums">T=${calTempText} / b=${calBiasText}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Source</span><span class="font-semibold text-slate-200 tabular-nums">${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Target</span><span class="font-semibold text-amber-300 tabular-nums">${escapeHtml(calTargetLabel)}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback"}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.4.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
+    `;
+  }
+
+  function renderCharts(markets) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    if (typeof Chart === "undefined") return;
+    if (state.activeTab !== "markets" && state.activeTab !== "lab") return;
+    try {
+    if (state.activeTab === "markets") {
+    const probSlice = markets.slice(0, 10);
+    const probLabels = probSlice.map(m => `${m.away}@${m.home}`);
+    const winWinnerProbs = probSlice.map(m => {
+      const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
+      const pH = m.mlHomeProb ?? m.mlRecProb;
+      return Number((Math.max(pA, pH) * 100).toFixed(1));
+    });
+    const drawProbs = probSlice.map(m => m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? Number((m.mlDrawProb * 100).toFixed(1)) : 0);
+    const spreadCoverProbs = probSlice.map(m => (m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread))) ? Number((Math.max(m.spHomeCov, m.spAwayCov) * 100).toFixed(1)) : null);
+    const probMeta = probSlice.map(m => {
+      const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
+      const pH = m.mlHomeProb ?? m.mlRecProb;
+      const favTeam = pH >= pA ? m.home : m.away;
+      const hasSp = m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread));
+      const spTeam = hasSp ? (m.spHomeCov >= m.spAwayCov ? m.home : m.away) : "";
+      const spLine = hasSp ? fmtSpread(m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread)) : "";
+      return { favTeam, away: m.away, home: m.home, pA: (pA * 100).toFixed(1), pH: (pH * 100).toFixed(1), hasDraw: m.sport === "soccer", spLabel: hasSp ? `${spTeam} ${spLine}` : "No Spread" };
+    });
+
+    const probCanvas = document.getElementById("chartProbOutcome");
+    if (probCanvas && typeof Chart === "function") {
+      if (chartProbOutcome) {
+        chartProbOutcome.data.labels = probLabels;
+        chartProbOutcome.data.datasets[0].data = winWinnerProbs;
+        chartProbOutcome.data.datasets[1].data = drawProbs;
+        chartProbOutcome.data.datasets[2].data = spreadCoverProbs;
+        chartProbOutcome.$probMeta = probMeta;
+        applyChartTheme(chartProbOutcome);
+      chartProbOutcome.update("none");
+      } else {
+        chartProbOutcome = new Chart(probCanvas.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: probLabels,
+            datasets: [
+              { label: "More Probable Winner %", data: winWinnerProbs, backgroundColor: "rgba(56, 189, 248, 0.85)", borderRadius: 4 },
+              { label: "Draw Prob % (Soccer)", data: drawProbs, backgroundColor: "rgba(251, 191, 36, 0.8)", borderRadius: 4 },
+              { label: "Most Probable Spread Cover %", data: spreadCoverProbs, backgroundColor: "rgba(129, 140, 248, 0.8)", borderRadius: 4 }
+            ]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              legend: { labels: { color: "#cbd5e1", font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) => {
+                    const meta = (ctx.chart.$probMeta || [])[ctx.dataIndex];
+                    if (!meta) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
+                    if (ctx.datasetIndex === 0) return `More Probable Winner: ${meta.favTeam} (${ctx.parsed.y}%) [${meta.away} ${meta.pA}% vs ${meta.home} ${meta.pH}%]`;
+                    if (ctx.datasetIndex === 1) return meta.hasDraw ? `Draw Probability: ${ctx.parsed.y}%` : "Draw Probability: N/A (Non-draw sport)";
+                    return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)`;
+                  }
+                }
+              }
+            },
+            scales: { x: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { display: false } }, y: { min: 0, max: 100, ticks: { color: "#94a3b8", font: { size: 10 }, callback: v => `${v}%` }, grid: { color: "rgba(51,65,85,0.4)" } } }
+          }
+        });
+        chartProbOutcome.$probMeta = probMeta;
+      }
+    }
+
+    const labels = markets.slice(0, 8).map(m => `${m.away}@${m.home}`);
+    const modelProbs = markets.slice(0, 8).map(m => Number((m.mlRecProb * 100).toFixed(1)));
+    const mktProbs = markets.slice(0, 8).map(m => Number((m.mlNoVig * 100).toFixed(1)));
+
+    if (chartModelVsMarket) {
+      chartModelVsMarket.data.labels = labels;
+      chartModelVsMarket.data.datasets[0].data = modelProbs;
+      chartModelVsMarket.data.datasets[1].data = mktProbs;
+      applyChartTheme(chartModelVsMarket);
+      chartModelVsMarket.update("none");
+    } else {
+    const ctx1 = document.getElementById("chartModelVsMarket")?.getContext?.("2d");
+    if (ctx1)
+    chartModelVsMarket = new Chart(ctx1, {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          { label: "Model Prob %", data: modelProbs, backgroundColor: "rgba(56, 189, 248, 0.8)", borderRadius: 4 },
+          { label: "No-Vig Market %", data: mktProbs, backgroundColor: "rgba(100, 116, 139, 0.55)", borderRadius: 4 }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: getChartThemeColors().legend, font: { size: 11 } } } },
+        scales: { x: { ticks: { color: getChartThemeColors().ticks, font: { size: 10 } }, grid: { display: false } }, y: { min: 0, max: 100, ticks: { color: getChartThemeColors().ticks, font: { size: 10 } }, grid: { color: getChartThemeColors().grid } } }
+      }
+    });
+    }
+
+    const sportKeys = Object.keys(SPORT_CONFIG);
+    const avgAgreement = sportKeys.map(sk => { const sub = markets.filter(m => m.sport === sk); return sub.length ? Number((sub.reduce((a, b) => a + b.sim.modelPct, 0) / sub.length).toFixed(1)) : 0; });
+    const sportLabels = sportKeys.map(k => SPORT_CONFIG[k].label);
+    if (chartSportEdges) {
+      chartSportEdges.data.labels = sportLabels;
+      chartSportEdges.data.datasets[0].data = avgAgreement;
+      applyChartTheme(chartSportEdges);
+      chartSportEdges.update("none");
+    } else {
+    const ctx2 = document.getElementById("chartSportEdges")?.getContext?.("2d");
+    if (ctx2)
+    chartSportEdges = new Chart(ctx2, {
+      type: "bar",
+      data: { labels: sportLabels, datasets: [{ label: "Avg Model % Agreement", data: avgAgreement, backgroundColor: "rgba(129, 140, 248, 0.8)", borderRadius: 6 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: getChartThemeColors().legend, font: { size: 11 } } } },
+        scales: { x: { ticks: { color: getChartThemeColors().ticks, font: { size: 11 } }, grid: { display: false } }, y: { min: 0, max: 100, ticks: { color: getChartThemeColors().ticks, font: { size: 10 } }, grid: { color: getChartThemeColors().grid } } }
+      }
+    });
+    }
+
+    }
+    if (typeof Chart !== "function") return;
+    if (state.activeTab === "lab") {
+    const bins = (ratingStore.calibration.probCal.bins || []).filter(b => b.count > 0);
+    const ctx3 = document.getElementById("chartCalibration")?.getContext?.("2d");
+    if (ctx3) {
+      const tc = getChartThemeColors();
+      if (chartCalibration) chartCalibration.destroy();
+      chartCalibration = new Chart(ctx3, {
+        type: "line",
+        data: {
+          labels: bins.map(b => b.rangeLabel),
+          datasets: [
+            { label: "Calibrated Pred %", data: bins.map(b => Number((b.avgCal * 100).toFixed(1))), borderColor: "#2563eb", backgroundColor: "rgba(37,99,235,0.18)", tension: 0.25 },
+            { label: "Empirical Win %", data: bins.map(b => Number((b.actualWinRate * 100).toFixed(1))), borderColor: "#16a34a", backgroundColor: "rgba(22,163,74,0.18)", tension: 0.25 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tc.legend, font: { size: 11 } } } },
+          scales: { x: { ticks: { color: tc.ticks, font: { size: 10 } }, grid: { color: tc.grid } }, y: { min: 0, max: 100, ticks: { color: tc.ticks, font: { size: 10 } }, grid: { color: tc.grid } } }
+        }
+      });
+    }
+    }
+    } catch (_) {}
+  }
+
+  return Object.freeze({ renderDataSourcesTab, renderBacktestPanel, renderLab, renderCharts });
+});

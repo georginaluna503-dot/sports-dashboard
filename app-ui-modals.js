@@ -1,0 +1,208 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-modals.js — Odds, Prop & PrizePicks Modal Views (UMD)
+ *
+ * Developer Notes:
+ * - Extracted from app-ui.js. Modal DOM elements are passed directly; the active game id is set through ctx.
+ * - Modal open/close event listeners live in app-ui-events-data.js.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiModals = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createModalTools(ctx) {
+    const {
+      applyDashboardLanguage,
+      buildTeamAndPropFeatureStore,
+      cmpNullableNum,
+      cmpNullableOdds,
+      dedupePropsList,
+      escapeHtml,
+      evaluateAllMatchups,
+      evaluateAllProps,
+      findPropByIdAnyStore,
+      fmtGameDateTime,
+      fmtOdds,
+      fmtSpread,
+      oddsModal,
+      ppModal,
+      propModal,
+      logTerminal,
+      noVigTwoWay,
+      parsePrizePicksProjectionsAsync,
+      refreshAllTrackedPlayers,
+      renderAll,
+      saveDataCache,
+      setActiveOddsModalGameId,
+      state
+    } = ctx;
+  function openOddsModalForGameId(gameId) {
+    const g = state.scores.find(s => s.id === gameId);
+    if (!g) return false;
+    setActiveOddsModalGameId(gameId);
+    document.getElementById("oddsModalTitle").textContent = `${g.away} @ ${g.home} — Sportsbook Odds`;
+    document.getElementById("oddsModalSub").textContent = `${g.league} · ${fmtGameDateTime(g.startTimestamp, g.date, g.status)} · Core API v2`;
+    const rawBooks = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [
+      { providerName: "Scoreboard Embedded", awayMl: g.awayMl, homeMl: g.homeMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds || -110, overUnder: g.overUnder }
+    ];
+    const om = state.tableSort.oddsModal, omDir = om.dir === "asc" ? 1 : -1;
+    const books = [...rawBooks].sort((a, b) => {
+      if (om.col === "awayMl") return cmpNullableOdds(a.awayMl, b.awayMl, omDir);
+      if (om.col === "homeMl") return cmpNullableOdds(a.homeMl, b.homeMl, omDir);
+      if (om.col === "spread") return cmpNullableNum(a.spread, b.spread, omDir);
+      if (om.col === "total") return cmpNullableNum(a.overUnder, b.overUnder, omDir);
+      return omDir * String(a.providerName || "").localeCompare(String(b.providerName || ""));
+    });
+    const ind = col => om.col === col ? (om.dir === "asc" ? "▲" : "▼") : "";
+    const snap = state.pregameSnapshots?.[g.id];
+    const clvSnap = snap?.clv || null;
+    const clvBox = (snap && (snap.openHomeMl || snap.openSpread !== null)) ? `
+      <div class="mb-3 rounded-xl border border-amber-500/30 bg-slate-950/70 p-3 text-[11px] tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-bold uppercase tracking-wider text-amber-300">ESPN CLV Record (${escapeHtml(snap.openSource || "ESPN")}${snap.frozen ? " · FROZEN CLOSE" : " · LIVE"})</span>
+          ${clvSnap && clvSnap.homeClvPct !== null ? `<span class="font-semibold ${clvSnap.homeClvPct >= 0 ? "text-emerald-300" : "text-sky-300"}">Home CLV ${clvSnap.homeClvPct >= 0 ? "+" : ""}${clvSnap.homeClvPct}% · Away CLV ${clvSnap.awayClvPct >= 0 ? "+" : ""}${clvSnap.awayClvPct}%</span>` : ""}
+        </div>
+        <div class="mt-1.5 flex flex-wrap gap-4 text-slate-300">
+          <span>Open ML: <strong class="text-white">${fmtOdds(snap.openAwayMl)} / ${fmtOdds(snap.openHomeMl)}</strong></span>
+          <span>Close/Cur ML: <strong class="text-white">${fmtOdds(snap.closeAwayMl)} / ${fmtOdds(snap.closeHomeMl)}</strong></span>
+          <span>Spread: <strong class="text-indigo-300">${snap.openSpread !== null && snap.openSpread !== undefined ? fmtSpread(snap.openSpread) : "—"} → ${snap.closeSpread !== null && snap.closeSpread !== undefined ? fmtSpread(snap.closeSpread) : "—"}</strong></span>
+        </div>
+      </div>` : "";
+    const simForModal = evaluateAllMatchups([g])[0];
+    const sitFlags = simForModal?.sim?.situational?.flags || [];
+    const sitBox = sitFlags.length ? `<div class="mb-3 rounded-xl border border-cyan-500/30 bg-slate-950/70 px-3 py-2 text-[11px] text-cyan-200"><span class="font-bold uppercase tracking-wider text-cyan-400">Situational Modifiers:</span> ${sitFlags.map(f => `<span class="ml-1.5 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold">${escapeHtml(f)}</span>`).join("")} (Total ${simForModal.sim.situational.totalMult}x)</div>` : "";
+    const mcBox = simForModal?.sim?.mcGameSim ? `
+      <div class="mb-3 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="font-bold uppercase tracking-wider text-sky-400">Monte Carlo Game Simulator (${simForModal.sim.mcGameSim.trials} runs)</span>
+          <span class="text-slate-300 tabular-nums">Sim Avg Score: <strong class="text-white">${escapeHtml(g.away)} ${simForModal.sim.mcGameSim.mcAway} - ${escapeHtml(g.home)} ${simForModal.sim.mcGameSim.mcHome}</strong>${simForModal.sim.mcGameSim.mcOtPct > 0 ? ` · OT ${simForModal.sim.mcGameSim.mcOtPct}%` : ""}</span>
+        </div>
+        <div class="mt-2 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Win Prob:</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${((simForModal.mlAwayProb ?? (1 - simForModal.sim.mcGameSim.mcWinProbHome)) * 100).toFixed(1)}% · ${escapeHtml(g.home)} ${((simForModal.mlHomeProb ?? simForModal.sim.mcGameSim.mcWinProbHome) * 100).toFixed(1)}%</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Spread Cover:</span> <strong class="text-indigo-300">${simForModal.sim.mcGameSim.mcSpreadCoverHome !== null ? (simForModal.sim.mcGameSim.mcSpreadCoverHome * 100).toFixed(1) + "%" : "—"}</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Total Over:</span> <strong class="text-amber-300">${simForModal.sim.mcGameSim.mcOverProb !== null ? (simForModal.sim.mcGameSim.mcOverProb * 100).toFixed(1) + "%" : "—"}</strong></div>
+        </div>
+      </div>` : "";
+    document.getElementById("oddsModalBody").innerHTML = `${clvBox}${sitBox}${mcBox}
+      <table class="w-full text-left text-xs">
+        <thead id="oddsModalThead" class="border-b border-[#2F3139] text-[11px] uppercase text-slate-400">
+          <tr><th data-sort-col="book" class="cursor-pointer select-none py-2 hover:text-white">Sportsbook <span class="sort-ind">${ind("book")}</span></th><th data-sort-col="awayMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.away)} ML <span class="sort-ind">${ind("awayMl")}</span></th><th data-sort-col="homeMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.home)} ML <span class="sort-ind">${ind("homeMl")}</span></th><th data-sort-col="spread" class="cursor-pointer select-none py-2 text-right hover:text-white">Home Spread <span class="sort-ind">${ind("spread")}</span></th><th data-sort-col="total" class="cursor-pointer select-none py-2 text-right hover:text-white">Total O/U <span class="sort-ind">${ind("total")}</span></th></tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/70 tabular-nums">
+          ${books.map(b => {
+            const hasPair = Number.isFinite(Number(b.awayMl)) && Number(b.awayMl) !== 0 && Number.isFinite(Number(b.homeMl)) && Number(b.homeMl) !== 0;
+            const [bNvA, bNvH] = hasPair ? noVigTwoWay(b.awayMl, b.homeMl) : [null, null];
+            return `<tr><td class="py-2 font-semibold text-white">${escapeHtml(b.providerName)}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.awayMl)}${bNvA !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvA * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.homeMl)}${bNvH !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvH * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-indigo-300">${fmtSpread(b.spread)} (${fmtOdds(b.homeSpreadOdds)})</td><td class="py-2 text-right text-emerald-300">${b.overUnder ?? "—"}</td></tr>`;
+          }).join("")}
+        </tbody>
+      </table>`;
+    oddsModal.classList.remove("hidden"); oddsModal.classList.add("flex");
+    applyDashboardLanguage(state.lang);
+  }
+
+  const openPropModalById = (propId) => {
+    const prop = findPropByIdAnyStore(propId); if (!prop) return;
+    const projTxt = Number.isFinite(Number(prop.projection)) ? Number(prop.projection).toFixed(2) : "—";
+    const sdTxt = Number.isFinite(Number(prop.sd)) ? prop.sd : "—";
+    const avgTxt = Number.isFinite(Number(prop.seasonAvg)) ? Number(prop.seasonAvg).toFixed(1) : "—";
+    const chosenPct = Number.isFinite(Number(prop.chosenProb)) ? (Number(prop.chosenProb) * 100).toFixed(1) : (Number.isFinite(Number(prop.bbWinProbabilityPct)) ? Number(prop.bbWinProbabilityPct).toFixed(1) : "50.0");
+    const bePct = Number.isFinite(Number(prop.breakEvenProb)) ? (Number(prop.breakEvenProb) * 100).toFixed(1) : "52.4";
+    const mcPct = Number.isFinite(Number(prop.mcOverProb)) ? `${(Number(prop.mcOverProb) * 100).toFixed(1)}%` : "—";
+    const mcmcPct = Number.isFinite(Number(prop.mcmcOverProb)) ? `${(Number(prop.mcmcOverProb) * 100).toFixed(1)}%` : "—";
+    const ciTxt = Array.isArray(prop.mcmcCi) && prop.mcmcCi.length >= 2 ? `[${prop.mcmcCi[0]}–${prop.mcmcCi[1]} · R̂=${prop.mcmcRhat || 1.0}]` : "";
+    const eqTxt = prop.equation || `${prop.player || prop.selection || "Prop"} · ${prop.market || ""} ${prop.line ?? ""}`;
+    document.getElementById("propModalTitle").textContent = `${prop.player || prop.selection} — ${prop.market} ${prop.line ?? ""}`;
+    document.getElementById("propModalSub").textContent = `${prop.league || ""} · ${prop.matchup || prop.game || ""} · ${prop.gameDateTime || "Upcoming"} · GP: ${prop.gamesPlayed ?? 0}`;
+    const bars = (prop.recentVals || []).map(v => `<span class="rounded px-1.5 py-0.5 text-[10px] font-bold ${v > prop.line ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"}">${v}</span>`).join("");
+    document.getElementById("propModalBody").innerHTML = `
+      <div class="rounded-lg border border-[#2F3139] bg-slate-950/70 p-3 font-mono text-[11px] text-sky-300">${escapeHtml(eqTxt)}</div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Bayesian Projection</div><div class="text-sm font-bold text-white tabular-nums">${projTxt} (&sigma;=${sdTxt})</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Season / Last Season Avg</div><div class="text-sm font-bold text-slate-100 tabular-nums">${avgTxt} / ${Number.isFinite(Number(prop.lastSeasonAvg)) && prop.lastSeasonAvg !== null && prop.lastSeasonAvg !== "" ? Number(prop.lastSeasonAvg).toFixed(1) : "—"}</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Win Prob (${escapeHtml(prop.sideLean || "OVER")}) vs Break-Even</div><div class="text-sm font-bold text-sky-300 tabular-nums">${chosenPct}% vs ${bePct}%</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Monte Carlo Over %</div><div class="text-sm font-bold text-indigo-300 tabular-nums">${mcPct}</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">MCMC Posterior Over %</div><div class="text-sm font-bold text-emerald-300 tabular-nums">${mcmcPct} <span class="text-[10px] text-slate-400">${ciTxt}</span></div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Quant Kelly Stake</div><div class="text-sm font-bold text-amber-300 tabular-nums">${(Number.isFinite(Number(prop.propKelly)) ? Number(prop.propKelly) : 0).toFixed(2)}%</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Tail Loss Bound</div><div class="text-sm font-bold text-rose-300 tabular-nums">${(Number.isFinite(Number(prop.tailLossEstimate ?? prop.cvar95)) ? Number(prop.tailLossEstimate ?? prop.cvar95) : 0).toFixed(2)}%</div></div>
+      </div>
+      ${prop.source === "BetBetter" ? `<div class="rounded-lg border border-violet-500/30 bg-violet-950/30 p-2.5 text-[11px] text-violet-200 tabular-nums"><span class="font-semibold text-violet-300">BetBetter Model:</span> ${escapeHtml(prop.selection || prop.market || "Prop")} · Win Prob ${escapeHtml(String(prop.bbWinProbabilityPct ?? chosenPct))}% · Fair Odds ${fmtOdds(prop.bbFairOdds ?? prop.fairOdds)} · Confidence ${escapeHtml(prop.bbConfidence || prop.confidenceLabel || "—")} · Verdict ${escapeHtml(prop.bbVerdict || prop.playRec || "—")}</div>` : ""}
+      ${prop.contextMeta ? `<div class="rounded-lg border border-[#2F3139] bg-slate-950/60 p-2.5 text-[11px] text-slate-300 tabular-nums"><span class="font-semibold text-sky-300">Context Multipliers:</span> OppDef ${prop.contextMeta.oppDefMult}x · Pace ${prop.contextMeta.paceMult}x · Home/Away ${prop.contextMeta.homeMult}x · Starter ${prop.contextMeta.starterMult}x · Inj/Usage ${((Number.isFinite(Number(prop.contextMeta.injMult)) ? Number(prop.contextMeta.injMult) : 1) * (Number.isFinite(Number(prop.contextMeta.usageBoost)) ? Number(prop.contextMeta.usageBoost) : 1)).toFixed(3)}x</div>` : ""}
+      ${bars ? `<div><div class="mb-1.5 font-semibold text-slate-300">ESPN Game Log Samples (vs ${prop.line}):</div><div class="flex flex-wrap gap-1.5">${bars}</div></div>` : `<div class="text-[11px] text-slate-400">Click Sync Stats to pull live ESPN game log.</div>`}
+    `;
+    propModal.classList.remove("hidden"); propModal.classList.add("flex");
+    applyDashboardLanguage(state.lang);
+  };
+
+  const updatePpProgress = (pct, phaseText) => {
+    const wrap = document.getElementById("ppProgressWrap");
+    const floatWrap = document.getElementById("ppFloatingProgress");
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if (wrap && !state.ppImportHideBar) wrap.classList.remove("hidden");
+    if (document.getElementById("ppProgressBar")) document.getElementById("ppProgressBar").style.width = `${clamped}%`;
+    if (document.getElementById("ppProgressPct")) document.getElementById("ppProgressPct").textContent = `${clamped}%`;
+    if (document.getElementById("ppProgressPhase")) document.getElementById("ppProgressPhase").textContent = phaseText;
+    if (floatWrap && ppModal.classList.contains("hidden") && !state.ppImportHideBar) floatWrap.classList.remove("hidden");
+    if (document.getElementById("ppFloatBar")) document.getElementById("ppFloatBar").style.width = `${clamped}%`;
+    if (document.getElementById("ppFloatPct")) document.getElementById("ppFloatPct").textContent = `${clamped}%`;
+    if (document.getElementById("ppFloatPhase")) document.getElementById("ppFloatPhase").textContent = phaseText;
+  };
+
+  const ingestPrizePicksRaw = async (rawJson, sourceLabel) => {
+    const fb = document.getElementById("ppFeedback");
+    if (!state.dataSettings.enablePrizePicks) {
+      if (fb) fb.textContent = "PrizePicks import is disabled in Data Providers settings.";
+      return;
+    }
+    const period = document.getElementById("ppPeriodSelect")?.value || "FULL";
+    state.ppImportHideBar = false;
+    updatePpProgress(5, "Starting PrizePicks import...");
+    let parsed = [];
+    try {
+      parsed = await parsePrizePicksProjectionsAsync(rawJson, period, updatePpProgress);
+    } catch (err) {
+      updatePpProgress(100, "Import failed.");
+      if (fb) fb.textContent = `PrizePicks parse error: ${err?.message || err}`;
+      logTerminal("WARN", `${sourceLabel}: PrizePicks parse error: ${err?.message || err}`, "warn");
+      return;
+    }
+    if (!parsed.length) {
+      updatePpProgress(100, "No projections found.");
+      fb.textContent = "Valid JSON, but no PrizePicks projections found (expected { data, included }).";
+      logTerminal("WARN", `${sourceLabel}: 0 PrizePicks projections parsed.`, "warn");
+      return;
+    }
+    updatePpProgress(84, `Evaluating ${parsed.length.toLocaleString()} props...`);
+    await new Promise(r => setTimeout(r, 0));
+    state.props = dedupePropsList([...parsed, ...state.props]);
+    evaluateAllProps();
+    updatePpProgress(94, "Updating feature store & IndexedDB...");
+    await new Promise(r => setTimeout(r, 0));
+    buildTeamAndPropFeatureStore(state.scores, state.props);
+    saveDataCache();
+    state.filters.propBook = "PrizePicks";
+    document.getElementById("filterPropBook").value = "PrizePicks";
+    state.filters.propMarket = "ALL";
+    state.propsPage = 1;
+    updatePpProgress(100, `Imported ${parsed.length.toLocaleString()} projections!`);
+    logTerminal("PARSE", `${sourceLabel}: imported ${parsed.length} PrizePicks projections (${period}) into IndexedDB cache.`);
+    fb.textContent = `Imported ${parsed.length.toLocaleString()} PrizePicks projections into cache!`;
+    renderAll();
+    setTimeout(() => {
+      document.getElementById("ppFloatingProgress")?.classList.add("hidden");
+    }, 1800);
+    refreshAllTrackedPlayers(parsed, 24).catch(() => {});
+  };
+
+    return Object.freeze({
+      openOddsModalForGameId,
+      openPropModalById,
+      ingestPrizePicksRaw
+    });
+  }
+
+  return Object.freeze({ createModalTools });
+});
