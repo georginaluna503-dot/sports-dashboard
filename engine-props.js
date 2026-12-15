@@ -260,7 +260,7 @@
       mcOverProb = mcRes.mcOverProb;
       if (row.hasProfile && probRes.dist !== "POISSON_BINOMIAL") {
         const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
-        const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey });
+        const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "" });
         mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
         mcmcRhat = mcmcRes.rHat || 1.000;
         mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];

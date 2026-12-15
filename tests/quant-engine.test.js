@@ -282,6 +282,10 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(bt.roiTStat), `expected finite roiTStat, got ${bt.roiTStat}`);
     assert.ok(bt.roiPValue >= 0 && bt.roiPValue <= 1, `expected valid roiPValue, got ${bt.roiPValue}`);
     assert.ok(Number.isFinite(bt.clvTStat), `expected finite clvTStat, got ${bt.clvTStat}`);
+    assert.ok(Number.isFinite(bt.roiStdErr), `expected finite roiStdErr, got ${bt.roiStdErr}`);
+    assert.ok(Array.isArray(bt.roiCi95) && bt.roiCi95.length === 2 && bt.roiCi95[0] <= bt.roiCi95[1]);
+    assert.ok(Number.isFinite(bt.clvStdErr), `expected finite clvStdErr, got ${bt.clvStdErr}`);
+    assert.ok(Array.isArray(bt.clvCi95) && bt.clvCi95.length === 2 && bt.clvCi95[0] <= bt.clvCi95[1]);
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
   });
 
@@ -1056,6 +1060,108 @@ describe("QuantEngine Regression Suite", () => {
 
     const ehoCode = fs.readFileSync(path.join(__dirname, "..", "espn-historical-odds.js"), "utf8");
     assert.ok(!ehoCode.includes("return Number(homeMl) < Number(awayMl) ? -2.5 : 2.5"), "Must not synthesize ±2.5 spread from ML");
+  });
+
+  it("enforces a strict out-of-sample gate on deeper matchup GBDT models", () => {
+    const { QE } = loadQuantEngine();
+    const teams = ["BOS", "NYK", "LAL", "MIA", "DEN", "GSW", "MIL", "PHX"];
+    const base = 1700000000000;
+    const games = Array.from({ length: 40 }, (_, i) => {
+      const home = teams[i % teams.length];
+      const away = teams[(i + 3) % teams.length];
+      const hs = 96 + ((i * 7) % 24);
+      const as = 94 + ((i * 5) % 22);
+      return {
+        id: `gbdt_${i}`, sport: "basketball", league: "NBA",
+        home, away, homeFull: home, awayFull: away,
+        homeScore: hs === as ? hs + 1 : hs, awayScore: as,
+        status: "Final", completed: true,
+        startTimestamp: base + i * 86400000, source: "ESPN"
+      };
+    });
+    const prep = QE.prepareEngine({ scores: games, props: [], recalibrate: false, reset: true });
+    assert.ok(QE.ratingStore.lgbSamples.length >= 30, "GBDT training needs at least 30 samples");
+    const val = prep.gbdtValidation;
+    assert.ok(val && Number.isFinite(val.baseLogLoss), "GBDT validation diagnostics must be exposed");
+    for (const key of ["lightgbm", "xgboost"]) {
+      const cand = val.candidates[key];
+      assert.equal(typeof cand.accepted, "boolean");
+      if (cand.accepted) {
+        assert.ok(cand.improvementBps > 1, `${key} must beat the baseline by more than 1 basis point`);
+        assert.ok(cand.valLogLoss < val.baseLogLoss - 1e-4);
+        const trees = key === "lightgbm" ? QE.ratingStore.lgbTrees : QE.ratingStore.xgbTrees;
+        assert.ok(Array.isArray(trees) && trees.length > 0);
+      } else {
+        assert.ok(cand.valLogLoss === null || cand.valLogLoss >= val.baseLogLoss - 1e-4);
+      }
+    }
+    const ML = require("../ml-ratings.js");
+    const samples = Array.from({ length: 60 }, (_, i) => ({
+      feats: [i % 2 ? 1 : -1, (i % 5) / 5 - 0.4, (i % 3) / 3],
+      y: i % 2 ? 1 : 0
+    }));
+    const valSamples = Array.from({ length: 20 }, (_, i) => ({
+      feats: [i % 2 ? 1 : -1, (i % 5) / 5 - 0.4, (i % 3) / 3],
+      y: i % 2 ? 1 : 0
+    }));
+    const trees = QE.trainLightGBMModel(samples, 28, 0.08, 1.2, valSamples);
+    assert.ok(Array.isArray(trees) && trees.length > 0, "Boosted model must return trees on separable data");
+    assert.ok(trees.some(t => t.left || t.right), "Boosted trees must split");
+    assert.ok(Number.isFinite(ML.evalLgbTree(trees[0], samples[0].feats)));
+  });
+
+  it("tightens MCMC convergence with R-hat, ESS, and exact Poisson-Binomial labeling", () => {
+    const { QE } = loadQuantEngine();
+    const mcmc = QE.runMcmcPropPosterior({
+      line: 20, bayesMean: 21, sd: 4, dist: "POISSON",
+      recentVals: [19, 22, 21, 20, 18, 23], sport: "basketball", seedKey: "mcmc-diag-test"
+    });
+    assert.ok(Number.isFinite(mcmc.rHat), "Poisson MCMC must report R-hat");
+    assert.ok(Number.isFinite(mcmc.ess) && mcmc.ess > 0, "Poisson MCMC must report ESS");
+    assert.equal(mcmc.converged, mcmc.rHat <= 1.05 && mcmc.ess >= 60);
+    assert.ok(mcmc.postMean > 15 && mcmc.postMean < 27);
+    const pb = QE.runMcmcPropPosterior({
+      line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
+      market: "3-PT Made", sport: "basketball", seedKey: "pb-exact-test"
+    });
+    assert.equal(pb.method, "EXACT_DP_POISSON_BINOMIAL");
+    assert.equal(pb.converged, true);
+    assert.ok(pb.mcmcOverProb > 0 && pb.mcmcOverProb < 1);
+    const pbAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "3-PT Made", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
+    assert.equal(pb.mcmcOverProb, pbAnalytic.overProb, "Exact-DP branch must use the queried market's trial structure");
+    const pbQuarters = QE.runMcmcPropPosterior({
+      line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
+      market: "Quarters with 1+", sport: "basketball", seedKey: "pb-exact-test"
+    });
+    const pbQuartersAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "Quarters with 1+", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
+    assert.equal(pbQuarters.mcmcOverProb, pbQuartersAnalytic.overProb);
+    assert.notEqual(pb.mcmcOverProb, pbQuarters.mcmcOverProb, "Different markets must produce different exact-DP probabilities");
+  });
+
+  it("adds ROI/CLV standard errors, t-stats, and 95% confidence intervals to matchup backtests", () => {
+    const { sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
+    const BH = sandbox.window.BacktestHarness;
+    const teams = ["BOS", "LAL", "MIA", "DEN", "GSW", "PHX", "MIL", "NYK"];
+    const games = Array.from({ length: 8 }, (_, i) => {
+      const home = teams[i % teams.length], away = teams[(i + 3) % teams.length];
+      const hs = 100 + (i % 4) * 3, as = 97 + (i % 3) * 2;
+      return {
+        id: `bt_inf_${i}`, sport: "basketball", league: "NBA", home, away, homeTeam: home, awayTeam: away,
+        homeScore: hs === as ? hs + 1 : hs, awayScore: as,
+        openHomeOdds: -110 - (i % 3) * 10, openAwayOdds: -110 + (i % 2) * 20,
+        closeHomeOdds: -120 - (i % 4) * 5, closeAwayOdds: 105 + (i % 3) * 10,
+        dateMs: 1700000000000 + i * 3 * 86400000, startTimestamp: 1700000000000 + i * 3 * 86400000,
+        status: "Final", completed: true, source: "ESPN"
+      };
+    });
+    const res = BH.runMatchupBacktest(games, { evThreshold: -5, minGamesGate: 1, minBetsGate: 1 });
+    assert.ok(res.bets >= 3, `Expected at least 3 bets, got ${res.bets}`);
+    assert.ok(Number.isFinite(res.roiStdErr) && Number.isFinite(res.roiTStat), "ROI inference must be finite");
+    assert.ok(res.roiPValue >= 0 && res.roiPValue <= 1);
+    assert.ok(Array.isArray(res.roiCi95) && res.roiCi95.length === 2 && res.roiCi95[0] <= res.roiCi95[1]);
+    assert.ok(Number.isFinite(res.clvStdErr) && Number.isFinite(res.clvTStat), "CLV inference must be finite");
+    assert.ok(Array.isArray(res.clvCi95) && res.clvCi95.length === 2 && res.clvCi95[0] <= res.clvCi95[1]);
   });
 
   it("improves sport simulators with DC low-score weights, Poisson ZenGM soccer, and OT resolution", () => {

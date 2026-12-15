@@ -118,6 +118,39 @@ describe("App UI integration (DOM stub)", () => {
     assert.ok(soccerHtml.includes("Win Prob:"), "Soccer modal must keep the win probability row");
   });
 
+  it("shows dashes, not fabricated -110, when UI spread prices are missing", async () => {
+    const { sandbox, getEl } = loadAppUi();
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    state.scores = [gameFixture({
+      id: "g-no-spread-price", homeSpread: -4.5, homeSpreadOdds: null, awaySpreadOdds: null, allOdds: []
+    })];
+    state.props = [];
+    state.betBetterProps = [];
+    state.betBetterPredictions = [];
+    state.betBetterRankings = [];
+    state.standings = [];
+    state.futures = [];
+    getEl("filterOddsProvider").value = "ALL";
+    state.activeTab = "futures";
+    sandbox.window.renderAll();
+    const oddsHtml = getEl("espnOddsTableBody").innerHTML;
+    assert.ok(oddsHtml.includes("BOS -4.5 (—)"), "Missing home spread price must render as a dash");
+    assert.ok(oddsHtml.includes("LAL +4.5 (—)"), "Missing away spread price must render as a dash");
+    assert.equal(oddsHtml.includes("-110"), false, "Futures table must not fabricate -110");
+
+    state.activeTab = "markets";
+    sandbox.window.renderAll();
+    const infoBtn = { dataset: { infoGameId: "g-no-spread-price" } };
+    dispatch(getEl("marketsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-game-info" ? infoBtn : null) },
+      stopPropagation() {}
+    });
+    const modalHtml = getEl("oddsModalBody").innerHTML;
+    assert.ok(modalHtml.includes("-4.5 (—)"), "Odds modal must show a dash for a missing spread price");
+    assert.equal(modalHtml.includes("-110"), false, "Odds modal must not fabricate -110");
+  });
+
   it("renders every dashboard tab without throwing", async () => {
     const { sandbox } = loadAppUi();
     await settle(30);

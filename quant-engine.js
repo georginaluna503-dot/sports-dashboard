@@ -132,7 +132,7 @@
   const ratingStore = {
     elo: new Map(), glicko2: new Map(), processedGames: new Set(),
     calibration: _CAL.createDefaultCalibration(),
-    lgbSamples: [], lgbTrees: null, xgbTrees: null, dcParams: {}, teamStats: new Map(), propTeamSignals: new Map(), playerStats: new Map(), spforgeAgg: new Map(), betBetterSrs: new Map(), standingsMap: new Map(), injuries: new Map(), teamInjuries: new Map(), lineups: new Map(), teamEfficiency: new Map(), espnPredictor: new Map(), situationalScales: { weather: 1.0, altitude: 1.0, qbInjury: 1.0 }
+    lgbSamples: [], lgbTrees: null, xgbTrees: null, gbdtValidation: null, dcParams: {}, teamStats: new Map(), propTeamSignals: new Map(), playerStats: new Map(), spforgeAgg: new Map(), betBetterSrs: new Map(), standingsMap: new Map(), injuries: new Map(), teamInjuries: new Map(), lineups: new Map(), teamEfficiency: new Map(), espnPredictor: new Map(), situationalScales: { weather: 1.0, altitude: 1.0, qbInjury: 1.0 }
   };
 
   const {
@@ -164,8 +164,8 @@
   function getGlicko2State(teamKey) { if (!ratingStore.glicko2.has(teamKey)) ratingStore.glicko2.set(teamKey, { r: 1500, rd: 220, vol: 0.06 }); return ratingStore.glicko2.get(teamKey); }
   function glicko2Step(player, opp, score) { return _ML.glicko2Step(player, opp, score); }
   function evalLgbTree(node, feats) { return _ML.evalLgbTree(node, feats); }
-  function trainXGBoostModel(samples = [], nEstimators = 18, lr = 0.14, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null) { return _ML.trainXGBoostModel(samples, nEstimators, lr, lambdaReg, alphaReg, gamma, valSamples); }
-  function trainLightGBMModel(samples = [], nEstimators = 16, lr = 0.16, lambdaReg = 1.2, valSamples = null) { return _ML.trainLightGBMModel(samples, nEstimators, lr, lambdaReg, valSamples); }
+  function trainXGBoostModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null, options = {}) { return _ML.trainXGBoostModel(samples, nEstimators, lr, lambdaReg, alphaReg, gamma, valSamples, options); }
+  function trainLightGBMModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.2, valSamples = null, options = {}) { return _ML.trainLightGBMModel(samples, nEstimators, lr, lambdaReg, valSamples, options); }
   function fitDixonColesForSport(sportCat, games = state.scores, opts = {}) { return _ML.fitDixonColesForSport(sportCat, games, { ratingStore, canonicalTeamKey, normalizeTeamKey, isGameConcluded, getLeagueScoringBaseline }, opts); }
 
   /* Betting math is owned by betting-math.js; blendLogitProbability binds state defaults here. */
@@ -342,7 +342,7 @@
   function seedRatingsFromGames(games = []) {
     _engineVersion++;
     ratingStore.elo.clear(); ratingStore.glicko2.clear(); ratingStore.processedGames.clear();
-    ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null;
+    ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null; ratingStore.gbdtValidation = null;
     for (const key of ["elo", "glicko2", "lightgbm"]) ratingStore.calibration[key] = {logLossSum:0, correct:0, count:0};
     const auditBySport = new Map();
     const ordered = [...games].sort((a, b) => (Number(a.startTimestamp) || 0) - (Number(b.startTimestamp) || 0));
@@ -414,10 +414,27 @@
       };
       const baseLl = evalLogLoss(DEFAULT_LGB_TREES);
       const weightedTrain = trainSet.map((s, idx) => ({ ...s, w: Math.exp(-0.005 * (trainSet.length - 1 - idx)) }));
-      const candLgb = trainLightGBMModel(weightedTrain, 16, 0.16, 1.2, valSet);
-      const candXgb = trainXGBoostModel(weightedTrain, 18, 0.14, 1.5, 0.25, 0.02, valSet);
-      ratingStore.lgbTrees = (candLgb && evalLogLoss(candLgb) <= baseLl + 0.02) ? candLgb : DEFAULT_LGB_TREES;
-      ratingStore.xgbTrees = (candXgb && evalLogLoss(candXgb) <= baseLl + 0.02) ? candXgb : DEFAULT_LGB_TREES;
+      const candLgb = trainLightGBMModel(weightedTrain, 28, 0.08, 1.2, valSet);
+      const candXgb = trainXGBoostModel(weightedTrain, 28, 0.08, 1.5, 0.25, 0.02, valSet);
+      // Strict out-of-sample gate: accept a candidate only when it beats the
+      // default ensemble by more than 1e-4 nats (at least 1 basis point).
+      const gateCandidate = (trees) => {
+        if (!Array.isArray(trees) || !trees.length) return { accepted: false, valLogLoss: null, improvementBps: null };
+        const valLogLoss = evalLogLoss(trees);
+        return {
+          accepted: valLogLoss < baseLl - 1e-4,
+          valLogLoss: Number(valLogLoss.toFixed(6)),
+          improvementBps: Number(((baseLl - valLogLoss) * 10000).toFixed(2))
+        };
+      };
+      const lgbGate = gateCandidate(candLgb);
+      const xgbGate = gateCandidate(candXgb);
+      ratingStore.lgbTrees = lgbGate.accepted ? candLgb : DEFAULT_LGB_TREES;
+      ratingStore.xgbTrees = xgbGate.accepted ? candXgb : DEFAULT_LGB_TREES;
+      ratingStore.gbdtValidation = {
+        baseLogLoss: Number(baseLl.toFixed(6)),
+        candidates: { lightgbm: lgbGate, xgboost: xgbGate }
+      };
     }
   }
 
@@ -431,6 +448,7 @@
     ratingStore.lgbSamples = [];
     ratingStore.lgbTrees = null;
     ratingStore.xgbTrees = null;
+    ratingStore.gbdtValidation = null;
     ratingStore.injuries.clear();
     ratingStore.teamInjuries.clear();
     ratingStore.lineups.clear();
@@ -475,6 +493,7 @@
       lgbSamples: ratingStore.lgbSamples.length,
       lgbTrees: ratingStore.lgbTrees ? ratingStore.lgbTrees.length : 0,
       xgbTrees: ratingStore.xgbTrees ? ratingStore.xgbTrees.length : 0,
+      gbdtValidation: ratingStore.gbdtValidation,
       calibration: ratingStore.calibration.probCal
     };
   }

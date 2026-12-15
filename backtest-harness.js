@@ -62,6 +62,32 @@
     return ece;
   }
 
+  function meanInference(values) {
+    const arr = (Array.isArray(values) ? values : []).filter(Number.isFinite);
+    const n = arr.length;
+    if (n < 3) return { stdErr: null, tStat: null, pValue: null, ci95: [null, null] };
+    const mean = arr.reduce((a, v) => a + v, 0) / n;
+    let ss = 0;
+    for (const v of arr) ss += (v - mean) * (v - mean);
+    const sd = Math.sqrt(ss / (n - 1));
+    const stdErr = sd / Math.sqrt(n);
+    if (!(stdErr > 1e-12)) return { stdErr: 0, tStat: null, pValue: null, ci95: [Number(mean.toFixed(4)), Number(mean.toFixed(4))] };
+    const tStat = mean / stdErr;
+    const cdfNorm = (z) => {
+      const t = 1 / (1 + 0.2316419 * Math.abs(z));
+      const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
+      const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+      return z >= 0 ? 1 - p : p;
+    };
+    const pTwo = Math.max(0, Math.min(1, 2 * (1 - cdfNorm(Math.abs(tStat)))));
+    return {
+      stdErr: Number(stdErr.toFixed(4)),
+      tStat: Number(tStat.toFixed(2)),
+      pValue: Number(pTwo.toFixed(4)),
+      ci95: [Number((mean - 1.96 * stdErr).toFixed(4)), Number((mean + 1.96 * stdErr).toFixed(4))]
+    };
+  }
+
   /**
    * Walk-forward matchup & closing-line backtest.
    * Each entry in `historicalGames` has:
@@ -74,6 +100,8 @@
     if (!sorted.length) {
       return {
         count: 0, brier: null, logLoss: null, marketBrier: null, marketLogLoss: null, ece: null, marketEce: null, bets: 0, roi: 0, avgClv: 0, bssPct: null,
+        roiStdErr: null, roiTStat: null, roiPValue: null, roiCi95: [null, null],
+        clvStdErr: null, clvTStat: null, clvPValue: null, clvCi95: [null, null],
         evaluationScope: "walk-forward-chronological",
         clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
         sharpClvAvailable: false,
@@ -109,6 +137,7 @@
     let totalStaked = 0;
     let totalProfit = 0;
     let clvSum = 0;
+    const betReturns = [], clvDeltas = [];
 
     for (let i = 0; i < sorted.length; i++) {
       const g = sorted[i];
@@ -182,15 +211,25 @@
       if (evHome >= evThreshold && evHome >= evAway) {
         bets++;
         const dec = toDecimal(openHomeOdds);
+        const unitPnl = homeWon ? dec - 1 : -1;
         totalStaked += 1;
-        totalProfit += homeWon ? dec - 1 : -1;
-        if (hasValidClose) { clvBets++; clvSum += pClose - openNoVigHome; }
+        totalProfit += unitPnl;
+        betReturns.push(unitPnl);
+        if (hasValidClose) {
+          const clvDelta = pClose - openNoVigHome;
+          clvBets++; clvSum += clvDelta; clvDeltas.push(clvDelta);
+        }
       } else if (evAway >= evThreshold) {
         bets++;
         const dec = toDecimal(openAwayOdds);
+        const unitPnl = !homeWon ? dec - 1 : -1;
         totalStaked += 1;
-        totalProfit += !homeWon ? dec - 1 : -1;
-        if (hasValidClose) { clvBets++; clvSum += (1 - pClose) - (1 - openNoVigHome); }
+        totalProfit += unitPnl;
+        betReturns.push(unitPnl);
+        if (hasValidClose) {
+          const clvDelta = (1 - pClose) - (1 - openNoVigHome);
+          clvBets++; clvSum += clvDelta; clvDeltas.push(clvDelta);
+        }
       }
     }
 
@@ -208,6 +247,8 @@
     if (n < minGames) warnings.push(`Sample ${n} games is below the ${minGames}-game evaluation gate.`);
     if (bets < minBets) warnings.push(`Sample ${bets} bets is below the ${minBets}-bet evaluation gate.`);
     if (skippedClose > 0) warnings.push(`${skippedClose} game(s) lack valid close odds and are excluded from the market baseline and CLV.`);
+    const roiInf = meanInference(betReturns);
+    const clvInf = meanInference(clvDeltas);
     return {
       count: n,
       brier,
@@ -220,6 +261,14 @@
       clvGames: clvBets,
       roi: totalStaked > 0 ? totalProfit / totalStaked : 0,
       avgClv: clvBets > 0 ? clvSum / clvBets : 0,
+      roiStdErr: roiInf.stdErr,
+      roiTStat: roiInf.tStat,
+      roiPValue: roiInf.pValue,
+      roiCi95: roiInf.ci95,
+      clvStdErr: clvInf.stdErr,
+      clvTStat: clvInf.tStat,
+      clvPValue: clvInf.pValue,
+      clvCi95: clvInf.ci95,
       bssPct: (pairedBrier !== null && marketBrier > 0) ? Number(((1 - pairedBrier / marketBrier) * 100).toFixed(1)) : null,
       evaluationScope: "walk-forward-chronological",
       lookaheadGuard: "prior games require availableAt/endTimestamp before kickoff",

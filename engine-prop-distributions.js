@@ -176,10 +176,57 @@
     return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }
 
-  function runMcmcPropPosterior({ line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "" }) {
+  function computeMcmcDiagnostics(chains) {
+    const trimmed = (Array.isArray(chains) ? chains : []).filter(c => Array.isArray(c) && c.length >= 2).map(c => c.slice());
+    if (trimmed.length < 2) return { rHat: null, ess: 0 };
+    const n = Math.min(...trimmed.map(c => c.length));
+    if (n < 2) return { rHat: null, ess: 0 };
+    const draws = trimmed.map(c => c.slice(0, n));
+    const means = draws.map(c => c.reduce((a, b) => a + b, 0) / n);
+    const vars = draws.map((c, ci) => {
+      let ss = 0;
+      for (let i = 0; i < n; i++) ss += (c[i] - means[ci]) * (c[i] - means[ci]);
+      return ss / Math.max(1, n - 1);
+    });
+    const W = Math.max(1e-12, vars.reduce((a, b) => a + b, 0) / draws.length);
+    const grand = means.reduce((a, b) => a + b, 0) / draws.length;
+    let B = 0;
+    for (const mu of means) B += (mu - grand) * (mu - grand);
+    B = (n / (draws.length - 1)) * B;
+    const varHat = ((n - 1) / n) * W + B / n;
+    const rHat = Number(Math.sqrt(Math.max(0, varHat / W)).toFixed(3));
+    const chainEss = (chain, mean) => {
+      const len = chain.length;
+      let c0 = 0;
+      for (const v of chain) c0 += (v - mean) * (v - mean);
+      c0 /= len;
+      if (!(c0 > 1e-12)) return len;
+      let rhoSum = 0;
+      const maxLag = Math.min(len - 1, 100);
+      for (let lag = 1; lag <= maxLag; lag++) {
+        let cov = 0;
+        for (let i = lag; i < len; i++) cov += (chain[i] - mean) * (chain[i - lag] - mean);
+        const rho = (cov / len) / c0;
+        if (rho <= 0) break;
+        rhoSum += rho;
+      }
+      return Math.max(1, len / (1 + 2 * rhoSum));
+    };
+    const ess = Math.max(1, draws.reduce((s, c, ci) => s + chainEss(c, means[ci]), 0));
+    return { rHat, ess: Number(ess.toFixed(1)) };
+  }
+
+  function runMcmcPropPosterior({
+    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "",
+    nChains = 2, iterations = 640, burnIn = 160, thin = 1
+  }) {
     if (dist === "POISSON_BINOMIAL") {
-      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market: "", sport, distOverride: dist });
-      return { postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd, mcmcOverProb: analytic.overProb, rHat: null, converged: false, disabledReason: "Poisson-binomial posterior requires explicit trial likelihood" };
+      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market, sport, distOverride: dist });
+      return {
+        postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd,
+        mcmcOverProb: analytic.overProb, rHat: null, ess: null, converged: true,
+        method: "EXACT_DP_POISSON_BINOMIAL"
+      };
     }
     if (dist === "NORMAL") {
       const normalPriorMean = Math.max(0.05, bayesMean);
@@ -195,6 +242,7 @@
         ciHigh: post.mean + z90 * post.sd,
         mcmcOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
         rHat: 1,
+        ess: null,
         converged: true,
         method: "conjugate"
       };
@@ -206,6 +254,10 @@
     const stepSd = Math.max(0.15, obsSd * 0.35);
     const isDiscrete = dist === "POISSON" || dist === "NEGBIN" || dist === "POISSON_BINOMIAL";
     const isWholeLine = Math.abs(Number(line) - Math.round(Number(line))) < 1e-9;
+    const nChainCount = Math.max(2, Math.min(4, Math.round(Number(nChains) || 2)));
+    const totalIter = Math.max(320, Math.min(1200, Math.round(Number(iterations) || 640)));
+    const burn = Math.max(80, Math.min(totalIter - 40, Math.round(Number(burnIn) || 160)));
+    const thinN = Math.max(1, Math.min(4, Math.round(Number(thin) || 1)));
 
     const runChain = (initTheta, salt) => {
       const rng = mulberry32(seededHash(seedKey + salt));
@@ -239,11 +291,11 @@
       };
       let curLp = logPost(theta), overHits = 0, pushHits = 0;
       const draws = [];
-      for (let s = 0; s < 240; s++) {
+      for (let s = 0; s < totalIter; s++) {
         const propTh = theta + sampleStandardNormal(rng) * stepSd;
         const propLp = logPost(propTh);
         if (Math.log(Math.max(1e-9, rng())) < propLp - curLp) { theta = propTh; curLp = propLp; }
-        if (s >= 80) {
+        if (s >= burn && ((s - burn) % thinN) === 0) {
           draws.push(theta);
           const safeTh = Math.max(0.05, theta);
           let yDraw;
@@ -260,26 +312,28 @@
       return { draws, overHits, pushHits };
     };
 
-    const c1 = runChain(bayesMean * 0.85, "|mcmc1");
-    const c2 = runChain(bayesMean * 1.15, "|mcmc2");
-    const n = c1.draws.length;
-    const m1 = c1.draws.reduce((a, b) => a + b, 0) / n;
-    const m2 = c2.draws.reduce((a, b) => a + b, 0) / n;
-    const grandMean = 0.5 * (m1 + m2);
-    const B = n * (Math.pow(m1 - grandMean, 2) + Math.pow(m2 - grandMean, 2));
-    const w1 = c1.draws.reduce((a, b) => a + Math.pow(b - m1, 2), 0) / Math.max(1, n - 1);
-    const w2 = c2.draws.reduce((a, b) => a + Math.pow(b - m2, 2), 0) / Math.max(1, n - 1);
-    const W = Math.max(1e-8, 0.5 * (w1 + w2));
-    const rHat = Number(Math.sqrt((((n - 1) / n) * W + (1 / n) * B) / W).toFixed(3));
-    const converged = rHat <= 1.1;
-    if (!converged) logMath(`[MCMC] rHat=${rHat} for ${seedKey} — chains may not have converged`, "warn");
-    const draws = [...c1.draws, ...c2.draws].sort((a, b) => a - b);
+    const chains = [];
+    for (let ci = 0; ci < nChainCount; ci++) {
+      const ratio = nChainCount === 2 ? (ci === 0 ? 0.85 : 1.15) : (0.75 + 1.5 * (ci / (nChainCount - 1)));
+      chains.push(runChain(bayesMean * ratio, `|mcmc${ci + 1}`));
+    }
+    const mcmcDiag = computeMcmcDiagnostics(chains.map(c => c.draws));
+    const rHat = mcmcDiag.rHat;
+    const ess = mcmcDiag.ess;
+    const converged = Number.isFinite(rHat) && rHat <= 1.05 && ess >= 60;
+    if (!converged) logMath(`[MCMC] rHat=${rHat} ESS=${ess} for ${seedKey} — chains may not have converged`, "warn");
+    const allDraws = chains.reduce((acc, c) => acc.concat(c.draws), []);
+    const draws = allDraws.slice().sort((a, b) => a - b);
+    const totalDraws = allDraws.length;
+    const totalOver = chains.reduce((s, c) => s + c.overHits, 0);
+    const totalPush = chains.reduce((s, c) => s + c.pushHits, 0);
     return {
-      postMean: grandMean,
+      postMean: totalDraws ? allDraws.reduce((a, b) => a + b, 0) / totalDraws : bayesMean,
       ciLow: draws[Math.floor(draws.length * 0.05)] ?? bayesMean,
       ciHigh: draws[Math.floor(draws.length * 0.95)] ?? bayesMean,
-      mcmcOverProb: clampProb((c1.overHits + c2.overHits) / Math.max(1, (2 * n) - (c1.pushHits + c2.pushHits))),
+      mcmcOverProb: clampProb(totalOver / Math.max(1, totalDraws - totalPush)),
       rHat,
+      ess,
       converged
     };
   }

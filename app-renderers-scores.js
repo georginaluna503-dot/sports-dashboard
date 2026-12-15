@@ -519,7 +519,7 @@
       if (state.sportCat !== "all" && g.sport !== state.sportCat) continue;
       if (state.leagueFilter !== "ALL" && String(g.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) continue;
       const books = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [
-        { providerId: "sb", providerName: "Scoreboard Embedded", awayMl: g.awayMl, homeMl: g.homeMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds || -110, awaySpreadOdds: g.awaySpreadOdds || -110, overUnder: g.overUnder }
+        { providerId: "sb", providerName: "Scoreboard Embedded", awayMl: g.awayMl, homeMl: g.homeMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder }
       ];
       for (const b of books) {
         provNames.add(b.providerName);
@@ -535,8 +535,8 @@
           awayMl: b.awayMl,
           homeMl: b.homeMl,
           spread: b.spread,
-          homeSpreadOdds: b.homeSpreadOdds || -110,
-          awaySpreadOdds: b.awaySpreadOdds || -110,
+          homeSpreadOdds: b.homeSpreadOdds ?? null,
+          awaySpreadOdds: b.awaySpreadOdds ?? null,
           overUnder: b.overUnder,
           apiSource: g.source === "ESPN" ? "ESPN Core/Site v2" : "Cached ESPN"
         });

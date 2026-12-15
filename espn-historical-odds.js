@@ -1469,14 +1469,15 @@
     }
     const profitFactor = grossLossU > 0 ? Number((grossWinU / grossLossU).toFixed(2)) : (grossWinU > 0 ? 99.0 : null);
     const computeTwoSidedTTest = (arr) => {
-      if (!Array.isArray(arr) || arr.length < 3) return { tStat: null, pValue: null };
+      if (!Array.isArray(arr) || arr.length < 3) return { tStat: null, pValue: null, stdErr: null, ci95: [null, null] };
       const m = arr.length;
       const mean = arr.reduce((s, v) => s + v, 0) / m;
       let vSum = 0;
       for (const v of arr) vSum += (v - mean) * (v - mean);
       const sd = Math.sqrt(vSum / Math.max(1, m - 1));
-      if (sd <= 1e-9) return { tStat: null, pValue: null };
-      const tStat = mean / (sd / Math.sqrt(m));
+      if (sd <= 1e-9) return { tStat: null, pValue: null, stdErr: 0, ci95: [Number(mean.toFixed(4)), Number(mean.toFixed(4))] };
+      const stdErr = sd / Math.sqrt(m);
+      const tStat = mean / stdErr;
       const cdfNorm = (z) => {
         const t = 1 / (1 + 0.2316419 * Math.abs(z));
         const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
@@ -1484,7 +1485,12 @@
         return z >= 0 ? 1 - p : p;
       };
       const pVal = Math.max(0, Math.min(1, 2 * (1 - cdfNorm(Math.abs(tStat)))));
-      return { tStat: Number(tStat.toFixed(2)), pValue: Number(pVal.toFixed(4)) };
+      return {
+        tStat: Number(tStat.toFixed(2)),
+        pValue: Number(pVal.toFixed(4)),
+        stdErr: Number(stdErr.toFixed(4)),
+        ci95: [Number((mean - 1.96 * stdErr).toFixed(4)), Number((mean + 1.96 * stdErr).toFixed(4))]
+      };
     };
     const roiSig = computeTwoSidedTTest(unitReturns);
     const clvSig = computeTwoSidedTTest(clvValues);
@@ -1516,8 +1522,12 @@
       clvCount,
       roiTStat: roiSig.tStat,
       roiPValue: roiSig.pValue,
+      roiStdErr: roiSig.stdErr,
+      roiCi95: roiSig.ci95,
       clvTStat: clvSig.tStat,
       clvPValue: clvSig.pValue,
+      clvStdErr: clvSig.stdErr,
+      clvCi95: clvSig.ci95,
       clvRecords,
       sharpeRatio,
       sortinoRatio,

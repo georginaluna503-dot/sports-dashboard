@@ -59,16 +59,28 @@
     if (node.leftVal !== undefined) return fv <= node.thresh ? node.leftVal : node.rightVal;
     return fv <= node.thresh ? evalLgbTree(node.left, feats) : evalLgbTree(node.right, feats);
   }
-  function trainXGBoostModel(samples = [], nEstimators = 18, lr = 0.14, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null) {
-    if (samples.length < 6) return null;
-    const n = samples.length, preds = new Float64Array(n), trees = [], numFeats = samples[0].feats.length;
+  function trainBoostedEnsemble(samples = [], valSamples = null, cfg = {}) {
+    if (!Array.isArray(samples) || samples.length < 6) return null;
+    const numFeats = samples[0]?.feats?.length || 0;
+    if (!numFeats) return null;
+    const n = samples.length, preds = new Float64Array(n), trees = [];
     const cleanFeats = samples.map(s => s.feats.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0)));
     const hasVal = Array.isArray(valSamples) && valSamples.length >= 4;
     const valN = hasVal ? valSamples.length : 0;
     const valClean = hasVal ? valSamples.map(s => s.feats.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0))) : null;
     const valPreds = hasVal ? new Float64Array(valN) : null;
+    const nEstimators = Math.min(36, Math.max(12, Math.round(Number(cfg.nEstimators) || 28)));
+    const lr = Math.min(0.25, Math.max(0.02, Number(cfg.lr) || 0.08));
+    const lambdaReg = Number.isFinite(Number(cfg.lambdaReg)) ? Number(cfg.lambdaReg) : 1.2;
+    const gamma = Number.isFinite(Number(cfg.gamma)) ? Number(cfg.gamma) : 0;
+    const minGain = Number.isFinite(Number(cfg.minGain)) ? Number(cfg.minGain) : 0;
+    const maxDepth = Math.min(4, Math.max(2, Math.round(Number(cfg.maxDepth) || 3)));
+    const minLeaf = Math.max(6, Math.round(Number(cfg.minLeaf) || 8));
+    const splitBins = Math.min(24, Math.max(8, Math.round(Number(cfg.splitBins) || 16)));
+    const leafCap = Number.isFinite(Number(cfg.leafCap)) ? Number(cfg.leafCap) : 1.2;
+    const softThresh = typeof cfg.softThresh === "function" ? cfg.softThresh : (g) => g;
     let bestValLl = Infinity, bestCount = 0, staleRounds = 0;
-    const softThresh = (g) => Math.abs(g) <= alphaReg ? 0 : (g > 0 ? g - alphaReg : g + alphaReg);
+    const allIdx = Array.from({ length: n }, (_, i) => i);
     for (let m = 0; m < nEstimators; m++) {
       const grad = new Float64Array(n), hess = new Float64Array(n);
       for (let i = 0; i < n; i++) {
@@ -77,38 +89,51 @@
         grad[i] = w * (p - samples[i].y);
         hess[i] = w * Math.max(1e-4, p * (1 - p));
       }
+      const leafValue = (indices) => {
+        let G = 0, H = 0;
+        for (const idx of indices) { G += grad[idx]; H += hess[idx]; }
+        return Math.max(-leafCap, Math.min(leafCap, -(softThresh(G) / (H + lambdaReg)) * lr));
+      };
       const fitBestSplit = (indices) => {
         let G = 0, H = 0; for (const idx of indices) { G += grad[idx]; H += hess[idx]; }
-        const tG = softThresh(G), baseScore = (tG * tG) / (H + lambdaReg); let best = null;
+        const tG = softThresh(G), baseScore = (tG * tG) / (H + lambdaReg);
+        let best = null;
         for (let f = 0; f < numFeats; f++) {
-          const vals = indices.map(idx => cleanFeats[idx][f]).sort((a, b) => a - b);
-          let prevThresh = NaN;
-          for (let b = 1; b < 8; b++) {
-            const thresh = vals[Math.floor((b * vals.length) / 8)];
-            if (thresh === prevThresh) continue;
-            prevThresh = thresh;
-            let GL = 0, HL = 0; const leftIdx = [], rightIdx = [];
-            for (const idx of indices) { if (cleanFeats[idx][f] <= thresh) { GL += grad[idx]; HL += hess[idx]; leftIdx.push(idx); } else rightIdx.push(idx); }
-            if (leftIdx.length < 2 || rightIdx.length < 2) continue;
-            const GR = G - GL, HR = H - HL;
-            if (HL < 0.35 || HR < 0.35) continue;
-            const tGL = softThresh(GL), tGR = softThresh(GR);
-            const gain = 0.5 * ((tGL * tGL) / (HL + lambdaReg) + (tGR * tGR) / (HR + lambdaReg) - baseScore) - gamma;
-            if (gain > 0 && (!best || gain > best.gain)) best = { feat: f, thresh, gain, leftIdx, rightIdx, GL, HL, GR, HR };
+          const pairs = indices.map(idx => ({ v: cleanFeats[idx][f], idx })).sort((a, b) => a.v - b.v);
+          let leftG = 0, leftH = 0, pos = 0;
+          for (let b = 1; b < splitBins; b++) {
+            const cut = Math.floor((b * pairs.length) / splitBins);
+            while (pos < cut) { const idx = pairs[pos].idx; leftG += grad[idx]; leftH += hess[idx]; pos++; }
+            if (pos === 0 || pos >= pairs.length) continue;
+            const thresh = pairs[pos - 1].v;
+            if (pairs[pos].v <= thresh) continue;
+            if (pos < minLeaf || pairs.length - pos < minLeaf) continue;
+            const rightG = G - leftG, rightH = H - leftH;
+            if (leftH < 0.35 || rightH < 0.35) continue;
+            const tGL = softThresh(leftG), tGR = softThresh(rightG);
+            const rawGain = 0.5 * ((tGL * tGL) / (leftH + lambdaReg) + (tGR * tGR) / (rightH + lambdaReg) - baseScore) - gamma;
+            if (rawGain > minGain && (!best || rawGain > best.gain)) best = { feat: f, thresh, gain: rawGain };
           }
         }
         return best;
       };
-      const rootSplit = fitBestSplit(Array.from({ length: n }, (_, i) => i));
-      if (!rootSplit) break;
-      const lw = (gS, hS) => Math.max(-1.1, Math.min(1.1, -(softThresh(gS) / (hS + lambdaReg)) * lr));
-      const leftChild = rootSplit.leftIdx.length >= 6 ? fitBestSplit(rootSplit.leftIdx) : null;
-      const rightChild = rootSplit.rightIdx.length >= 6 ? fitBestSplit(rootSplit.rightIdx) : null;
-      const treeNode = {
-        feat: rootSplit.feat, thresh: rootSplit.thresh,
-        left: leftChild ? { feat: leftChild.feat, thresh: leftChild.thresh, leftVal: lw(leftChild.GL, leftChild.HL), rightVal: lw(leftChild.GR, leftChild.HR) } : { val: lw(rootSplit.GL, rootSplit.HL) },
-        right: rightChild ? { feat: rightChild.feat, thresh: rightChild.thresh, leftVal: lw(rightChild.GL, rightChild.HL), rightVal: lw(rightChild.GR, rightChild.HR) } : { val: lw(rootSplit.GR, rootSplit.HR) }
+      const buildTree = (indices, depth) => {
+        if (depth <= 0 || indices.length < 2 * minLeaf) return { val: leafValue(indices) };
+        const split = fitBestSplit(indices);
+        if (!split) return { val: leafValue(indices) };
+        const leftIdx = [], rightIdx = [];
+        for (const idx of indices) {
+          if (cleanFeats[idx][split.feat] <= split.thresh) leftIdx.push(idx); else rightIdx.push(idx);
+        }
+        if (leftIdx.length < minLeaf || rightIdx.length < minLeaf) return { val: leafValue(indices) };
+        return {
+          feat: split.feat, thresh: split.thresh,
+          left: buildTree(leftIdx, depth - 1),
+          right: buildTree(rightIdx, depth - 1)
+        };
       };
+      const treeNode = buildTree(allIdx, maxDepth);
+      if (treeNode.val !== undefined) break;
       trees.push(treeNode);
       for (let i = 0; i < n; i++) preds[i] += evalLgbTree(treeNode, cleanFeats[i]);
       if (hasVal) {
@@ -128,65 +153,21 @@
     return finalTrees.length ? finalTrees : null;
   }
 
-  function trainLightGBMModel(samples = [], nEstimators = 16, lr = 0.16, lambdaReg = 1.2, valSamples = null) {
-    if (samples.length < 6) return null;
-    const n = samples.length, preds = new Float64Array(n), trees = [], numFeats = samples[0].feats.length;
-    const cleanFeats = samples.map(s => s.feats.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0)));
-    const hasVal = Array.isArray(valSamples) && valSamples.length >= 4;
-    const valN = hasVal ? valSamples.length : 0;
-    const valClean = hasVal ? valSamples.map(s => s.feats.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0))) : null;
-    const valPreds = hasVal ? new Float64Array(valN) : null;
-    let bestValLl = Infinity, bestCount = 0, staleRounds = 0;
-    for (let m = 0; m < nEstimators; m++) {
-      const grad = new Float64Array(n), hess = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        const w = Number.isFinite(samples[i].w) && samples[i].w > 0 ? samples[i].w : 1;
-        const p = sigmoid(preds[i]);
-        grad[i] = w * (p - samples[i].y);
-        hess[i] = w * Math.max(1e-4, p * (1 - p));
-      }
-      const fitBestSplit = (indices) => {
-        let G = 0, H = 0; for (const idx of indices) { G += grad[idx]; H += hess[idx]; }
-        const baseGain = (G * G) / (H + lambdaReg); let best = null;
-        for (let f = 0; f < numFeats; f++) {
-          const vals = indices.map(idx => cleanFeats[idx][f]).sort((a, b) => a - b);
-          let prevThresh = NaN;
-          for (let b = 1; b < 8; b++) {
-            const thresh = vals[Math.floor((b * vals.length) / 8)];
-            if (thresh === prevThresh) continue;
-            prevThresh = thresh;
-            let GL = 0, HL = 0; const leftIdx = [], rightIdx = [];
-            for (const idx of indices) { if (cleanFeats[idx][f] <= thresh) { GL += grad[idx]; HL += hess[idx]; leftIdx.push(idx); } else rightIdx.push(idx); }
-            if (leftIdx.length < 2 || rightIdx.length < 2) continue;
-            const GR = G - GL, HR = H - HL;
-            if (HL < 0.35 || HR < 0.35) continue;
-            const gain = (GL * GL) / (HL + lambdaReg) + (GR * GR) / (HR + lambdaReg) - baseGain;
-            if (!best || gain > best.gain) best = { feat: f, thresh, gain, leftIdx, rightIdx, GL, HL, GR, HR };
-          }
-        }
-        return best;
-      };
-      const rootSplit = fitBestSplit(Array.from({ length: n }, (_, i) => i));
-      if (!rootSplit || rootSplit.gain <= 1e-4) break;
-      const lw = (gS, hS) => Math.max(-1.2, Math.min(1.2, -(gS / (hS + lambdaReg)) * lr));
-      const treeNode = { feat: rootSplit.feat, thresh: rootSplit.thresh, leftVal: lw(rootSplit.GL, rootSplit.HL), rightVal: lw(rootSplit.GR, rootSplit.HR) };
-      trees.push(treeNode);
-      for (let i = 0; i < n; i++) preds[i] += evalLgbTree(treeNode, cleanFeats[i]);
-      if (hasVal) {
-        let vll = 0;
-        for (let vi = 0; vi < valN; vi++) {
-          valPreds[vi] += evalLgbTree(treeNode, valClean[vi]);
-          const vp = clampProb(sigmoid(valPreds[vi]));
-          const vy = valSamples[vi].y ? 1 : 0;
-          vll += -(vy * Math.log(vp) + (1 - vy) * Math.log(1 - vp));
-        }
-        vll /= valN;
-        if (vll < bestValLl - 1e-4) { bestValLl = vll; bestCount = trees.length; staleRounds = 0; }
-        else if (++staleRounds >= 3) break;
-      }
-    }
-    const finalTrees = hasVal ? trees.slice(0, bestCount) : trees;
-    return finalTrees.length ? finalTrees : null;
+  function trainXGBoostModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    return trainBoostedEnsemble(samples, valSamples, {
+      nEstimators, lr, lambdaReg, gamma, minGain: 0, leafCap: 1.1,
+      maxDepth: opts.maxDepth ?? 3, minLeaf: opts.minLeaf ?? 8, splitBins: opts.splitBins ?? 16,
+      softThresh: (g) => (Math.abs(g) <= alphaReg ? 0 : (g > 0 ? g - alphaReg : g + alphaReg))
+    });
+  }
+
+  function trainLightGBMModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.2, valSamples = null, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    return trainBoostedEnsemble(samples, valSamples, {
+      nEstimators, lr, lambdaReg, gamma: 0, minGain: 1e-4, leafCap: 1.2,
+      maxDepth: opts.maxDepth ?? 3, minLeaf: opts.minLeaf ?? 8, splitBins: opts.splitBins ?? 16
+    });
   }
 
   function fitDixonColesForSport(sportCat, games = [], deps = {}, opts = {}) {
