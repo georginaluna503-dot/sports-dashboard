@@ -90,7 +90,8 @@
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
             </div>
-            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(m.bookName || "ESPN BET")}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${(m.allOdds?.length || 1)} Books</span></div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(m.bookName || "ESPN BET")}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${(m.allOdds?.length || 1)} Books</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${m.quoteAgeMin}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus") : "Single book"}</span>` : ""}</div>
+            ${m.weakEv || m.steamDetected ? `<div class="mt-0.5 flex flex-wrap gap-1">${m.weakEv ? `<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(m.evQualityLabel || "WEAK LINE")}</span>` : ""}${m.steamDetected ? `<span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/30" title="Rapid synthetic-consensus move detected in the last 30 minutes">STEAM ${escapeHtml(String(m.steamDirection || "").replace("_STEAM", ""))}</span>` : ""}</div>` : ""}
           </td>
           <td class="px-3 py-3 tabular-nums">
             ${(() => {
@@ -123,7 +124,7 @@
               const mpLine = homeMostProb ? Number(m.effHomeSpread) : -Number(m.effHomeSpread);
               const mpProb = Math.max(m.spHomeCov, m.spAwayCov);
               return `
-                <span class="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-300">${escapeHtml(mpTeam)} ${fmtSpread(mpLine)}</span>
+                <span class="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-300">${escapeHtml(mpTeam)} ${fmtSpread(mpLine)}</span>${m.spEvMethod === "asian_quarter" ? ` <span class="rounded bg-indigo-500/15 px-1 py-0.5 text-[9px] font-bold text-indigo-300" title="Asian quarter-line EV split (half win / half loss settlement)">¼ EV</span>` : ""}
                 <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${(mpProb * 100).toFixed(1)}% Most Probable</div>
               `;
             })() : '<span class="text-xs text-slate-500">No Spread</span>'}
@@ -135,7 +136,7 @@
               : `<div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%</div>`}
             <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide} ${m.impliedAwayTot} (${(m.awayOuProb * 100).toFixed(0)}%) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide} ${m.impliedHomeTot} (${(m.homeOuProb * 100).toFixed(0)}%)</span></div>` : '<span class="text-xs text-slate-500">—</span>'}
           </td>
-          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${m.bestEdgePct.toFixed(1)}% <span class="text-[10px] text-slate-400">(${m.bestEv >= 0 ? "+" : ""}${m.bestEv.toFixed(1)}% EV)</span>`}</td>
+          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${m.bestEdgePct.toFixed(1)}% <span class="text-[10px] text-slate-400">(${m.bestEv >= 0 ? "+" : ""}${m.bestEv.toFixed(1)}% EV)</span>${m.weakEv ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(m.evQualityLabel || "")}">WEAK EV</span>` : ""}`}</td>
           <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
         </tr>
       `;
@@ -255,6 +256,8 @@
           <td class="px-3 py-3">
             <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
             <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${p.line}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
+            <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? ` · quote ${p.quoteAgeMin}m old` : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
+            ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
           </td>
           <td class="px-3 py-3 text-right tabular-nums">
             <div class="font-bold text-white">${Number.isFinite(Number(p.projection)) ? Number(p.projection).toFixed(2) : "—"}</div>
@@ -275,7 +278,7 @@
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel)}</div>
           </td>
           <td class="px-3 py-3 text-center">${sigBadge}</td>
-          <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
+          <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
         </tr>
       `;
     }).join("") + bottomSpacer;

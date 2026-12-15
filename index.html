@@ -222,9 +222,14 @@
       border-left-color: rgba(0, 0, 0, 0.16) !important;
       border-right-color: rgba(0, 0, 0, 0.16) !important;
     }
+    :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+    }
   </style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
   <!-- Top Bar -->
   <header class="sticky top-0 z-30 border-b border-[#2F3139]/80 bg-[#191A20]/95 backdrop-blur">
     <div class="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
@@ -343,7 +348,7 @@
         <span id="providerSyncBadge" class="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-950/70 px-2 py-0.5 text-[11px] font-medium text-slate-300 tabular-nums">
           <span>Site v2: —</span> · <span>Core v2: —</span> · <span>Stats: —</span>
         </span>
-        <span id="statusMessage" class="text-slate-400">Loading client-side cache &amp; ESPN endpoints...</span>
+        <span id="statusMessage" role="status" aria-live="polite" class="text-slate-400">Loading client-side cache &amp; ESPN endpoints...</span>
       </div>
       <div class="flex items-center gap-3 text-[11px] text-slate-400 tabular-nums">
         <span id="cacheStatusText">Cache: —</span>
@@ -416,13 +421,13 @@
               <table class="w-full text-left text-xs">
                 <thead id="liveScoresThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="sportLeague" class="cursor-pointer select-none px-4 py-3 hover:text-white">Sport / League <span class="sort-ind">▲</span></th>
-                    <th data-sort-col="matchup" class="cursor-pointer select-none px-3 py-3 hover:text-white">Matchup <span class="sort-ind"></span></th>
-                    <th data-sort-col="awayScore" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Away <span class="sort-ind"></span></th>
-                    <th data-sort-col="homeScore" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Home <span class="sort-ind"></span></th>
-                    <th data-sort-col="clock" class="cursor-pointer select-none px-3 py-3 hover:text-white">Game Clock / Status <span class="sort-ind"></span></th>
-                    <th data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Spread <span class="sort-ind"></span></th>
-                    <th data-sort-col="total" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white">Total O/U <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="sportLeague" class="cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Sport / League <span class="sort-ind">▲</span></th>
+                    <th scope="col" data-sort-col="matchup" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Matchup <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="awayScore" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Away <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="homeScore" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Home <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="clock" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Game Clock / Status <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Spread <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="total" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Total O/U <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="liveScoresTableBody" class="divide-y divide-slate-800/70 tabular-nums">
@@ -444,13 +449,13 @@
               <table class="w-full text-left text-xs">
                 <thead id="playingSoonThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="startsIn" class="cursor-pointer select-none px-4 py-3 hover:text-white">Starts In <span class="sort-ind">▲</span></th>
-                    <th data-sort-col="sportLeague" class="cursor-pointer select-none px-3 py-3 hover:text-white">Sport / League <span class="sort-ind"></span></th>
-                    <th data-sort-col="matchup" class="cursor-pointer select-none px-3 py-3 hover:text-white">Matchup <span class="sort-ind"></span></th>
-                    <th data-sort-col="awayMl" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Away ML <span class="sort-ind"></span></th>
-                    <th data-sort-col="homeMl" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Home ML <span class="sort-ind"></span></th>
-                    <th data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Home Spread <span class="sort-ind"></span></th>
-                    <th data-sort-col="total" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white">Total O/U <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="startsIn" class="cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Starts In <span class="sort-ind">▲</span></th>
+                    <th scope="col" data-sort-col="sportLeague" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Sport / League <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="matchup" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Matchup <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="awayMl" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Away ML <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="homeMl" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Home ML <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Home Spread <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="total" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Total O/U <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="playingSoonTableBody" class="divide-y divide-slate-800/70 tabular-nums">
@@ -525,6 +530,7 @@
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
                 <p class="text-xs text-slate-400">Model win probabilities (Away / Home / Draw where applicable), most probable spread cover, and projected scores.</p>
+                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes only. No live Pinnacle feed; multi-book prices use a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK.</p>
               </div>
               <span id="marketCountBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums">0 games</span>
             </div>
@@ -532,14 +538,14 @@
               <table class="w-full text-left text-xs">
                 <thead id="marketsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="matchup" class="mkt-sort-th cursor-pointer select-none px-4 py-3 hover:text-white">Matchup / Date &amp; Time <span class="sort-ind"></span></th>
-                    <th data-sort-col="mlOdds" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Win &amp; Draw Probability <span class="sort-ind"></span></th>
-                    <th data-sort-col="mlProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">ML Model / Mkt <span class="sort-ind"></span></th>
-                    <th data-sort-col="spread" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Spread (Away / Home) <span class="sort-ind"></span></th>
-                    <th data-sort-col="spProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Most Probable Spread <span class="sort-ind"></span></th>
-                    <th data-sort-col="ouProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Game &amp; Team Totals <span class="sort-ind"></span></th>
-                    <th data-sort-col="edge" class="mkt-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Best Edge / EV <span class="sort-ind"></span></th>
-                    <th data-sort-col="kelly" class="mkt-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white">Kelly % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="matchup" class="mkt-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Matchup / Date &amp; Time <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="mlOdds" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Win &amp; Draw Probability <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="mlProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">ML Model / Mkt <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spread" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Spread (Away / Home) <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Most Probable Spread <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="ouProb" class="mkt-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Game &amp; Team Totals <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="edge" class="mkt-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Best Edge / EV <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="kelly" class="mkt-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Kelly % <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="marketsTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -648,6 +654,7 @@
               <div>
                 <h2 class="text-sm font-semibold text-white">Player Props Model Projections &amp; Signals</h2>
                 <p class="text-xs text-slate-400">Click any row for full Poisson-Binomial, Monte Carlo, MCMC, Bayesian &amp; XGBoost breakdown.</p>
+                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: ESPN and BetBetter public feeds, or PrizePicks JSON import. Each line shows its source, book count and quote age. Single-book or stale lines are marked WEAK EV.</p>
               </div>
               <div class="flex items-center gap-2">
                 <span id="propsPageInfo" class="text-[11px] text-slate-400 tabular-nums"></span>
@@ -658,15 +665,15 @@
               <table class="w-full text-left text-xs">
                 <thead id="propsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="player" class="prop-sort-th cursor-pointer select-none px-4 py-3 hover:text-white">Player / Game Date &amp; Time <span class="sort-ind"></span></th>
-                    <th data-sort-col="espn" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">ESPN Status <span class="sort-ind"></span></th>
-                    <th data-sort-col="avg" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">ESPN Stats (Avg / L5) <span class="sort-ind"></span></th>
-                    <th data-sort-col="line" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Market &amp; Line <span class="sort-ind"></span></th>
-                    <th data-sort-col="projection" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Projection <span class="sort-ind"></span></th>
-                    <th data-sort-col="prob" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Win Probability <span class="sort-ind"></span></th>
-                    <th data-sort-col="hit" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Hit Rate <span class="sort-ind"></span></th>
-                    <th data-sort-col="signal" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-center hover:text-white">Play Rec <span class="sort-ind"></span></th>
-                    <th data-sort-col="ev" class="prop-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white">EV % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="player" class="prop-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Player / Game Date &amp; Time <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="espn" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">ESPN Status <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="avg" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">ESPN Stats (Avg / L5) <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="line" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Market &amp; Line <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="projection" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Projection <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="prob" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Win Probability <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="hit" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Hit Rate <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="signal" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-center hover:text-white" tabindex="0">Play Rec <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="ev" class="prop-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">EV % <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="propsTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -701,14 +708,14 @@
               <table class="w-full text-left text-xs">
                 <thead id="oddsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="matchup" class="odds-sort-th cursor-pointer select-none px-4 py-3 hover:text-white">League / Matchup <span class="sort-ind"></span></th>
-                    <th data-sort-col="book" class="odds-sort-th cursor-pointer select-none px-3 py-3 hover:text-white">Sportsbook <span class="sort-ind"></span></th>
-                    <th data-sort-col="awayMl" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Away ML <span class="sort-ind"></span></th>
-                    <th data-sort-col="homeMl" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Home ML <span class="sort-ind"></span></th>
-                    <th data-sort-col="spread" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Home Spread <span class="sort-ind"></span></th>
-                    <th data-sort-col="awaySpread" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Away Spread <span class="sort-ind"></span></th>
-                    <th data-sort-col="total" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white">Total O/U <span class="sort-ind"></span></th>
-                    <th data-sort-col="source" class="odds-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white">API Source <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="matchup" class="odds-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">League / Matchup <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="book" class="odds-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Sportsbook <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="awayMl" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Away ML <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="homeMl" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Home ML <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spread" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Home Spread <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="awaySpread" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Away Spread <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="total" class="odds-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Total O/U <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="source" class="odds-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">API Source <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="espnOddsTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -729,12 +736,12 @@
               <table class="w-full text-left text-xs">
                 <thead id="futuresThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="market" class="cursor-pointer select-none px-4 py-3 hover:text-white">League / Market <span class="sort-ind"></span></th>
-                    <th data-sort-col="book" class="cursor-pointer select-none px-3 py-3 hover:text-white">Sportsbook <span class="sort-ind"></span></th>
-                    <th data-sort-col="team" class="cursor-pointer select-none px-3 py-3 hover:text-white">Team / Contender <span class="sort-ind"></span></th>
-                    <th data-sort-col="odds" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Book Odds <span class="sort-ind"></span></th>
-                    <th data-sort-col="rawProb" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Raw Implied % <span class="sort-ind"></span></th>
-                    <th data-sort-col="noVigProb" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white">No-Vig Fair Prob % <span class="sort-ind">▼</span></th>
+                    <th scope="col" data-sort-col="market" class="cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">League / Market <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="book" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Sportsbook <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="team" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Team / Contender <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="odds" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Book Odds <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="rawProb" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Raw Implied % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="noVigProb" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">No-Vig Fair Prob % <span class="sort-ind">▼</span></th>
                   </tr>
                 </thead>
                 <tbody id="futuresTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -788,7 +795,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
                 <h3 class="text-sm font-semibold text-white">ESPN Walk-Forward Historical Backtest &amp; CLV</h3>
-                <p class="text-xs text-slate-400">Zero-leakage chronological backtest using historical ESPN scoreboards &amp; embedded closing odds.</p>
+                <p class="text-xs text-slate-400">Zero-leakage chronological backtest using historical ESPN scoreboards &amp; embedded closing odds. Samples below 200 games or 30 bets are flagged. CLV is an ESPN closing-price proxy, not sharp-book CLV.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <select id="selectBacktestDays" aria-label="Backtest lookback days" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
@@ -819,9 +826,10 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Flat 1u ROI</div><div id="btFlatRoi" class="mt-0.5 text-sm font-bold text-emerald-400">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Kelly ROI</div><div id="btKellyRoi" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Drawdown</div><div id="btMaxDd" class="mt-0.5 text-sm font-bold text-rose-400">—</div></div>
-              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Avg CLV</div><div id="btAvgClv" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="ESPN closing odds proxy; not sharp-book CLV">Avg CLV (ESPN proxy)</div><div id="btAvgClv" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Brier / LogLoss</div><div id="btBrierLogLoss" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
             </div>
+            <div id="btSampleWarning" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
             <div class="grid gap-4 lg:grid-cols-3">
               <div class="relative h-56 lg:col-span-2 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
                 <canvas id="chartBacktestEquity"></canvas>
@@ -829,7 +837,7 @@
               <div class="overflow-x-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
                 <table class="w-full text-left text-xs tabular-nums">
                   <thead id="backtestSportThead" class="border-b border-[#2F3139] text-[10px] uppercase text-slate-400">
-                    <tr><th data-sort-col="sport" class="cursor-pointer select-none px-3 py-2 hover:text-white">Sport <span class="sort-ind"></span></th><th data-sort-col="bets" class="cursor-pointer select-none px-2 py-2 text-right hover:text-white">Bets <span class="sort-ind"></span></th><th data-sort-col="winRate" class="cursor-pointer select-none px-2 py-2 text-right hover:text-white">Win% <span class="sort-ind"></span></th><th data-sort-col="roi" class="cursor-pointer select-none px-3 py-2 text-right hover:text-white">ROI% <span class="sort-ind">▼</span></th></tr>
+                    <tr><th scope="col" data-sort-col="sport" class="cursor-pointer select-none px-3 py-2 hover:text-white" tabindex="0">Sport <span class="sort-ind"></span></th><th scope="col" data-sort-col="bets" class="cursor-pointer select-none px-2 py-2 text-right hover:text-white" tabindex="0">Bets <span class="sort-ind"></span></th><th scope="col" data-sort-col="winRate" class="cursor-pointer select-none px-2 py-2 text-right hover:text-white" tabindex="0">Win% <span class="sort-ind"></span></th><th scope="col" data-sort-col="roi" class="cursor-pointer select-none px-3 py-2 text-right hover:text-white" tabindex="0">ROI% <span class="sort-ind">▼</span></th></tr>
                   </thead>
                   <tbody id="backtestSportBody" class="divide-y divide-slate-800/60">
                     <tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Click "Run ESPN Backtest" to evaluate historical ESPN slates.</td></tr>
@@ -846,12 +854,12 @@
                 <table class="w-full text-left text-xs tabular-nums">
                   <thead class="border-b border-[#2F3139] bg-slate-950/80 text-[10px] uppercase text-slate-400">
                     <tr>
-                      <th class="px-3 py-2">League / Matchup</th>
-                      <th class="px-3 py-2">Open (ML / Spread)</th>
-                      <th class="px-3 py-2">Close / Cur (ML / Spread)</th>
-                      <th class="px-3 py-2 text-right">Spread Move</th>
-                      <th class="px-3 py-2 text-right">Home / Away CLV %</th>
-                      <th class="px-3 py-2 text-right">Source / Status</th>
+                      <th scope="col" class="px-3 py-2">League / Matchup</th>
+                      <th scope="col" class="px-3 py-2">Open (ML / Spread)</th>
+                      <th scope="col" class="px-3 py-2">Close / Cur (ML / Spread)</th>
+                      <th scope="col" class="px-3 py-2 text-right">Spread Move</th>
+                      <th scope="col" class="px-3 py-2 text-right">Home / Away CLV %</th>
+                      <th scope="col" class="px-3 py-2 text-right">Source / Status</th>
                     </tr>
                   </thead>
                   <tbody id="espnClvRecordsBody" class="divide-y divide-slate-800/60">
@@ -1004,13 +1012,13 @@
               <table class="w-full text-left text-xs">
                 <thead id="bbGamesThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="matchup" class="cursor-pointer select-none px-4 py-3 hover:text-white">League / Matchup <span class="sort-ind"></span></th>
-                    <th data-sort-col="time" class="cursor-pointer select-none px-3 py-3 hover:text-white">Date / Time <span class="sort-ind">▲</span></th>
-                    <th data-sort-col="mlProb" class="cursor-pointer select-none px-3 py-3 hover:text-white">Winner &amp; Win Prob % <span class="sort-ind"></span></th>
-                    <th data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 hover:text-white">Spread &amp; Total O/U % <span class="sort-ind"></span></th>
-                    <th data-sort-col="pick" class="cursor-pointer select-none px-3 py-3 hover:text-white">Most Probable Outcome <span class="sort-ind"></span></th>
-                    <th data-sort-col="hitRate" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Hit Rate / Conf <span class="sort-ind"></span></th>
-                    <th data-sort-col="edge" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white">Edge / SRS Diff <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="matchup" class="cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">League / Matchup <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="time" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Date / Time <span class="sort-ind">▲</span></th>
+                    <th scope="col" data-sort-col="mlProb" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Winner &amp; Win Prob % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="spread" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Spread &amp; Total O/U % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="pick" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Most Probable Outcome <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="hitRate" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Hit Rate / Conf <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="edge" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Edge / SRS Diff <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="betBetterPredBody" class="divide-y divide-slate-800/70"></tbody>
@@ -1074,14 +1082,14 @@
               <table class="w-full text-left text-xs">
                 <thead id="bbPropsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="player" class="cursor-pointer select-none px-4 py-3 hover:text-white">Player / Selection &amp; Game <span class="sort-ind"></span></th>
-                    <th data-sort-col="time" class="cursor-pointer select-none px-3 py-3 hover:text-white">Date / Time <span class="sort-ind">▲</span></th>
-                    <th data-sort-col="line" class="cursor-pointer select-none px-3 py-3 hover:text-white">Market &amp; Fair Odds <span class="sort-ind"></span></th>
-                    <th data-sort-col="projection" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Projection <span class="sort-ind"></span></th>
-                    <th data-sort-col="prob" class="cursor-pointer select-none px-3 py-3 hover:text-white">Win Prob % <span class="sort-ind"></span></th>
-                    <th data-sort-col="hit" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white">Confidence / Hit <span class="sort-ind"></span></th>
-                    <th data-sort-col="signal" class="cursor-pointer select-none px-3 py-3 text-center hover:text-white">Verdict / Rec <span class="sort-ind"></span></th>
-                    <th data-sort-col="ev" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white">EV % / Kelly <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="player" class="cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Player / Selection &amp; Game <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="time" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Date / Time <span class="sort-ind">▲</span></th>
+                    <th scope="col" data-sort-col="line" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Market &amp; Fair Odds <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="projection" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Projection <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="prob" class="cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Win Prob % <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="hit" class="cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Confidence / Hit <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="signal" class="cursor-pointer select-none px-3 py-3 text-center hover:text-white" tabindex="0">Verdict / Rec <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="ev" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">EV % / Kelly <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="betBetterPropsBody" class="divide-y divide-slate-800/70"></tbody>
@@ -1102,11 +1110,11 @@
               <table class="w-full text-left text-xs">
                 <thead id="bbSrsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="rank" class="cursor-pointer select-none px-4 py-2.5 hover:text-white">Sport / Rank <span class="sort-ind"></span></th>
-                    <th data-sort-col="team" class="cursor-pointer select-none px-3 py-2.5 hover:text-white">Team <span class="sort-ind"></span></th>
-                    <th data-sort-col="record" class="cursor-pointer select-none px-3 py-2.5 hover:text-white">Record <span class="sort-ind"></span></th>
-                    <th data-sort-col="rating" class="cursor-pointer select-none px-3 py-2.5 text-right hover:text-white">SRS Rating <span class="sort-ind">▼</span></th>
-                    <th data-sort-col="pf" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white">PF / PA <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="rank" class="cursor-pointer select-none px-4 py-2.5 hover:text-white" tabindex="0">Sport / Rank <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="team" class="cursor-pointer select-none px-3 py-2.5 hover:text-white" tabindex="0">Team <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="record" class="cursor-pointer select-none px-3 py-2.5 hover:text-white" tabindex="0">Record <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="rating" class="cursor-pointer select-none px-3 py-2.5 text-right hover:text-white" tabindex="0">SRS Rating <span class="sort-ind">▼</span></th>
+                    <th scope="col" data-sort-col="pf" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white" tabindex="0">PF / PA <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="betBetterSrsBody" class="divide-y divide-slate-800/60"></tbody>
@@ -1201,21 +1209,21 @@
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th class="px-3 py-2.5">Pos</th>
-                    <th class="px-3 py-2.5">Player</th>
-                    <th class="px-2.5 py-2.5 text-right">To Par</th>
-                    <th class="px-2.5 py-2.5 text-right">Thru</th>
-                    <th class="px-2.5 py-2.5 text-right">R1</th>
-                    <th class="px-2.5 py-2.5 text-right">R2</th>
-                    <th class="px-2.5 py-2.5 text-right">R3</th>
-                    <th class="px-2.5 py-2.5 text-right">R4</th>
-                    <th class="px-2.5 py-2.5 text-right">Proj Score</th>
-                    <th class="px-2.5 py-2.5 text-right">Proj SG/Rd</th>
-                    <th class="px-2.5 py-2.5 text-right">Cut %</th>
-                    <th class="px-2.5 py-2.5 text-right">Top 10 %</th>
-                    <th class="px-2.5 py-2.5 text-right">Top 5 %</th>
-                    <th class="px-2.5 py-2.5 text-right">Win %</th>
-                    <th class="px-3 py-2.5 text-right">Fair Odds</th>
+                    <th scope="col" class="px-3 py-2.5">Pos</th>
+                    <th scope="col" class="px-3 py-2.5">Player</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">To Par</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Thru</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">R1</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">R2</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">R3</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">R4</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Proj Score</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Proj SG/Rd</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Cut %</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Top 10 %</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Top 5 %</th>
+                    <th scope="col" class="px-2.5 py-2.5 text-right">Win %</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">Fair Odds</th>
                   </tr>
                 </thead>
                 <tbody id="golfLeaderboardBody" class="divide-y divide-slate-800/60"></tbody>
@@ -1257,15 +1265,15 @@
               <table class="w-full text-left text-xs tabular-nums">
                 <thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-400">
                   <tr>
-                    <th class="px-3 py-2.5">Date</th>
-                    <th class="px-3 py-2.5">Matchup / Selection</th>
-                    <th class="px-3 py-2.5">Book / Odds</th>
-                    <th class="px-3 py-2.5 text-right">Model Prob / EV</th>
-                    <th class="px-3 py-2.5 text-right">Stake (u)</th>
-                    <th class="px-3 py-2.5 text-right">CLV %</th>
-                    <th class="px-3 py-2.5 text-center">Status</th>
-                    <th class="px-3 py-2.5 text-right">PnL (u)</th>
-                    <th class="px-3 py-2.5 text-right">Action</th>
+                    <th scope="col" class="px-3 py-2.5">Date</th>
+                    <th scope="col" class="px-3 py-2.5">Matchup / Selection</th>
+                    <th scope="col" class="px-3 py-2.5">Book / Odds</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">Model Prob / EV</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">Stake (u)</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">CLV %</th>
+                    <th scope="col" class="px-3 py-2.5 text-center">Status</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">PnL (u)</th>
+                    <th scope="col" class="px-3 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="ledgerTableBody" class="divide-y divide-slate-800/60">
@@ -1346,10 +1354,10 @@
               <table class="w-full text-left text-xs">
                 <thead id="sourcesEndpointsThead" class="border-b border-[#2F3139] text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
-                    <th data-sort-col="source" class="cursor-pointer select-none px-4 py-2.5 hover:text-white">Source <span class="sort-ind">▲</span></th>
-                    <th data-sort-col="endpoint" class="cursor-pointer select-none px-3 py-2.5 hover:text-white">Endpoint / Format <span class="sort-ind"></span></th>
-                    <th data-sort-col="role" class="cursor-pointer select-none px-3 py-2.5 hover:text-white">Role in QuantEngine <span class="sort-ind"></span></th>
-                    <th data-sort-col="status" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white">Status <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="source" class="cursor-pointer select-none px-4 py-2.5 hover:text-white" tabindex="0">Source <span class="sort-ind">▲</span></th>
+                    <th scope="col" data-sort-col="endpoint" class="cursor-pointer select-none px-3 py-2.5 hover:text-white" tabindex="0">Endpoint / Format <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="role" class="cursor-pointer select-none px-3 py-2.5 hover:text-white" tabindex="0">Role in QuantEngine <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="status" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white" tabindex="0">Status <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
                 <tbody id="dataSourcesEndpointBody" class="divide-y divide-slate-800/60"></tbody>
@@ -1365,7 +1373,7 @@
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.4.0-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.5.0-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -1393,7 +1401,7 @@
             <div id="terminalProgressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-all duration-150"></div>
           </div>
         </div>
-        <div id="terminalOutput" class="h-[440px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
+        <div id="terminalOutput" role="log" aria-label="Data retrieval terminal" class="h-[440px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
         <div id="terminalCacheFooter" class="border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 rounded-b-xl text-[10px] font-mono text-slate-400 flex items-center justify-between tabular-nums">
           <span id="termCacheSummary">Cache: 0.0 KB / 5,120 KB</span>
           <span id="termCacheCounts">0G · 0P · 0B · 0F</span>
@@ -1404,13 +1412,13 @@
 
   <!-- Multi-Sportsbook Odds Modal (Core API v2) -->
   <div id="oddsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-    <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
+    <div role="dialog" aria-modal="true" aria-labelledby="oddsModalTitle" class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
       <div class="flex items-center justify-between border-b border-[#2F3139] pb-3">
         <div>
           <h3 id="oddsModalTitle" class="text-base font-bold text-white">Sportsbook Odds Comparison</h3>
           <p id="oddsModalSub" class="text-xs text-slate-400"></p>
         </div>
-        <button id="btnCloseOddsModal" type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+        <button id="btnCloseOddsModal" type="button" aria-label="Close sportsbook odds comparison" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
       </div>
       <div id="oddsModalBody" class="mt-4 overflow-x-auto text-xs text-slate-300"></div>
     </div>
@@ -1418,15 +1426,15 @@
 
   <!-- PrizePicks JSON Import Modal -->
   <div id="ppModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-    <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
+    <div role="dialog" aria-modal="true" aria-labelledby="ppModalTitle" class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
       <div class="flex items-center justify-between border-b border-[#2F3139] pb-3">
         <div>
-          <h3 class="text-base font-bold text-white">Import PrizePicks Projections</h3>
+          <h3 id="ppModalTitle" class="text-base font-bold text-white">Import PrizePicks Projections</h3>
           <p class="text-xs text-slate-400">Chunked O(N) JSON parser · Dynamically extracts all leagues &amp; stat markets.</p>
         </div>
         <div class="flex items-center gap-1.5">
           <button id="btnHidePpModal" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white">Hide</button>
-          <button id="btnClosePpModal" type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+          <button id="btnClosePpModal" type="button" aria-label="Close PrizePicks import" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
         </div>
       </div>
       <div class="mt-4 space-y-4 text-xs">
@@ -1485,13 +1493,13 @@
 
   <!-- Prop Detail Modal -->
   <div id="propModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-    <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
+    <div role="dialog" aria-modal="true" aria-labelledby="propModalTitle" class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
       <div class="flex items-center justify-between border-b border-[#2F3139] pb-3">
         <div>
           <h3 id="propModalTitle" class="text-base font-bold text-white">Player Prop Breakdown</h3>
           <p id="propModalSub" class="text-xs text-slate-400"></p>
         </div>
-        <button id="btnClosePropModal" type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+        <button id="btnClosePropModal" type="button" aria-label="Close player prop breakdown" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
       </div>
       <div id="propModalBody" class="mt-4 space-y-3 text-xs text-slate-300"></div>
     </div>
@@ -1503,12 +1511,15 @@
 <script src="./calibration.js"></script>
 <script src="./prop-calibration.js"></script>
 <script src="./ml-ratings.js"></script>
+<script src="./sim-tennis.js"></script>
 <script src="./sim-models.js"></script>
 <script src="./engine-math.js"></script>
 <script src="./betting-math.js"></script>
 <script src="./engine-features.js"></script>
 <script src="./engine-prop-distributions.js"></script>
 <script src="./engine-simulation.js"></script>
+<script src="./engine-golf.js"></script>
+<script src="./engine-props.js"></script>
 <script src="./engine-evaluation.js"></script>
 <script src="./quant-engine.js"></script>
 <script src="./espn-historical-odds.js"></script>

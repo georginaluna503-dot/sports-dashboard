@@ -70,9 +70,17 @@
    */
   function runMatchupBacktest(historicalGames, opts = {}) {
     const evThreshold = Number.isFinite(opts.evThreshold) ? opts.evThreshold : 0.015;
-    const sorted = [...(historicalGames || [])].sort((a, b) => (a.dateMs || 0) - (b.dateMs || 0));
+    const sorted = [...(historicalGames || [])].sort((a, b) => Number(a.dateMs ?? a.startTimestamp ?? 0) - Number(b.dateMs ?? b.startTimestamp ?? 0));
     if (!sorted.length) {
-      return { count: 0, brier: null, logLoss: null, marketBrier: null, ece: null, bets: 0, roi: 0, avgClv: 0 };
+      return {
+        count: 0, brier: null, logLoss: null, marketBrier: null, marketLogLoss: null, ece: null, marketEce: null, bets: 0, roi: 0, avgClv: 0, bssPct: null,
+        evaluationScope: "walk-forward-chronological",
+        clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
+        sharpClvAvailable: false,
+        marketBaseline: { brier: null, logLoss: null, ece: null, games: 0, note: "De-vigged ESPN closing odds; no in-sample fit" },
+        sampleGate: { minGames: 200, minBets: 30, games: 0, bets: 0, passed: false },
+        warnings: ["No completed games with valid open and close odds."]
+      };
     }
 
     const state = {
@@ -93,7 +101,11 @@
     const modelPreds = [];
     const marketPreds = [];
     const outcomes = [];
+    const pairedModelPreds = [];
+    const pairedOutcomes = [];
+    let skippedClose = 0;
     let bets = 0;
+    let clvBets = 0;
     let totalStaked = 0;
     let totalProfit = 0;
     let clvSum = 0;
@@ -147,11 +159,18 @@
       });
 
       const pModel = clamp(sim && Number.isFinite(sim.probHome) ? sim.probHome : baseProbHome, 0.01, 0.99);
-      const pClose = clamp(Array.isArray(closeNV) && Number.isFinite(closeNV[0]) ? closeNV[0] : baseProbHome, 0.01, 0.99);
+      const hasValidClose = Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds));
+      const pClose = hasValidClose ? clamp(Array.isArray(closeNV) && Number.isFinite(closeNV[0]) ? closeNV[0] : baseProbHome, 0.01, 0.99) : null;
 
       modelPreds.push(pModel);
-      marketPreds.push(pClose);
       outcomes.push(homeWon);
+      if (hasValidClose) {
+        marketPreds.push(pClose);
+        pairedModelPreds.push(pModel);
+        pairedOutcomes.push(homeWon);
+      } else {
+        skippedClose++;
+      }
 
       // Evaluate bet at opening line vs closing no-vig fair prob (CLV)
       const openHomeOdds = g.openHomeOdds;
@@ -165,26 +184,50 @@
         const dec = toDecimal(openHomeOdds);
         totalStaked += 1;
         totalProfit += homeWon ? dec - 1 : -1;
-        clvSum += pClose - openNoVigHome;
+        if (hasValidClose) { clvBets++; clvSum += pClose - openNoVigHome; }
       } else if (evAway >= evThreshold) {
         bets++;
         const dec = toDecimal(openAwayOdds);
         totalStaked += 1;
         totalProfit += !homeWon ? dec - 1 : -1;
-        clvSum += (1 - pClose) - (1 - openNoVigHome);
+        if (hasValidClose) { clvBets++; clvSum += (1 - pClose) - (1 - openNoVigHome); }
       }
     }
 
+    const n = outcomes.length;
+    const brier = brierScore(modelPreds, outcomes);
+    const marketBrier = brierScore(marketPreds, pairedOutcomes);
+    const logLossVal = logLoss(modelPreds, outcomes);
+    const marketLogLoss = logLoss(marketPreds, pairedOutcomes);
+    const ece = expectedCalibrationError(modelPreds, outcomes, 5);
+    const marketEce = expectedCalibrationError(marketPreds, pairedOutcomes, 5);
+    const pairedBrier = brierScore(pairedModelPreds, pairedOutcomes);
+    const minGames = Number.isFinite(Number(opts.minGamesGate)) ? Number(opts.minGamesGate) : 200;
+    const minBets = Number.isFinite(Number(opts.minBetsGate)) ? Number(opts.minBetsGate) : 30;
+    const warnings = [];
+    if (n < minGames) warnings.push(`Sample ${n} games is below the ${minGames}-game evaluation gate.`);
+    if (bets < minBets) warnings.push(`Sample ${bets} bets is below the ${minBets}-bet evaluation gate.`);
+    if (skippedClose > 0) warnings.push(`${skippedClose} game(s) lack valid close odds and are excluded from the market baseline and CLV.`);
     return {
-      count: outcomes.length,
-      brier: brierScore(modelPreds, outcomes),
-      marketBrier: brierScore(marketPreds, outcomes),
-      logLoss: logLoss(modelPreds, outcomes),
-      marketLogLoss: logLoss(marketPreds, outcomes),
-      ece: expectedCalibrationError(modelPreds, outcomes, 5),
+      count: n,
+      brier,
+      marketBrier,
+      logLoss: logLossVal,
+      marketLogLoss,
+      ece,
+      marketEce,
       bets,
+      clvGames: clvBets,
       roi: totalStaked > 0 ? totalProfit / totalStaked : 0,
-      avgClv: bets > 0 ? clvSum / bets : 0
+      avgClv: clvBets > 0 ? clvSum / clvBets : 0,
+      bssPct: (pairedBrier !== null && marketBrier > 0) ? Number(((1 - pairedBrier / marketBrier) * 100).toFixed(1)) : null,
+      evaluationScope: "walk-forward-chronological",
+      lookaheadGuard: "prior games require availableAt/endTimestamp before kickoff",
+      clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
+      sharpClvAvailable: false,
+      marketBaseline: { brier: marketBrier, logLoss: marketLogLoss, ece: marketEce, games: marketPreds.length, note: "De-vigged ESPN closing odds; no in-sample fit" },
+      sampleGate: { minGames, minBets, games: n, bets, passed: n >= minGames && bets >= minBets },
+      warnings
     };
   }
 

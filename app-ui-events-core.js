@@ -89,6 +89,13 @@
           if (ind) ind.textContent = cur.dir === "asc" ? "▲" : "▼";
           onSortDone();
         });
+        thead.addEventListener("keydown", e => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          const th = e.target && typeof e.target.closest === "function" ? e.target.closest("th[data-sort-col]") : null;
+          if (!th) return;
+          e.preventDefault();
+          th.click();
+        });
       };
       bindTableSort("marketsThead", "markets", () => renderAll());
       bindTableSort("propsThead", "props", () => { state.propsPage = 1; renderAll(); });

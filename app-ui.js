@@ -166,7 +166,7 @@
     ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, fetchJsonWithTimeout,
     getActiveOddsModalGameId, getIsRefreshing, isGameLive, logTerminal, mapWithConcurrency,
     openOddsModalForGameId, parseEspnScoreboard, recordClientOddsSnapshots, renderLiveScoresTab,
-    scoresStore, state
+    scoresStore, state, evaluateAllMatchups: (list) => QE.evaluateAllMatchups(list)
   }));
   const {
     refreshLiveScoresFromEspn, getLiveCountdownSec, setLiveCountdownSec,

@@ -89,7 +89,11 @@ describe("Calibration module", () => {
   it("validates saved temperatures and biases before applying shrinkage", () => {
     const check = (temp, bias, expectedTemp, expectedBias) => {
       const calibration = C.createDefaultCalibration();
-      calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp, bias });
+      calibration.probCal = C.createProbCalRecord({
+        sampleCount: 40, temp, bias,
+        evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE,
+        sampleGate: { passed: true }
+      });
       const applied = C.getActiveCalibrationParams(calibration);
       assert.equal(applied.temp, expectedTemp, `temp ${String(temp)}`);
       assert.equal(applied.bias, expectedBias, `bias ${String(bias)}`);
@@ -144,14 +148,18 @@ describe("Calibration module", () => {
 
   it("computes the applied shrinkage parameters and calibrated probabilities", () => {
     const calibration = C.createDefaultCalibration();
-    calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp: 1.4, bias: 0.1 });
+    calibration.probCal = C.createProbCalRecord({
+      sampleCount: 40, temp: 1.4, bias: 0.1,
+      evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE,
+      sampleGate: { passed: true }
+    });
     const applied = C.getActiveCalibrationParams(calibration);
     assert.equal(applied.temp, 1.2667);
     assert.equal(applied.bias, 0.0667);
     assert.equal(applied.count, 40);
     assert.equal(applied.sport, "global");
 
-    calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2, evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE, sampleGate: { passed: true } } };
     const soccer = C.getActiveCalibrationParams(calibration, "soccer");
     assert.equal(soccer.temp, 1.4222);
     assert.equal(soccer.bias, 0.1556);
@@ -164,6 +172,18 @@ describe("Calibration module", () => {
     assert.ok(Math.abs(C.calibrateProbability(empty, 0.6) - 0.6) < 1e-12, "No samples must leave the probability unchanged");
     const expected = 1 / (1 + Math.exp(-(applied.temp * Math.log(0.6 / 0.4) + applied.bias)));
     assert.ok(Math.abs(C.calibrateProbability(calibration, 0.6) - expected) < 1e-12);
+
+    const inSample = C.createDefaultCalibration();
+    inSample.probCal = C.createProbCalRecord({
+      sampleCount: 40, temp: 1.4, bias: 0.1,
+      evaluationScope: C.EVALUATION_SCOPES.IN_SAMPLE,
+      sampleGate: { passed: false }
+    });
+    const notApplied = C.getActiveCalibrationParams(inSample);
+    assert.equal(notApplied.applied, false);
+    assert.equal(notApplied.temp, 1);
+    assert.equal(notApplied.bias, 0);
+    assert.ok(Math.abs(C.calibrateProbability(inSample, 0.6) - 0.6) < 1e-12, "In-sample calibration must not be applied in production");
 
     empty.sigmaBySport = { basketball: { sigma: 12, sampleCount: 40 } };
     assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 11.333);
@@ -206,8 +226,11 @@ describe("Calibration module", () => {
     const result = C.runEspnCalibration(deps);
     assert.equal(result.changed, true);
     assert.equal(ratingStore.calibration.probCal, result.probCal);
-    assert.equal(result.probCal.temp, 1.1);
-    assert.equal(result.probCal.bias, 0.02);
+    assert.equal(result.probCal.temp, 1.0, "In-sample calibration must keep neutral production temp");
+    assert.equal(result.probCal.bias, 0.0, "In-sample calibration must keep neutral production bias");
+    assert.equal(result.probCal.tempInSample, 1.1);
+    assert.equal(result.probCal.biasInSample, 0.02);
+    assert.equal(result.probCal.sampleGate.passed, false);
     assert.equal(result.probCal.sampleCount, 1);
     assert.equal(result.probCal.espnCount, 1);
     assert.equal(result.probCal.fitCount, 1);

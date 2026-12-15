@@ -393,7 +393,8 @@
       underOdds: Number.isFinite(underOdds) && underOdds !== 0 ? underOdds : null,
       allowedWagerTypes: "under_or_over",
       sportsbook: providerName,
-      isLiveBook: true
+      isLiveBook: true,
+      quoteTs: Date.now()
     };
   }
 
@@ -1310,7 +1311,8 @@
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();
     const equityCurve = [{ label: "Start", flatUnits: 0, kellyPct: 0 }];
     const bySport = new Map();
-    let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, logLossSum = 0, totalGames = 0;
+    let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
+    const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
     const sitStats = {
       weather: { bets: 0, wins: 0, profit: 0 },
@@ -1348,7 +1350,15 @@
 
       totalGames++;
       brierSum += Math.pow(blendedH - actualH, 2);
-      if (hasValidMl) { mktBrierSum += Math.pow(nvHome - actualH, 2); mktBrierCount++; }
+      wfModelPreds.push(blendedH); wfOutcomes.push(actualH);
+      if (hasValidMl) {
+        pairedModelBrierSum += Math.pow(blendedH - actualH, 2);
+        mktBrierSum += Math.pow(nvHome - actualH, 2);
+        wfMarketPreds.push(clampProb(nvHome)); wfMarketOutcomes.push(actualH);
+        mktBrierCount++;
+        const nvH = clampProb(nvHome);
+        mktLogLossSum += -(actualH * Math.log(nvH) + (1 - actualH) * Math.log(1 - nvH));
+      }
       logLossSum += -(actualH * Math.log(blendedH) + (1 - actualH) * Math.log(1 - blendedH));
 
       // Evaluate simulated +EV bet against closing ESPN moneyline
@@ -1468,7 +1478,22 @@
     };
     const roiSig = computeTwoSidedTTest(unitReturns);
     const clvSig = computeTwoSidedTTest(clvValues);
-
+    const calcEce = (preds, outs, numBins = 10) => {
+      if (!Array.isArray(preds) || !preds.length || !Array.isArray(outs) || preds.length !== outs.length) return null;
+      const bins = Array.from({ length: numBins }, () => ({ n: 0, p: 0, y: 0 }));
+      for (let i = 0; i < preds.length; i++) {
+        const p = clampProb(preds[i]);
+        const b = bins[Math.min(numBins - 1, Math.floor(p * numBins))];
+        b.n++; b.p += p; b.y += outs[i];
+      }
+      let eceVal = 0;
+      for (const b of bins) {
+        if (b.n > 0) eceVal += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
+      }
+      return Number(eceVal.toFixed(4));
+    };
+    const wfEce = calcEce(wfModelPreds, wfOutcomes);
+    const wfMarketEce = calcEce(wfMarketPreds, wfMarketOutcomes);
     return {
       totalGames,
       bets,
@@ -1490,7 +1515,26 @@
       avgEdgePct: bets ? Number((edgeSum / bets).toFixed(2)) : 0,
       brier: totalGames ? Number((brierSum / totalGames).toFixed(4)) : null,
       logLoss: totalGames ? Number((logLossSum / totalGames).toFixed(4)) : null,
-      bssPct: (mktBrierCount >= 3 && mktBrierSum > 0) ? Number(((1 - (brierSum / totalGames) / (mktBrierSum / mktBrierCount)) * 100).toFixed(1)) : null,
+      ece: wfEce,
+      bssPct: (mktBrierCount >= 3 && mktBrierSum > 0) ? Number(((1 - (pairedModelBrierSum / mktBrierCount) / (mktBrierSum / mktBrierCount)) * 100).toFixed(1)) : null,
+      evaluationScope: "walk-forward-chronological",
+      clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
+      sharpClvAvailable: false,
+      marketBaseline: {
+        brier: mktBrierCount > 0 ? Number((mktBrierSum / mktBrierCount).toFixed(4)) : null,
+        logLoss: mktBrierCount > 0 ? Number((mktLogLossSum / mktBrierCount).toFixed(4)) : null,
+        ece: wfMarketEce,
+        games: mktBrierCount,
+        note: "De-vigged ESPN closing odds; no in-sample fit"
+      },
+      sampleGate: {
+        minGames: 200, minBets: 30, games: totalGames, bets,
+        passed: totalGames >= 200 && bets >= 30
+      },
+      sampleWarnings: [
+        ...(totalGames < 200 ? [`Sample ${totalGames} games is below the 200-game evaluation gate.`] : []),
+        ...(bets < 30 ? [`Sample ${bets} bets is below the 30-bet evaluation gate.`] : [])
+      ],
       equityCurve,
       situationalCalibration: (() => {
         const calcBucket = (b) => {

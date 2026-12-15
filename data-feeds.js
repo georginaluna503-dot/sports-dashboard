@@ -327,6 +327,7 @@
         hasBookOdds: Number.isFinite(rawSingleOdds) || Number.isFinite(parseAmericanOdds(it.over_odds ?? it.overOdds, NaN)),
         sportsbook: "BetBetter",
         source: "BetBetter",
+        quoteTs: Date.now(),
         startTimestamp: parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date),
         dateIso: String(it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
         gameDateTime: it.game_time || it.commence_time || it.date || "Upcoming"

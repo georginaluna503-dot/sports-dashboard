@@ -87,6 +87,10 @@
     } = deps;
     const samples = [];
     const bySportMap = new Map();
+    const fitSamples = [];
+    const evalSamples = [];
+    const bySportFitMap = new Map();
+    const bySportEvalMap = new Map();
 
     if (ratingStore?.playerStats) {
       for (const entry of ratingStore.playerStats.values()) {
@@ -102,6 +106,7 @@
           for (let i = 0; i < splitIdx; i++) {
             sum += vals[i]; sumSq += vals[i] * vals[i]; cnt++;
           }
+          const holdStart = splitIdx + Math.ceil((vals.length - splitIdx) * 0.7);
           for (let t = splitIdx; t < vals.length; t++) {
             const mean = sum / cnt;
             const empVar = Math.max(0, (sumSq / cnt) - mean * mean);
@@ -115,6 +120,16 @@
               samples.push(rec);
               if (!bySportMap.has(sport)) bySportMap.set(sport, []);
               bySportMap.get(sport).push(rec);
+              const isFit = t < holdStart;
+              if (isFit) {
+                fitSamples.push(rec);
+                if (!bySportFitMap.has(sport)) bySportFitMap.set(sport, []);
+                bySportFitMap.get(sport).push(rec);
+              } else {
+                evalSamples.push(rec);
+                if (!bySportEvalMap.has(sport)) bySportEvalMap.set(sport, []);
+                bySportEvalMap.get(sport).push(rec);
+              }
             }
             sum += actualVal; sumSq += actualVal * actualVal; cnt++;
           }
@@ -127,6 +142,8 @@
         temp: 1.0, bias: 0.0, brierCal: null, eceCal: null,
         sampleCount: samples.length,
         sourceLabel: samples.length > 0 ? `Held-Out Props (${samples.length}/30 min)` : "Unfitted (Need >=30 held-out props)",
+        evaluationScope: "baseline",
+        sampleGate: { minHeldOut: 30, heldOut: samples.length, passed: false },
         bins: []
       };
       if (ratingStore?.calibration) {
@@ -136,21 +153,48 @@
       return unfitted;
     }
 
-    const fit = fitCalibrationTemperature(samples);
-    const metrics = computeReliabilityBins(samples, fit.temp, fit.bias, 10);
+    const useHoldout = evalSamples.length >= 10;
+    const gatePassed = useHoldout && samples.length >= 30;
+    const fit = fitCalibrationTemperature(useHoldout ? fitSamples : samples);
+    const metrics = computeReliabilityBins(useHoldout ? evalSamples : samples, fit.temp, fit.bias, 10);
+    const metricsIn = useHoldout ? computeReliabilityBins(samples, fit.temp, fit.bias, 10) : metrics;
     const propBySport = {};
     for (const [sk, spSamples] of bySportMap.entries()) {
       if (spSamples.length >= 20) {
-        const spFit = fitCalibrationTemperature(spSamples);
-        const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
-        propBySport[sk] = { temp: spFit.temp, bias: spFit.bias, brierCal: spMet.brierCal, eceCal: spMet.eceCal, sampleCount: spSamples.length };
+        const spFitSamples = bySportFitMap.get(sk) || [];
+        const spEvalSamples = bySportEvalMap.get(sk) || [];
+        const spHoldout = spEvalSamples.length >= 10;
+        const spPassed = spHoldout && spSamples.length >= 20;
+        const spFit = fitCalibrationTemperature(spHoldout ? spFitSamples : spSamples);
+        const spMet = computeReliabilityBins(spHoldout ? spEvalSamples : spSamples, spFit.temp, spFit.bias, 10);
+        const spMetIn = spHoldout ? computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10) : spMet;
+        propBySport[sk] = {
+          temp: spPassed ? spFit.temp : 1.0, bias: spPassed ? spFit.bias : 0.0,
+          tempInSample: spFit.temp, biasInSample: spFit.bias,
+          brierCal: spMet.brierCal, eceCal: spMet.eceCal, logLossCal: spMet.logLossCal ?? null,
+          brierInSample: spMetIn.brierCal, eceInSample: spMetIn.eceCal, logLossInSample: spMetIn.logLossCal ?? null,
+          sampleCount: spSamples.length,
+          fitCount: spHoldout ? spFitSamples.length : spSamples.length,
+          holdoutCount: spHoldout ? spEvalSamples.length : 0,
+          evaluationScope: spHoldout ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
+          sampleGate: { minHeldOut: 20, minHoldoutEval: 10, holdoutCount: spHoldout ? spEvalSamples.length : 0, passed: spPassed }
+        };
       }
     }
     const cal = {
-      temp: fit.temp, bias: fit.bias,
-      brierCal: metrics.brierCal, eceCal: metrics.eceCal,
+      temp: gatePassed ? fit.temp : 1.0, bias: gatePassed ? fit.bias : 0.0,
+      tempInSample: fit.temp, biasInSample: fit.bias,
+      brierCal: metrics.brierCal, eceCal: metrics.eceCal, logLossCal: metrics.logLossCal ?? null,
+      brierInSample: metricsIn.brierCal, eceInSample: metricsIn.eceCal, logLossInSample: metricsIn.logLossCal ?? null,
       sampleCount: samples.length,
+      fitCount: useHoldout ? fitSamples.length : samples.length,
+      holdoutCount: useHoldout ? evalSamples.length : 0,
       sourceLabel: `Held-Out Props (${samples.length}S)`,
+      evaluationScope: gatePassed ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
+      sampleGate: {
+        minHeldOut: 30, heldOut: samples.length, passed: gatePassed,
+        minHoldoutEval: 10, holdoutEvaluated: useHoldout ? evalSamples.length : 0
+      },
       bins: metrics.bins
     };
     if (ratingStore?.calibration) {
@@ -163,10 +207,11 @@
   function calibratePropProbability(rawProb, sportCat, ratingStore) {
     const p = clampProb(rawProb);
     const propCal = ratingStore?.calibration?.propCal;
-    if (!propCal || (propCal.sampleCount || 0) < 30) return p;
+    const activeRec = (rec) => Boolean(rec && rec.sampleGate && rec.sampleGate.passed === true && /out-of-sample/.test(String(rec.evaluationScope || "")));
+    if (!propCal || (propCal.sampleCount || 0) < 30 || !activeRec(propCal)) return p;
     const sk = String(sportCat || "").toLowerCase();
     const spCal = ratingStore?.calibration?.propBySport?.[sk];
-    const active = (spCal && spCal.sampleCount >= 20) ? spCal : propCal;
+    const active = (spCal && spCal.sampleCount >= 20 && activeRec(spCal)) ? spCal : propCal;
     return clampProb(1 / (1 + Math.exp(-(active.temp * safeLogit(p) + active.bias))));
   }
 

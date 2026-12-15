@@ -135,17 +135,26 @@
   }
 
   /* ── Calibration application (shrinkage toward prior) ─────────────── */
+  // Production adjustments are applied only when the record passed its sample
+  // gate and was fitted on the out-of-sample holdout.
+  function isCalibrationRecordActive(rec) {
+    if (!rec) return false;
+    const scopeOk = rec.evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE;
+    const gateOk = Boolean(rec.sampleGate && rec.sampleGate.passed === true);
+    return scopeOk && gateOk;
+  }
+
   function getActiveCalibrationParams(calibration, sportCat = null) {
     const pc = calibration?.probCal, priorTemp = 1.0;
     const nG = Math.max(0, finiteCalibrationNumber(pc?.sampleCount, 0));
-    if (!pc || nG <= 0) return { applied: true, temp: priorTemp, bias: 0.0, count: 0, sport: "global" };
+    if (!pc || nG <= 0 || !isCalibrationRecordActive(pc)) return { applied: false, temp: priorTemp, bias: 0.0, count: 0, sport: "global" };
     const wG = nG / (nG + 20);
     const gTempRaw = wG * getCalibrationTemp(pc.temp, priorTemp) + (1 - wG) * priorTemp;
     const gBias = wG * getCalibrationBias(pc.bias, 0.0);
     const spKey = sportCat ? String(sportCat).toLowerCase() : null;
     const spCal = spKey ? calibration.bySport?.[spKey] : null;
     const nS = spCal ? finiteCalibrationNumber(spCal.sampleCount, 0) : 0;
-    if (spCal && nS >= 12) {
+    if (spCal && nS >= 12 && isCalibrationRecordActive(spCal)) {
       const wS = nS / (nS + 15);
       const spTemp = getCalibrationTemp(spCal.temp, gTempRaw);
       const spBias = getCalibrationBias(spCal.bias, gBias);
@@ -320,14 +329,17 @@
           spBias = spHoldFit.bias;
           spScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
         }
+        const spPassed = spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && spHoldSamples.length >= 10 && spSamples.length >= 20;
         bySport[sk] = {
-          temp: spTemp, bias: spBias,
-          brierCal: spEval.brierCal, eceCal: spEval.eceCal,
-          brierInSample: spMet.brierCal, eceInSample: spMet.eceCal,
+          temp: spPassed ? spTemp : 1.0, bias: spPassed ? spBias : 0.0,
+          tempInSample: spFit.temp, biasInSample: spFit.bias,
+          brierCal: spEval.brierCal, eceCal: spEval.eceCal, logLossCal: spEval.logLossCal ?? null,
+          brierInSample: spMet.brierCal, eceInSample: spMet.eceCal, logLossInSample: spMet.logLossCal ?? null,
           sampleCount: spSamples.length,
           fitCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spFitSamples.length : spSamples.length,
           holdoutCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spHoldSamples.length : 0,
-          evaluationScope: spScope
+          evaluationScope: spScope,
+          sampleGate: { minHoldout: 10, holdoutCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spHoldSamples.length : 0, passed: spPassed }
         };
       }
     }
@@ -346,15 +358,17 @@
     calibration.bySport = bySport;
     calibration.sigmaBySport = sigmaBySport;
     const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
-    const probCalTemp = holdFit ? holdFit.temp : fit.temp;
-    const probCalBias = holdFit ? holdFit.bias : fit.bias;
+    const gatePassed = evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30;
+    const probCalTemp = gatePassed && holdFit ? holdFit.temp : 1.0;
+    const probCalBias = gatePassed && holdFit ? holdFit.bias : 0.0;
     calibration.probCal = createProbCalRecord({
       evaluationScope,
       target: CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
+      sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0, passed: gatePassed },
       temp: probCalTemp, bias: probCalBias,
       tempInSample: fit.temp, biasInSample: fit.bias,
-      brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal,
-      brierInSample: metrics.brierCal, eceInSample: metrics.eceCal,
+      brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal, logLossCal: evalMetrics.logLossCal ?? null,
+      brierInSample: metrics.brierCal, eceInSample: metrics.eceCal, logLossInSample: metrics.logLossCal ?? null,
       sampleCount: samples.length, espnCount, sourceLabel,
       fitCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? fitSamples.length : samples.length,
       holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0,
@@ -375,6 +389,7 @@
     createPropCalRecord,
     createDefaultCalibration,
     renderCalibrationKpis,
+    isCalibrationRecordActive,
     getActiveCalibrationParams,
     calibrateProbability,
     getCalibratedMarginSigma,

@@ -72,7 +72,7 @@ function loadRenderersHarness(stateOverrides = {}) {
   vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+  for (const f of ["sim-tennis.js", "sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
   for (const f of ["renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js", "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers.js"]) {
@@ -254,6 +254,8 @@ describe("UI & HTML Regression Suite", () => {
         profitFactor: 1.85,
         brier: 0.2145,
         logLoss: 0.618,
+        ece: 0.051,
+        marketBaseline: { brier: 0.22, logLoss: 0.63, ece: 0.06, games: 40 },
         bssPct: 4.2,
         bySport: [{ sport: "basketball", bets: 18, wins: 11, profit: 2.23 }],
         equityCurve: [{ label: "Start", flatUnits: 0, kellyPct: 0 }]
@@ -279,6 +281,9 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(getEl("btAvgClv").textContent.includes("+2.35%"));
     assert.ok(getEl("btAvgClv").textContent.includes("t=+2.41"));
     assert.ok(getEl("btBrierLogLoss").textContent.includes("ROI t=+1.98"));
+    const btText = getEl("btBrierLogLoss").textContent;
+    assert.ok(btText.includes("ECE 5.1%"), `Expected model ECE in Backtest panel, got ${btText}`);
+    assert.ok(btText.includes("mkt Brier 0.22 / LL 0.63 / ECE 6.0% (40G)"), `Expected market baseline metrics, got ${btText}`);
     const clvHtml = getEl("espnClvRecordsBody").innerHTML;
     assert.ok(clvHtml.includes("LAL @ BOS"));
     assert.ok(clvHtml.includes("FROZEN"));
@@ -463,9 +468,10 @@ describe("UI & HTML Regression Suite", () => {
     QE.ratingStore.calibration.probCal = {
       sampleCount: 40, temp: 1.4, bias: 0.1,
       evaluationScope: "out-of-sample-chronological-holdout",
+      sampleGate: { passed: true },
       sourceLabel: "ESPN (40G · 1S)"
     };
-    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true } } };
     const applied = QE.getActiveCalibrationParams();
     assert.equal(applied.temp, 1.2667);
     assert.equal(applied.bias, 0.0667);
@@ -492,7 +498,7 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("kpiBrier").textContent, "—");
     assert.equal(getEl("kpiEce").textContent, "ECE: —");
 
-    QE.ratingStore.calibration.probCal = { sampleCount: 40, evaluationScope: "out-of-sample-chronological-holdout", temp: -2, bias: 0.05, sourceLabel: "ESPN" };
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true }, temp: -2, bias: 0.05, sourceLabel: "ESPN" };
     AR.renderLab();
     const badTempLab = getEl("labWeightsBox").innerHTML;
     assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.033"), "Non-positive saved temp must display neutral T=1.000 with applied bias");
@@ -502,5 +508,108 @@ describe("UI & HTML Regression Suite", () => {
     const ledgerSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui-ledger-tools.js"), "utf8");
     assert.ok(ledgerSrc.includes("canonicalPropMarketKey: normalizePlayerStatKey"), "Expected LedgerController to receive normalizePlayerStatKey");
     assert.ok(!/\n\s*canonicalPropMarketKey\s*,/.test(ledgerSrc), "Bare undeclared canonicalPropMarketKey must not appear in app-ui-ledger-tools.js");
+  });
+
+  it("marks WEAK lines, steam moves, quote age and quarter-line EV in the UI", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderMarketsTable([{
+      id: "g_weak", league: "NBA", sport: "basketball", away: "LAL", home: "BOS",
+      awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics",
+      gameDateTime: "Fri, Dec 11 · 7:00 PM", bookName: "ESPN BET", allOdds: [{}],
+      sim: { simAwayScore: 110, simHomeScore: 115, mktTotal: 225.5, modelPct: 61.2 },
+      mlAwayProb: 0.39, mlHomeProb: 0.61, mlRecProb: 0.61, effAwayMl: 155, effHomeMl: -180,
+      effNvAway: 0.38, effNvHome: 0.62, effHomeSpread: -3.25, spHomeCov: 0.56, spAwayCov: 0.44,
+      gameOuSide: "OVER", gameOuProb: 0.54, awayOuSide: "OVER", homeOuSide: "OVER",
+      impliedAwayTot: 110.5, impliedHomeTot: 115.0, awayOuProb: 0.52, homeOuProb: 0.55,
+      bestEdgePct: 3.4, bestEv: 4.1, bestKelly: 1.25,
+      weakEv: true, evQualityLabel: "WEAK: single book", quoteAgeMin: 45,
+      consensusMeta: { synthetic: true, label: "Single-book line (no consensus)", bookCount: 1 },
+      steamDetected: true, steamDirection: "HOME_STEAM", spEvMethod: "asian_quarter"
+    }]);
+    const mkt = getEl("marketsTableBody").innerHTML;
+    assert.ok(mkt.includes("WEAK EV"), "Expected WEAK EV badge on weak matchup lines");
+    assert.ok(mkt.includes("WEAK: single book"));
+    assert.ok(mkt.includes("STEAM HOME"));
+    assert.ok(mkt.includes("quote 45m old"));
+    assert.ok(mkt.includes("¼ EV"), "Expected Asian quarter-line EV badge");
+    assert.ok(mkt.includes("Single book"));
+    assert.ok(!mkt.includes("Synthetic consensus (not live Pinnacle)") || mkt.includes("Single book"));
+  });
+
+  it("shows not-live-Pinnacle wording on synthetic multi-book lines and hides WEAK badges for OUT props", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderMarketsTable([{
+      id: "g_multi", league: "NBA", sport: "basketball", away: "LAL", home: "BOS",
+      awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics",
+      gameDateTime: "Fri, Dec 11 · 7:00 PM", bookName: "ESPN BET", allOdds: [{}, {}],
+      sim: { simAwayScore: 110, simHomeScore: 115, mktTotal: 225.5, modelPct: 61.2 },
+      mlAwayProb: 0.39, mlHomeProb: 0.61, mlRecProb: 0.61, effAwayMl: 155, effHomeMl: -180,
+      effNvAway: 0.38, effNvHome: 0.62, effHomeSpread: -3.5, spHomeCov: 0.56, spAwayCov: 0.44,
+      gameOuSide: "OVER", gameOuProb: 0.54, awayOuSide: "OVER", homeOuSide: "OVER",
+      impliedAwayTot: 110.5, impliedHomeTot: 115.0, awayOuProb: 0.52, homeOuProb: 0.55,
+      bestEdgePct: 3.4, bestEv: 4.1, bestKelly: 1.25,
+      weakEv: false, evQualityLabel: "OK",
+      consensusMeta: { synthetic: true, label: "Synthetic sharp consensus (not live Pinnacle)", bookCount: 2 }
+    }]);
+    const mkt = getEl("marketsTableBody").innerHTML;
+    assert.ok(mkt.includes("Synthetic consensus (not live Pinnacle)"));
+    assert.ok(!mkt.includes("WEAK EV"));
+
+    AR.renderPropsTable([{
+      id: "prop_out", league: "NBA", sport: "basketball", player: "Jayson Tatum",
+      matchup: "LAL @ BOS", gameDateTime: "Fri, Dec 11 · 7:00 PM", espnResolved: true,
+      gamesPlayed: 22, seasonAvg: 27.4, sd: 5.1, recentVals: [29, 25, 31],
+      market: "Points", line: 26.5, overOdds: -115, underOdds: -105, sportsbook: "PrizePicks",
+      projection: 28.1, dist: "Normal", chosenProb: 0.58, sideLean: "OVER", confidenceLabel: "Good",
+      blendedOver: 0.58, blendedUnder: 0.42, hitRate: 64, sampleLabel: "14/22 O", signal: "PASS", evPct: 4.2,
+      isOut: true, evQuality: "OUT", evQualityLabel: "OUT", weakEv: true, propBookCount: 1, quoteAgeMin: 12,
+      injuryBadge: { label: "OUT", cls: "bg-rose-500/20 text-rose-300", title: "Player is OUT" },
+      dataSourceLabel: "PrizePicks (imported JSON)"
+    }]);
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.ok(propsHtml.includes("OUT"));
+    assert.ok(!propsHtml.includes("WEAK"));
+  });
+
+  it("shows prop data source, book count, quote age and WEAK EV badges", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderPropsTable([{
+      id: "prop_weak", league: "NBA", sport: "basketball", player: "Jayson Tatum",
+      matchup: "LAL @ BOS", gameDateTime: "Fri, Dec 11 · 7:00 PM", espnResolved: true,
+      gamesPlayed: 22, seasonAvg: 27.4, sd: 5.1, recentVals: [29, 25, 31],
+      market: "Points", line: 26.5, overOdds: -115, underOdds: -105, sportsbook: "PrizePicks",
+      projection: 28.1, dist: "Normal", chosenProb: 0.58, sideLean: "OVER", confidenceLabel: "Good",
+      blendedOver: 0.58, blendedUnder: 0.42, hitRate: 64, sampleLabel: "14/22 O", signal: "OVER", evPct: 4.2,
+      weakEv: true, evQualityLabel: "WEAK: single book", propBookCount: 1, quoteAgeMin: 12,
+      dataSourceLabel: "PrizePicks (imported JSON)", teammateUsageBoostPct: 2.9
+    }]);
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.ok(propsHtml.includes("WEAK"));
+    assert.ok(propsHtml.includes("WEAK: single book"));
+    assert.ok(propsHtml.includes("PrizePicks (imported JSON)"));
+    assert.ok(propsHtml.includes("1 book"));
+    assert.ok(propsHtml.includes("quote 12m old"));
+    assert.ok(propsHtml.includes("usage +2.9%"));
+  });
+
+  it("ships the model card, data-limit notices and accessibility basics", () => {
+    const { html } = loadRenderersHarness();
+    assert.ok(html.includes('href="#mainContentCol"'), "Expected a skip link to main content");
+    assert.ok(html.includes(":focus-visible"), "Expected visible keyboard focus styles");
+    assert.ok(html.includes('role="log"'), "Expected terminal log landmark");
+    assert.ok(html.includes('scope="col"'), "Expected table header scope attributes");
+    assert.ok(html.includes('aria-modal="true"'), "Expected modal dialogs to declare aria-modal");
+    assert.ok(!/tabindex="0"[A-Za-z]/.test(html), "Sortable table headers must close the opening tag before header text");
+    const thOpen = (html.match(/<th\b/g) || []).length;
+    const thClosed = (html.match(/<th\b[^>]*>/g) || []).length;
+    assert.equal(thClosed, thOpen, "Every <th> opening tag must be well-formed");
+    assert.ok(html.includes("Data limits:"), "Expected public-data limit notices");
+    assert.ok(html.includes('id="btSampleWarning"'), "Expected a backtest sample warning area");
+    const card = fs.readFileSync(path.join(__dirname, "..", "MODEL_CARD.md"), "utf8");
+    assert.ok(card.includes("client-side analytics and paper-trading tool"));
+    assert.ok(card.includes("synthetic"));
+    assert.ok(card.includes("not sharp-book CLV"));
+    const core = fs.readFileSync(path.join(__dirname, "..", "app-ui-events-core.js"), "utf8");
+    assert.ok(core.includes("addEventListener(\"keydown\""), "Expected keyboard sort handling");
   });
 });
