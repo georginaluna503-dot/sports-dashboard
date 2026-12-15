@@ -79,14 +79,22 @@
     const simForModal = evaluateAllMatchups([g])[0];
     const sitFlags = simForModal?.sim?.situational?.flags || [];
     const sitBox = sitFlags.length ? `<div class="mb-3 rounded-xl border border-cyan-500/30 bg-slate-950/70 px-3 py-2 text-[11px] text-cyan-200"><span class="font-bold uppercase tracking-wider text-cyan-400">Situational Modifiers:</span> ${sitFlags.map(f => `<span class="ml-1.5 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold">${escapeHtml(f)}</span>`).join("")} (Total ${simForModal.sim.situational.totalMult}x)</div>` : "";
-    const mcBox = simForModal?.sim?.mcGameSim ? `
+    const mcModal = simForModal?.sim?.mcGameSim;
+    const mcDrawFallback = mcModal && Number.isFinite(Number(mcModal.mcDrawProb)) ? Number(mcModal.mcDrawProb) : 0;
+    const mcHomeWinFallback = mcModal
+      ? (g.sport === "soccer" ? Math.max(0, mcModal.mcWinProbHome - 0.5 * mcDrawFallback) : mcModal.mcWinProbHome)
+      : 0;
+    const mcAwayWinFallback = mcModal
+      ? (g.sport === "soccer" ? Math.max(0, 1 - mcDrawFallback - mcHomeWinFallback) : 1 - mcModal.mcWinProbHome)
+      : 0;
+    const mcBox = mcModal ? `
       <div class="mb-3 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3">
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span class="font-bold uppercase tracking-wider text-sky-400">Monte Carlo Game Simulator (${simForModal.sim.mcGameSim.trials} runs)</span>
           <span class="text-slate-300 tabular-nums">Sim Avg Score: <strong class="text-white">${escapeHtml(g.away)} ${simForModal.sim.mcGameSim.mcAway} - ${escapeHtml(g.home)} ${simForModal.sim.mcGameSim.mcHome}</strong>${simForModal.sim.mcGameSim.mcOtPct > 0 ? ` · OT ${simForModal.sim.mcGameSim.mcOtPct}%` : ""}</span>
         </div>
         <div class="mt-2 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Win Prob:</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${((simForModal.mlAwayProb ?? (1 - simForModal.sim.mcGameSim.mcWinProbHome)) * 100).toFixed(1)}% · ${escapeHtml(g.home)} ${((simForModal.mlHomeProb ?? simForModal.sim.mcGameSim.mcWinProbHome) * 100).toFixed(1)}%</strong></div>
+          <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Win Prob:</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${((simForModal.mlAwayProb ?? mcAwayWinFallback) * 100).toFixed(1)}% · ${escapeHtml(g.home)} ${((simForModal.mlHomeProb ?? mcHomeWinFallback) * 100).toFixed(1)}%</strong></div>
           <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Spread Cover:</span> <strong class="text-indigo-300">${simForModal.sim.mcGameSim.mcSpreadCoverHome !== null ? (simForModal.sim.mcGameSim.mcSpreadCoverHome * 100).toFixed(1) + "%" : "—"}</strong></div>
           <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">MC Total Over:</span> <strong class="text-amber-300">${simForModal.sim.mcGameSim.mcOverProb !== null ? (simForModal.sim.mcGameSim.mcOverProb * 100).toFixed(1) + "%" : "—"}</strong></div>
         </div>
@@ -179,6 +187,7 @@
       logTerminal("WARN", `${sourceLabel}: 0 PrizePicks projections parsed.`, "warn");
       return;
     }
+    parsed = parsed.map(p => ({ ...p, importedPp: true, quoteTs: Date.now() }));
     updatePpProgress(84, `Evaluating ${parsed.length.toLocaleString()} props...`);
     await new Promise(r => setTimeout(r, 0));
     propsStore.setProps(dedupePropsList([...parsed, ...propsStore.getProps()]));

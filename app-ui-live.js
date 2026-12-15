@@ -30,7 +30,8 @@
       recordClientOddsSnapshots,
       renderLiveScoresTab,
       scoresStore,
-      state
+      state,
+      evaluateAllMatchups
     } = ctx;
 
     let liveRefreshInFlight = false;
@@ -74,6 +75,9 @@
           const byId = new Map(scoresStore.getScores().map(g => [g.id, g]));
           for (const fg of fresh) {
             const prev = byId.get(fg.id);
+            const hasFreshMarket = Boolean(fg.hasRealMl)
+              || (fg.homeSpread !== null && fg.homeSpread !== undefined)
+              || (Number.isFinite(Number(fg.overUnder)) && Number(fg.overUnder) > 0);
             if (prev) {
               byId.set(fg.id, {
                 ...prev,
@@ -90,13 +94,23 @@
                 homeSpread: fg.homeSpread ?? prev.homeSpread,
                 overUnder: fg.overUnder ?? prev.overUnder,
                 homeMl: fg.hasRealMl ? fg.homeMl : prev.homeMl,
-                awayMl: fg.hasRealMl ? fg.awayMl : prev.awayMl
+                awayMl: fg.hasRealMl ? fg.awayMl : prev.awayMl,
+                oddsUpdatedAt: fg.hasRealMl ? Date.now() : (prev.oddsUpdatedAt ?? (hasFreshMarket ? Date.now() : undefined))
               });
             } else {
-              byId.set(fg.id, fg);
+              byId.set(fg.id, hasFreshMarket ? { ...fg, oddsUpdatedAt: fg.oddsUpdatedAt || Date.now() } : fg);
             }
           }
           scoresStore.setScores(Array.from(byId.values()));
+          // Re-evaluate matchups on every live refresh so the odds history
+          // grows and synthetic-consensus steam moves are detected.
+          try {
+            if (typeof evaluateAllMatchups === "function") {
+              const evalRows = evaluateAllMatchups(scoresStore.getScores()) || [];
+              const steamCount = evalRows.filter(r => r && r.steamDetected).length;
+              if (steamCount > 0) logTerminal("STEAM", `${steamCount} game(s) show a rapid market move (synthetic consensus).`, "warn");
+            }
+          } catch (_) {}
           recordClientOddsSnapshots(scoresStore.getScores());
           recorded = true;
           if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();

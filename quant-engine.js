@@ -560,6 +560,7 @@
   const _simModule = _SIMD.createSimulation({
     DEFAULT_MC_TRIALS, resolveMcTrialBudget, SPORT_MODELS, _SIM, _cacheContentSignature, _cacheStats, blendLogitProbability, calibrateProbability,
     canonicalTeamKey, clamp, clampProb, findLastRestHours, fitDixonColesForSport, getCalibratedMarginSigma,
+    teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus, computeRosterScratchEloDelta,
     getEloState, getEmpiricalBinConfidence, getEmpiricalWeights, getEngineVersion: () => _engineVersion,
     getGlicko2State, getLeagueScoringBaseline, getOuterBlendWeights, getPropSignalForMatchup,
     getSpforgeTeamAggAdjustment, getSportHfa, getTeamEfficiencyAdj, getTeamFeature, matchupSimCache,
@@ -581,7 +582,9 @@
     quantKellySizing, ratingStore, resolveGameTimeForProp, resolveGameTimestampForProp,
     runEnsembleSimulationForMatchup, runMcmcPropPosterior, runPropMonteCarlo, safeLogit, sampleStandardNormal,
     seededHash, SHARP_BOOK_RANK: _SM ? _SM.SHARP_BOOK_RANK : {},
-    shinNoVig, sigmoid, solvePortfolioKelly, spreadCoverProb, state, toPointsShare
+    shinNoVig, sigmoid, solvePortfolioKelly, spreadCoverProb, state, toPointsShare,
+    applyTeammateUsageRedistribution, computeSyntheticPinnacleConsensus, expectedValueAsianQuarterLine,
+    detectMarketSteamMove, teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {
     computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps, pickSportsbookLineForGame,
@@ -589,7 +592,7 @@
   } = _evalModule;
 
   return Object.freeze({
-    version: "1.4.0-quant",
+    version: "1.5.0-quant",
     configure,
     ratingStore,
     DEFAULT_MC_TRIALS,

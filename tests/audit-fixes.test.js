@@ -31,7 +31,7 @@ function loadEngine(customState = {}) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  for (const f of ["kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js", "sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+  for (const f of ["kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js", "sim-tennis.js", "sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
   const QE = sandbox.window.QuantEngine;
@@ -132,7 +132,7 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
   });
 
   it("calibrates the analytic prop probability, not the full ensemble", () => {
-    const src = fs.readFileSync(path.join(root, "engine-evaluation.js"), "utf8");
+    const src = fs.readFileSync(path.join(root, "engine-props.js"), "utf8");
     assert.ok(src.includes("calibratePropProbability(probRes.overProb"), "calibration must be fitted on the analytic probability");
     assert.ok(!/rawEnsembleOver\s*=\s*calibratePropProbability\(rawEnsembleOver/.test(src), "ensemble must not be calibrated with an analytic-fit mapping");
   });

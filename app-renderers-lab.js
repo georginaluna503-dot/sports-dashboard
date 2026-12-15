@@ -73,7 +73,13 @@
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     const bt = state.backtestResults || runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-    setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}`);
+    setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}${bt.sampleGate && !bt.sampleGate.passed ? " · SMALL SAMPLE" : ""}`);
+    const btWarnEl = document.getElementById("btSampleWarning");
+    if (btWarnEl) {
+      const notes = [...(bt.sampleWarnings || []), ...(bt.warnings || [])];
+      if (!bt.sharpClvAvailable) notes.push("CLV uses the ESPN closing price proxy, not a sharp-book close.");
+      btWarnEl.textContent = notes.join(" ");
+    }
     setTxt("btWinRate", bt.bets ? `${bt.winRatePct}%` : "—");
     setTxt("btFlatRoi", bt.bets ? `${bt.flatRoiPct >= 0 ? "+" : ""}${bt.flatRoiPct}%` : "—");
     setTxt("btKellyRoi", bt.bets ? `${bt.kellyRoiPct >= 0 ? "+" : ""}${bt.kellyRoiPct}%` : "—");
@@ -81,7 +87,12 @@
     const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${bt.clvPValue})` : "";
     setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : "N/A (No Open)");
     const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${bt.roiPValue})` : "";
-    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.sharpeRatio !== null && bt.sharpeRatio !== undefined ? ` · SR ${bt.sharpeRatio} · PF ${bt.profitFactor ?? "—"}` : ""}${roiSigTxt}` : "—");
+    const mb = bt.marketBaseline || null;
+    const eceTxt = (bt.ece !== null && bt.ece !== undefined && Number.isFinite(Number(bt.ece))) ? ` · ECE ${(Number(bt.ece) * 100).toFixed(1)}%` : "";
+    const mktTxt = mb && mb.brier !== null && mb.brier !== undefined
+      ? ` · mkt Brier ${mb.brier} / LL ${mb.logLoss}${mb.ece !== null && mb.ece !== undefined ? ` / ECE ${(Number(mb.ece) * 100).toFixed(1)}%` : ""} (${mb.games ?? "—"}G)`
+      : "";
+    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.sharpeRatio !== null && bt.sharpeRatio !== undefined ? ` · SR ${bt.sharpeRatio} · PF ${bt.profitFactor ?? "—"}` : ""}${roiSigTxt}` : "—");
 
     const tbody = document.getElementById("backtestSportBody");
     if (tbody) {
@@ -191,17 +202,20 @@
     const appliedCal = _CAL.getActiveCalibrationParams(ratingStore.calibration);
     const calTempText = appliedCal.temp.toFixed(3);
     const calBiasText = `${appliedCal.bias >= 0 ? "+" : ""}${appliedCal.bias.toFixed(3)}`;
+    const calLogLoss = (cal.logLossCal !== null && cal.logLossCal !== undefined && Number.isFinite(Number(cal.logLossCal))) ? Number(cal.logLossCal).toFixed(4) : "—";
     document.getElementById("labWeightsBox").innerHTML = `
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>MOV-Elo Weight</span><span class="font-semibold text-sky-400 tabular-nums">${(empW.wElo * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Glicko-2 Weight</span><span class="font-semibold text-indigo-400 tabular-nums">${(empW.wGlicko * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>GBDT + XGBoost Weight</span><span class="font-semibold text-emerald-400 tabular-nums">${(empW.wLgb * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Temp / Bias</span><span class="font-semibold text-amber-400 tabular-nums">T=${calTempText} / b=${calBiasText}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Active</span><span class="font-semibold ${appliedCal.applied ? "text-emerald-300" : "text-slate-300"} tabular-nums">${appliedCal.applied ? "Yes (OOS gate passed)" : "No (baseline / gate not passed)"}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Log-Loss</span><span class="font-semibold text-sky-300 tabular-nums">${calLogLoss}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Source</span><span class="font-semibold text-slate-200 tabular-nums">${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Target</span><span class="font-semibold text-amber-300 tabular-nums">${escapeHtml(calTargetLabel)}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback"}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.4.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.5.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
     `;
   }
 

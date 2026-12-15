@@ -1,0 +1,106 @@
+# Model Card — Quant Sports Analytics Dashboard
+
+## Scope
+
+This dashboard is a **client-side analytics and paper-trading tool**. It is not a
+production betting signal service, a licensed sportsbook, or investment advice.
+All grading and claims must stay inside that scope.
+
+## Resources (data inputs only)
+
+No paid feeds, servers, or third-party APIs are used beyond the public resources
+the dashboard already reads:
+
+- ESPN public Site v2, Core v2, and Common v3 endpoints (scores, odds, props,
+  stats, standings, injuries, lineups).
+- BetBetter public feeds or manually imported BetBetter JSON.
+- PrizePicks projections imported by the user as JSON (file or paste).
+- User-entered bet ledger, local pregame odds snapshots, and IndexedDB cache.
+
+## Models and methods
+
+- Elo, Glicko-2, Pythagorean/Log5, LightGBM/XGBoost-style trees, SRS blend.
+- Dixon-Coles goal model for soccer and hockey; negative-binomial for baseball.
+- Dedicated football drive simulator, basketball pace/efficiency simulator,
+  ZenGM engine, tennis Markov chain, and golf antithetic Monte Carlo.
+- Split modules: `sim-tennis.js` (tennis Markov math), `engine-golf.js`
+  (golf Monte Carlo evaluation), and `engine-props.js` (prop evaluation).
+- Market consensus: `computeSyntheticPinnacleConsensus` builds a **synthetic**
+  sharp-weighted consensus from the public ESPN book quotes. There is no live
+  Pinnacle feed; labels say "synthetic consensus" or "single book".
+- Steam detection: `detectMarketSteamMove` runs on the stored market-implied
+  probability history (de-vigged book quotes, not model probabilities) of each
+  game during live refresh, and counts books whose quote changed.
+- Quarter lines: `expectedValueAsianQuarterLine` prices basketball and football
+  quarter spreads with half-win and half-loss settlement.
+- Props: Bayesian shrinkage, teammate usage redistribution after injuries
+  (applied once; role-specific QB effects are separate), Monte Carlo, MCMC,
+  Student-t copula for correlated legs, and asymmetric Kelly haircuts for stale
+  or illiquid quotes.
+- Kelly sizing: fractional Kelly with portfolio correlation and exposure cap.
+  Quote age haircuts reduce expected edge; prop book count scales liquidity and
+  the position cap. Both fields are passed from live matchup and prop rows.
+- Simulators: footballsim applies Dixon-Coles low-score weights with fixed model
+  goal rates and late-game possession urgency; fbsimcore, basket-simulation,
+  ZenGM (basketball, football, baseball, hockey, soccer), and the game Monte
+  Carlo run 1,000-1,500 trials by default. Hockey and baseball ties resolve in
+  OT/extra innings. The game Monte Carlo also returns team-total, first-half,
+  and draw-no-bet derivatives; first-half margin uses mean M/2 and SD sigma/2
+  from the regulation score, and team-total probabilities use the reported
+  rounded line. Soccer and hockey game Monte Carlo reuses Dixon-Coles
+  low-score weights. Tennis uses two-server set probabilities and a 10-point
+  super tiebreak in tour deciding sets.
+
+## Evaluation protocol and gates
+
+- Matchup calibration: chronological 70/30 split when at least 20 fit games and
+  10 holdout games exist. Records are labelled `out-of-sample-chronological-holdout`
+  or `in-sample-not-held-out`. Production uses the holdout temperature when the
+  gate passes.
+- Prop calibration: chronological 60/40 split per player stat; minimum 30 held-out
+  props (20 per sport for sport-specific weights). The temperature is fit on the
+  first 70% of each player's held-out predictions and scored on the last 30%
+  (minimum 10 evaluations). Below that it is labelled `in-sample-not-held-out`.
+- Matchup backtest: strictly walk-forward. Prior games must be available before
+  kickoff (`availableAt`/`endTimestamp`), and a missing open price is never
+  replaced with the close price.
+- Sample gates: matchup backtests flag samples under 200 games or 30 bets.
+  Matchup calibration needs 30 games plus 10 holdout games; prop calibration
+  needs 30 held-out props plus 10 holdout evaluations. Records that fail a gate
+  are labelled `in-sample-not-held-out` and are not applied: the active
+  temperature stays 1.0 and bias stays 0.0.
+- Calibration metrics recorded: Brier score, log-loss, and ECE for the fitted
+  window and the holdout window.
+- Backtest metrics recorded: Brier score, log-loss, and ECE for the model over
+  all evaluated games; the de-vigged ESPN closing market baseline is computed
+  over games with valid closing odds, and BSS uses only games present in both.
+- CLV: measured against ESPN closing odds. This is a closing-price proxy, not sharp-book CLV, and is labelled that way.
+
+## Data quality labels
+
+- Every matchup line shows book count, source book, quote age, and consensus
+  label. Single-book lines, spread EV with no same-spread consensus, or quotes
+  older than 30 minutes are marked `WEAK` and the EV is marked `WEAK EV`.
+- Every prop line shows its source (`public feed`, `imported JSON`), book count
+  across books for the same player/market/line, quote age, and injury/usage
+  adjustments. Quote age comes from the parse/import timestamp (`quoteTs`);
+  props without one show "quote age n/a" instead of inheriting score refresh time. Single-book or stale prop lines are marked `WEAK EV`; OUT
+  players show `OUT` instead of a WEAK badge.
+- The visible multi-book label reads "Synthetic consensus (not live Pinnacle)".
+- Missing odds stay null. Missing model data sets `missingModelData=true` and
+  forces `PASS` and zero stake.
+
+## Hard limits
+
+With public ESPN, BetBetter, and PrizePicks data only, the dashboard cannot
+prove sharp-book CLV or true market consensus. It does not claim either. Any
+institutional approval is limited to the client-side analytics and paper-trading
+scope above.
+
+## Versioning and compliance
+
+- Engine version: `1.5.0-quant`.
+- Cache version: `quant-sports-v1.9.9`.
+- Informational-only disclaimer and responsible-gambling resources are shown in
+  the footer and compliance panel.
+- This file is the model card for audit reviews.

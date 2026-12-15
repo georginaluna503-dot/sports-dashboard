@@ -59,6 +59,7 @@
     function applyPrimaryBookOdds(g, bookOdds) {
       if (!bookOdds.length) return false;
       g.allOdds = bookOdds;
+      g.oddsUpdatedAt = Date.now();
       const primary = bookOdds.find(b => b.providerId === "58") || bookOdds[0];
       g.homeSpread = primary.spread; g.overUnder = primary.overUnder;
       g.homeMl = primary.homeMl; g.awayMl = primary.awayMl;

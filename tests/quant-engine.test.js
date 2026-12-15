@@ -50,7 +50,7 @@ function loadQuantEngine(customState = {}) {
   vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
-  for (const f of ["sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-evaluation.js", "quant-engine.js"]) {
+  for (const f of ["sim-tennis.js", "sim-models.js", "engine-math.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
   const QE = sandbox.window.QuantEngine;
@@ -635,6 +635,10 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(fitted.sampleCount >= 30);
     assert.match(fitted.sourceLabel, /^Held-Out Props/);
     assert.ok(Number.isFinite(fitted.brierCal));
+    assert.equal(fitted.sampleGate.passed, true, "Held-out prop calibration must pass the production gate");
+    assert.ok(fitted.holdoutCount >= 10, "Production prop calibration must be scored on held-out predictions");
+    assert.match(fitted.evaluationScope, /^out-of-sample/);
+    assert.ok(Number.isFinite(fitted.logLossCal));
   });
 
   it("models Student-t copula tail dependence by default and increases extreme joint tail probability over Gaussian", () => {
@@ -856,6 +860,9 @@ describe("QuantEngine Regression Suite", () => {
     const { QE } = loadQuantEngine({ scores });
     const cal = QE.runEspnCalibration({ log: false });
     assert.equal(cal.evaluationScope, "in-sample-not-held-out", "30 samples give only 9 holdout games, below the 10-game minimum");
+    assert.equal(cal.sampleGate.passed, false, "In-sample calibration must fail the production gate");
+    assert.equal(cal.temp, 1, "A failed gate must not apply a temperature in production");
+    assert.equal(cal.bias, 0, "A failed gate must not apply a bias in production");
     assert.equal(cal.sampleCount, 30);
     assert.equal(cal.fitCount, 30, "In-sample calibration fits all samples, not just the 70% split");
     assert.equal(cal.holdoutCount, 0, "In-sample calibration has no holdout");
@@ -870,7 +877,7 @@ describe("QuantEngine Regression Suite", () => {
 
   it("handles corrupt saved calibration values without flattening probabilities or throwing", () => {
     const { QE } = loadQuantEngine();
-    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: "bad", bias: "bad", evaluationScope: "out-of-sample-chronological-holdout" };
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: "bad", bias: "bad", evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true } };
     const params = QE.getActiveCalibrationParams();
     assert.equal(params.temp, 1);
     assert.equal(params.bias, 0);
@@ -889,8 +896,8 @@ describe("QuantEngine Regression Suite", () => {
       assert.ok(Number.isFinite(p.bias));
     }
 
-    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: 1.4, bias: 0.1 };
-    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: "bad", bias: null } };
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, temp: 1.4, bias: 0.1, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true } };
+    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: "bad", bias: null, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true } } };
     const sportParams = QE.getActiveCalibrationParams("soccer");
     assert.ok(Number.isFinite(sportParams.temp) && Number.isFinite(sportParams.bias));
     assert.ok(sportParams.temp > 1 && sportParams.temp < 1.4);
