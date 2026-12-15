@@ -4,7 +4,7 @@
   "private": true,
   "description": "100% Client-Side Sports Analytics Dashboard with IndexedDB CLV Snapshots and Regression Suite",
   "scripts": {
-    "test": "node --test tests/calibration.test.js tests/quant-engine.test.js tests/client-snapshot-clv.test.js tests/ui-dom-regression.test.js tests/audit-fixes.test.js tests/app-ui-integration.test.js tests/app-ui-listeners.test.js tests/runtime-listeners.test.js tests/institutional-wiring.test.js tests/v8-live-wiring.test.js tests/in-dashboard-upgrades.test.js tests/client-integrity.test.js",
+    "test": "node --test tests/calibration.test.js tests/quant-engine.test.js tests/client-snapshot-clv.test.js tests/ui-dom-regression.test.js tests/audit-fixes.test.js tests/app-ui-integration.test.js tests/app-ui-listeners.test.js tests/runtime-listeners.test.js tests/institutional-wiring.test.js tests/v8-live-wiring.test.js tests/in-dashboard-upgrades.test.js tests/client-integrity.test.js tests/research-audit.test.js",
     "test:vitest": "vitest run",
     "test:e2e": "playwright test"
   },

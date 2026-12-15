@@ -215,7 +215,7 @@ function loadAppUi(options = {}) {
     "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js",
     "quant-engine.js", "espn-historical-odds.js", "data-feeds.js",
-    "compliance-credits.js", "backtest-harness.js",
+    "compliance-credits.js", "backtest-harness.js", "research-audit.js",
     "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js",
     "app-renderers.js", "dashboard-i18n.js", "ledger-controller.js",

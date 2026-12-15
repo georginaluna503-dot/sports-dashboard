@@ -1,5 +1,5 @@
 /* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
-const CACHE_NAME = "quant-sports-v1.13.0";
+const CACHE_NAME = "quant-sports-v1.14.0";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -57,6 +57,7 @@ const SHELL_ASSETS = [
   "./app-ui.js",
   "./compliance-credits.js",
   "./backtest-harness.js",
+  "./research-audit.js",
   "./fonts/PaperMono[wght].woff2"
 ];
 
