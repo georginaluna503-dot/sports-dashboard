@@ -682,6 +682,26 @@
     return null;
   }
 
+  /* [HOTPATH-DEFAULT-WIRING-V1] */
+  const _haltonPairSamplers = new Map();
+  function drawHaltonNormalPair(trialIndex, seed = 1337, dimension = 0) {
+    const qmcSrc = (_SIM && typeof _SIM.createHaltonQmcSampler === "function")
+      ? _SIM
+      : (typeof globalThis !== "undefined" && globalThis.HaltonQmcEngine ? globalThis.HaltonQmcEngine : null);
+    if (!qmcSrc || typeof qmcSrc.createHaltonQmcSampler !== "function") return [0, 0];
+    const seedRaw = Number(seed);
+    const seedKey = (Number.isFinite(seedRaw) ? (seedRaw >>> 0) : 0) || 1337;
+    const dim = Math.max(0, Math.floor(Number(dimension) || 0));
+    const cacheKey = `${seedKey}:${dim}`;
+    let sampler = _haltonPairSamplers.get(cacheKey);
+    if (!sampler) {
+      sampler = qmcSrc.createHaltonQmcSampler(seedKey, Math.max(8, dim + 1));
+      _haltonPairSamplers.set(cacheKey, sampler);
+      if (_haltonPairSamplers.size > 16) _haltonPairSamplers.delete(_haltonPairSamplers.keys().next().value);
+    }
+    return sampler.sampleAntitheticNormalPair(Math.max(0, Math.floor(Number(trialIndex) || 0)), dim);
+  }
+
   const InDashboardUpgradesBridge = Object.freeze({
     version: "1.0.0-in-dashboard-institutional",
     evaluateSinglePropExact(mean, variance, line, distType = "auto", market = "", sport = "") {
@@ -763,6 +783,7 @@
     radicalInverse,
     acklamNormalQuantile,
     createHaltonQmcSampler,
+    drawHaltonNormalPair,
     ratingStore,
     DEFAULT_MC_TRIALS,
     LruMap,

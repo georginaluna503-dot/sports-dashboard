@@ -1297,8 +1297,38 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  /* [HOTPATH-DEFAULT-WIRING-V1] */
+  function resolveEventConsensusHotPath(eventObj) {
+    const empty = { consensus: null, providerCount: null, dispersionBps: null, fromCurrentOdds: false };
+    if (!eventObj || typeof eventObj !== "object") return empty;
+    const hasCurrentOdds = Array.isArray(eventObj.allOdds) && eventObj.allOdds.length > 1;
+    let consensus = null;
+    let aggregationAvailable = false;
+    if (hasCurrentOdds) {
+      const aggMod = (root && root.EspnMultiBookAggregator) || null;
+      if (aggMod && typeof aggMod.aggregateMultiBookProviders === "function") {
+        aggregationAvailable = true;
+        try {
+          const aggregated = aggMod.aggregateMultiBookProviders(eventObj.allOdds);
+          if (aggregated) consensus = { ...aggregated, isSynthetic: true };
+        } catch (_) { consensus = null; }
+      }
+    }
+    if (!consensus && (!hasCurrentOdds || !aggregationAvailable)) {
+      consensus = eventObj.oddsConsensus || eventObj.consensusMeta || null;
+    }
+    return {
+      consensus,
+      providerCount: finiteOpt(consensus?.providerCount ?? consensus?.bookCount),
+      dispersionBps: finiteOpt(consensus?.dispersionBps),
+      fromCurrentOdds: aggregationAvailable
+    };
+  }
+
   async function recordPointInTimeOddsSnapshot(eventObj, nowMs = Date.now()) {
     if (!eventObj || !eventObj.id) return null;
+    const consensusView = resolveEventConsensusHotPath(eventObj);
+    const consensus = consensusView.consensus;
     const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
     const kickoffRaw = Number(eventObj.startTimestamp);
     const kickoffMs = Number.isFinite(kickoffRaw) && kickoffRaw > 0
@@ -1318,11 +1348,15 @@
     const total = finiteOpt(eventObj.total ?? eventObj.overUnder ?? primaryBook?.overUnder ?? primaryBook?.total);
     const homeMl = finiteOpt(eventObj.homeMl ?? eventObj.homeOdds ?? primaryBook?.homeMl ?? primaryBook?.homeOdds ?? primaryBook?.homeTeamOdds?.moneyLine);
     const awayMl = finiteOpt(eventObj.awayMl ?? eventObj.awayOdds ?? primaryBook?.awayMl ?? primaryBook?.awayOdds ?? primaryBook?.awayTeamOdds?.moneyLine);
-    const providerCountRaw = finiteOpt(eventObj.providerCount);
+    const providerCountRaw = consensusView.providerCount !== null
+      ? consensusView.providerCount
+      : (consensusView.fromCurrentOdds ? null : finiteOpt(eventObj.providerCount));
     const providerCount = providerCountRaw !== null && providerCountRaw > 0
       ? Math.round(providerCountRaw)
       : (Array.isArray(eventObj.allOdds) && eventObj.allOdds.length ? eventObj.allOdds.length : 1);
-    const dispersionRaw = finiteOpt(eventObj.dispersionBps ?? eventObj.oddsConsensus?.dispersionBps);
+    const dispersionRaw = consensusView.fromCurrentOdds
+      ? consensusView.dispersionBps
+      : finiteOpt(consensusView.dispersionBps ?? eventObj.dispersionBps ?? eventObj.oddsConsensus?.dispersionBps ?? eventObj.consensusMeta?.dispersionBps);
     const snapshot = {
       snapshotId: `${eventObj.id}_${now}`,
       eventId: String(eventObj.id),

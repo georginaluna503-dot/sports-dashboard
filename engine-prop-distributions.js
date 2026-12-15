@@ -248,10 +248,24 @@
       : dist === "NEGBIN" ? `P(X > ${safeLine}) via NegBin(μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
       : dist === "LOGNORMAL" ? `1 - Φ_LN(${safeLine}; μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
       : `1 - Φ((${safeLine} - ${safeProj.toFixed(2)}) / ${safeSd.toFixed(2)})`;
+    /* [HOTPATH-DEFAULT-WIRING-V1] */
+    const roundedOverRaw = Number(pOverRaw.toFixed(8));
+    const roundedUnderRaw = Number(pUnderRaw.toFixed(8));
+    const roundedPush = Number(finalPush.toFixed(8));
+    const exactPmfMeta = exact || (dist === "POISSON_BINOMIAL" ? {
+      pOverRaw: roundedOverRaw,
+      pUnderRaw: roundedUnderRaw,
+      pPush: roundedPush,
+      pOverConditionalNoPush: clampedOver,
+      pUnderConditionalNoPush: underProb,
+      distributionUsed,
+      zeroMonteCarloError: true
+    } : null);
     const res = {
       dist, overProb: clampedOver, underProb, pushProb: Number(finalPush.toFixed(4)), equation,
       exactPmf: exactPmfUsed, zeroMonteCarloError: true, distributionUsed,
-      pOverRaw: Number(pOverRaw.toFixed(8)), pUnderRaw: Number(pUnderRaw.toFixed(8)), pPush: Number(finalPush.toFixed(8)),
+      exactPmfMeta,
+      pOverRaw: roundedOverRaw, pUnderRaw: roundedUnderRaw, pPush: roundedPush,
       pOverConditionalNoPush: clampedOver, pUnderConditionalNoPush: underProb
     };
     cdfMemoCache.set(memoKey, res);
