@@ -5,8 +5,8 @@
  * Developer Notes:
  * - Architecture: Orchestrates Elo/Glicko-2, Dixon-Coles, LightGBM/XGBoost,
  *   Monte Carlo simulators, and fractional Kelly portfolio sizing. Delegates
- *   extracted domains to SportModels, PropCalibration, MlRatings, and SimModels
- *   (load those modules before quant-engine.js in index.html & test sandboxes).
+ *   extracted domains to SportModels, Calibration, PropCalibration, MlRatings, and
+ *   SimModels (load those modules before quant-engine.js in index.html & test sandboxes).
  * - Invariants: 100% client-side; zero synthetic data; missing sportsbook odds
  *   stay null (never fabricate -110); missing matchup/player data sets
  *   missingModelData=true and forces signal="PASS", kelly=0.
@@ -35,6 +35,9 @@
   const _SIM = (typeof globalThis !== "undefined" && globalThis.SimModels)
     || (typeof window !== "undefined" && window.SimModels)
     || (typeof require === "function" ? require("./sim-models.js") : null);
+  const _CAL = (typeof globalThis !== "undefined" && globalThis.Calibration)
+    || (typeof window !== "undefined" && window.Calibration)
+    || (typeof require === "function" ? require("./calibration.js") : null);
 
   // External host bindings (configured by dashboard; safe defaults for headless/Node tests)
   let _host = {
@@ -189,22 +192,36 @@
 
   const ratingStore = {
     elo: new Map(), glicko2: new Map(), processedGames: new Set(),
-    calibration: {
-      elo: { logLossSum: 0, correct: 0, count: 0 },
-      glicko2: { logLossSum: 0, correct: 0, count: 0 },
-      lightgbm: { logLossSum: 0, correct: 0, count: 0 },
-      probCal: { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, brierInSample: null, eceInSample: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", evaluationScope: "baseline", target: "home-win-or-expected-points-share", holdoutCount: 0, bins: [] },
-      propCal: { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, sourceLabel: "Unfitted (Need >=30 held-out props)", bins: [] },
-      propBySport: {},
-      bySport: {},
-      sigmaBySport: {}
-    },
+    calibration: _CAL.createDefaultCalibration(),
     lgbSamples: [], lgbTrees: null, xgbTrees: null, dcParams: {}, teamStats: new Map(), propTeamSignals: new Map(), playerStats: new Map(), spforgeAgg: new Map(), betBetterSrs: new Map(), standingsMap: new Map(), injuries: new Map(), teamInjuries: new Map(), lineups: new Map(), teamEfficiency: new Map(), espnPredictor: new Map(), situationalScales: { weather: 1.0, altitude: 1.0, qbInjury: 1.0 }
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function sigmoid(z) { if (z > 35) return 1 - 1e-15; if (z < -35) return 1e-15; return 1 / (1 + Math.exp(-z)); }
   function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
+  function normalizeBoundedThreeWay(home, away, draw) {
+    const lo = 0.0015, hi = 0.9985, n = 3;
+    const vals = [home, away, draw].map(v => {
+      const x = Number(v);
+      return Number.isFinite(x) && x > 0 ? x : 0;
+    });
+    const sum = vals[0] + vals[1] + vals[2];
+    if (!(sum > 0)) return [1 / n, 1 / n, 1 / n];
+    const p = vals.map(v => v / sum);
+    if (p.every(v => v >= lo && v <= hi)) return p;
+    // Bounded simplex projection: find tau so sum(clamp(p_i - lo - tau, 0, hi - lo)) = 1 - n*lo.
+    const upper = hi - lo, target = 1 - n * lo;
+    const xs = p.map(v => v - lo);
+    let loTau = -1, hiTau = Math.max(...xs) + 1;
+    for (let it = 0; it < 80; it++) {
+      const mid = 0.5 * (loTau + hiTau);
+      let s = 0;
+      for (const x of xs) s += clamp(x - mid, 0, upper);
+      if (s > target) loTau = mid; else hiTau = mid;
+    }
+    const tau = 0.5 * (loTau + hiTau);
+    return xs.map(x => lo + clamp(x - tau, 0, upper));
+  }
   function teamsMatchFuzzy(a, b) {
     const na = normalizeTeamKey(a), nb = normalizeTeamKey(b);
     if (!na || !nb) return false;
@@ -1406,24 +1423,28 @@
 
   /* Calibration (Prioritizes ESPN-obtained completed games) */
   function getActiveCalibrationParams(sportCat = null) {
-    const pc = ratingStore.calibration.probCal, priorTemp = 1.0;
-    if (!pc || !pc.sampleCount) return { applied: true, temp: priorTemp, bias: 0.0, count: 0, sport: "global" };
-    const nG = Number(pc.sampleCount || 0), wG = nG / (nG + 20);
-    const gTemp = wG * Number(pc.temp ?? 1.0) + (1 - wG) * priorTemp;
-    const gBias = wG * Number(pc.bias ?? 0.0);
+    const pc = ratingStore.calibration?.probCal, priorTemp = 1.0;
+    const nG = Math.max(0, _CAL.finiteCalibrationNumber(pc?.sampleCount, 0));
+    if (!pc || nG <= 0) return { applied: true, temp: priorTemp, bias: 0.0, count: 0, sport: "global" };
+    const wG = nG / (nG + 20);
+    const gTempRaw = wG * _CAL.getCalibrationTemp(pc.temp, priorTemp) + (1 - wG) * priorTemp;
+    const gBias = wG * _CAL.getCalibrationBias(pc.bias, 0.0);
     const spKey = sportCat ? String(sportCat).toLowerCase() : null;
     const spCal = spKey ? ratingStore.calibration.bySport?.[spKey] : null;
-    if (spCal && spCal.sampleCount >= 12) {
-      const nS = Number(spCal.sampleCount), wS = nS / (nS + 15);
+    const nS = spCal ? _CAL.finiteCalibrationNumber(spCal.sampleCount, 0) : 0;
+    if (spCal && nS >= 12) {
+      const wS = nS / (nS + 15);
+      const spTemp = _CAL.getCalibrationTemp(spCal.temp, gTempRaw);
+      const spBias = _CAL.getCalibrationBias(spCal.bias, gBias);
       return {
         applied: true,
-        temp: Number((wS * Number(spCal.temp ?? gTemp) + (1 - wS) * gTemp).toFixed(4)),
-        bias: Number((wS * Number(spCal.bias ?? gBias) + (1 - wS) * gBias).toFixed(4)),
+        temp: Number((wS * spTemp + (1 - wS) * gTempRaw).toFixed(4)),
+        bias: Number((wS * spBias + (1 - wS) * gBias).toFixed(4)),
         count: nS,
         sport: spKey
       };
     }
-    return { applied: true, temp: Number(gTemp.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, sport: "global" };
+    return { applied: true, temp: Number(gTempRaw.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, sport: "global" };
   }
   // Cache keys must change when injury or efficiency CONTENT changes, not only
   // when the collection size changes.
@@ -1444,8 +1465,9 @@
   function getCalibratedMarginSigma(sportCat, staticSigma) {
     const sk = String(sportCat || "other").toLowerCase();
     const rec = ratingStore.calibration?.sigmaBySport?.[sk];
-    if (!rec || !Number.isFinite(rec.sigma) || rec.sampleCount < 4) return staticSigma;
-    const n = Number(rec.sampleCount), w = n / (n + 20);
+    const n = rec ? Number(rec.sampleCount) : 0;
+    if (!rec || !Number.isFinite(rec.sigma) || !Number.isFinite(n) || n < 4) return staticSigma;
+    const w = n / (n + 20);
     const bounded = clamp(rec.sigma, staticSigma * 0.78, staticSigma * 1.25);
     return Number((w * bounded + (1 - w) * staticSigma).toFixed(3));
   }
@@ -1526,11 +1548,11 @@
     const splitIdx = Math.floor(samples.length * 0.7);
     const fitSamples = splitIdx >= 20 ? samples.slice(0, splitIdx) : [];
     const holdSamples = splitIdx >= 20 ? samples.slice(splitIdx) : [];
-    let evalMetrics = metrics, evaluationScope = "in-sample-not-held-out", holdFit = null;
+    let evalMetrics = metrics, evaluationScope = _CAL.EVALUATION_SCOPES.IN_SAMPLE, holdFit = null;
     if (fitSamples.length >= 20 && holdSamples.length >= 10) {
       holdFit = fitCalibrationTemperature(fitSamples);
       evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
-      evaluationScope = "out-of-sample-chronological-holdout";
+      evaluationScope = _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE;
     }
     const bySport = {};
     const sportBuckets = new Map();
@@ -1551,20 +1573,21 @@
         const spFitSamples = sportFitBuckets.get(sk) || [];
         const spHoldSamples = sportHoldBuckets.get(sk) || [];
         let spTemp = spFit.temp, spBias = spFit.bias;
-        let spEval = spMet, spScope = "in-sample-not-held-out";
+        let spEval = spMet, spScope = _CAL.EVALUATION_SCOPES.IN_SAMPLE;
         if (spFitSamples.length >= 20 && spHoldSamples.length >= 10) {
           const spHoldFit = fitCalibrationTemperature(spFitSamples);
           spEval = computeReliabilityBins(spHoldSamples, spHoldFit.temp, spHoldFit.bias, 10);
           spTemp = spHoldFit.temp;
           spBias = spHoldFit.bias;
-          spScope = "out-of-sample-chronological-holdout";
+          spScope = _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE;
         }
         bySport[sk] = {
           temp: spTemp, bias: spBias,
           brierCal: spEval.brierCal, eceCal: spEval.eceCal,
           brierInSample: spMet.brierCal, eceInSample: spMet.eceCal,
           sampleCount: spSamples.length,
-          fitCount: spFitSamples.length, holdoutCount: spHoldSamples.length,
+          fitCount: spScope === _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE ? spFitSamples.length : spSamples.length,
+          holdoutCount: spScope === _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE ? spHoldSamples.length : 0,
           evaluationScope: spScope
         };
       }
@@ -1587,17 +1610,18 @@
     _engineVersion++;
     const probCalTemp = holdFit ? holdFit.temp : fit.temp;
     const probCalBias = holdFit ? holdFit.bias : fit.bias;
-    ratingStore.calibration.probCal = {
+    ratingStore.calibration.probCal = _CAL.createProbCalRecord({
       evaluationScope,
-      target: "home-win-or-expected-points-share",
+      target: _CAL.CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
       temp: probCalTemp, bias: probCalBias,
       tempInSample: fit.temp, biasInSample: fit.bias,
       brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal,
       brierInSample: metrics.brierCal, eceInSample: metrics.eceCal,
       sampleCount: samples.length, espnCount, sourceLabel,
-      fitCount: fitSamples.length, holdoutCount: holdSamples.length,
+      fitCount: evaluationScope === _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE ? fitSamples.length : samples.length,
+      holdoutCount: evaluationScope === _CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0,
       bins: evalMetrics.bins
-    };
+    });
     runEspnPropCalibration({ log: false });
     if (log) logMath(`Calibrated via ${sourceLabel} [${evaluationScope}]: T=${probCalTemp.toFixed(3)}, Brier=${evalMetrics.brierCal !== null ? evalMetrics.brierCal.toFixed(4) : "--"}`, "ok");
     return ratingStore.calibration.probCal;
@@ -2233,14 +2257,7 @@
     ratingStore.elo.clear();
     ratingStore.glicko2.clear();
     ratingStore.processedGames.clear();
-    ratingStore.calibration.elo = { logLossSum: 0, correct: 0, count: 0 };
-    ratingStore.calibration.glicko2 = { logLossSum: 0, correct: 0, count: 0 };
-    ratingStore.calibration.lightgbm = { logLossSum: 0, correct: 0, count: 0 };
-    ratingStore.calibration.bySport = {};
-    ratingStore.calibration.sigmaBySport = {};
-    ratingStore.calibration.probCal = { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, brierInSample: null, eceInSample: null, sampleCount: 0, espnCount: 0, sourceLabel: "Baseline", evaluationScope: "baseline", target: "home-win-or-expected-points-share", holdoutCount: 0, bins: [] };
-    ratingStore.calibration.propCal = { temp: 1.0, bias: 0.0, brierCal: null, eceCal: null, sampleCount: 0, sourceLabel: "Unfitted (Need >=30 held-out props)", bins: [] };
-    ratingStore.calibration.propBySport = {};
+    Object.assign(ratingStore.calibration, _CAL.createDefaultCalibration());
     ratingStore.lgbSamples = [];
     ratingStore.lgbTrees = null;
     ratingStore.xgbTrees = null;
@@ -2860,12 +2877,7 @@
         mlAwayProb = clampProb((1 - mlDrawProb) * (1 - ratio));
       }
       if (isSoccer) {
-        const s3 = mlHomeProb + mlAwayProb + mlDrawProb;
-        if (s3 > 0) {
-          mlHomeProb = clampProb(mlHomeProb / s3);
-          mlAwayProb = clampProb(mlAwayProb / s3);
-          mlDrawProb = clampProb(mlDrawProb / s3);
-        }
+        [mlHomeProb, mlAwayProb, mlDrawProb] = normalizeBoundedThreeWay(mlHomeProb, mlAwayProb, mlDrawProb);
       }
       const effNvHome = soccer3Way ? soccer3Way.pH3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvHome) : nvHome);
       const effNvAway = soccer3Way ? soccer3Way.pA3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvAway) : nvAway);
@@ -3005,6 +3017,7 @@
     clamp,
     sigmoid,
     clampProb,
+    normalizeBoundedThreeWay,
     safeLogit,
     normalCDF,
     probit,

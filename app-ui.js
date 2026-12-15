@@ -335,6 +335,7 @@
   // Configure & bind modularized QuantEngine and EspnHistoricalOdds
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;
+  const CAL = window.Calibration;
   QE.configure({
     getState: () => state,
     log: (tag, msg, level) => logTerminal(tag, msg, level),
@@ -1142,14 +1143,9 @@
   }
 
   function renderCalibrationKpis() {
-    const cal = ratingStore.calibration.probCal || {};
-    const calScopeLabel = cal.evaluationScope === "out-of-sample-chronological-holdout" ? "OOS" : (cal.evaluationScope === "in-sample-not-held-out" ? "In-sample" : "Baseline");
-    const brier = cal.brierCal === null || cal.brierCal === undefined ? null : Number(cal.brierCal);
-    const ece = cal.eceCal === null || cal.eceCal === undefined ? null : Number(cal.eceCal);
-    const brierEl = document.getElementById("kpiBrier");
-    if (brierEl) brierEl.textContent = Number.isFinite(brier) ? brier.toFixed(4) : "—";
-    const eceEl = document.getElementById("kpiEce");
-    if (eceEl) eceEl.textContent = Number.isFinite(ece) ? `${cal.sourceLabel || "Baseline"} · ${calScopeLabel} · ECE ${(ece * 100).toFixed(1)}%` : "ECE: —";
+    if (CAL && typeof CAL.renderCalibrationKpis === "function") {
+      CAL.renderCalibrationKpis(ratingStore.calibration?.probCal, document);
+    }
   }
 
   function renderAll() {
@@ -2369,7 +2365,6 @@
     window.renderAll = renderAll;
     window.AppUI = window.AppUI || {};
     window.AppUI.renderKpi = renderCalibrationKpis;
-    window.AppUI.renderStats = renderCalibrationKpis;
   }
   initDashboardData(false);
 })();

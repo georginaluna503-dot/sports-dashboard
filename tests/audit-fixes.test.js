@@ -31,7 +31,7 @@ function loadEngine(customState = {}) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  for (const f of ["kelly-optimizer.js", "sport-models.js", "prop-calibration.js", "ml-ratings.js", "sim-models.js", "quant-engine.js"]) {
+  for (const f of ["kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js", "sim-models.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
   const QE = sandbox.window.QuantEngine;

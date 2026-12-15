@@ -1,5 +1,5 @@
 /* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
-const CACHE_NAME = "quant-sports-v1.9.1";
+const CACHE_NAME = "quant-sports-v1.9.2";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   "./kelly-optimizer.js",
   "./import-export.js",
   "./sport-models.js",
+  "./calibration.js",
   "./prop-calibration.js",
   "./ml-ratings.js",
   "./sim-models.js",

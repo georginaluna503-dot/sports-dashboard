@@ -93,6 +93,7 @@ function loadRenderersHarness(stateOverrides = {}) {
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ml-ratings.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sim-models.js"), "utf8"), sandbox);
@@ -449,6 +450,7 @@ describe("UI & HTML Regression Suite", () => {
 
   it("renders the Lab calibration target and scope labels and the KPI scope", () => {
     const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    const CAL = sandbox.window.Calibration;
     sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
     QE.ratingStore.calibration.probCal = {
       target: "home-win-or-expected-points-share",
@@ -465,21 +467,11 @@ describe("UI & HTML Regression Suite", () => {
     AR.renderLab();
     const lab = getEl("labWeightsBox").innerHTML;
     assert.ok(lab.includes("Calibration Target") && lab.includes("Home win | Soccer points share"), "Expected the Lab target label");
-    assert.ok(lab.includes("Evaluation Scope") && lab.includes("Out-of-sample (70/30)"), "Expected the Lab scope label");
+    assert.ok(lab.includes("Evaluation Scope") && lab.includes(CAL.getScopeLabel(CAL.EVALUATION_SCOPES.OUT_OF_SAMPLE)), "Expected the Lab scope label");
+    assert.ok(lab.includes("text-emerald-300"), "Expected the out-of-sample scope highlight");
 
-    // The KPI renderer is exposed by app-ui.js as window.AppUI.renderKpi.
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    assert.ok(appUiSrc.includes("window.AppUI.renderKpi = renderCalibrationKpis"), "app-ui.js must expose renderKpi for the KPI test");
-    const kpiSrc = appUiSrc.slice(appUiSrc.indexOf("function renderCalibrationKpis()"));
-    const kpiBody = kpiSrc.slice(0, kpiSrc.indexOf("\n  }\n") + 5);
-    const kpiSandbox = {
-      window: {},
-      document: { getElementById: getEl },
-      console, Math, Date, Number, String, Array, Object, Map, Set, JSON
-    };
-    kpiSandbox.window = kpiSandbox;
-    vm.createContext(kpiSandbox);
-    vm.runInContext(`const ratingStore = { calibration: { probCal: ${JSON.stringify(QE.ratingStore.calibration.probCal)} } };\n${kpiBody}\nrenderCalibrationKpis();`, kpiSandbox);
+    // The KPI renderer comes from the Calibration module, not a source slice.
+    CAL.renderCalibrationKpis(QE.ratingStore.calibration.probCal, { getElementById: getEl });
     const kpi = getEl("kpiEce").textContent;
     assert.ok(kpi.includes("OOS"), `Expected the KPI scope OOS, got ${kpi}`);
     assert.ok(kpi.includes("ECE 4.0%"), `Expected the KPI ECE, got ${kpi}`);
@@ -488,6 +480,7 @@ describe("UI & HTML Regression Suite", () => {
 
   it("renders the Lab and KPI with old calibration data without throwing", () => {
     const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    const CAL = sandbox.window.Calibration;
     sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
     QE.ratingStore.calibration.probCal = {};
     AR.renderLab();
@@ -495,19 +488,14 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(lab.includes("T=1.000") && lab.includes("b=+0.000"), "Expected finite calibration fallbacks");
     assert.ok(lab.includes("Baseline"), "Expected the baseline source and scope");
 
-    const appUiSrc = fs.readFileSync(path.join(__dirname, "..", "app-ui.js"), "utf8");
-    const kpiSrc = appUiSrc.slice(appUiSrc.indexOf("function renderCalibrationKpis()"));
-    const kpiBody = kpiSrc.slice(0, kpiSrc.indexOf("\n  }\n") + 5);
-    const kpiSandbox = {
-      window: {},
-      document: { getElementById: getEl },
-      console, Math, Date, Number, String, Array, Object, Map, Set, JSON
-    };
-    kpiSandbox.window = kpiSandbox;
-    vm.createContext(kpiSandbox);
-    vm.runInContext(`const ratingStore = { calibration: { probCal: {} } };\n${kpiBody}\nrenderCalibrationKpis();`, kpiSandbox);
+    CAL.renderCalibrationKpis({}, { getElementById: getEl });
     assert.equal(getEl("kpiBrier").textContent, "—");
     assert.equal(getEl("kpiEce").textContent, "ECE: —");
+
+    QE.ratingStore.calibration.probCal = { evaluationScope: "out-of-sample-chronological-holdout", temp: -2, bias: 0.05, sourceLabel: "ESPN" };
+    AR.renderLab();
+    const badTempLab = getEl("labWeightsBox").innerHTML;
+    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.050"), "Non-positive saved temp must display neutral T=1.000");
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {
