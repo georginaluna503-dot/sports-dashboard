@@ -17,6 +17,7 @@
   function createActionTools(ctx) {
     const {
       applyDashboardLanguage,
+      scoresStore,
       state
     } = ctx;
   function downloadJsonFile(filename, payload) {
@@ -33,7 +34,7 @@
 
   function mergeImportedGamesIntoScores(games = []) {
     const byId = new Map();
-    for (const g of state.scores || []) {
+    for (const g of scoresStore.getScores()) {
       if (g && g.id) byId.set(String(g.id), g);
     }
     for (const g of games || []) {
@@ -41,7 +42,7 @@
       const gid = String(g.id || `${g.league || "ESPN"}-${g.away || ""}-${g.home || ""}-${g.date || ""}`);
       byId.set(gid, { ...byId.get(gid), ...g, id: gid, source: g.source || "ESPN Imported" });
     }
-    state.scores = Array.from(byId.values());
+    scoresStore.setScores(Array.from(byId.values()));
   }
 
   function applyTheme(theme = "dark", persist = true) {

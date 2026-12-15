@@ -29,6 +29,7 @@
       parseEspnScoreboard,
       recordClientOddsSnapshots,
       renderLiveScoresTab,
+      scoresStore,
       state
     } = ctx;
 
@@ -61,7 +62,7 @@
           } catch (_) {}
         });
         if (fresh.length) {
-          const byId = new Map(state.scores.map(g => [g.id, g]));
+          const byId = new Map(scoresStore.getScores().map(g => [g.id, g]));
           for (const fg of fresh) {
             const prev = byId.get(fg.id);
             if (prev) {
@@ -86,8 +87,8 @@
               byId.set(fg.id, fg);
             }
           }
-          state.scores = Array.from(byId.values());
-          recordClientOddsSnapshots(state.scores);
+          scoresStore.setScores(Array.from(byId.values()));
+          recordClientOddsSnapshots(scoresStore.getScores());
           if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
           if (!silent) logTerminal("LIVE", `Live ESPN scoreboard refreshed (${fresh.filter(isGameLive).length} live games).`, "ok");
         }

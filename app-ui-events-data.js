@@ -16,9 +16,9 @@
 
   function createDataBindings(ctx) {
     const {
-      applyDashboardLanguage, clamp, evaluateAllProps, getActiveOddsModalGameId,
+      applyDashboardLanguage, autoRefreshStore, clamp, evaluateAllProps, getActiveOddsModalGameId,
       ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
-      ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable, runEspnCalibration,
+      propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable, runEspnCalibration,
       saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
 
@@ -47,7 +47,7 @@
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
           corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim()
         });
-        if (state.autoRefreshOn) scheduleAutoRefresh();
+        if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps();
         saveDataCache();
         renderAll();
@@ -62,7 +62,7 @@
           requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 450, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
         });
         syncDataSettingsForm();
-        if (state.autoRefreshOn) scheduleAutoRefresh();
+        if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps();
         saveDataCache();
         renderAll();
@@ -75,8 +75,8 @@
         if (fb) fb.textContent = "Calibrating BetBetter & Imported Props with ESPN data and stats...";
         runEspnCalibration({ log: true });
         if (state.dataSettings.enableEspnStats) {
-          await refreshAllTrackedPlayers(state.props, 30, false).catch(() => {});
-          await refreshAllTrackedPlayers(state.betBetterProps || [], 30, false).catch(() => {});
+          await refreshAllTrackedPlayers(propsStore.getProps(), 30, false).catch(() => {});
+          await refreshAllTrackedPlayers(propsStore.getBetBetterProps(), 30, false).catch(() => {});
         }
         evaluateAllProps();
         saveDataCache();

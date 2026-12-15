@@ -1,0 +1,129 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-odds-sync.js — Event Odds & Prop Enrichment (UMD)
+ *
+ * Developer Notes:
+ * - Selects games for enrichment and applies multi-book odds to games.
+ * - Fetches Core v2 event odds, prop bets and box-score summaries.
+ * - Reads refresh data only through the refresh store.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AppUiOddsSync = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  function createOddsSyncTools(ctx) {
+    const {
+      SPORT_CONFIG,
+      fetchEspnEventOdds,
+      fetchEspnGameSummaryWithFallback,
+      fetchEspnPropBets,
+      fetchJsonWithTimeout,
+      isGameConcluded,
+      isGameLive,
+      logTerminal,
+      mapWithConcurrency,
+      parseEspnBoxScoreJson,
+      parseEspnSummaryInjuriesAndLineups,
+      parseEspnTeamBoxStatsJson,
+      settingsStore
+    } = ctx;
+
+    function selectGamesForOddsEnrichment(scoresList) {
+      const nowMs = Date.now();
+      const activeUpcoming = (Array.isArray(scoresList) ? scoresList : [])
+        .filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || "")))
+        .sort((a, b) => {
+          const la = isGameLive(a) ? 0 : 1, lb = isGameLive(b) ? 0 : 1;
+          if (la !== lb) return la - lb;
+          const ta = a.startTimestamp || Number.MAX_SAFE_INTEGER;
+          const tb = b.startTimestamp || Number.MAX_SAFE_INTEGER;
+          return ta - tb;
+        });
+      const perLeagueCount = new Map();
+      const selected = [];
+      for (const g of activeUpcoming) {
+        const lgKey = `${g.sport}:${g.espnLeague || g.league}`;
+        const isWithin24h = isGameLive(g) || (g.startTimestamp && (g.startTimestamp - nowMs) <= 24 * 3600 * 1000);
+        const baseMax = /^(basketball|football|hockey|baseball)$/.test(g.sport) ? 24 : (g.sport === "soccer" ? 18 : 10);
+        const maxPerLeague = isWithin24h ? Math.max(baseMax, 30) : (g.sport === "soccer" ? 18 : Math.min(baseMax, 10));
+        const cnt = perLeagueCount.get(lgKey) || 0;
+        if (cnt < maxPerLeague) { selected.push(g); perLeagueCount.set(lgKey, cnt + 1); }
+      }
+      return selected;
+    }
+
+    function applyPrimaryBookOdds(g, bookOdds) {
+      if (!bookOdds.length) return false;
+      g.allOdds = bookOdds;
+      const primary = bookOdds.find(b => b.providerId === "58") || bookOdds[0];
+      g.homeSpread = primary.spread; g.overUnder = primary.overUnder;
+      g.homeMl = primary.homeMl; g.awayMl = primary.awayMl;
+      g.openHomeMl = primary.openHomeMl ?? g.openHomeMl ?? null; g.openAwayMl = primary.openAwayMl ?? g.openAwayMl ?? null;
+      g.openSpread = primary.openSpread ?? g.openSpread ?? null; g.openTotal = primary.openTotal ?? g.openTotal ?? null;
+      g.closeHomeMl = primary.closeHomeMl ?? g.closeHomeMl ?? null; g.closeAwayMl = primary.closeAwayMl ?? g.closeAwayMl ?? null;
+      g.closeSpread = primary.closeSpread ?? g.closeSpread ?? null; g.closeTotal = primary.closeTotal ?? g.closeTotal ?? null;
+      g.homeSpreadOdds = primary.homeSpreadOdds; g.awaySpreadOdds = primary.awaySpreadOdds;
+      g.bookName = primary.providerName;
+      return true;
+    }
+
+    async function enrichGamesWithOddsAndProps(games, dsTimeout) {
+      const liveProps = [];
+      await mapWithConcurrency(games, 6, async (g) => {
+        const cfg = {
+          sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport,
+          league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(),
+          label: g.league
+        };
+        const bookOdds = await fetchEspnEventOdds(g, cfg);
+        const discoveredPids = [];
+        if (bookOdds.length) {
+          for (const b of bookOdds) if (b.providerId) discoveredPids.push(b.providerId);
+          applyPrimaryBookOdds(g, bookOdds);
+        }
+        const pidOrder = discoveredPids.length ? Array.from(new Set([...discoveredPids, "58", "41", "100"])) : ["58", "41", "100"];
+        const [pb] = await Promise.all([
+          settingsStore.getDataSettings().enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
+          (typeof fetchEspnGameSummaryWithFallback === "function" ? fetchEspnGameSummaryWithFallback(g, cfg, dsTimeout) : fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/summary?event=${g.id}`, dsTimeout))
+            .then(sumJson => {
+              const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
+              if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
+              const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
+              if (count > 0 || injCount > 0 || lineupCount > 0) {
+                logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);
+              }
+            })
+            .catch(err => logTerminal("WARN", `Box Score ${g.id} skipped (${err.message}).`, "warn"))
+        ]);
+        liveProps.push(...pb);
+      });
+      return liveProps;
+    }
+
+    async function enrichGamesOddsOnly(games) {
+      let updatedBooks = 0;
+      await mapWithConcurrency(games, 6, async (g) => {
+        const cfg = {
+          sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport,
+          league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(),
+          label: g.league
+        };
+        const bookOdds = await fetchEspnEventOdds(g, cfg);
+        if (applyPrimaryBookOdds(g, bookOdds)) updatedBooks++;
+      });
+      return updatedBooks;
+    }
+
+    return Object.freeze({
+      selectGamesForOddsEnrichment,
+      enrichGamesWithOddsAndProps,
+      enrichGamesOddsOnly
+    });
+  }
+
+  return Object.freeze({ createOddsSyncTools });
+});

@@ -50,16 +50,6 @@
   });
   const ratingStore = QE.ratingStore;
   const SPORT_CONFIG = new Proxy({}, { get(_, p) { return _host.SPORT_CONFIG[p]; } });
-  const ALL_ESPN_LEAGUES = new Proxy([], {
-    get(_, p) { return _host.ALL_ESPN_LEAGUES[p]; },
-    has(_, p) { return p in _host.ALL_ESPN_LEAGUES; },
-    ownKeys() { return Reflect.ownKeys(_host.ALL_ESPN_LEAGUES); },
-    getOwnPropertyDescriptor(_, p) {
-      const d = Object.getOwnPropertyDescriptor(_host.ALL_ESPN_LEAGUES, p);
-      if (d) d.configurable = true;
-      return d;
-    }
-  });
   const KNOWN_ESPN_ATHLETE_IDS = new Proxy({}, { get(_, p) { return _host.KNOWN_ESPN_ATHLETE_IDS[p]; } });
   const SPORT_PYTH_EXP = new Proxy({}, { get(_, p) { return _host.SPORT_PYTH_EXP[p]; } });
 
@@ -1530,7 +1520,8 @@
     if (btn) { btn.disabled = true; btn.textContent = `Fetching ${daysBack}d ESPN...`; }
     setTerminalProgress(10, `Fetching ${daysBack} days of historical ESPN scoreboards...`, true);
     try {
-      const espnTargets = state.sportCat === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === state.sportCat);
+      const allLeagues = _host.ALL_ESPN_LEAGUES || [];
+      const espnTargets = state.sportCat === "all" ? allLeagues : allLeagues.filter(l => l.sportCat === state.sportCat);
       const dates = [];
       for (let d = 1; d <= daysBack; d++) dates.push(yyyymmddOffset(-d));
       const tasks = [];
