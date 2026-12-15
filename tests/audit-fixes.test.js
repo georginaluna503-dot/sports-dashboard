@@ -19,7 +19,7 @@ function loadEngine(customState = {}) {
     standings: [],
     teamHistory: {},
     leagueStats: {},
-    pregameSnapshots: {},
+    pregameSnapshots: {}, marketSteamHistory: {},
     filters: { sportsbook: "PRIMARY" },
     settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
     dataSettings: { minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 250 },
@@ -31,7 +31,7 @@ function loadEngine(customState = {}) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  for (const f of ["kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js", "quant-engine.js"]) {
+  for (const f of ["kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
   const QE = sandbox.window.QuantEngine;
@@ -306,15 +306,25 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     const { LC, sandbox } = loadLedger();
     const doc = makeDocument();
     sandbox.document = doc.document;
+    const quoteTs = Date.now() - 30000;
     let matchup = {
       id: "g1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
       matchup: "LAL @ BOS", mlRecSide: "AWAY", mlRecOdds: 165, mlRecProb: 0.42,
-      mlEv: 6.1, mlKelly: 0.9, bookName: "ESPN BET", missingModelData: false
+      mlNoVig: 0.39, mlEv: 6.1, mlKelly: 0.9, mlSignal: "PLAY",
+      bookName: "ESPN BET", homeMlBook: "ESPN BET", awayMlBook: "ESPN BET",
+      effHomeMl: -195, effAwayMl: 165, sourceQuoteAt: quoteTs,
+      engineVersion: "test-v1", sizingEligible: true, actionable: true,
+      missingModelData: false, isLineShoppingBest: false
     };
     const state = {
-      scores: [{ id: "g1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS" }],
+      scores: [{
+        id: "g1", espnEventId: "espn-g1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+        startTimestamp: Date.now() + 3600000,
+        allOdds: [{ providerId: "58", providerName: "ESPN BET", homeMl: -195, awayMl: 165, sourceQuoteAt: quoteTs }]
+      }],
       betLedger: [],
-      pregameSnapshots: {}
+      pregameSnapshots: {},
+      marketSteamHistory: {}
     };
     const logs = [];
     LC.configure({
@@ -344,6 +354,23 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.equal(state.betLedger[0].odds, 165);
     assert.equal(state.betLedger[0].stakeUnits, 0.9);
     assert.ok(state.betLedger[0].selection.includes("LAL"));
+    assert.equal(state.betLedger[0].eventId, "g1");
+    assert.equal(state.betLedger[0].engineVersion, "test-v1");
+    assert.equal(state.betLedger[0].quote.synchronizedPair, true);
+    assert.equal(state.betLedger[0].quote.providerTimestamp, quoteTs);
+    assert.ok(state.betLedger[0].marketProbability > 0 && state.betLedger[0].marketProbability < 1);
+
+    // Ineligible, PASS, and zero-stake market picks must not enter the ledger.
+    matchup = { ...matchup, sizingEligible: false };
+    click();
+    assert.equal(state.betLedger.length, 1, "Ineligible quote must not create a bet");
+    matchup = { ...matchup, sizingEligible: true, mlSignal: "PASS" };
+    click();
+    assert.equal(state.betLedger.length, 1, "PASS signal must not create a bet");
+    matchup = { ...matchup, mlSignal: "PLAY", mlKelly: 0 };
+    click();
+    assert.equal(state.betLedger.length, 1, "Zero Kelly must not become a 0.25u bet");
+    matchup = { ...matchup, mlKelly: 0.9 };
 
     matchup = { ...matchup, mlRecOdds: null };
     click();

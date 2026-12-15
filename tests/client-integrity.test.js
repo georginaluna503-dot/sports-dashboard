@@ -174,20 +174,41 @@ test("prop history must be timestamped and available before prediction time", ()
   assert.equal(untimestamped.count, 0);
   const mixed = BT.runPropBacktest([
     {
-      actual: 12, line: 10.5, predictionAt: 50000,
+      actual: 12, line: 10.5, predictionAt: 50000, eventId: "target-game",
       history: [
-        { value: 8, availableAt: 10000 },
-        { value: 10, availableAt: 20000 }
+        { value: 8, eventId: "prior-1", observedAt: 10000, availableAt: 10000 },
+        { value: 10, eventId: "prior-2", observedAt: 20000, availableAt: 20000 }
       ]
     },
     {
-      actual: 12, line: 10.5, predictionAt: 50000,
+      actual: 12, line: 10.5, predictionAt: 50000, eventId: "target-game",
       history: [
-        { value: 8, availableAt: 10000 },
-        { value: 9, availableAt: 60000 },
-        { value: 10, availableAt: 70000 }
+        { value: 8, eventId: "prior-1", observedAt: 10000, availableAt: 10000 },
+        { value: 9, eventId: "prior-2", observedAt: 60000, availableAt: 60000 },
+        { value: 10, eventId: "prior-3", observedAt: 70000, availableAt: 70000 }
       ]
     }
   ]);
   assert.equal(mixed.count, 1);
+  // Same-event observations and missing observation time are not prior evidence.
+  const sameEvent = BT.runPropBacktest([
+    {
+      actual: 12, line: 10.5, predictionAt: 50000, eventId: "target-game",
+      history: [
+        { value: 8, eventId: "target-game", observedAt: 10000, availableAt: 10000 },
+        { value: 10, eventId: "priorp", observedAt: 20000, availableAt: 20000 }
+      ]
+    }
+  ]);
+  assert.equal(sameEvent.count, 0);
+  const noObserved = BT.runPropBacktest([
+    {
+      actual: 12, line: 10.5, predictionAt: 50000, eventId: "target-game",
+      history: [
+        { value: 8, eventId: "prior-1", availableAt: 10000 },
+        { value: 10, eventId: "prior-2", availableAt: 20000 }
+      ]
+    }
+  ]);
+  assert.equal(noObserved.count, 0);
 });

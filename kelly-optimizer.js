@@ -1,5 +1,6 @@
 (function (root) {
   "use strict";
+  // observed-market-integrity-v1
 
   const LW_SHRINK = 0.85;
   const MACRO_SP_CORR = Number((0.04 * LW_SHRINK).toFixed(4));
@@ -100,12 +101,14 @@
       if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(maxGrossExposure) || maxGrossExposure <= 0) return [];
       mult = Math.min(1, mult); maxGrossExposure = Math.min(1, maxGrossExposure);
       const active = (Array.isArray(bets) ? bets : []).filter(b =>
-        b && Number.isFinite(b.ev) && b.ev > 0 &&
+        b && b.missingModelData !== true && b.missingMarketData !== true &&
+        b.sizingEligible !== false &&
+        Number.isFinite(b.ev) && b.ev > 0 &&
         Number.isFinite(b.prob) && b.prob > 0.01 && b.prob < 0.99 &&
-        Number.isFinite(b.odds) && b.odds !== 0 &&
-        b.missingModelData !== true && b.missingMarketData !== true &&
-        (b.posteriorSd == null ||
-          (Number.isFinite(b.posteriorSd) && b.posteriorSd >= 0))
+        Number.isFinite(b.odds) && Math.abs(b.odds) >= 100 &&
+        (b.posteriorSd === undefined ||
+          (typeof b.posteriorSd === "number" &&
+           Number.isFinite(b.posteriorSd) && b.posteriorSd >= 0))
       );
       if (!active.length) return [];
       const n = active.length;
@@ -124,10 +127,12 @@
         const decVal = decimalFromAmerican(active[i].odds);
         const decB = Number.isFinite(decVal) ? Math.max(0.05, decVal - 1) : 0.05;
         const age = active[i].quoteAgeMin;
-        const quoteAgeMin =
-          typeof age === "number" && Number.isFinite(age) && age >= 0
-            ? age : 62.5; // Unknown age receives maximum existing haircut.
-        const stalenessHaircut = Math.min(0.025, quoteAgeMin * 0.0004);
+        const knownAge = typeof age === "number" &&
+          Number.isFinite(age) && age >= 0;
+        const quoteAgeMin = knownAge ? age : null;
+        const stalenessHaircut = knownAge
+          ? Math.min(0.025, quoteAgeMin * 0.0004)
+          : 0.025;
         const isPropBet = Boolean(active[i].player);
         const hasLiquidityScale = active[i].liquidityScale !== undefined && active[i].liquidityScale !== null && active[i].liquidityScale !== "";
         const liquidityScale = hasLiquidityScale && Number.isFinite(Number(active[i].liquidityScale))
@@ -146,7 +151,7 @@
         // quotes or adverse ledger feedback must remove a bet.
         mu[i] = rawMu - stalenessHaircut - edgeHaircut;
         const impactPenalty = (1 / liquidityScale - 1) * 0.15;
-        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd ?? 0.04, 2) * decB * decB) * (1 + impactPenalty);
+        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd === undefined ? 0.04 : active[i].posteriorSd, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
         const capLimit = isPropBet && hasLiquidityScale ? 0.045 * liquidityScale : 0.08;
         fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult * dampener), 0, capLimit);

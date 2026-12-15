@@ -265,7 +265,164 @@
     return evaluate(bundle.records, bundle.options);
   }
 
+  function parseAuditTime(v) {
+    if (typeof v === "number" && finite(v) && v > 0) return v;
+    if (typeof v === "string" && v.trim()) {
+      const ms = Date.parse(v);
+      return finite(ms) && ms > 0 ? ms : null;
+    }
+    return null;
+  }
+
+  function finiteOrNull(v) {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return finite(n) ? n : null;
+  }
+
+  function twoWayMarketProbability(homeOdds, awayOdds) {
+    const decHome = decimalOdds(homeOdds);
+    const decAway = decimalOdds(awayOdds);
+    if (decHome === null || decAway === null) return null;
+    const pHome = 1 / decHome, pAway = 1 / decAway;
+    const sum = pHome + pAway;
+    if (!(sum > 0)) return null;
+    return { home: pHome / sum, away: pAway / sum };
+  }
+
+  /**
+   * Build frozen audit records from saved MARKET ledger picks and game scores.
+   * Missing provenance stays missing (null / empty); the evaluator rejects it.
+   */
+  function recordsFromLedger(ledger, scores = [], options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const now = finite(opts.now) && opts.now > 0 ? opts.now : Date.now();
+    const scoreList = Array.isArray(scores) ? scores : [];
+    const scoreByKey = new Map();
+    for (const g of scoreList) {
+      if (!g || typeof g !== "object") continue;
+      if (g.id !== undefined && g.id !== null) scoreByKey.set(String(g.id), g);
+      if (g.espnEventId !== undefined && g.espnEventId !== null) {
+        scoreByKey.set("espn:" + String(g.espnEventId), g);
+      }
+    }
+    const lookupScore = b => {
+      if (!b) return null;
+      return scoreByKey.get(String(b.gameId ?? "")) ||
+        scoreByKey.get("espn:" + String(b.eventId ?? "")) ||
+        scoreByKey.get("espn:" + String(b.espnEventId ?? "")) || null;
+    };
+    const isConcluded = g => {
+      if (!g) return false;
+      if (g.completed === true) return true;
+      const st = String(g.statusState || g.status || "").toLowerCase();
+      return st === "post" || st === "final" || st === "completed" || /\b(final|completed)\b/.test(st);
+    };
+    const records = [];
+    const list = Array.isArray(ledger) ? ledger : [];
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (!b || typeof b !== "object") continue;
+      if (String(b.type || "").toUpperCase() !== "MARKET") continue;
+      const g = lookupScore(b);
+      const quoteIn = b.quote && typeof b.quote === "object" ? b.quote : null;
+      const side = typeof b.side === "string" ? b.side.trim().toUpperCase() : null;
+      const rawMarket = quoteIn && typeof quoteIn.market === "string" && quoteIn.market.trim()
+        ? quoteIn.market.trim()
+        : (typeof b.market === "string" && b.market.trim() ? b.market.trim() : null);
+      const market = rawMarket && /^(moneyline|ml|moneyline-two-way)$/i.test(rawMarket)
+        ? "moneyline-two-way"
+        : (rawMarket || (String(b.sport || g?.sport || "").toLowerCase() === "soccer"
+          ? "moneyline-three-way" : "moneyline-two-way"));
+      const eventIdRaw = b.eventId ?? b.gameId ?? quoteIn?.eventId ?? null;
+      const eventId = eventIdRaw === null || eventIdRaw === undefined || eventIdRaw === ""
+        ? null : String(eventIdRaw);
+      const predictionAt = parseAuditTime(b.predictionAt) ?? parseAuditTime(b.createdAt);
+      const kickoffAt = parseAuditTime(b.kickoffAt) ?? parseAuditTime(g?.startTimestamp);
+      let outcome = b.outcome === 0 || b.outcome === 1 ? b.outcome : null;
+      const status = String(b.status || "").toUpperCase();
+      if (outcome === null && status === "WIN") outcome = 1;
+      if (outcome === null && status === "LOSS") outcome = 0;
+      if (outcome === null && side && (side === "HOME" || side === "AWAY") && isConcluded(g)) {
+        const hs = Number(g.homeScore), as = Number(g.awayScore);
+        if (finite(hs) && finite(as) && hs !== as) {
+          outcome = side === "HOME" ? (hs > as ? 1 : 0) : (as > hs ? 1 : 0);
+        }
+      }
+      let outcomeAvailableAt = parseAuditTime(b.outcomeAvailableAt) ??
+        parseAuditTime(g?.outcomeAvailableAt) ?? parseAuditTime(g?.completedAt) ??
+        parseAuditTime(g?.endTimestamp) ?? parseAuditTime(g?.statusUpdatedAt);
+      if (outcomeAvailableAt === null && outcome !== null && isConcluded(g)) {
+        outcomeAvailableAt = now;
+      }
+      let quote = null;
+      if (quoteIn) {
+        quote = {
+          eventId: typeof quoteIn.eventId === "string" && quoteIn.eventId.trim()
+            ? quoteIn.eventId : (quoteIn.eventId === null || quoteIn.eventId === undefined ? null : String(quoteIn.eventId)),
+          book: typeof quoteIn.book === "string" ? quoteIn.book : null,
+          market: typeof quoteIn.market === "string" ? quoteIn.market : null,
+          synchronizedPair: quoteIn.synchronizedPair === true,
+          homeOdds: finiteOrNull(quoteIn.homeOdds),
+          awayOdds: finiteOrNull(quoteIn.awayOdds),
+          capturedAt: parseAuditTime(quoteIn.capturedAt),
+          providerTimestamp: parseAuditTime(quoteIn.providerTimestamp)
+        };
+      }
+      let inputs = [];
+      if (Array.isArray(b.inputs) && b.inputs.length) {
+        inputs = b.inputs.map(inp => (inp && typeof inp === "object" ? {
+          source: typeof inp.source === "string" ? inp.source : null,
+          availableAt: parseAuditTime(inp.availableAt),
+          capturedAt: parseAuditTime(inp.capturedAt)
+        } : { source: null, availableAt: null, capturedAt: null }));
+      } else if (quote && (quote.providerTimestamp !== null || quote.capturedAt !== null)) {
+        inputs = [{
+          source: quote.book || "ledger-quote",
+          availableAt: quote.providerTimestamp,
+          capturedAt: quote.capturedAt ?? quote.providerTimestamp
+        }];
+      }
+      let marketProbability = finiteOrNull(b.marketProbability);
+      if (marketProbability === null && quote) {
+        const nv = twoWayMarketProbability(quote.homeOdds, quote.awayOdds);
+        if (nv) {
+          marketProbability = side === "HOME" ? nv.home : (side === "AWAY" ? nv.away : null);
+        }
+      }
+      const engineVersionRaw = b.engineVersion;
+      const engineVersion = typeof engineVersionRaw === "string" && engineVersionRaw.trim()
+        ? engineVersionRaw.trim()
+        : (typeof engineVersionRaw === "number" && finite(engineVersionRaw) ? String(engineVersionRaw) : null);
+      records.push({
+        id: b.id === null || b.id === undefined ? null : String(b.id),
+        eventId,
+        engineVersion,
+        predictionAt,
+        kickoffAt,
+        outcomeAvailableAt,
+        market,
+        side,
+        modelProbability: finiteOrNull(b.modelProbability ?? b.modelProb),
+        marketProbability,
+        outcome,
+        missingModelData: b.missingModelData === true,
+        inputs,
+        quote
+      });
+    }
+    return records;
+  }
+
+  function createLedgerBundle(ledger, scores = [], settings = {}, evidence = {}, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const { now, ...bundleOptions } = opts;
+    const records = recordsFromLedger(ledger, scores, { now });
+    return createBundle(records, settings, evidence, bundleOptions);
+  }
+
   return {
-    validateRecord, evaluate, releaseGates, createBundle, replayBundle
+    validateRecord, evaluate, releaseGates, createBundle, replayBundle,
+    recordsFromLedger, createLedgerBundle
   };
 });

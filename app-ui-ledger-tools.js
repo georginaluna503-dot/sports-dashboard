@@ -29,7 +29,8 @@
       renderAll,
       renderBetLedger,
       downloadJsonFile,
-      logTerminal
+      logTerminal,
+      getEngineVersion
     } = ctx;
 
     const controller = (typeof window !== "undefined" && window.LedgerController) ? window.LedgerController : null;
@@ -50,7 +51,8 @@
           renderAll,
           renderBetLedger,
           downloadJsonFile,
-          logTerminal
+          logTerminal,
+          getEngineVersion
         });
       }
       if (typeof controller.init === "function") controller.init();

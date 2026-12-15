@@ -16,6 +16,23 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(_GOLF, _PROPS) {
   "use strict";
+  // observed-market-integrity-v1
+  const MI = typeof module === "object" && module.exports
+    ? require("./market-integrity.js")
+    : (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) ||
+      (typeof window !== "undefined" && window.MarketIntegrity) || null;
+  function observedConsensusFromQuotes(quotes, opts) {
+    if (!MI || typeof MI.observedConsensus !== "function") return null;
+    try { return MI.observedConsensus(quotes, opts); } catch (_) { return null; }
+  }
+  function observedQuoteAgeMinutes(value) {
+    if (!MI || typeof MI.sourceAgeMinutes !== "function") return null;
+    try { return MI.sourceAgeMinutes(value); } catch (_) { return null; }
+  }
+  function observedTimestamp(value) {
+    if (!MI || typeof MI.timestamp !== "function") return null;
+    try { return MI.timestamp(value); } catch (_) { return null; }
+  }
 
   function createEvaluation(ctx) {
   const {
@@ -124,7 +141,7 @@
     const books = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [];
     const sel = state.filters.sportsbook || "PRIMARY";
     const agg = resolveGameOddsConsensus(g, books);
-    if (!books.length) return { bookName: g.bookName || "ESPN BET", homeMl: g.homeMl, awayMl: g.awayMl, drawMl: g.drawMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder, oddsConsensus: agg };
+    if (!books.length) return { bookName: g.bookName || "ESPN BET", homeMl: g.homeMl, awayMl: g.awayMl, drawMl: g.drawMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder, sourceQuoteAt: g.sourceQuoteAt ?? null, oddsConsensus: agg };
     if (sel === "BEST") {
       // Best executable lines: home and away moneyline prices can come from different books.
       if (agg && Number.isFinite(Number(agg.bestExecutableHomeMl)) && Number.isFinite(Number(agg.bestExecutableAwayMl))) {
@@ -146,6 +163,10 @@
           }
         }
         const sameBook = agg.bestHomeBook && agg.bestAwayBook && agg.bestHomeBook === agg.bestAwayBook;
+        const homeTs = observedTimestamp(homeBookObj?.sourceQuoteAt);
+        const awayTs = observedTimestamp(awayBookObj?.sourceQuoteAt);
+        const bestSourceQuoteAt = homeTs !== null && awayTs !== null
+          ? Math.min(homeTs, awayTs) : null;
         return {
           ...primary,
           bookName: sameBook ? `${agg.bestHomeBook} (Best)` : `Best Lines (${agg.bestHomeBook || "?"} / ${agg.bestAwayBook || "?"})`,
@@ -155,6 +176,8 @@
           awayMlBook: agg.bestAwayBook || null,
           homeMlBookId: homeBookObj?.providerId || null,
           awayMlBookId: awayBookObj?.providerId || null,
+          sourceQuoteAt: bestSourceQuoteAt,
+          synchronizedPair: Boolean(sameBook && bestSourceQuoteAt !== null),
           spread: targetSpread,
           homeSpreadOdds,
           awaySpreadOdds,
@@ -228,40 +251,58 @@
       nvAway = clampProb(pA3 + 0.5 * pD3);
       soccer3Way = { pH3, pD3, pA3 };
     }
-    // One unified multi-book consensus object drives probabilities, dispersion,
-    // labels, and best executable lines. Primary source is the inverse-overround
-    // weighted multi-book aggregate; the synthetic sharp consensus is the
-    // fallback when the aggregate module is unavailable or cannot form a group.
+    // Only real, complete, source-timestamped book tuples can form consensus.
+    // Aggregate provider metadata remains available for best-line execution,
+    // but it never supplies model or market probabilities.
     let sharpBaseProbHome = nvHome;
     let mlConsensus = null;
     const allBooks = Array.isArray(g.allOdds) ? g.allOdds : [];
     const oddsConsensus = line.oddsConsensus || resolveGameOddsConsensus(g, allBooks);
-    const aggHasValid = Boolean(
-      oddsConsensus && Number(oddsConsensus.providerCount) >= 2 &&
-      Number.isFinite(Number(oddsConsensus.consensusHomeProb)) &&
-      (g.sport !== "soccer" || (Number.isFinite(Number(oddsConsensus.consensusDrawProb)) && Number(oddsConsensus.consensusDrawProb) > 0))
-    );
-    if (aggHasValid) {
-      const pHomeCons = clampProb(Number(oddsConsensus.consensusHomeProb));
-      const pAwayCons = Number.isFinite(Number(oddsConsensus.consensusAwayProb)) ? clampProb(Number(oddsConsensus.consensusAwayProb)) : clampProb(1 - pHomeCons);
-      const pDrawCons = g.sport === "soccer" ? clampProb(Number(oddsConsensus.consensusDrawProb)) : null;
-      sharpBaseProbHome = clampProb(g.sport === "soccer"
-        ? (soccerPointsFromWin ? soccerPointsFromWin(pHomeCons, pDrawCons) : pHomeCons + 0.5 * pDrawCons)
-        : pHomeCons);
-      const dispSdRaw = Number(oddsConsensus.dispersionStdProb ?? oddsConsensus.marketDispersionSd ?? (Number.isFinite(Number(oddsConsensus.dispersionBps)) ? Number(oddsConsensus.dispersionBps) / 10000 : NaN));
-      const dispSd = Number.isFinite(dispSdRaw) ? dispSdRaw : 0;
-      const dispBpsRaw = Number(oddsConsensus.dispersionBps);
-      const dispBps = Number.isFinite(dispBpsRaw) ? dispBpsRaw : Math.round(dispSd * 10000);
-      const effHold = Number.isFinite(Number(oddsConsensus.effectiveHold)) ? Number(oddsConsensus.effectiveHold) : null;
+    const mlQuotes = allBooks
+      .filter(bk => bk && Number.isFinite(Number(bk.homeMl)) && Math.abs(Number(bk.homeMl)) >= 100 &&
+        Number.isFinite(Number(bk.awayMl)) && Math.abs(Number(bk.awayMl)) >= 100)
+      .map(bk => {
+        const q = {
+          book: bk.providerName || bk.book || "Book",
+          bookId: String(bk.providerId ?? bk.bookId ?? bk.providerName ?? bk.book ?? "").trim(),
+          providerName: bk.providerName || bk.book || "",
+          marketKey: `${g.id}|ML|FULL|${g.sport === "soccer" ? "3WAY" : "2WAY"}`,
+          sourceQuoteAt: bk.sourceQuoteAt,
+          isSynthetic: bk.isSynthetic === true,
+          odds: [bk.homeMl, bk.awayMl]
+        };
+        if (g.sport === "soccer") {
+          const dMl = parseFloat(bk.drawMl);
+          if (Number.isFinite(dMl) && Math.abs(dMl) >= 100) q.odds = [bk.homeMl, dMl, bk.awayMl];
+        }
+        return q;
+      });
+    const cons = observedConsensusFromQuotes(mlQuotes, {
+      expectedOutcomes: g.sport === "soccer" ? 3 : 2
+    });
+    if (cons && cons.bookCount >= 2) {
+      const homeWinCons = clampProb(cons.consensusProbs[0]);
+      const pHomeCons = homeWinCons;
+      const pDrawCons = g.sport === "soccer" ? clampProb(cons.consensusProbs[1]) : null;
+      const pAwayCons = clampProb(g.sport === "soccer" ? cons.consensusProbs[2] : cons.consensusProbs[1]);
+      if (g.sport === "soccer") {
+        sharpBaseProbHome = clampProb(soccerPointsFromWin
+          ? soccerPointsFromWin(homeWinCons, pDrawCons)
+          : clampProb(homeWinCons + 0.5 * pDrawCons));
+      } else {
+        sharpBaseProbHome = homeWinCons;
+      }
+      const dispSd = Number(cons.marketDispersionSd) || 0;
       mlConsensus = {
-        ...oddsConsensus,
-        source: "multi_book_ldw_devig",
-        synthetic: true,
-        label: "Multi-book consensus (LDW de-vig, synthetic, not live Pinnacle)",
-        shortLabel: "Synthetic consensus (not live Pinnacle)",
-        isSynthetic: true,
-        bookCount: Number(oddsConsensus.providerCount),
-        providerCount: Number(oddsConsensus.providerCount),
+        ...cons,
+        source: "observed_multi_book_consensus",
+        synthetic: false,
+        label: "Observed multi-book consensus",
+        shortLabel: "Observed consensus",
+        isSynthetic: false,
+        verifiedObserved: true,
+        bookCount: cons.bookCount,
+        providerCount: cons.bookCount,
         consensusHomeProb: pHomeCons,
         consensusAwayProb: pAwayCons,
         consensusDrawProb: pDrawCons,
@@ -270,67 +311,16 @@
         multiBookConsensusHomeProb: pHomeCons,
         marketDispersionSd: dispSd,
         dispersionStdProb: dispSd,
-        dispersionBps: dispBps,
-        effectiveHold: effHold,
-        bestExecutableHomeMl: line.bestExecutableHomeMl ?? oddsConsensus.bestExecutableHomeMl ?? null,
-        bestExecutableAwayMl: line.bestExecutableAwayMl ?? oddsConsensus.bestExecutableAwayMl ?? null,
-        bestHomeBook: line.homeMlBook || oddsConsensus.bestHomeBook || null,
-        bestAwayBook: line.awayMlBook || oddsConsensus.bestAwayBook || null
+        dispersionBps: Math.round(dispSd * 10000),
+        effectiveHold: Number.isFinite(Number(cons.effectiveHold)) ? Number(cons.effectiveHold) : null,
+        sourceQuoteAt: cons.sourceQuoteAt,
+        quoteSkewMs: cons.quoteSkewMs,
+        bookIds: cons.bookIds,
+        bestExecutableHomeMl: line.bestExecutableHomeMl ?? oddsConsensus?.bestExecutableHomeMl ?? null,
+        bestExecutableAwayMl: line.bestExecutableAwayMl ?? oddsConsensus?.bestExecutableAwayMl ?? null,
+        bestHomeBook: line.homeMlBook || oddsConsensus?.bestHomeBook || null,
+        bestAwayBook: line.awayMlBook || oddsConsensus?.bestAwayBook || null
       };
-    }
-    if (!mlConsensus && allBooks.length > 1 && typeof computeSyntheticPinnacleConsensus === "function") {
-      const quotes = allBooks
-        .filter(bk => bk && Number.isFinite(Number(bk.homeMl)) && Number(bk.homeMl) !== 0 && Number.isFinite(Number(bk.awayMl)) && Number(bk.awayMl) !== 0)
-        .map(bk => {
-          const q = { book: bk.providerName || bk.book || "Book", homeOdds: bk.homeMl, awayOdds: bk.awayMl };
-          if (g.sport === "soccer") {
-            const dMl = parseFloat(bk.drawMl ?? line.drawMl ?? g.drawMl);
-            if (Number.isFinite(dMl) && dMl !== 0) q.odds = [bk.homeMl, dMl, bk.awayMl];
-          }
-          return q;
-        });
-      const cons = computeSyntheticPinnacleConsensus(quotes);
-      if (cons && cons.bookCount >= 2) {
-        const homeWinCons = clampProb(cons.consensusProbs[0]);
-        let pHomeCons = homeWinCons;
-        let pAwayCons = clampProb(cons.consensusProbs[1]);
-        let pDrawCons = null;
-        if (g.sport === "soccer") {
-          const pDrawRaw = cons.consensusProbs.length >= 3 ? cons.consensusProbs[1] : (soccer3Way ? soccer3Way.pD3 : 0);
-          pDrawCons = (soccer3Way || cons.consensusProbs.length >= 3) ? clampProb(pDrawRaw) : null;
-          pAwayCons = clampProb(cons.consensusProbs.length >= 3 ? cons.consensusProbs[2] : cons.consensusProbs[1]);
-          sharpBaseProbHome = clampProb((soccer3Way || cons.consensusProbs.length >= 3)
-            ? (soccerPointsFromWin ? soccerPointsFromWin(homeWinCons, pDrawCons) : clampProb(homeWinCons + 0.5 * pDrawCons))
-            : homeWinCons);
-        } else {
-          sharpBaseProbHome = homeWinCons;
-        }
-        const dispSd = Number(cons.marketDispersionSd) || 0;
-        mlConsensus = {
-          ...cons,
-          source: "synthetic_pinnacle_fallback",
-          synthetic: true,
-          label: "Synthetic sharp consensus (not live Pinnacle)",
-          shortLabel: "Synthetic consensus (not live Pinnacle)",
-          isSynthetic: true,
-          bookCount: cons.bookCount,
-          providerCount: cons.bookCount,
-          consensusHomeProb: pHomeCons,
-          consensusAwayProb: pAwayCons,
-          consensusDrawProb: pDrawCons,
-          consensusProbs: pDrawCons !== null ? [pHomeCons, pDrawCons, pAwayCons] : [pHomeCons, pAwayCons],
-          probabilities: pDrawCons !== null ? { home: pHomeCons, draw: pDrawCons, away: pAwayCons } : { home: pHomeCons, away: pAwayCons },
-          multiBookConsensusHomeProb: pHomeCons,
-          marketDispersionSd: dispSd,
-          dispersionStdProb: dispSd,
-          dispersionBps: Math.round(dispSd * 10000),
-          effectiveHold: Number.isFinite(Number(cons.effectiveHold)) ? Number(cons.effectiveHold) : null,
-          bestExecutableHomeMl: line.bestExecutableHomeMl ?? oddsConsensus?.bestExecutableHomeMl ?? null,
-          bestExecutableAwayMl: line.bestExecutableAwayMl ?? oddsConsensus?.bestExecutableAwayMl ?? null,
-          bestHomeBook: line.homeMlBook || oddsConsensus?.bestHomeBook || null,
-          bestAwayBook: line.awayMlBook || oddsConsensus?.bestAwayBook || null
-        };
-      }
     }
     const bestExecutableHomeMl = line.bestExecutableHomeMl ?? mlConsensus?.bestExecutableHomeMl ?? (oddsConsensus ? oddsConsensus.bestExecutableHomeMl : null);
     const bestExecutableAwayMl = line.bestExecutableAwayMl ?? mlConsensus?.bestExecutableAwayMl ?? (oddsConsensus ? oddsConsensus.bestExecutableAwayMl : null);
@@ -339,7 +329,8 @@
     return {
       line, effHomeMl, effAwayMl, effHomeSpread, hasMlLine, effHomeSpOdds, effAwaySpOdds,
       nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks,
-      oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook
+      oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook,
+      sourceQuoteAt: line.sourceQuoteAt ?? null
     };
   }
 
@@ -418,8 +409,8 @@
   function updatePregameSnapshotAndSteam({ g, allBooks, hasMlLine, effHomeMl, effAwayMl, effHomeSpread, mlHomeProb }) {
     let steamInfo = { steamDetected: false, deltaImpliedProb: 0, direction: "NEUTRAL", booksMoved: 0 };
     if (!(g.id && Number.isFinite(Number(effHomeMl)) && Number.isFinite(Number(effAwayMl)))) return steamInfo;
-    if (!state.pregameSnapshots) state.pregameSnapshots = {};
-    let snap = state.pregameSnapshots[g.id];
+    if (!state.marketSteamHistory) state.marketSteamHistory = {};
+    let snap = state.marketSteamHistory[g.id];
     const tsNow = Date.now();
     // Market steam uses the de-vigged market probability from book quotes, never the model probability.
     const [mktNvAway, mktNvHome] = hasMlLine ? noVigTwoWay(effAwayMl, effHomeMl) : [null, null];
@@ -436,7 +427,7 @@
         closeHomeMl: effHomeMl, closeAwayMl: effAwayMl, closeSpread: effHomeSpread,
         modelProbHome: mlHomeProb, capturedAt: tsNow, history: [], books: booksNow
       };
-      state.pregameSnapshots[g.id] = snap;
+      state.marketSteamHistory[g.id] = snap;
     } else if (!g.completed && (!g.statusState || g.statusState === "pre")) {
       snap.closeHomeMl = effHomeMl; snap.closeAwayMl = effAwayMl; snap.closeSpread = effHomeSpread;
       snap.modelProbHome = mlHomeProb;
@@ -470,7 +461,8 @@
     const {
       line, effHomeMl, effAwayMl, effHomeSpread, hasMlLine, effHomeSpOdds, effAwaySpOdds,
       nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks,
-      oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook
+      oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook,
+      sourceQuoteAt
     } = resolveMatchupMarketLines(g);
     const sim = runEnsembleSimulationForMatchup({
       awayName: g.awayFull || g.away, homeName: g.homeFull || g.home,
@@ -528,16 +520,31 @@
     let [nvSpAway, nvSpHome] = noVigTwoWay(aSpOdds, hSpOdds);
     const hasSpreadLine = Number.isFinite(hSpOdds) && hSpOdds !== 0 && Number.isFinite(aSpOdds) && aSpOdds !== 0 && effHomeSpread !== null && effHomeSpread !== undefined && effHomeSpread !== "" && Number.isFinite(Number(effHomeSpread));
     let spreadConsensus = null;
-    if (hasSpreadLine && allBooks.length > 1 && typeof computeSyntheticPinnacleConsensus === "function") {
+    if (hasSpreadLine && allBooks.length > 1) {
       const spreadQuotes = allBooks
         .filter(bk => bk && bk.spread !== null && bk.spread !== undefined && Number.isFinite(Number(bk.spread)) && Math.abs(Number(bk.spread) - Number(effHomeSpread)) < 1e-6
-          && Number.isFinite(Number(bk.homeSpreadOdds)) && Number(bk.homeSpreadOdds) !== 0 && Number.isFinite(Number(bk.awaySpreadOdds)) && Number(bk.awaySpreadOdds) !== 0)
-        .map(bk => ({ book: bk.providerName || bk.book || "Book", homeOdds: bk.homeSpreadOdds, awayOdds: bk.awaySpreadOdds }));
-      const spCons = computeSyntheticPinnacleConsensus(spreadQuotes);
+          && Number.isFinite(Number(bk.homeSpreadOdds)) && Math.abs(Number(bk.homeSpreadOdds)) >= 100 && Number.isFinite(Number(bk.awaySpreadOdds)) && Math.abs(Number(bk.awaySpreadOdds)) >= 100)
+        .map(bk => ({
+          book: bk.providerName || bk.book || "Book",
+          bookId: String(bk.providerId ?? bk.bookId ?? bk.providerName ?? bk.book ?? "").trim(),
+          providerName: bk.providerName || bk.book || "",
+          marketKey: `${g.id}|SPREAD|FULL|${Number(effHomeSpread)}`,
+          sourceQuoteAt: bk.sourceQuoteAt,
+          isSynthetic: bk.isSynthetic === true,
+          odds: [bk.homeSpreadOdds, bk.awaySpreadOdds]
+        }));
+      const spCons = observedConsensusFromQuotes(spreadQuotes);
       if (spCons && spCons.bookCount >= 2) {
-        nvSpHome = spCons.consensusProbs[0];
-        nvSpAway = spCons.consensusProbs[1];
-        spreadConsensus = { ...spCons, isSynthetic: true };
+        nvSpHome = clampProb(spCons.consensusProbs[0]);
+        nvSpAway = clampProb(spCons.consensusProbs[1]);
+        spreadConsensus = {
+          ...spCons,
+          isSynthetic: false,
+          synthetic: false,
+          verifiedObserved: true,
+          label: "Observed multi-book spread consensus",
+          shortLabel: "Observed spread consensus"
+        };
       }
     }
     const analyticSpHomeCov = hasSpreadLine ? (spreadCoverProb(Number(effHomeSpread), g.sport, sim.expectedMargin, sim.mktTotal) ?? 0.5) : 0.5;
@@ -592,35 +599,39 @@
     const steamInfo = updatePregameSnapshotAndSteam({
       g, allBooks, hasMlLine, effHomeMl, effAwayMl, effHomeSpread, mlHomeProb
     });
-    const quoteTs = Number(g.oddsUpdatedAt || g.oddsTs || 0);
-    const quoteRefTs = quoteTs > 0 ? quoteTs : (Number(state.lastUpdated) || 0);
-    const quoteAgeMin = quoteRefTs > 0 ? Math.max(0, Math.round((Date.now() - quoteRefTs) / 60000)) : null;
+    const quoteAgeMin = observedQuoteAgeMinutes(sourceQuoteAt);
+    const sourceQuoteVerified = quoteAgeMin !== null;
+    const sizingEligible = !missingModelData && sourceQuoteVerified &&
+      quoteAgeMin <= 2 && (hasMlLine || hasSpreadLine);
     const weakSingleBook = bookCount === 1;
     const weakSpreadSingle = hasSpreadLine && allBooks.length > 1 && validSpreadQuoteCount <= 1 && !spreadConsensus;
-    const weakStaleQuote = quoteAgeMin !== null && quoteAgeMin > 30;
+    const weakStaleQuote = quoteAgeMin === null || quoteAgeMin > 2;
     const evQuality = !(hasMlLine || hasSpreadLine) ? "NO_LINE" : ((weakSingleBook || weakSpreadSingle) ? "WEAK_SINGLE_BOOK" : (weakStaleQuote ? "WEAK_STALE_QUOTE" : "OK"));
-    const evQualityLabel = evQuality === "WEAK_SINGLE_BOOK" ? (weakSpreadSingle && !weakSingleBook ? "WEAK: spread quote single-book" : "WEAK: single book") : (evQuality === "WEAK_STALE_QUOTE" ? `WEAK: quote ${quoteAgeMin} min old` : (evQuality === "NO_LINE" ? "No line" : "OK"));
-    const singleHomeProb = oddsConsensus && Number.isFinite(Number(oddsConsensus.consensusHomeProb)) ? Number(oddsConsensus.consensusHomeProb) : nvHome;
-    const singleAwayProb = oddsConsensus && Number.isFinite(Number(oddsConsensus.consensusAwayProb)) ? Number(oddsConsensus.consensusAwayProb) : nvAway;
+    const evQualityLabel = evQuality === "WEAK_SINGLE_BOOK" ? (weakSpreadSingle && !weakSingleBook ? "WEAK: spread quote single-book" : "WEAK: single book") : (evQuality === "WEAK_STALE_QUOTE" ? (quoteAgeMin === null ? "WEAK: quote time unverified" : `WEAK: quote ${quoteAgeMin.toFixed(1)} min old`) : (evQuality === "NO_LINE" ? "No line" : "OK"));
+    const singleHomeProb = nvHome;
+    const singleAwayProb = nvAway;
     const singleDrawProb = soccer3Way ? soccer3Way.pD3 : null;
+    const verifiedMlBookCount = mlConsensus && mlConsensus.verifiedObserved ? mlConsensus.bookCount : 0;
     const unifiedConsensus = mlConsensus || {
-      source: "single_book",
+      source: "unverified_or_single_book",
       synthetic: false,
-      label: "Single-book line (no consensus)",
-      shortLabel: "Single book",
+      verifiedObserved: false,
+      label: "Consensus unavailable: unverified or insufficient book quotes",
+      shortLabel: "No observed consensus",
       isSynthetic: false,
-      bookCount,
-      providerCount: oddsConsensus?.providerCount ?? bookCount,
+      bookCount: verifiedMlBookCount,
+      providerCount: verifiedMlBookCount,
       consensusHomeProb: singleHomeProb,
       consensusAwayProb: singleAwayProb,
       consensusDrawProb: singleDrawProb,
       consensusProbs: singleDrawProb !== null ? [singleHomeProb, singleDrawProb, singleAwayProb] : [singleHomeProb, singleAwayProb],
       probabilities: singleDrawProb !== null ? { home: singleHomeProb, draw: singleDrawProb, away: singleAwayProb } : { home: singleHomeProb, away: singleAwayProb },
-      multiBookConsensusHomeProb: oddsConsensus && Number.isFinite(Number(oddsConsensus.consensusHomeProb)) ? Number(oddsConsensus.consensusHomeProb) : null,
+      multiBookConsensusHomeProb: null,
       marketDispersionSd: 0,
       dispersionStdProb: 0,
       dispersionBps: 0,
-      effectiveHold: oddsConsensus && Number.isFinite(Number(oddsConsensus.effectiveHold)) ? Number(oddsConsensus.effectiveHold) : null,
+      effectiveHold: null,
+      sourceQuoteAt: null,
       bestExecutableHomeMl: bestExecutableHomeMl ?? null,
       bestExecutableAwayMl: bestExecutableAwayMl ?? null,
       bestHomeBook: homeMlBook || null,
@@ -628,16 +639,17 @@
     };
     const consensusMetaObj = {
       ...unifiedConsensus,
-      bookCount: unifiedConsensus.bookCount || bookCount,
-      providerCount: unifiedConsensus.providerCount ?? (unifiedConsensus.bookCount || bookCount),
+      synthetic: false,
+      verifiedObserved: Boolean(mlConsensus && mlConsensus.verifiedObserved),
+      bookCount: unifiedConsensus.bookCount || 0,
+      providerCount: unifiedConsensus.providerCount ?? (unifiedConsensus.bookCount || 0),
       bestExecutableHomeMl: bestExecutableHomeMl ?? null,
       bestExecutableAwayMl: bestExecutableAwayMl ?? null,
       bestHomeBook: homeMlBook || null,
       bestAwayBook: awayMlBook || null
     };
-    const hasMlConsensus = Boolean(consensusMetaObj.bookCount >= 2);
     return {
-      ...g, missingModelData, actionable: !missingModelData && (hasMlLine || hasSpreadLine), dataValidityLabel: missingModelData ? "MISSING MATCHUP DATA" : "MODEL ESTIMATE", hasMlLine, hasSpreadLine, hasGameOu: totals.hasGameOu, totalIsEstimate: !totals.hasGameOu, bookName: line.bookName, mlOverroundPct, highVigWarning, gameDateTime: fmtGameDateTime(g.startTimestamp, g.date, g.status),
+      ...g, missingModelData, actionable: sizingEligible, sizingEligible, sourceQuoteVerified, sourceQuoteAt: sourceQuoteAt ?? null, engineVersion: String(getEngineVersion()), dataValidityLabel: missingModelData ? "MISSING MATCHUP DATA" : "MODEL ESTIMATE", hasMlLine, hasSpreadLine, hasGameOu: totals.hasGameOu, totalIsEstimate: !totals.hasGameOu, bookName: line.bookName, mlOverroundPct, highVigWarning, gameDateTime: fmtGameDateTime(g.startTimestamp, g.date, g.status),
       bookCount, quoteAgeMin, oddsSource: line.bookName || null, evQuality, evQualityLabel, weakEv: weakSingleBook || weakSpreadSingle || weakStaleQuote,
       consensusMeta: consensusMetaObj,
       oddsConsensusMeta: consensusMetaObj.bookCount >= 1 ? consensusMetaObj : null,
@@ -646,7 +658,7 @@
       ledgerEdgeHaircutProb: Number(bestLedgerAdj.edgeHaircutProb) || 0,
       ledgerKellyDampener: Number.isFinite(Number(bestLedgerAdj.kellyMultiplierDampener)) ? Number(bestLedgerAdj.kellyMultiplierDampener) : 1,
       ledgerFeedbackStatus: bestLedgerAdj.status || "default",
-      spreadConsensusMeta: spreadConsensus ? { synthetic: true, bookCount: spreadConsensus.bookCount, marketDispersionSd: spreadConsensus.marketDispersionSd } : null,
+      spreadConsensusMeta: spreadConsensus ? { synthetic: false, verifiedObserved: true, bookCount: spreadConsensus.bookCount, marketDispersionSd: spreadConsensus.marketDispersionSd, sourceQuoteAt: spreadConsensus.sourceQuoteAt ?? null, quoteSkewMs: spreadConsensus.quoteSkewMs ?? null, label: spreadConsensus.label, shortLabel: spreadConsensus.shortLabel } : null,
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
       sim, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw,
@@ -669,7 +681,7 @@
       b?.sport, b?.market, b?.betType, b?.type, b?.modelProb, b?.takenImpliedProb, b?.impliedProb,
       b?.odds, b?.closingOdds, b?.closingImpliedProb, b?.clvPct, b?.status, b?.outcome
     ])));
-    const cacheKey = isDefaultList ? `${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${_cacheContentSignature()}` : "";
+    const cacheKey = isDefaultList ? `${Math.floor(Date.now() / 15000)}|${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${_cacheContentSignature()}` : "";
     return { isDefaultList, cacheKey };
   }
 
@@ -681,10 +693,15 @@
     }
     const evaluated = (gamesList || []).filter(g => g && !isGameConcluded(g)).map(evaluateSingleMatchup);
     for (const m of evaluated) {
-      if (m.missingModelData) { m.mlSignal="PASS"; m.mlEv=m.spEv=m.bestEv=m.bestEdgePct=-99; m.bestKelly=m.singleKelly=0; m.actionable=false; }
+      if (m.missingModelData) { m.mlSignal="PASS"; m.mlEv=m.spEv=m.bestEv=m.bestEdgePct=-99; m.bestKelly=m.singleKelly=m.mlKelly=0; m.actionable=false; }
+      if (!m.sizingEligible) {
+        m.mlSignal = "PASS";
+        m.bestKelly = m.singleKelly = m.mlKelly = 0;
+        m.actionable = false;
+      }
       m.teamTotalSource="DERIVED_ESTIMATE_NOT_PRICED_MARKET";
     }
-    const mktPortInputs = evaluated.filter(m => m.bestEv > 0 && m.bestKelly > 0).map(m => {
+    const mktPortInputs = evaluated.filter(m => m.sizingEligible && m.bestEv > 0 && m.bestKelly > 0).map(m => {
       const bestIsSpread = m.spRecLine !== null && m.spEv > m.mlEv;
       return {
         id: m.id, gameId: m.id, sport: m.sport, market: bestIsSpread ? "SPREAD" : "ML",
@@ -694,6 +711,7 @@
         odds: bestIsSpread ? m.spRecOdds : m.mlRecOdds,
         ev: m.bestEv / 100, posteriorSd: 0.035,
         quoteAgeMin: m.quoteAgeMin,
+        sizingEligible: true,
         liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(m.bookCount) || 1)))
       };
     });

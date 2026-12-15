@@ -213,7 +213,7 @@ function loadAppUi(options = {}) {
     "kelly-optimizer.js", "import-export.js", "sport-models.js", "calibration.js",
     "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
     "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
-    "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js",
+    "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
     "quant-engine.js", "espn-historical-odds.js", "data-feeds.js",
     "compliance-credits.js", "backtest-harness.js", "research-audit.js",
     "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
@@ -256,8 +256,8 @@ function gameFixture(overrides = {}) {
     overUnder: 225.5,
     weather: { isIndoor: true },
     allOdds: [
-      { providerName: "DraftKings", awayMl: 160, homeMl: -190, spread: -4.5, homeSpreadOdds: -110, overUnder: 225.5 },
-      { providerName: "Pinnacle", awayMl: 170, homeMl: -200, spread: -5, homeSpreadOdds: -105, overUnder: 224.5 }
+      { providerName: "DraftKings", awayMl: 160, homeMl: -190, spread: -4.5, homeSpreadOdds: -110, overUnder: 225.5, sourceQuoteAt: Date.now() - 30000 },
+      { providerName: "Pinnacle", awayMl: 170, homeMl: -200, spread: -5, homeSpreadOdds: -105, overUnder: 224.5, sourceQuoteAt: Date.now() - 30000 }
     ],
     ...overrides
   };
@@ -297,6 +297,7 @@ function propFixture(overrides = {}) {
     signal: "OVER",
     hitRate: 65,
     evPct: 4.2,
+    sourceQuoteAt: Date.now() - 30000,
     ...overrides
   };
 }

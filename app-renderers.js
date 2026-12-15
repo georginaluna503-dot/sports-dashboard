@@ -54,6 +54,7 @@
     renderBetBetterPage: betbetter.renderBetBetterPage,
     renderDataSourcesTab: lab.renderDataSourcesTab,
     renderBacktestPanel: lab.renderBacktestPanel,
+    renderResearchAuditPanel: lab.renderResearchAuditPanel,
     renderLab: lab.renderLab,
     renderCharts: lab.renderCharts
   });

@@ -12,7 +12,7 @@ function loadEngine(customState = {}) {
   const state = {
     scores: [], props: [], futures: [], providers: [],
     betBetterRankings: [], betBetterPredictions: [], standings: [],
-    teamHistory: {}, leagueStats: {}, pregameSnapshots: {},
+    teamHistory: {}, leagueStats: {}, pregameSnapshots: {}, marketSteamHistory: {},
     filters: { sportsbook: "PRIMARY" },
     settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
     dataSettings: { minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: 250 },
@@ -27,7 +27,7 @@ function loadEngine(customState = {}) {
   for (const f of [
     "kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js",
     "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
-    "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "engine-evaluation.js",
+    "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
     "quant-engine.js"
   ]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox, { filename: f });
@@ -43,7 +43,7 @@ function loadEngine(customState = {}) {
 }
 
 function game(overrides = {}) {
-  return {
+  const g = {
     id: "g_base", sport: "basketball", league: "NBA",
     away: "LAL", awayFull: "Los Angeles Lakers",
     home: "BOS", homeFull: "Boston Celtics",
@@ -53,10 +53,17 @@ function game(overrides = {}) {
     homeSpreadOdds: -110, awaySpreadOdds: -110,
     ...overrides
   };
+  const quoteTs = Number.isFinite(Number(g.oddsUpdatedAt)) && Number(g.oddsUpdatedAt) > 0
+    ? Number(g.oddsUpdatedAt) : Date.now() - 30000;
+  if (Array.isArray(g.allOdds)) {
+    g.allOdds = g.allOdds.map(b => (b && typeof b === "object"
+      ? { sourceQuoteAt: quoteTs, ...b } : b));
+  }
+  return g;
 }
 
 describe("Institutional wiring suite", () => {
-  it("uses the synthetic sharp consensus for moneyline and same-spread consensus", () => {
+  it("uses observed source-timed consensus for moneyline and same-spread consensus", () => {
     const { QE } = loadEngine();
     const gMulti = game({
       id: "g_multi",
@@ -66,18 +73,25 @@ describe("Institutional wiring suite", () => {
       ]
     });
     const [row] = QE.evaluateAllMatchups([gMulti]);
-    assert.equal(row.consensusMeta.synthetic, true);
+    assert.equal(row.consensusMeta.synthetic, false);
+    assert.equal(row.consensusMeta.verifiedObserved, true);
     assert.equal(row.consensusMeta.bookCount, 2);
-    assert.match(row.consensusMeta.label, /Synthetic sharp consensus/);
+    assert.match(row.consensusMeta.label, /Observed multi-book consensus/);
     assert.ok(row.spreadConsensusMeta && row.spreadConsensusMeta.bookCount === 2);
+    assert.equal(row.spreadConsensusMeta.synthetic, false);
+    assert.equal(row.spreadConsensusMeta.verifiedObserved, true);
+    assert.equal(row.sizingEligible, true);
+    assert.equal(row.actionable, true);
     assert.equal(row.evQuality, "OK");
     assert.equal(row.weakEv, false);
 
-    const direct = QE.computeSyntheticPinnacleConsensus([
-      { book: "DraftKings", homeOdds: -190, awayOdds: 160 },
-      { book: "ESPN BET", homeOdds: -200, awayOdds: 170 }
+    const direct = require(path.join(root, "market-integrity.js")).observedConsensus([
+      { bookId: "DraftKings", marketKey: "g_multi|ML|FULL|2WAY", sourceQuoteAt: gMulti.allOdds[0].sourceQuoteAt, odds: [-190, 160] },
+      { bookId: "ESPN BET", marketKey: "g_multi|ML|FULL|2WAY", sourceQuoteAt: gMulti.allOdds[1].sourceQuoteAt, odds: [-200, 170] }
     ]);
+    assert.ok(direct && direct.verifiedObserved);
     assert.ok(Math.abs(row.consensusMeta.marketDispersionSd - direct.marketDispersionSd) < 1e-9);
+    assert.ok(Math.abs(row.consensusMeta.consensusHomeProb - direct.consensusProbs[0]) < 1e-12);
 
     const a = QE.evaluateAllMatchups([game({
       id: "g_cons_a", homeMl: -130, awayMl: 115,
@@ -99,20 +113,26 @@ describe("Institutional wiring suite", () => {
   it("marks single-book and stale lines as weak in matchup and prop evaluation", () => {
     const { QE, state } = loadEngine({ lastUpdated: Date.now() });
     const [single] = QE.evaluateAllMatchups([game({ id: "g_single" })]);
-    assert.equal(single.consensusMeta.bookCount, 1);
-    assert.match(single.consensusMeta.label, /Single-book line/);
+    assert.equal(single.consensusMeta.bookCount, 0);
+    assert.equal(single.consensusMeta.verifiedObserved, false);
+    assert.match(single.consensusMeta.label, /Consensus unavailable/);
+    assert.equal(single.sizingEligible, false);
+    assert.equal(single.mlSignal, "PASS");
     assert.equal(single.evQuality, "WEAK_SINGLE_BOOK");
     assert.equal(single.weakEv, true);
 
     state.lastUpdated = Date.now() - 45 * 60000;
+    const staleTs = Date.now() - 45 * 60000;
     const [stale] = QE.evaluateAllMatchups([game({
       id: "g_stale",
       allOdds: [
-        { providerName: "DraftKings", homeMl: -190, awayMl: 160, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110 },
-        { providerName: "ESPN BET", homeMl: -200, awayMl: 170, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -112 }
+        { providerName: "DraftKings", homeMl: -190, awayMl: 160, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110, sourceQuoteAt: staleTs },
+        { providerName: "ESPN BET", homeMl: -200, awayMl: 170, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -112, sourceQuoteAt: staleTs }
       ]
     })]);
-    assert.equal(stale.quoteAgeMin, 45);
+    assert.ok(stale.quoteAgeMin >= 44.9 && stale.quoteAgeMin <= 45.2);
+    assert.equal(stale.sourceQuoteVerified, true);
+    assert.equal(stale.sizingEligible, false);
     assert.equal(stale.evQuality, "WEAK_STALE_QUOTE");
     assert.equal(stale.weakEv, true);
 
@@ -138,9 +158,9 @@ describe("Institutional wiring suite", () => {
     assert.equal(bb.evQuality, "WEAK_SINGLE_BOOK");
     assert.equal(bb.dataSourceLabel, "BetBetter (imported JSON)");
 
-    const staleTs = Date.now() - 45 * 60000;
+    const stalePropTs = Date.now() - 45 * 60000;
     const staleProps = QE.buildEvaluatedProps([
-      { ...prop, quoteTs: staleTs },
+      { ...prop, quoteTs: stalePropTs },
       { ...prop, id: "dk1", sportsbook: "DraftKings", quoteTs: Date.now() }
     ]);
     assert.equal(staleProps.find(r => r.id === "pp1").evQuality, "WEAK_STALE_QUOTE");
@@ -215,7 +235,7 @@ describe("Institutional wiring suite", () => {
   it("records odds history and detects steam moves during evaluation", () => {
     const now = Date.now();
     const { QE, state } = loadEngine({
-      pregameSnapshots: {
+      marketSteamHistory: {
         g_steam: {
           openHomeMl: -150, openAwayMl: 130, openSpread: -3,
           closeHomeMl: -150, closeAwayMl: 130, closeSpread: -3,
@@ -231,8 +251,9 @@ describe("Institutional wiring suite", () => {
     assert.equal(row.steamDetected, true);
     assert.equal(row.steamDirection, "HOME_STEAM");
     assert.ok(row.steamDeltaProb > 0.015);
-    assert.ok(Array.isArray(state.pregameSnapshots.g_steam.history));
-    assert.ok(state.pregameSnapshots.g_steam.history.length >= 2);
+    assert.ok(Array.isArray(state.marketSteamHistory.g_steam.history));
+    assert.ok(state.marketSteamHistory.g_steam.history.length >= 2);
+    assert.equal(state.pregameSnapshots.g_steam, undefined, "Steam bookkeeping must stay out of settlement snapshots");
     // Market steam must not trigger from a model-probability change with unchanged odds.
     const { QE: QE2 } = loadEngine();
     const gId = "g_no_steam";
@@ -362,10 +383,13 @@ describe("Institutional wiring suite", () => {
     const fresh = QE.evaluateAllMatchups([game({ id: "g_kelly_live", allOdds: books, oddsUpdatedAt: now })])[0];
     QE.resetEngine();
     const stale = QE.evaluateAllMatchups([game({ id: "g_kelly_live", allOdds: books, oddsUpdatedAt: now - 60 * 60000 })])[0];
-    assert.equal(fresh.quoteAgeMin, 0);
-    assert.equal(stale.quoteAgeMin, 60);
+    assert.ok(fresh.quoteAgeMin >= 0 && fresh.quoteAgeMin < 1);
+    assert.ok(stale.quoteAgeMin >= 59.9 && stale.quoteAgeMin <= 60.2);
+    assert.equal(fresh.sizingEligible, true);
+    assert.equal(stale.sizingEligible, false);
     assert.ok(fresh.bestEv > 0 && fresh.bestKelly > 0, "Fresh prime-edge game must size above zero");
-    assert.ok(stale.bestKelly < fresh.bestKelly, `Stale quote must reduce matchup Kelly (${stale.bestKelly} vs ${fresh.bestKelly})`);
+    assert.ok(stale.bestKelly < fresh.bestKelly, `Stale quote must remove matchup Kelly (${stale.bestKelly} vs ${fresh.bestKelly})`);
+    assert.equal(stale.bestKelly, 0);
 
     const prop = {
       id: "pk1", gameId: "g_prop_kelly", sport: "basketball", league: "NBA",
@@ -597,7 +621,9 @@ describe("Institutional wiring suite", () => {
       home: "ARS", homeFull: "Arsenal", drawMl: 230, allOdds: books3, oddsUpdatedAt: Date.now(),
       homeSpread: -0.5, overUnder: 2.6, homeSpreadOdds: -110, awaySpreadOdds: -110
     })]);
-    assert.equal(soccerRow.consensusMeta.synthetic, true);
+    assert.equal(soccerRow.consensusMeta.synthetic, false);
+    assert.equal(soccerRow.consensusMeta.verifiedObserved, true);
+    assert.match(soccerRow.consensusMeta.label, /Observed multi-book consensus/);
     assert.ok(soccerRow.consensusMeta.effectiveHold > 0.025 && soccerRow.consensusMeta.effectiveHold < 0.08,
       `Soccer 3-way consensus hold must be realistic, got ${soccerRow.consensusMeta.effectiveHold}`);
   });

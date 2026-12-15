@@ -1036,7 +1036,7 @@ describe("App UI listeners (DOM stub)", () => {
     state.terminalLogs = [];
     state.betLedger = [];
 
-    // .btn-log-prop: open prop with a price logs at the larger of Kelly or 0.25u.
+    // .btn-log-prop: verified prop with a price logs its explicit Kelly stake.
     state.props = [propFixture({ id: "prop-1", gameId: "g-done", overOdds: -110, underOdds: null })];
     dispatch(getEl("propsTableBody"), "click", target(".btn-log-prop", { logPropId: "prop-1" }));
     assert.equal(state.betLedger.length, 1);

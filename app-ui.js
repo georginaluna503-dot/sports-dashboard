@@ -52,7 +52,7 @@
     ratingStore, clamp, canonicalTeamKey, canonicalPlayerKey, normalizePlayerStatKey,
     buildScoreLookupIndex, impliedProb, noVigTwoWay, buildTeamAndPropFeatureStore,
     evaluateAllProps, evaluateAllMatchups, isGameConcluded, isPropGameConcluded,
-    rebuildSpforgeAgg, runEspnCalibration, seedRatingsFromGames
+    rebuildSpforgeAgg, runEspnCalibration, seedRatingsFromGames, getEngineVersion
   } = QE;
 
   const {
@@ -77,7 +77,7 @@
     isGameLive, isGamePlayingSoon, renderMarketsTable, renderPropMarketPills, renderPropsTable,
     renderBetLedger, renderLiveScoresTab, renderCalendarTab, renderRecapAndStandingsTab,
     renderGolfTab, renderFuturesTab, renderBetBetterPage, renderDataSourcesTab,
-    renderBacktestPanel, renderLab, renderCharts
+    renderBacktestPanel, renderResearchAuditPanel, renderLab, renderCharts
   } = AR;
 
   const oddsModal = document.getElementById("oddsModal");
@@ -117,7 +117,7 @@
   const ledgerTools = window.AppUiLedgerTools.createLedgerTools(wire({
     getState: () => state, ratingStore, isGameConcluded, impliedProb, canonicalPlayerKey,
     normalizePlayerStatKey, evaluateAllMatchups, findPropByIdAnyStore, saveDataCache, renderAll,
-    renderBetLedger, downloadJsonFile, logTerminal
+    renderBetLedger, downloadJsonFile, logTerminal, getEngineVersion
   }));
   const { autoGradeBetLedger } = ledgerTools;
 
@@ -253,9 +253,9 @@
 
   const eventsControls = window.AppUiEventsControls.createControlBindings(wire({
     applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
-    cacheStore, clearDataCache, debounce, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
-    refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
-    renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
+    cacheStore, clearDataCache, debounce, downloadJsonFile, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
+    logTerminal, refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
+    renderResearchAuditPanel, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
     toggleAutoRefresh
   }));
   eventsControls.bindEvents();

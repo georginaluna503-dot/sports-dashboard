@@ -13,6 +13,15 @@
   "use strict";
   const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme } = core;
   const _CAL = calibration;
+  let _nodeAuditApi = null;
+  try {
+    if (typeof module === "object" && module.exports) _nodeAuditApi = require("./research-audit.js");
+  } catch (_) {}
+  function getResearchAuditApi() {
+    if (typeof window !== "undefined" && window.ResearchAudit) return window.ResearchAudit;
+    if (typeof globalThis !== "undefined" && globalThis.ResearchAudit) return globalThis.ResearchAudit;
+    return _nodeAuditApi;
+  }
 
   let chartProbOutcome = null;
   let chartModelVsMarket = null;
@@ -191,9 +200,64 @@
     }
   }
 
+  function renderResearchAuditPanel() {
+    const host = document.getElementById("researchAuditSummary");
+    if (!host) return;
+    const state = getState();
+    const audit = getResearchAuditApi();
+    if (!audit || typeof audit.recordsFromLedger !== "function" || typeof audit.evaluate !== "function") {
+      host.textContent = "research-audit.js is not loaded.";
+      return;
+    }
+    let records = [], evaluation = null;
+    try {
+      records = audit.recordsFromLedger(state.betLedger || [], state.scores || [], { now: Date.now() });
+      evaluation = audit.evaluate(records);
+    } catch (err) {
+      host.textContent = `Research audit error: ${err?.message || err}`;
+      return;
+    }
+    if (!records.length) {
+      const emptyMsg = "No saved MARKET ledger picks yet. Log a moneyline pick on the Markets tab first; only settled picks with source-timestamped quote provenance are accepted.";
+      host.innerHTML = `<div class="rounded-xl border border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-400">${emptyMsg}</div>`;
+      if (typeof Node === "undefined") host.textContent = emptyMsg;
+      return;
+    }
+    const fmtNum = (v, digits = 4) => (v !== null && v !== undefined && Number.isFinite(Number(v)))
+      ? Number(v).toFixed(digits) : "—";
+    const ci = Array.isArray(evaluation.pairedBrierImprovementCi95) ? evaluation.pairedBrierImprovementCi95 : [null, null];
+    const ciText = ci[0] !== null && ci[1] !== null
+      ? `[${fmtNum(ci[0])}, ${fmtNum(ci[1])}]`
+      : "Insufficient date blocks";
+    const rejected = Array.isArray(evaluation.rejected) ? evaluation.rejected : [];
+    const rejectionRows = rejected.slice(0, 8).map(r => {
+      const reasons = Array.isArray(r.reasons) ? r.reasons.join(", ") : String(r.reasons || "rejected");
+      return `<li><span class="text-slate-300">${escapeHtml(r.id || "unknown")}</span>: ${escapeHtml(reasons)}</li>`;
+    }).join("");
+    host.innerHTML = `
+      <div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-6">
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Accepted</div><div class="mt-0.5 text-sm font-bold text-emerald-300">${evaluation.accepted} / ${evaluation.supplied}</div></div>
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Rejected</div><div class="mt-0.5 text-sm font-bold ${rejected.length ? "text-amber-300" : "text-slate-300"}">${rejected.length}</div></div>
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Model / Market Brier</div><div class="mt-0.5 text-sm font-bold text-sky-300">${fmtNum(evaluation.modelBrier)} / ${fmtNum(evaluation.marketBrier)}</div></div>
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Model / Market Log-Loss</div><div class="mt-0.5 text-sm font-bold text-indigo-300">${fmtNum(evaluation.modelLogLoss)} / ${fmtNum(evaluation.marketLogLoss)}</div></div>
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Date Blocks</div><div class="mt-0.5 text-sm font-bold text-white">${evaluation.dateBlocks}${evaluation.sufficientDateBlocks ? " · gate passed" : " · below gate"}</div></div>
+        <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Paired Brier Improvement</div><div class="mt-0.5 text-sm font-bold ${evaluation.pairedBrierImprovement !== null && evaluation.pairedBrierImprovement > 0 ? "text-emerald-300" : "text-slate-300"}">${fmtNum(evaluation.pairedBrierImprovement)}</div><div class="text-[10px] text-slate-500">95% CI ${escapeHtml(ciText)}</div></div>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span>Positive Brier evidence: <strong class="${evaluation.positiveBrierEvidence ? "text-emerald-300" : "text-amber-300"}">${evaluation.positiveBrierEvidence ? "yes" : "no"}</strong> · Research release ready: <strong class="text-amber-300">no (release gates fail closed)</strong></span>
+        <span>Scope: ${escapeHtml(evaluation.scope || "frozen-binary-moneyline-predictions")}</span>
+      </div>
+      ${rejectionRows ? `<details class="mt-2 text-[11px] text-slate-400"><summary class="cursor-pointer text-amber-300">Rejected picks (${rejected.length})</summary><ul class="mt-1.5 list-disc space-y-0.5 pl-5">${rejectionRows}</ul></details>` : ""}
+    `;
+    if (typeof Node === "undefined") {
+      host.textContent = `Accepted: ${evaluation.accepted} / ${evaluation.supplied} | Rejected: ${rejected.length} | Model / Market Brier: ${fmtNum(evaluation.modelBrier)} / ${fmtNum(evaluation.marketBrier)} | Model / Market Log-Loss: ${fmtNum(evaluation.modelLogLoss)} / ${fmtNum(evaluation.marketLogLoss)} | Date Blocks: ${evaluation.dateBlocks} | Paired Brier Improvement: ${fmtNum(evaluation.pairedBrierImprovement)} | 95% CI: ${ciText} | Positive Brier evidence: ${evaluation.positiveBrierEvidence ? "yes" : "no"} | Research release ready: no`;
+    }
+  }
+
   function renderLab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     renderBacktestPanel();
+    renderResearchAuditPanel();
     const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal || {};
     const calTargetLabel = _CAL.getTargetLabel(cal.target);
     const calScopeInfo = _CAL.getScopeInfo(cal.evaluationScope);
@@ -368,5 +432,5 @@
     } catch (_) {}
   }
 
-  return Object.freeze({ renderDataSourcesTab, renderBacktestPanel, renderLab, renderCharts });
+  return Object.freeze({ renderDataSourcesTab, renderBacktestPanel, renderResearchAuditPanel, renderLab, renderCharts });
 });

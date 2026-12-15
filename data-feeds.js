@@ -6,6 +6,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   "use strict";
+  // observed-market-integrity-v1
 
   let _host = {
     getState: () => ({ settings: {}, dataSettings: {}, filters: {}, scores: [], props: [], betLedger: [], futures: [], providers: [], pregameSnapshots: {}, betBetterFeeds: {} }),
@@ -336,7 +337,10 @@
         hasBookOdds: Number.isFinite(rawSingleOdds) || Number.isFinite(parseAmericanOdds(it.over_odds ?? it.overOdds, NaN)),
         sportsbook: "BetBetter",
         source: "BetBetter",
-        quoteTs: Date.now(),
+        receivedAt: Date.now(),
+        parsedAt: Date.now(),
+        sourceQuoteAt: parseBetBetterTimestamp(it.sourceQuoteAt),
+        quoteTs: parseBetBetterTimestamp(it.sourceQuoteAt),
         startTimestamp: parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date),
         dateIso: String(it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
         gameDateTime: it.game_time || it.commence_time || it.date || "Upcoming"
@@ -850,8 +854,12 @@
       Object.assign(state.settings, parsed.settings);
       const rawBb = Number(state.settings.bbWeight);
       state.settings.bbWeight = Number.isFinite(rawBb) ? clamp(rawBb, 0, 1) : 0.65;
-      const _rawKelly = Number(state.settings.kellyMult);
-      state.settings.kellyMult = clamp(Number.isFinite(_rawKelly) ? _rawKelly : 0.25, 0.0, 1.0);
+      const rawKelly = state.settings.kellyMult;
+      state.settings.kellyMult =
+        rawKelly !== null && rawKelly !== undefined && rawKelly !== "" &&
+        Number.isFinite(Number(rawKelly))
+          ? clamp(Number(rawKelly), 0, 1)
+          : 0.25;
       const rawMinEdge = Number(state.settings.minEdge);
       state.settings.minEdge = Number.isFinite(rawMinEdge) ? clamp(rawMinEdge, -100, 25) : -100;
     }
@@ -876,6 +884,11 @@
 
   function saveDataCache() {
     try {
+      // Keep a separate durable ledger mirror before cache writes.
+      try {
+        localStorage.setItem("sports-dashboard-ledger-v1",
+          JSON.stringify(Array.isArray(state.betLedger) ? state.betLedger : []));
+      } catch (_) {}
       state.scores = dedupeGamesList(state.scores);
       state.props = dedupePropsList(state.props);
       state.providers = dedupeProvidersList(state.providers);
@@ -885,7 +898,7 @@
         savedAt: Date.now(), dataSource: state.dataSource,
         scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
         betBetterProps: state.betBetterProps.slice(0, 5000),
-        betLedger: (state.betLedger || []).slice(-1000),
+        betLedger: (state.betLedger || []).slice(),
         providers: state.providers.slice(0, 50), futures: state.futures.slice(0, 30),
         golfTournaments: (state.golfTournaments || []).slice(0, 12),
         standings: (state.standings || []).slice(0, 400),
@@ -942,6 +955,17 @@
 
   function loadDataCache() {
     try {
+      let durableLedgerLoaded = false;
+      try {
+        const durable = localStorage.getItem("sports-dashboard-ledger-v1");
+        if (durable) {
+          const ledger = JSON.parse(durable);
+          if (Array.isArray(ledger)) {
+            state.betLedger = ledger;
+            durableLedgerLoaded = true;
+          }
+        }
+      } catch (_) {}
       const raw = localStorage.getItem(getCacheKey()); if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.scores) || !parsed.scores.length) return false;
@@ -955,7 +979,8 @@
       if (Array.isArray(parsed.lineups)) { ratingStore.lineups.clear(); for (const kv of parsed.lineups) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.lineups.set(kv[0], kv[1]); }
       if (Array.isArray(parsed.teamEfficiency)) { if (!ratingStore.teamEfficiency) ratingStore.teamEfficiency = new Map(); ratingStore.teamEfficiency.clear(); for (const kv of parsed.teamEfficiency) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.teamEfficiency.set(kv[0], kv[1]); }
       if (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object") state.pregameSnapshots = parsed.pregameSnapshots;
-      if (Array.isArray(parsed.betLedger)) state.betLedger = parsed.betLedger;
+      if (!durableLedgerLoaded && Array.isArray(parsed.betLedger))
+        state.betLedger = parsed.betLedger;
       if (parsed.backtestResults) state.backtestResults = parsed.backtestResults;
       if (Array.isArray(parsed.props)) state.props = dedupePropsList(parsed.props.map(sanitizeCachedProp).filter(Boolean));
       if (Array.isArray(parsed.betBetterProps)) state.betBetterProps = dedupePropsList(parsed.betBetterProps.map(sanitizeCachedProp).filter(Boolean));
@@ -1018,8 +1043,12 @@
     if (getEHO().espnRefCache && typeof getEHO().espnRefCache.clear === "function") {
       getEHO().espnRefCache.clear();
     }
-    state.scores = []; state.props = []; state.betBetterProps = []; state.betLedger = []; state.providers = []; state.futures = [];
-    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
+    // Feed-cache clearing must not delete user audit history.
+    const retainedLedger = Array.isArray(state.betLedger) ? state.betLedger : [];
+    state.scores = []; state.props = []; state.betBetterProps = [];
+    state.betLedger = retainedLedger;
+    state.providers = []; state.futures = [];
+    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.marketSteamHistory = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
     _host.resetUiState();
     logTerminal("CACHE", "Client-side cache cleared. Fetching live ESPN data...", "warn");
     _host.initDashboardData(true);
@@ -1061,8 +1090,11 @@
   // A snapshot first captured at or after kickoff cannot have a pregame open,
   // unless ESPN reported the open explicitly. Such legacy records are excluded.
   function _isSnapshotUsable(s) {
-    if (!s) return false;
-    if (!s.frozen) return true;
+    if (!s || !s.frozen) return false;
+    if (!Number.isFinite(Number(s.startTimestamp)) ||
+        Number(s.startTimestamp) <= 0) return false;
+    if (!Number.isFinite(Number(s.closeTs)) ||
+        Number(s.closeTs) <= 0) return false;
     if (s.openSource === "ESPN Core v2") return true;
     const openTs = Number(s.openTs || s.capturedAt || 0);
     const startTs = Number(s.startTimestamp || 0);

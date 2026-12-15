@@ -162,3 +162,71 @@ test("loads as a browser global without CommonJS", () => {
   );
   assert.equal(typeof sandbox.ResearchAudit.evaluate, "function");
 });
+
+test("ledger adapter keeps valid provenance and rejects legacy picks without it", () => {
+  const predictionAt = 1700000000000;
+  const kickoffAt = predictionAt + 3600000;
+  const outcomeAvailableAt = kickoffAt + 7200000;
+  const good = {
+    id: "led-mkt-1", type: "MARKET", status: "WIN", outcome: 1,
+    eventId: "event-0", gameId: "game-0", engineVersion: "test-v1",
+    predictionAt, kickoffAt, outcomeAvailableAt,
+    side: "HOME", modelProb: 0.7, marketProbability: 0.5, odds: -110,
+    quote: {
+      eventId: "event-0", book: "test-book", market: "moneyline-two-way",
+      synchronizedPair: true, homeOdds: -110, awayOdds: -110,
+      capturedAt: predictionAt - 1000, providerTimestamp: predictionAt - 2000
+    },
+    inputs: [{ source: "test-book", availableAt: predictionAt - 2000, capturedAt: predictionAt - 1000 }]
+  };
+  const legacy = {
+    id: "legacy-mkt", type: "MARKET", status: "LOSS", outcome: 0,
+    gameId: "game-old", side: "HOME", modelProb: 0.6, odds: -110,
+    createdAt: "2026-01-01T00:00:00Z"
+  };
+  const records = Audit.recordsFromLedger(
+    [good, legacy, { id: "prop-1", type: "PROP", stakeUnits: 1 }],
+    [],
+    { now: outcomeAvailableAt + 1000 }
+  );
+  assert.equal(records.length, 2);
+  assert.deepEqual(Audit.validateRecord(records[0]), []);
+  assert.equal(records[0].modelProbability, 0.7);
+  assert.equal(records[0].marketProbability, 0.5);
+  assert.equal(records[0].outcome, 1);
+  const legacyReasons = Audit.validateRecord(records[1]);
+  for (const reason of ["missing-engineVersion", "missing-quote", "missing-input-provenance"]) {
+    assert.ok(legacyReasons.includes(reason), `legacy pick must report ${reason}`);
+  }
+  const bundle = Audit.createLedgerBundle(
+    [good, legacy], [], { kellyMult: 0 }, {}, { now: outcomeAvailableAt + 1000, minBlocks: 2 }
+  );
+  assert.equal(bundle.schema, "sports-research-audit-v1");
+  assert.equal(bundle.settings.kellyMult, 0);
+  assert.equal(bundle.evaluation.accepted, 1);
+  assert.equal(bundle.evaluation.rejected.length, 1);
+  assert.equal(bundle.release.researchReleaseReady, false);
+  assert.deepEqual(Audit.replayBundle(bundle), bundle.evaluation);
+});
+
+test("ledger adapter derives settled outcome and outcome time from completed scores", () => {
+  const base = record(0);
+  const ledger = [{
+    id: "led-score", type: "MARKET", status: "OPEN",
+    eventId: "event-score", gameId: "event-score", engineVersion: "test-v1",
+    predictionAt: base.predictionAt, kickoffAt: base.kickoffAt, side: "AWAY",
+    modelProb: 0.4, marketProbability: 0.45, odds: 110,
+    quote: { ...base.quote, eventId: "event-score" },
+    inputs: base.inputs
+  }];
+  const scores = [{
+    id: "event-score", espnEventId: "espn-score", completed: true, status: "Final",
+    statusState: "post", homeScore: 100, awayScore: 110,
+    startTimestamp: base.kickoffAt
+  }];
+  const now = base.outcomeAvailableAt + 5000;
+  const records = Audit.recordsFromLedger(ledger, scores, { now });
+  assert.equal(records[0].outcome, 1);
+  assert.equal(records[0].outcomeAvailableAt, now);
+  assert.deepEqual(Audit.validateRecord(records[0]), []);
+});

@@ -14,6 +14,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
+  // observed-market-integrity-v1
 
   let _host = null;
 
@@ -113,6 +114,10 @@
     let graded = 0;
     for (const b of state.betLedger) {
       if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
+      if (b.odds === null || b.odds === undefined || b.odds === "" ||
+          !Number.isFinite(Number(b.odds)) || Math.abs(Number(b.odds)) < 100 ||
+          !Number.isFinite(Number(b.stakeUnits)) || Number(b.stakeUnits) <= 0)
+        continue;
       if (b.type === "MARKET" && b.gameId) {
         const g = scoreById.get(String(b.gameId));
         if (!g || !isGameConcluded(g) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore))) continue;
@@ -128,6 +133,8 @@
           const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
           b.status = outcome;
+          b.outcome = outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null);
+          b.outcomeAvailableAt = Date.now();
           b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
           const snap = state.pregameSnapshots?.[g.id];
           if (snap && (side === "HOME" || side === "AWAY") && typeof impliedProb === "function") {
@@ -162,6 +169,8 @@
           const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
           b.status = outcome;
+          b.outcome = outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null);
+          b.outcomeAvailableAt = Date.now();
           b.actualValue = actual;
           b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
           graded++;
@@ -179,7 +188,7 @@
   function init() {
     if (!_host || typeof document === "undefined") return;
     const {
-      getState, evaluateAllMatchups, findPropByIdAnyStore,
+      getState, evaluateAllMatchups, findPropByIdAnyStore, impliedProb,
       saveDataCache, renderAll, renderBetLedger, downloadJsonFile, logTerminal
     } = _host;
 
@@ -197,17 +206,85 @@
         logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: missing matchup data.`, "warn");
         return;
       }
+      if (m.sizingEligible !== true || m.mlSignal === "PASS") {
+        logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: quote or signal is ineligible for sizing.`, "warn");
+        return;
+      }
       const side = String(m.mlRecSide || "").toUpperCase();
       const odds = Number(m.mlRecOdds);
       const prob = Number(m.mlRecProb);
-      if (!side || !Number.isFinite(odds) || odds === 0 || !Number.isFinite(prob)) {
+      if (!side || !Number.isFinite(odds) || Math.abs(odds) < 100 || !Number.isFinite(prob) || prob <= 0 || prob >= 1) {
         logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: no valid moneyline price.`, "warn");
         return;
       }
-      const teamName = side === "HOME" ? m.home : (side === "AWAY" ? m.away : "Draw");
       const kellyPct = Number(m.mlKelly);
-      const stake = Number.isFinite(kellyPct) && kellyPct > 0 ? Math.max(0.25, kellyPct) : 0.25;
+      const stake = Number.isFinite(kellyPct) && kellyPct > 0 ? kellyPct : 0;
+      if (stake <= 0) {
+        logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: zero-size market signal.`, "warn");
+        return;
+      }
+      const teamName = side === "HOME" ? m.home : (side === "AWAY" ? m.away : "Draw");
       const ev = Number(m.mlEv);
+      const predictionAt = Date.now();
+      const kickoffAt = Number.isFinite(Number(g.startTimestamp)) && Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : null;
+      const eventId = String(g.id);
+      const quoteBookName = side === "AWAY" ? (m.awayMlBook || m.bookName || null)
+        : (side === "HOME" ? (m.homeMlBook || m.bookName || null) : (m.bookName || null));
+      const bookObj = (Array.isArray(g.allOdds) ? g.allOdds : []).find(b =>
+        b && String(b.providerName || b.book || "") === String(quoteBookName || "")) || null;
+      const pairHome = Number(bookObj?.homeMl ?? m.effHomeMl);
+      const pairAway = Number(bookObj?.awayMl ?? m.effAwayMl);
+      const validPairOdds = Number.isFinite(pairHome) && Math.abs(pairHome) >= 100 &&
+        Number.isFinite(pairAway) && Math.abs(pairAway) >= 100;
+      const sameBookPair = !m.isLineShoppingBest ||
+        (m.homeMlBook && m.awayMlBook && m.homeMlBook === m.awayMlBook);
+      const isSoccerThreeWay = String(m.sport || g.sport || "").toLowerCase() === "soccer";
+      const synchronizedPair = Boolean(validPairOdds && sameBookPair && side !== "DRAW" && !isSoccerThreeWay);
+      const providerTimestampRaw = bookObj?.sourceQuoteAt ?? m.sourceQuoteAt ?? null;
+      let providerTimestamp = null;
+      if (providerTimestampRaw !== null && providerTimestampRaw !== undefined && providerTimestampRaw !== "") {
+        let ms = NaN;
+        if (typeof providerTimestampRaw === "number" && Number.isFinite(providerTimestampRaw)) {
+          ms = providerTimestampRaw < 1e12 ? providerTimestampRaw * 1000 : providerTimestampRaw;
+        } else if (typeof providerTimestampRaw === "string") {
+          const s = providerTimestampRaw.trim();
+          if (/^\d{10,13}$/.test(s)) {
+            const n = Number(s);
+            ms = n < 1e12 ? n * 1000 : n;
+          } else {
+            ms = Date.parse(s);
+          }
+        }
+        if (Number.isFinite(ms) && ms > 0) providerTimestamp = ms;
+      }
+      const quoteCapturedAt = predictionAt;
+      let marketProbability = null;
+      if (synchronizedPair) {
+        const directMkt = Number(m.mlNoVig);
+        if (Number.isFinite(directMkt) && directMkt > 0 && directMkt < 1) {
+          marketProbability = directMkt;
+        } else if (typeof impliedProb === "function") {
+          const pHome = impliedProb(pairHome), pAway = impliedProb(pairAway);
+          const pSum = pHome + pAway;
+          if (Number.isFinite(pHome) && Number.isFinite(pAway) && pSum > 0) {
+            const pNormHome = pHome / pSum, pNormAway = pAway / pSum;
+            marketProbability = side === "HOME" ? pNormHome : (side === "AWAY" ? pNormAway : null);
+          }
+        }
+      }
+      const quote = {
+        eventId,
+        book: String(bookObj?.providerName || bookObj?.book || quoteBookName || "Unknown"),
+        market: (isSoccerThreeWay || side === "DRAW") ? "moneyline-three-way" : "moneyline-two-way",
+        synchronizedPair,
+        homeOdds: validPairOdds ? pairHome : null,
+        awayOdds: validPairOdds ? pairAway : null,
+        capturedAt: quoteCapturedAt,
+        providerTimestamp
+      };
+      const engineVersion = typeof _host.getEngineVersion === "function"
+        ? String(_host.getEngineVersion())
+        : String(m.engineVersion ?? "unknown");
       state.betLedger = state.betLedger || [];
       state.betLedger.push({
         id: `led-mkt-${gid}-${Date.now()}`,
@@ -216,6 +293,11 @@
         sport: m.sport,
         league: m.league,
         gameId: m.id,
+        eventId,
+        espnEventId: g.espnEventId || m.espnEventId || null,
+        engineVersion,
+        predictionAt,
+        kickoffAt,
         matchup: `${m.away} @ ${m.home}`,
         selection: `${teamName} ML`,
         side,
@@ -223,13 +305,20 @@
         odds,
         fairOdds: null,
         modelProb: Number(prob.toFixed(4)),
+        marketProbability,
         evPct: Number((Number.isFinite(ev) ? ev : 0).toFixed(2)),
-        stakeUnits: Number(stake.toFixed(2)),
+        stakeUnits: stake,
         sportsbook: m.bookName || "ESPN BET",
         status: "OPEN",
         pnlUnits: null,
         closingOdds: null,
-        clvPct: null
+        clvPct: null,
+        quote,
+        inputs: [{
+          source: quote.book,
+          availableAt: providerTimestamp,
+          capturedAt: quoteCapturedAt
+        }]
       });
       saveDataCache();
       renderAll();
@@ -251,7 +340,20 @@
         logTerminal("WARN", `Cannot log ${p.player} ${side} ${p.line} ${p.market}: missing book price.`, "warn");
         return;
       }
-      const stake = Math.max(0.25, Number(p.propKelly || 1.0));
+      if (Math.abs(odds) < 100) {
+        logTerminal("WARN", `Cannot log ${p.player} ${side} ${p.line} ${p.market}: invalid book price.`, "warn");
+        return;
+      }
+      const stake = Number(p.propKelly);
+      if (p.missingModelData || !Number.isFinite(stake) || stake <= 0 ||
+          !Number.isFinite(Number(p.evPct)) || Number(p.evPct) <= 0 ||
+          p.sourceQuoteAt === null || p.sourceQuoteAt === undefined ||
+          !Number.isFinite(Number(p.sourceQuoteAt)) ||
+          Number(p.sourceQuoteAt) > Date.now() ||
+          Date.now() - Number(p.sourceQuoteAt) > 120000) {
+        logTerminal("WARN", "Cannot log an unverified or zero-size prop signal.", "warn");
+        return;
+      }
       state.betLedger = state.betLedger || [];
       state.betLedger.push({
         id: `led-prop-${pid}-${Date.now()}`,
@@ -267,6 +369,7 @@
         side,
         line: p.line,
         odds,
+        sourceQuoteAt: Number(p.sourceQuoteAt),
         fairOdds: p.fairOdds ?? null,
         modelProb: Number((p.chosenProb ?? 0.5).toFixed(4)),
         evPct: (p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct))) ? Number(Number(p.evPct).toFixed(2)) : null,

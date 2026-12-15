@@ -18,6 +18,8 @@
     const {
       applyDashboardLanguage,
       cacheStore,
+      downloadJsonFile,
+      logTerminal,
       applyMobileViewState,
       applyTheme,
       buildTeamAndPropFeatureStore,
@@ -31,6 +33,7 @@
       refreshOddsOnly,
       renderAll,
       renderBacktestPanel,
+      renderResearchAuditPanel,
       renderTerminal,
       runEspnCalibration,
       runEspnWalkForwardBacktest,
@@ -75,6 +78,48 @@
         const days = Number(document.getElementById("selectBacktestDays")?.value || 14);
         const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
         fetchEspnHistoricalBacktest(days, minEdge);
+      });
+      function buildResearchAuditBundle() {
+        const audit = (typeof window !== "undefined" && window.ResearchAudit) ||
+          (typeof globalThis !== "undefined" && globalThis.ResearchAudit) || null;
+        if (!audit || typeof audit.recordsFromLedger !== "function" || typeof audit.createBundle !== "function") {
+          if (typeof logTerminal === "function") logTerminal("WARN", "research-audit.js is not loaded.", "warn");
+          return null;
+        }
+        const s = state.settings || {};
+        const settings = {
+          kellyMult: Number.isFinite(Number(s.kellyMult)) ? Number(s.kellyMult) : null,
+          bbWeight: Number.isFinite(Number(s.bbWeight)) ? Number(s.bbWeight) : null,
+          minEdge: Number.isFinite(Number(s.minEdge)) ? Number(s.minEdge) : null,
+          sportsbook: String(state.filters?.sportsbook || "PRIMARY"),
+          scope: "saved-ledger-moneyline-predictions"
+        };
+        const records = audit.recordsFromLedger(state.betLedger || [], state.scores || [], { now: Date.now() });
+        return audit.createBundle(records, settings, {}, {});
+      }
+      document.getElementById("btnRunResearchAudit")?.addEventListener("click", () => {
+        const bundle = buildResearchAuditBundle();
+        if (!bundle) return;
+        state.researchAudit = bundle;
+        if (typeof renderResearchAuditPanel === "function") renderResearchAuditPanel();
+        else renderAll();
+        const ev = bundle.evaluation;
+        if (typeof logTerminal === "function") {
+          logTerminal("AUDIT", `Saved moneyline research audit: ${ev.accepted}/${ev.supplied} accepted, ${ev.rejected.length} rejected, ${ev.dateBlocks} date blocks.`);
+        }
+      });
+      document.getElementById("btnExportResearchAudit")?.addEventListener("click", () => {
+        const bundle = buildResearchAuditBundle();
+        if (!bundle) return;
+        state.researchAudit = bundle;
+        if (typeof renderResearchAuditPanel === "function") renderResearchAuditPanel();
+        else renderAll();
+        const dayTag = new Date().toISOString().slice(0, 10);
+        const fileName = `research-audit-bundle-${dayTag}.json`;
+        if (typeof downloadJsonFile === "function") downloadJsonFile(fileName, bundle);
+        if (typeof logTerminal === "function") {
+          logTerminal("EXPORT", `Exported replayable research audit bundle (${bundle.evaluation.accepted} accepted / ${bundle.evaluation.supplied} saved) to ${fileName}.`);
+        }
       });
       document.getElementById("btnRunCalibration").addEventListener("click", () => {
         state.calibrationMode = "ESPN";

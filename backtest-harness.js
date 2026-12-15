@@ -6,6 +6,10 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function (QE) {
   "use strict";
+  // observed-market-integrity-v1
+  const MI = typeof module === "object" && module.exports
+    ? require("./market-integrity.js")
+    : (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null;
 
   function toDecimal(american) {
     const a = Number(american);
@@ -284,8 +288,8 @@
    * Walk-forward player prop calibration backtest comparing Empirical Bayes
    * variance shrinkage vs. raw unshrunk empirical standard deviation.
    * Each entry in `historicalProps`:
-   *   { player, sport, stat, line, actual, predictionAt,
-   *     history: { value, availableAt }[] }
+   *   { player, sport, stat, line, actual, predictionAt, eventId,
+   *     history: { value, observedAt, availableAt, eventId }[] }
    */
   function runPropBacktest(historicalProps, opts = {}) {
     const cv = Number.isFinite(opts.cv) ? opts.cv : 0.22;
@@ -296,14 +300,23 @@
     for (const p of (Array.isArray(historicalProps) ? historicalProps : [])) {
       if (!p || typeof p !== "object") continue;
       if (!Number.isFinite(p.actual) || !Number.isFinite(p.line) || p.actual === p.line) continue;
-      // Histories must contain {value, availableAt} observations.
-      const predictionAt = Number(p.predictionAt);
+      // Histories must contain strictly prior {value, observedAt, availableAt}
+      // observations from other events. Untimestamped numeric arrays are rejected.
+      const predictionAt = Number.isFinite(Number(p.predictionAt)) && Number(p.predictionAt) > 0
+        ? Number(p.predictionAt)
+        : (Number.isFinite(Number(p.startTimestamp)) && Number(p.startTimestamp) > 0
+          ? Number(p.startTimestamp)
+          : (Number.isFinite(Number(p.dateMs)) && Number(p.dateMs) > 0 ? Number(p.dateMs) : NaN));
       if (!Number.isFinite(predictionAt) || predictionAt <= 0) continue;
-      const hist = (Array.isArray(p.history) ? p.history : [])
-        .filter(h => h && typeof h === "object" &&
-          Number.isFinite(h.value) && Number.isFinite(h.availableAt) &&
-          h.availableAt > 0 && h.availableAt < predictionAt)
-        .map(h => h.value);
+      const targetEventId = p.eventId ?? p.gameId ?? "";
+      const hist = (MI && typeof MI.priorHistory === "function")
+        ? MI.priorHistory(p.history, predictionAt, targetEventId)
+        : (Array.isArray(p.history) ? p.history : []).filter(h =>
+            h && typeof h === "object" && Number.isFinite(h.value) &&
+            Number.isFinite(h.observedAt) && h.observedAt > 0 && h.observedAt < predictionAt &&
+            Number.isFinite(h.availableAt) && h.availableAt > 0 && h.availableAt < predictionAt &&
+            String(h.eventId ?? "") !== String(targetEventId)
+          ).map(h => h.value);
       if (hist.length < 2) continue;
 
       const mean = hist.reduce((s, x) => s + x, 0) / hist.length;
@@ -406,7 +419,9 @@
         const openHomeOdds = parseEspnAmericanOdds(odds0?.homeTeamOdds?.open?.moneyLine);
         const openAwayOdds = parseEspnAmericanOdds(odds0?.awayTeamOdds?.open?.moneyLine);
         const compDate = comp.date || ev.date || "";
-        const dateMs = Date.parse(compDate) || Date.now();
+        const dateMs = Date.parse(compDate);
+        // Invalid dates must not turn into contemporary events.
+        if (!Number.isFinite(dateMs) || dateMs <= 0) continue;
         out.push({
           id: compList.length > 1 && comp.id ? `${ev.id}_${comp.id}` : String(ev.id || `${leagueSlug}_${out.length}`),
           espnEventId: String(ev.id || ""), espnCompId: String(comp.id || ev.id || ""),

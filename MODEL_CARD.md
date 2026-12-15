@@ -143,17 +143,24 @@ the dashboard already reads:
 
 ## Data quality labels
 
-- Every matchup line shows book count, source book, quote age, and consensus
-  label. Single-book lines, spread EV with no same-spread consensus, or quotes
-  older than 30 minutes are marked `WEAK` and the EV is marked `WEAK EV`.
+- Every matchup line shows book count, source book, provider quote age, and
+  consensus label. Only real, complete, source-timestamped book tuples can form
+  consensus; otherwise the label reads "Consensus unavailable: unverified or
+  insufficient book quotes". Quotes older than 2 minutes or without a provider
+  timestamp are `WEAK`, cannot be sized, and are marked `WEAK EV`.
 - Every prop line shows its source (`public feed`, `imported JSON`), book count
   across books for the same player/market/line, quote age, and injury/usage
-  adjustments. Quote age comes from the parse/import timestamp (`quoteTs`);
-  props without one show "quote age n/a" instead of inheriting score refresh time. Single-book or stale prop lines are marked `WEAK EV`; OUT
-  players show `OUT` instead of a WEAK badge.
-- The visible multi-book label reads "Synthetic consensus (not live Pinnacle)".
+  adjustments. Provider quote time (`sourceQuoteAt`) is kept separate from local
+  receipt and parse time; props without a recent provider timestamp cannot be
+  logged. Single-book or stale prop lines are marked `WEAK EV`; OUT players show
+  `OUT` instead of a WEAK badge.
+- The visible multi-book label reads "Observed multi-book consensus".
 - Missing odds stay null. Missing model data sets `missingModelData=true` and
-  forces `PASS` and zero stake.
+  forces `PASS` and zero stake. Ineligible or stale quotes also force `PASS` and
+  zero stake.
+- The Lab can evaluate saved moneyline ledger picks with `research-audit.js`
+  and export a replayable `sports-research-audit-v1` bundle. Export does not
+  imply research release readiness; release gates stay fail-closed.
 
 ## Hard limits
 
@@ -165,7 +172,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.14.0`.
+- Cache version: `quant-sports-v1.15.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

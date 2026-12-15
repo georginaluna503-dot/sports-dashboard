@@ -12,7 +12,7 @@ const root = path.join(__dirname, "..");
 function loadEngine(opts = {}) {
   const state = {
     scores: [], props: [], betBetterProps: [], providers: [], futures: [], games: [],
-    betLedger: opts.betLedger || [], pregameSnapshots: opts.pregameSnapshots || {},
+    betLedger: opts.betLedger || [], pregameSnapshots: opts.pregameSnapshots || {}, marketSteamHistory: {},
     oddsHistory: [], settings: {
       bbWeight: 0.65, kellyMult: 0.25, minEdge: -100,
       probCal: { temperature: 1, bias: 0 }, propCal: { temperature: 1, bias: 0 },
@@ -37,7 +37,7 @@ function loadEngine(opts = {}) {
     "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
     "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js",
-    "engine-props.js", "engine-evaluation.js", "ledger-controller.js",
+    "engine-props.js", "market-integrity.js", "engine-evaluation.js", "ledger-controller.js",
     "quant-engine.js", "espn-historical-odds.js"
   ];
   for (const f of files) {
@@ -50,7 +50,7 @@ function loadEngine(opts = {}) {
 }
 
 function basketballGame(overrides = {}) {
-  return {
+  const g = {
     id: "g-live-1", espnEventId: "g-live-1", sport: "basketball", league: "NBA",
     away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
     startTimestamp: Date.now() + 2 * 3600000, status: "Scheduled", completed: false,
@@ -63,6 +63,13 @@ function basketballGame(overrides = {}) {
     ],
     ...overrides
   };
+  const quoteTs = Number.isFinite(Number(g.oddsUpdatedAt)) && Number(g.oddsUpdatedAt) > 0
+    ? Number(g.oddsUpdatedAt) : Date.now() - 30000;
+  if (Array.isArray(g.allOdds)) {
+    g.allOdds = g.allOdds.map(b => (b && typeof b === "object"
+      ? { sourceQuoteAt: quoteTs, ...b } : b));
+  }
+  return g;
 }
 
 test("live game Monte Carlo uses Halton QMC by default with deterministic output and legacy PRNG fallback", () => {
@@ -339,7 +346,8 @@ test("actual odds and completed-summary fetch paths enrich live games and await 
       home: { close: { line: "-4.5", odds: String(homeSpreadOdds) } },
       away: { close: { line: "4.5", odds: String(awaySpreadOdds) } }
     },
-    total: { over: { open: { line: String(overUnder) }, close: { line: String(overUnder) } } }
+    total: { over: { open: { line: String(overUnder) }, close: { line: String(overUnder) } } },
+    lastUpdated: new Date().toISOString()
   });
 
   const siteSummary = {
@@ -534,11 +542,13 @@ test("actual odds and completed-summary fetch paths enrich live games and await 
 });
 
 test("unified multi-book consensus drives probabilities, dispersion, labels, and metadata", () => {
-  const { QE } = loadEngine();
+  const { QE, sandbox } = loadEngine();
   const [row] = QE.evaluateAllMatchups([basketballGame({ id: "g-unified-consensus", espnEventId: "g-unified-consensus" })]);
   const cm = row.consensusMeta;
   assert.equal(row.oddsConsensusMeta, cm, "Both metadata fields must reference one consensus object");
-  assert.equal(cm.source, "multi_book_ldw_devig");
+  assert.equal(cm.source, "observed_multi_book_consensus");
+  assert.equal(cm.synthetic, false);
+  assert.equal(cm.verifiedObserved, true);
   assert.equal(cm.providerCount, 2);
   assert.equal(cm.bookCount, 2);
   assert.equal(cm.marketDispersionSd, cm.dispersionStdProb);
@@ -553,12 +563,16 @@ test("unified multi-book consensus drives probabilities, dispersion, labels, and
   assert.equal(cm.bestExecutableAwayMl, 130);
   assert.equal(cm.bestHomeBook, "DraftKings");
   assert.equal(cm.bestAwayBook, "ESPN BET");
-  assert.match(cm.label, /Multi-book consensus/);
-  assert.equal(cm.shortLabel, "Synthetic consensus (not live Pinnacle)");
+  assert.match(cm.label, /Observed multi-book consensus/);
+  assert.equal(cm.shortLabel, "Observed consensus");
 
-  const direct = QE.InDashboardUpgrades.getMultiBookConsensus(gameBooksForUnifiedTest());
-  assert.ok(Math.abs(cm.consensusHomeProb - direct.consensusHomeProb) < 1e-12);
-  assert.ok(Math.abs(cm.marketDispersionSd - direct.dispersionStdProb) < 1e-12);
+  const observed = sandbox.window.MarketIntegrity.observedConsensus(gameBooksForUnifiedTest().map(b => ({
+    bookId: b.providerId, marketKey: "g-unified-consensus|ML|FULL|2WAY",
+    sourceQuoteAt: b.sourceQuoteAt, odds: [b.homeMl, b.awayMl]
+  })), { expectedOutcomes: 2 });
+  assert.ok(observed && observed.verifiedObserved);
+  assert.ok(Math.abs(cm.consensusHomeProb - observed.consensusProbs[0]) < 1e-12);
+  assert.ok(Math.abs(cm.marketDispersionSd - observed.marketDispersionSd) < 1e-12);
 
   const soccerBooks = [
     { providerId: "58", providerName: "ESPN BET", homeMl: 150, drawMl: 230, awayMl: 190, spread: -0.5, homeSpreadOdds: -110, awaySpreadOdds: -110 },
@@ -572,7 +586,9 @@ test("unified multi-book consensus drives probabilities, dispersion, labels, and
   })]);
   const scm = soccerRow.consensusMeta;
   assert.equal(soccerRow.oddsConsensusMeta, scm);
-  assert.equal(scm.source, "multi_book_ldw_devig");
+  assert.equal(scm.source, "observed_multi_book_consensus");
+  assert.equal(scm.synthetic, false);
+  assert.equal(scm.verifiedObserved, true);
   assert.equal(scm.bookCount, 2);
   assert.ok(scm.consensusDrawProb > 0.15 && scm.consensusDrawProb < 0.45);
   assert.ok(Math.abs(scm.consensusHomeProb + scm.consensusDrawProb + scm.consensusAwayProb - 1) < 1e-9);
@@ -585,9 +601,10 @@ test("unified multi-book consensus drives probabilities, dispersion, labels, and
 });
 
 function gameBooksForUnifiedTest() {
+  const ts = Date.now() - 30000;
   return [
-    { providerId: "58", providerName: "ESPN BET", homeMl: -150, awayMl: 130, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -105, overUnder: 224.5 },
-    { providerId: "41", providerName: "DraftKings", homeMl: -140, awayMl: 120, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -115, overUnder: 225.5 }
+    { providerId: "58", providerName: "ESPN BET", homeMl: -150, awayMl: 130, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -105, overUnder: 224.5, sourceQuoteAt: ts },
+    { providerId: "41", providerName: "DraftKings", homeMl: -140, awayMl: 120, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -115, overUnder: 225.5, sourceQuoteAt: ts }
   ];
 }
 
@@ -639,7 +656,8 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
       home: { close: { line: "-4.5", odds: String(homeSpreadOdds) } },
       away: { close: { line: "4.5", odds: String(awaySpreadOdds) } }
     },
-    total: { over: { open: { line: String(overUnder) }, close: { line: String(overUnder) } } }
+    total: { over: { open: { line: String(overUnder) }, close: { line: String(overUnder) } } },
+    lastUpdated: new Date().toISOString()
   });
   const makeSummary = (id, homeAbbr, homeName, awayAbbr, awayName, player) => ({
     header: { id, competitions: [{ date: boardDate, competitors: [
@@ -730,7 +748,9 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   const [row] = QE.evaluateAllMatchups(state.scores).filter(r => String(r.espnEventId || r.id) === "777");
   const cm = row.consensusMeta;
   assert.equal(row.oddsConsensusMeta, cm);
-  assert.equal(cm.source, "multi_book_ldw_devig");
+  assert.equal(cm.source, "observed_multi_book_consensus");
+  assert.equal(cm.synthetic, false);
+  assert.equal(cm.verifiedObserved, true);
   assert.equal(cm.providerCount, 2);
   assert.equal(cm.bookCount, 2);
   assert.equal(cm.marketDispersionSd, cm.dispersionStdProb);
@@ -741,9 +761,10 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   assert.ok(Math.abs(cm.consensusHomeProb + cm.consensusAwayProb - 1) < 1e-9);
   assert.equal(cm.bestExecutableHomeMl, -140);
   assert.equal(cm.bestExecutableAwayMl, 130);
-  assert.match(cm.label, /Multi-book consensus/);
+  assert.match(cm.label, /Observed multi-book consensus/);
   assert.ok(cm.dispersionBps > 0, "Refresh fixture must have nonzero cross-book dispersion");
+  assert.equal(row.sizingEligible, true);
   const marketsHtml = harness.getEl("marketsTableBody").innerHTML;
-  assert.match(marketsHtml, /Synthetic consensus \(not live Pinnacle\)/);
+  assert.match(marketsHtml, /Observed consensus/);
   assert.ok(marketsHtml.includes(`Dispersion ${cm.dispersionBps} bps`), "Market rows must show dispersion from unified consensus metadata");
 });

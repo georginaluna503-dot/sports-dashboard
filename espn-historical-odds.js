@@ -294,6 +294,26 @@
     return parseOddsSortable(raw);
   }
 
+  function parseProviderQuoteAt(o) {
+    if (!o || typeof o !== "object") return null;
+    const raw = o.sourceQuoteAt ?? o.lastUpdated ?? o.updatedAt ?? o.quoteTs ??
+      o.provider?.sourceQuoteAt ?? o.provider?.lastUpdated ?? o.provider?.updatedAt;
+    if (raw === null || raw === undefined || raw === "") return null;
+    let ms = NaN;
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      ms = raw < 1e12 ? raw * 1000 : raw;
+    } else {
+      const s = String(raw).trim();
+      if (/^\d{10,13}$/.test(s)) {
+        const n = Number(s);
+        ms = n < 1e12 ? n * 1000 : n;
+      } else {
+        ms = Date.parse(s);
+      }
+    }
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+
   async function fetchEspnEventOdds(game, cfg) {
     try {
       const evId = game.espnEventId || game.id;
@@ -311,8 +331,8 @@
         const openAwayMl = parseOddsSortable(o.moneyline?.away?.open?.odds ?? o.awayTeamOdds?.open?.moneyLine?.american);
         const explicitCloseHomeMl = parseOddsSortable(o.moneyline?.home?.close?.odds ?? o.homeTeamOdds?.close?.moneyLine?.american);
         const explicitCloseAwayMl = parseOddsSortable(o.moneyline?.away?.close?.odds ?? o.awayTeamOdds?.close?.moneyLine?.american);
-        const closeHomeMl = Number.isFinite(explicitCloseHomeMl) ? explicitCloseHomeMl : (Number.isFinite(extractEspnMlOdds(o, "home")) ? extractEspnMlOdds(o, "home") : game.homeMl);
-        const closeAwayMl = Number.isFinite(explicitCloseAwayMl) ? explicitCloseAwayMl : (Number.isFinite(extractEspnMlOdds(o, "away")) ? extractEspnMlOdds(o, "away") : game.awayMl);
+        const closeHomeMl = Number.isFinite(explicitCloseHomeMl) ? explicitCloseHomeMl : extractEspnMlOdds(o, "home");
+        const closeAwayMl = Number.isFinite(explicitCloseAwayMl) ? explicitCloseAwayMl : extractEspnMlOdds(o, "away");
         const resolvedSpread = resolveHomeSpreadFromEspnOdds(o, game.home, game.away, o.homeTeamOdds?.moneyLine, o.awayTeamOdds?.moneyLine, game.homeSpread, game.sport);
         const parseLineNum = (v) => {
           if (v === null || v === undefined || v === "") return null;
@@ -329,11 +349,12 @@
         return {
           providerId: pid,
           providerName: pname,
+          sourceQuoteAt: parseProviderQuoteAt(o),
           details: o.details || "",
           spread: resolvedSpread,
           overUnder: resolvedTotal,
-          homeMl: closeHomeMl,
-          awayMl: closeAwayMl,
+          homeMl: Number.isFinite(closeHomeMl) ? closeHomeMl : null,
+          awayMl: Number.isFinite(closeAwayMl) ? closeAwayMl : null,
           openHomeMl: Number.isFinite(openHomeMl) ? openHomeMl : null,
           openAwayMl: Number.isFinite(openAwayMl) ? openAwayMl : null,
           closeHomeMl: Number.isFinite(explicitCloseHomeMl) ? explicitCloseHomeMl : (Number.isFinite(closeHomeMl) ? closeHomeMl : null),
@@ -342,7 +363,7 @@
           closeSpread,
           openTotal,
           closeTotal,
-          drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : game.drawMl,
+          drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : null,
           homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : null; })(),
           awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : null; })()
         };
@@ -404,7 +425,10 @@
       allowedWagerTypes: "under_or_over",
       sportsbook: providerName,
       isLiveBook: true,
-      quoteTs: Date.now()
+      receivedAt: Date.now(),
+      parsedAt: Date.now(),
+      sourceQuoteAt: parseProviderQuoteAt(it),
+      quoteTs: parseProviderQuoteAt(it)
     };
   }
 
@@ -1785,6 +1809,7 @@
                   closeHomeMl: closeH, closeAwayMl: closeA,
                   closeSpread: primary.closeSpread ?? primary.spread ?? g.homeSpread ?? null,
                   closeTotal: primary.closeTotal ?? primary.overUnder ?? g.overUnder ?? null,
+                  closeTs: Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.now(),
                   frozen: true,
                   openSource: "ESPN Core v2",
                   clv: (oNvH !== null && cNvH !== null) ? {
