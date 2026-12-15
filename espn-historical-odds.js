@@ -1724,6 +1724,8 @@
             const bookOdds = await fetchEspnEventOdds(g, cfg);
             if (bookOdds.length) {
               g.allOdds = bookOdds;
+              const cons = typeof aggregateMultiBookProviders === "function" ? aggregateMultiBookProviders(bookOdds) : null;
+              if (cons) g.oddsConsensus = { ...cons, isSynthetic: true };
               const primary = bookOdds.find(b => b.providerId === "58") || bookOdds[0];
               if (Number.isFinite(primary.homeMl) && Number.isFinite(primary.awayMl)) {
                 g.homeMl = primary.homeMl; g.awayMl = primary.awayMl; g.hasRealMl = true;

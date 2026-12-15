@@ -75,17 +75,42 @@
       return Number(((oppSide ? -baseR : baseR) * LW_SHRINK).toFixed(4));
     }
 
-    function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = 0.25) {
+    function resolveLedgerAdjustment(bet, feedback) {
+      if (!feedback || typeof feedback.getHaircutFor !== "function" || !bet) return null;
+      const sport = String(bet.sport || "all").toLowerCase();
+      const isProp = Boolean(bet.player);
+      const candidates = isProp
+        ? [bet.market, bet.betType, bet.type, "prop"]
+        : [bet.market, bet.betType, bet.type, "moneyline", "ml", "spread", "market"];
+      const seen = new Set();
+      for (const raw of candidates) {
+        if (raw === null || raw === undefined || raw === "") continue;
+        const key = String(raw).toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const adj = feedback.getHaircutFor(sport, key);
+        if (adj && adj.status && adj.status !== "default") return adj;
+      }
+      return null;
+    }
+
+    function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = 0.25, options = {}) {
       // DEVELOPER: reject malformed controls before constructing covariance.
       if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(maxGrossExposure) || maxGrossExposure <= 0) return [];
       mult = Math.min(1, mult); maxGrossExposure = Math.min(1, maxGrossExposure);
       const active = bets.filter(b => b && b.ev > 0 && b.prob > 0.01 && b.prob < 0.99 && Number.isFinite(b.odds) && b.odds !== 0);
       if (!active.length) return [];
       const n = active.length;
+      const ledgerFeedback = options && options.ledgerFeedback && typeof options.ledgerFeedback.getHaircutFor === "function"
+        ? options.ledgerFeedback : null;
       const mu = new Float64Array(n);
       const varArr = new Float64Array(n);
       const sdArr = new Float64Array(n);
       const fMax = new Float64Array(n);
+      const ledgerHaircut = new Float64Array(n);
+      const ledgerDampener = new Float64Array(n);
+      const ledgerStatus = new Array(n).fill("default");
+      let ledgerHaircutCount = 0, ledgerDampenedCount = 0;
       for (let i = 0; i < n; i++) {
         const p = clampProb(active[i].prob);
         const decVal = decimalFromAmerican(active[i].odds);
@@ -97,14 +122,23 @@
         const liquidityScale = hasLiquidityScale && Number.isFinite(Number(active[i].liquidityScale))
           ? clamp(Number(active[i].liquidityScale), 0.25, 1.0) : 1.0;
         const rawMu = p * decB - (1 - p);
+        const ledgerAdj = resolveLedgerAdjustment(active[i], ledgerFeedback);
+        const edgeHaircut = ledgerAdj ? Math.max(0, Number(ledgerAdj.edgeHaircutProb) || 0) : 0;
+        const dampRaw = ledgerAdj ? Number(ledgerAdj.kellyMultiplierDampener) : 1;
+        const dampener = Number.isFinite(dampRaw) ? clamp(dampRaw, 0, 1) : 1;
+        ledgerHaircut[i] = edgeHaircut;
+        ledgerDampener[i] = dampener;
+        ledgerStatus[i] = ledgerAdj && ledgerAdj.status ? ledgerAdj.status : "default";
+        if (edgeHaircut > 0) ledgerHaircutCount++;
+        if (dampener < 1) ledgerDampenedCount++;
         // Do not floor negative post-haircut edge to a positive number: stale
-        // quotes must be able to remove a bet, not leave a forced tiny stake.
-        mu[i] = rawMu - stalenessHaircut;
+        // quotes or adverse ledger feedback must remove a bet.
+        mu[i] = rawMu - stalenessHaircut - edgeHaircut;
         const impactPenalty = (1 / liquidityScale - 1) * 0.15;
         varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd || 0.04, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
         const capLimit = isPropBet && hasLiquidityScale ? 0.045 * liquidityScale : 0.08;
-        fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult), 0, capLimit);
+        fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult * dampener), 0, capLimit);
       }
       const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
 
@@ -254,7 +288,13 @@
       const portSharpe = portVol > 1e-9 ? Number((portExpRet / portVol).toFixed(2)) : 0;
 
       // Round down so the displayed sum can never exceed the gross-exposure cap.
-      const out = active.map((b, i) => ({ ...b, portfolioKellyPct: Math.floor(f[i] * 10000 + 1e-9) / 100 }));
+      const out = active.map((b, i) => ({
+        ...b,
+        portfolioKellyPct: Math.floor(f[i] * 10000 + 1e-9) / 100,
+        ledgerEdgeHaircutProb: Number(ledgerHaircut[i].toFixed(6)),
+        ledgerKellyDampener: Number(ledgerDampener[i].toFixed(4)),
+        ledgerFeedbackStatus: ledgerStatus[i]
+      }));
       Object.defineProperty(out, "qpMeta", {
         enumerable: false,
         value: {
@@ -263,7 +303,10 @@
           minEigBefore: Number(minEigGlobal.toFixed(4)),
           portfolioExpectedReturnPct: Number((portExpRet * 100).toFixed(2)),
           portfolioVolPct: Number((portVol * 100).toFixed(2)),
-          portfolioSharpe: portSharpe
+          portfolioSharpe: portSharpe,
+          ledgerFeedbackApplied: Boolean(ledgerFeedback),
+          ledgerHaircutCount,
+          ledgerDampenedCount
         }
       });
       return out;

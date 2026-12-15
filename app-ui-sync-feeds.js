@@ -70,8 +70,8 @@
             const sumJson = typeof fetchEspnGameSummaryWithFallback === "function" ? await fetchEspnGameSummaryWithFallback(g, { sport: sp, league: lg }, dsTimeout) : await fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${sp}/${lg}/summary?event=${g.id}`, dsTimeout);
             const count = parseEspnBoxScoreJson(sumJson, g.sport, g.league);
             const teamEffCount = typeof parseEspnTeamBoxStatsJson === "function" ? parseEspnTeamBoxStatsJson(sumJson, g.sport, g.league) : 0;
-            if (typeof recordSummaryMetrics === "function") {
-              Promise.resolve(recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport)).catch(() => {});
+            if (typeof recordSummaryMetrics === "function" && sumJson) {
+              try { await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport); } catch (_) {}
             }
             if (count > 0 || teamEffCount > 0) logTerminal("PARSE", `Completed Box ${g.away}@${g.home}: ${count} player, ${teamEffCount} team stats extracted.`);
           } catch (_) {}

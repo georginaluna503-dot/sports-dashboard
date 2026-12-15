@@ -240,9 +240,43 @@
     const opt = getKellyOptimizer();
     return opt ? opt.estimateBetCorrelation(a, b) : 0.0;
   }
-  function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = state.settings.kellyMult) {
+  function getLedgerExecutionFeedback(rows = state.betLedger) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const g = typeof globalThis !== "undefined" ? globalThis : (typeof window !== "undefined" ? window : null);
+    let fn = null;
+    if (g && g.LedgerController && typeof g.LedgerController.computeLedgerExecutionFeedback === "function") fn = g.LedgerController.computeLedgerExecutionFeedback;
+    else if (g && g.LedgerExecutionFeedback && typeof g.LedgerExecutionFeedback.computeLedgerExecutionFeedback === "function") fn = g.LedgerExecutionFeedback.computeLedgerExecutionFeedback;
+    if (!fn) {
+      const lc = getOptionalEngineModule("LedgerController", "./ledger-controller.js");
+      if (lc && typeof lc.computeLedgerExecutionFeedback === "function") fn = lc.computeLedgerExecutionFeedback;
+    }
+    return typeof fn === "function" ? fn(rows) : null;
+  }
+  function getOptionalMultiBookConsensus(providers) {
+    const g = typeof globalThis !== "undefined" ? globalThis : (typeof window !== "undefined" ? window : null);
+    let fn = null;
+    if (g && g.EspnMultiBookAggregator && typeof g.EspnMultiBookAggregator.aggregateMultiBookProviders === "function") fn = g.EspnMultiBookAggregator.aggregateMultiBookProviders;
+    else if (g && g.EspnHistoricalOdds && typeof g.EspnHistoricalOdds.aggregateMultiBookProviders === "function") fn = g.EspnHistoricalOdds.aggregateMultiBookProviders;
+    if (!fn) {
+      const eho = getOptionalEngineModule("EspnHistoricalOdds", "./espn-historical-odds.js");
+      if (eho && typeof eho.aggregateMultiBookProviders === "function") fn = eho.aggregateMultiBookProviders;
+    }
+    return typeof fn === "function" ? fn(providers) : null;
+  }
+  function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = state.settings.kellyMult, optionsOrLedger = null) {
     const opt = getKellyOptimizer();
-    return opt ? opt.solvePortfolioKelly(bets, maxGrossExposure, mult) : [];
+    if (!opt) return [];
+    let ledgerFeedback = null;
+    if (Array.isArray(optionsOrLedger)) {
+      ledgerFeedback = getLedgerExecutionFeedback(optionsOrLedger);
+    } else if (optionsOrLedger && typeof optionsOrLedger === "object") {
+      if (optionsOrLedger.ledgerFeedback) ledgerFeedback = optionsOrLedger.ledgerFeedback;
+      else if (optionsOrLedger.useLedgerFeedback === false) ledgerFeedback = null;
+      else ledgerFeedback = getLedgerExecutionFeedback(state.betLedger);
+    } else {
+      ledgerFeedback = getLedgerExecutionFeedback(state.betLedger);
+    }
+    return opt.solvePortfolioKelly(bets, maxGrossExposure, mult, { ledgerFeedback });
   }
 
   /* Calibration math is owned by calibration.js; these wrappers bind ratingStore. */
@@ -630,6 +664,8 @@
     seededHash, SHARP_BOOK_RANK: _SM ? _SM.SHARP_BOOK_RANK : {},
     shinNoVig, sigmoid, solvePortfolioKelly, spreadCoverProb, state, toPointsShare,
     applyTeammateUsageRedistribution, computeSyntheticPinnacleConsensus, expectedValueAsianQuarterLine,
+    aggregateMultiBookProviders: getOptionalMultiBookConsensus,
+    getLedgerExecutionFeedback,
     detectMarketSteamMove, teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {
@@ -782,6 +818,7 @@
     computeInjuryUsageShock,
     computeSituationalModifiers,
     estimateBetCorrelation,
+    getLedgerExecutionFeedback,
     solvePortfolioKelly,
     selectPropDistribution,
     computePropOverUnderProb,

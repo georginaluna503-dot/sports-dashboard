@@ -55,6 +55,7 @@
     applyTeammateUsageRedistribution,
     teamNamesMatch,
     normalizeInjuryStatus,
+    getLedgerExecutionFeedback,
     state
   } = ctx;
 
@@ -249,22 +250,58 @@
     };
   }
 
+  function lookupLedgerAdjustment(feedback, sport, marketCandidates) {
+    if (!feedback || typeof feedback.getHaircutFor !== "function") return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+    const sp = String(sport || "all").toLowerCase();
+    const seen = new Set();
+    for (const raw of (marketCandidates || [])) {
+      if (raw === null || raw === undefined || raw === "") continue;
+      const c = String(raw).toLowerCase();
+      if (seen.has(c)) continue;
+      seen.add(c);
+      const adj = feedback.getHaircutFor(sp, c);
+      if (adj && adj.status && adj.status !== "default") return adj;
+    }
+    return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+  }
+
+  function adjustKellyWithLedger(rawKellyPct, prob, odds, adj, posteriorSd = 0.04) {
+    if (!Number.isFinite(rawKellyPct) || rawKellyPct <= 0) return 0;
+    const haircut = Math.max(0, Number(adj?.edgeHaircutProb) || 0);
+    const dampRaw = Number(adj?.kellyMultiplierDampener);
+    const dampener = Number.isFinite(dampRaw) ? clamp(dampRaw, 0, 1) : 1;
+    if (haircut <= 0 && dampener >= 1) return rawKellyPct;
+    const o = Number(odds);
+    if (!Number.isFinite(o) || o === 0) return 0;
+    const dec = o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+    const b = dec - 1;
+    if (!(b > 0)) return 0;
+    const rawEdge = prob * b - (1 - prob);
+    const netEdge = rawEdge - haircut;
+    const pAdj = clampProb((netEdge + 1) / (b + 1));
+    const sized = quantKellySizing(pAdj, odds, posteriorSd, state.settings.kellyMult);
+    const adjusted = Math.max(0, sized.kellyPct * dampener);
+    return Number(Math.min(rawKellyPct, adjusted).toFixed(2));
+  }
+
   function resolvePropModelProbability({ p, row, useFullSim }) {
     const probRes = computePropOverUnderProb({ line: row.line, projection: row.projection, sd: row.sd, market: p.market, sport: p.sport, rSpecific: row.rSpecific });
     const mcPlan = typeof resolveMcTrialBudget === "function" ? resolveMcTrialBudget(state.dataSettings?.mcTrials, "", {}) : null;
     const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450)));
     const seedKey = `${p.player}|${p.market}|${row.line}|${p.sport}`;
+    const exactPmfPricing = probRes.zeroMonteCarloError === true;
+    const mcPricingMethod = exactPmfPricing ? "EXACT_PMF" : "MONTE_CARLO";
     let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd], mcmcRhat = 1.000;
-    if (row.hasProfile || useFullSim) {
+    if (!exactPmfPricing && (row.hasProfile || useFullSim)) {
       const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount) });
       mcOverProb = mcRes.mcOverProb;
-      if (row.hasProfile && probRes.dist !== "POISSON_BINOMIAL") {
-        const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
-        const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "" });
-        mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
-        mcmcRhat = mcmcRes.rHat || 1.000;
-        mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];
-      }
+    }
+    if (row.hasProfile && probRes.dist !== "POISSON_BINOMIAL") {
+      const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
+      const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "" });
+      mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
+      mcmcRhat = mcmcRes.rHat || 1.000;
+      mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];
     }
     // The calibration temperature is fitted on computePropOverUnderProb output
     // (prop-calibration.js), so calibrate that analytic probability first.
@@ -278,7 +315,7 @@
       const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - Number(p.bbWinProb)) : clampProb(Number(p.bbWinProb));
       rawEnsembleOver = row.hasProfile ? blendLogitProbability(rawEnsembleOver, bbOverP, 0.40) : bbOverP;
     }
-    return { probRes, mcOverProb, mcmcOverProb, mcmcCi, mcmcRhat, calibratedAnalyticOver, hasBbProb, rawEnsembleOver };
+    return { probRes, mcOverProb, mcmcOverProb, mcmcCi, mcmcRhat, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
   }
 
   function resolvePropMarketProbability({ p, row, model, sharpAnchorMap }) {
@@ -298,7 +335,7 @@
     return { hasOverOdds, hasUnderOdds, hasBothOdds, ownNvOver, sharpRef, nvOver, blendedOver, blendedUnder };
   }
 
-  function buildPropDecisionRow({ p, row, model, market, scoreIdx }) {
+  function buildPropDecisionRow({ p, row, model, market, scoreIdx, ledgerFeedback = null }) {
     const {
       hasOverOdds, hasUnderOdds, hasBothOdds, nvOver, blendedOver, blendedUnder
     } = market;
@@ -349,6 +386,14 @@
     let { kellyPct: propKelly, tailLossEstimate } = hasBothOdds
       ? quantKellySizing(chosenProb, chosenOdds, Number.isFinite(postSd) ? postSd : 0.04, state.settings.kellyMult)
       : { kellyPct: 0, tailLossEstimate: 0 };
+    const ledgerAdj = lookupLedgerAdjustment(ledgerFeedback, p.sport, [p.market, "prop"]);
+    if (propKelly > 0 && (Number(ledgerAdj.edgeHaircutProb) > 0 || Number(ledgerAdj.kellyMultiplierDampener) < 1)) {
+      const adjustedKelly = adjustKellyWithLedger(propKelly, chosenProb, chosenOdds, ledgerAdj, Number.isFinite(postSd) ? postSd : 0.04);
+      if (adjustedKelly < propKelly) {
+        propKelly = adjustedKelly;
+        tailLossEstimate = Number((-(propKelly * Math.min(1, (1 - chosenProb) / 0.05))).toFixed(2));
+      }
+    }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; tailLossEstimate = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb;
@@ -380,6 +425,9 @@
       ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: row.profile?.gamesPlayed || 0, seasonAvg: row.profile?.curSeasonAvg ?? row.profile?.avg ?? row.projection, lastSeasonAvg: row.profile?.lastSeasonAvg ?? null,
       projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: model.probRes.dist, equation: model.probRes.equation,
+      pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
+      pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
+      ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
       mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, tailLossEstimate, breakEvenProb, edgePct, confidenceLabel,
       nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: effectiveFairOdds,
       blendedOver, blendedUnder, chosenProb, modelPct, hitRate: effectiveHitRate, sampleLabel, signal, sideLean,
@@ -388,15 +436,15 @@
     };
   }
 
-  function applyPropPortfolioAndLineShopping(evaluated) {
+  function applyPropPortfolioAndLineShopping(evaluated, ledgerFeedback = null) {
     const portInputs = evaluated.filter(p => p.signal !== "PASS" && p.propKelly > 0).map(p => ({
-      id: p.id, gameId: p.gameId, sport: p.sport, market: p.market, player: p.player, team: p.team,
+      id: p.id, gameId: p.gameId, sport: p.sport, market: p.market, player: p.player, team: p.team, type: "PROP",
       prob: p.chosenProb, odds: p.sideLean === "OVER" ? p.overOdds : p.underOdds,
       ev: p.evPct / 100, posteriorSd: 0.04,
       quoteAgeMin: p.quoteAgeMin,
       liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(p.propBookCount) || 1)))
     }));
-    const portOut = new Map(solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult).map(b => [b.id, b.portfolioKellyPct]));
+    const portOut = new Map(solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult, { ledgerFeedback }).map(b => [b.id, b.portfolioKellyPct]));
     for (const p of evaluated) {
       if (portOut.has(p.id)) p.propKelly = portOut.get(p.id);
     }
@@ -432,13 +480,14 @@
   function buildEvaluatedProps(rawProps) {
     rawProps = (Array.isArray(rawProps) ? rawProps : []).filter(p => p && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
     const env = preparePropEvaluationContext(rawProps);
+    env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
     const evaluated = rawProps.map(p => {
       const row = resolvePropRowContext(p, env);
       const model = resolvePropModelProbability({ p, row, useFullSim: env.useFullSim });
       const market = resolvePropMarketProbability({ p, row, model, sharpAnchorMap: env.sharpAnchorMap });
-      return buildPropDecisionRow({ p, row, model, market, scoreIdx: env.scoreIdx });
+      return buildPropDecisionRow({ p, row, model, market, scoreIdx: env.scoreIdx, ledgerFeedback: env.ledgerFeedback });
     });
-    applyPropPortfolioAndLineShopping(evaluated);
+    applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
     return evaluated;
   }
 

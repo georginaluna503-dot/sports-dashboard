@@ -82,10 +82,10 @@
   function tennisPointProbFromMatch(targetProb, bestOf5 = false) { return _SIM.tennisPointProbFromMatch(targetProb, bestOf5); }
   function log5WinProb(pA, pB) { return _SIM.log5WinProb(pA, pB); }
   function simulateFootballSim(opts) { return _SIM.simulateFootballSim(opts, { fitDixonColesForSport, normalizeTeamKey }); }
-  function simulateFbSimCore(opts) { return _SIM.simulateFbSimCore(opts); }
-  function simulateBasketSim(opts) { return _SIM.simulateBasketSim(opts, { getLeagueScoringBaseline }); }
-  function simulateZenGM(opts) { return _SIM.simulateZenGM(opts, { SPORT_MODELS }); }
-  function runGameMonteCarloSimulator(opts) { return _SIM.runGameMonteCarloSimulator(opts, { getLeagueScoringBaseline, fitDixonColesForSport, normalizeTeamKey, SPORT_MODELS }); }
+  function simulateFbSimCore(opts) { return _SIM.simulateFbSimCore({ ...(opts || {}), useQmc: opts?.useQmc !== false }); }
+  function simulateBasketSim(opts) { return _SIM.simulateBasketSim({ ...(opts || {}), useQmc: opts?.useQmc !== false }, { getLeagueScoringBaseline }); }
+  function simulateZenGM(opts) { return _SIM.simulateZenGM({ ...(opts || {}), useQmc: opts?.useQmc !== false }, { SPORT_MODELS }); }
+  function runGameMonteCarloSimulator(opts) { return _SIM.runGameMonteCarloSimulator({ ...(opts || {}), useQmc: opts?.useQmc !== false }, { getLeagueScoringBaseline, fitDixonColesForSport, normalizeTeamKey, SPORT_MODELS }); }
 
   function computeSituationalModifiers(gameObj, sportCat = "other") {
     const sp = String(sportCat || gameObj?.sport || "other").toLowerCase();

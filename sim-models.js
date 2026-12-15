@@ -111,6 +111,34 @@
       }
     };
   }
+  /* Build trial-level draws. Live engine-simulation wrappers pass useQmc=true;
+     direct low-level calls keep the legacy mulberry32 antithetic default for
+     backward compatibility and A/B verification. Uniform event draws stay PRNG
+     so consecutive uniforms stay independent. */
+  function createSimDrawContext(seed, dims, useQmc) {
+    const rootSeed = seededHash(String(seed || "sim"));
+    const rng = mulberry32(rootSeed);
+    if (useQmc !== true) {
+      return {
+        useQmc: false,
+        rng,
+        normalPair: () => drawAntitheticStreams(rng, dims),
+        samplingMethod: "PRNG_ANTITHETIC"
+      };
+    }
+    const normalSampler = createHaltonQmcSampler(seededHash(`${seed}|qmc-normal`), dims);
+    const normalPair = (pairIndex) => {
+      const u = normalSampler.sampleUniformVector(pairIndex);
+      const first = u.map(v => acklamNormalQuantile(v));
+      return [first, first.map(z => -z)];
+    };
+    return {
+      useQmc: true,
+      rng,
+      normalPair,
+      samplingMethod: "HALTON_QMC"
+    };
+  }
   const { footballSimSoccerRates, zengmSoccerRates, dcLowScoreWeight, pointsShareFromWinProb } = _SOCCER;
 
   /* Tennis Markov math lives in sim-tennis.js and is re-exported here. */
@@ -139,7 +167,9 @@
     const { fitDixonColesForSport } = deps;
     // footballsim (Intent-Action-Physics discrete 90-min zone & fatigue simulator)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
-    const rng = mulberry32(seededHash(seedKey || `footballsim|${eloH}|${eloA}|${mktTotal}`));
+    const simSeed = seedKey || `footballsim|${eloH}|${eloA}|${mktTotal}`;
+    // Uniform event draws stay PRNG so consecutive uniform draws are independent.
+    const rng = mulberry32(seededHash(simSeed));
     const hasRho = rho !== null && rho !== undefined && rho !== "" && Number.isFinite(Number(rho));
     const dcFit = hasRho ? { rho: Number(rho) }
       : (typeof fitDixonColesForSport === "function" ? fitDixonColesForSport("soccer") : null);
@@ -195,6 +225,7 @@
     const pAway = clampProb(wAway / safeTot);
     return {
       engine: "footballsim",
+      samplingMethod: "PRNG_SEQUENTIAL",
       pHome,
       pDraw,
       pAway,
@@ -208,10 +239,12 @@
     };
   }
 
-  function simulateFbSimCore({ featH, featA, eloH, eloA, leagueCode = "", projTotal = 45.5, expectedMargin = 0, trials = 1000, seedKey = "" }) {
+  function simulateFbSimCore({ featH, featA, eloH, eloA, leagueCode = "", projTotal = 45.5, expectedMargin = 0, trials = 1000, seedKey = "", useQmc = false }) {
     // fbsimcore (Play-by-play / drive state-machine American Football engine)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
-    const rng = mulberry32(seededHash(seedKey || `fbsimcore|${eloH}|${eloA}|${projTotal}`));
+    const simSeed = seedKey || `fbsimcore|${eloH}|${eloA}|${projTotal}`;
+    const drawCtx = createSimDrawContext(simSeed, 2, useQmc);
+    const rng = drawCtx.rng;
     const lg = String(leagueCode || "").toUpperCase();
     const isCollege = /NCAAF|CFB|COLLEGE/.test(lg);
     const nDrives = isCollege ? 12 : 11;
@@ -255,13 +288,14 @@
       const tot = h + a;
       if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
     };
-    for (let t = 0; t < nTrials; t += 2) {
-      const [first, second] = drawAntitheticStreams(rng, 2);
+    for (let t = 0, pairIdx = 0; t < nTrials; t += 2, pairIdx++) {
+      const [first, second] = drawCtx.normalPair(pairIdx);
       runTrial(first[0], first[1]);
       if (t + 1 < nTrials) runTrial(second[0], second[1]);
     }
     return {
       engine: "fbsimcore",
+      samplingMethod: drawCtx.samplingMethod,
       pHome: clampProb(hWins / nTrials),
       avgHome: Number((sumH / nTrials).toFixed(1)),
       avgAway: Number((sumA / nTrials).toFixed(1)),
@@ -270,10 +304,12 @@
     };
   }
 
-  function simulateBasketSim({ featH, featA, leagueCode = "", projTotal = 224, expectedMargin = 0, restH = 48, restA = 48, trials = 1000, seedKey = "" }) {
+  function simulateBasketSim({ featH, featA, leagueCode = "", projTotal = 224, expectedMargin = 0, restH = 48, restA = 48, trials = 1000, seedKey = "", useQmc = false }) {
     // basket-simulation (Possession & Shot-Profile 2PT/3PT/FT + ORB + TOV simulator)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
-    const rng = mulberry32(seededHash(seedKey || `basketsim|${projTotal}|${expectedMargin}`));
+    const simSeed = seedKey || `basketsim|${projTotal}|${expectedMargin}`;
+    const drawCtx = createSimDrawContext(simSeed, 1, useQmc);
+    const rng = drawCtx.rng;
     const lg = String(leagueCode || "").toUpperCase();
     const basePoss = /WNBA|EURO|ACB|BBL|NBL/.test(lg) ? 78 : (/NCAAB|NCAAM|NCAAW|MBB|WBB|COLLEGE/.test(lg) ? 68 : 99);
     const meanH = Math.max(45, (projTotal + expectedMargin) * 0.5);
@@ -320,13 +356,14 @@
       const tot = h + a;
       if (tot > projTotal) overHits++; else if (Math.abs(tot - projTotal) < 1e-6) ouPushes++;
     };
-    for (let t = 0; t < nTrials; t += 2) {
-      const [first, second] = drawAntitheticStreams(rng, 1);
+    for (let t = 0, pairIdx = 0; t < nTrials; t += 2, pairIdx++) {
+      const [first, second] = drawCtx.normalPair(pairIdx);
       runTrial(first[0]);
       if (t + 1 < nTrials) runTrial(second[0]);
     }
     return {
       engine: "basket-simulation",
+      samplingMethod: drawCtx.samplingMethod,
       pHome: clampProb(hWins / nTrials),
       avgHome: Number((sumH / nTrials).toFixed(1)),
       avgAway: Number((sumA / nTrials).toFixed(1)),
@@ -335,12 +372,14 @@
     };
   }
 
-  function simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo = 35, mktTotal = null, rho = null, lamH = null, lamA = null, trials = 1000, seedKey = "" }, deps = {}) {
+  function simulateZenGM({ sportCat, featH, featA, eloH, eloA, g2H, g2A, hfaElo = 35, mktTotal = null, rho = null, lamH = null, lamA = null, trials = 1000, seedKey = "", useQmc = false }, deps = {}) {
     const { SPORT_MODELS } = deps;
     // ZenGM multi-sport composite rating & event simulator (basketball, football, baseball, hockey, soccer)
     if (!/^(basketball|football|baseball|hockey|soccer)$/.test(sportCat)) return null;
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
-    const rng = mulberry32(seededHash(seedKey || `zengm|${sportCat}|${eloH}|${eloA}`));
+    const simSeed = seedKey || `zengm|${sportCat}|${eloH}|${eloA}`;
+    const drawCtx = createSimDrawContext(simSeed, 1, useQmc);
+    const rng = drawCtx.rng;
     const g2rH = Number.isFinite(g2H?.r) ? g2H.r : eloH;
     const g2rA = Number.isFinite(g2A?.r) ? g2A.r : eloA;
     const ovrH = clamp(55 + (0.6 * (eloH - 1500) + 0.4 * (g2rH - 1500)) * 0.08 + ((featH?.pyth ?? 0.5) - 0.5) * 30 + (hfaElo * 0.06), 25, 95);
@@ -367,6 +406,7 @@
       const pAway = clampProb(wAway / safeTot);
       return {
         engine: "ZenGM",
+        samplingMethod: "PRNG_SEQUENTIAL",
         sport: "soccer",
         ovrHome: Number(ovrH.toFixed(1)),
         ovrAway: Number(ovrA.toFixed(1)),
@@ -389,13 +429,14 @@
     const sd = sdMap[sportCat] || 6.0;
     const strength = strengthMap[sportCat] || (sd * 0.42);
     let hWins = 0;
-    for (let t = 0; t < nTrials; t += 2) {
-      const [first, second] = drawAntitheticStreams(rng, 1);
+    for (let t = 0, pairIdx = 0; t < nTrials; t += 2, pairIdx++) {
+      const [first, second] = drawCtx.normalPair(pairIdx);
       if (diff * strength + first[0] * sd > 0) hWins++;
       if (t + 1 < nTrials && diff * strength + second[0] * sd > 0) hWins++;
     }
     return {
       engine: "ZenGM",
+      samplingMethod: drawCtx.samplingMethod,
       sport: sportCat,
       ovrHome: Number(ovrH.toFixed(1)),
       ovrAway: Number(ovrA.toFixed(1)),
@@ -407,10 +448,13 @@
     awayName, homeName, sportCat, leagueCode = "",
     projTotal, expectedMargin, baseSigma,
     lamH = null, lamA = null, rho = null, spreadNum = NaN, mktTotal = NaN,
-    trials = 1500, seedKey = ""
+    trials = 1500, seedKey = "", useQmc = false
   }, deps = {}) {
     const nTrials = Math.max(150, Math.min(4000, Number(trials) || 1500));
-    const rng = mulberry32(seededHash(seedKey || `${sportCat}|${awayName}@${homeName}|${projTotal}|${expectedMargin}`));
+    const simSeed = seedKey || `${sportCat}|${awayName}@${homeName}|${projTotal}|${expectedMargin}`;
+    const qmcDims = sportCat === "basketball" ? 8 : (sportCat === "football" ? 3 : 1);
+    const drawCtx = createSimDrawContext(simSeed, qmcDims, useQmc);
+    const rng = drawCtx.rng;
     const lg = String(leagueCode || "").toUpperCase();
     let homeWins = 0, awayWins = 0, ties = 0, otGames = 0, spreadCoversHome = 0, spreadPushes = 0, overHits = 0, ouPushes = 0;
     let sumH = 0, sumA = 0, ttHomeOver = 0, ttHomePush = 0, ttAwayOver = 0, ttAwayPush = 0, fhHomeWins = 0, fhTies = 0;
@@ -472,8 +516,8 @@
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
       };
-      for (let i = 0; i < nTrials; i += 2) {
-        const [first, second] = drawAntitheticStreams(rng, 8);
+      for (let i = 0, pairIdx = 0; i < nTrials; i += 2, pairIdx++) {
+        const [first, second] = drawCtx.normalPair(pairIdx);
         runTrial(first);
         if (i + 1 < nTrials) runTrial(second);
       }
@@ -524,8 +568,8 @@
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
       };
-      for (let i = 0; i < nTrials; i += 2) {
-        const [first, second] = drawAntitheticStreams(rng, 3);
+      for (let i = 0, pairIdx = 0; i < nTrials; i += 2, pairIdx++) {
+        const [first, second] = drawCtx.normalPair(pairIdx);
         runTrial(first);
         if (i + 1 < nTrials) runTrial(second);
       }
@@ -584,8 +628,8 @@
           if (tot > mktTotal + 1e-6) overHits++; else if (Math.abs(tot - mktTotal) < 1e-6) ouPushes++;
         }
       };
-      for (let i = 0; i < nTrials; i += 2) {
-        const [first, second] = drawAntitheticStreams(rng, 1);
+      for (let i = 0, pairIdx = 0; i < nTrials; i += 2, pairIdx++) {
+        const [first, second] = drawCtx.normalPair(pairIdx);
         runTrial(first[0]);
         if (i + 1 < nTrials) runTrial(second[0]);
       }
@@ -597,6 +641,8 @@
     const ouDenom = Math.max(1, nTrials - ouPushes);
     return {
       trials: nTrials,
+      samplingMethod: drawCtx.samplingMethod,
+      qmcDimensions: drawCtx.useQmc ? qmcDims : null,
       mcAway: Number((sumA / nTrials).toFixed(1)),
       mcHome: Number((sumH / nTrials).toFixed(1)),
       mcWinProbHome: clampProb(homeWins / nTrials),

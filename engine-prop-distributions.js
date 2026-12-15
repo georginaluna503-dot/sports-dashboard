@@ -190,7 +190,7 @@
     const memoKey = `${dist}|${marketTag}|${sport}|${safeLine.toFixed(4)}|${safeProj.toFixed(4)}|${safeSd.toFixed(4)}|${rTag}`;
     if (cdfMemoCache.has(memoKey)) return cdfMemoCache.get(memoKey);
 
-    let overProb, pushProb = 0;
+    let overProb, pushProb = 0, exact = null, exactPmfUsed = false, distributionUsed = dist;
     const isWholeLine = Math.abs(safeLine - Math.round(safeLine)) < 1e-9, kFloor = Math.floor(safeLine);
     if (dist === "POISSON_BINOMIAL") {
       const trials = buildPoissonBinomialTrials(safeProj, safeLine, sport, market);
@@ -204,24 +204,56 @@
         let cdf = 0; for (let i = 0; i <= Math.min(kFloor, pmf.length - 1); i++) cdf += pmf[i];
         overProb = 1 - cdf;
       }
-    } else if (dist === "POISSON") {
-      if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = poissonPMF(kInt, safeProj); overProb = Math.max(0, 1 - poissonCDF(kInt, safeProj)) / Math.max(1e-6, 1 - pushProb); }
-      else overProb = 1 - poissonCDF(kFloor, safeProj);
-    } else if (dist === "NEGBIN") {
-      const spfR = Number(rSpecific);
-      const varNB = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0) ? Math.max(safeProj * 1.12, safeProj + (safeProj * safeProj) / spfR) : Math.max(safeProj * 1.2, safeSd * safeSd);
-      if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = negBinPMF(kInt, safeProj, varNB); overProb = Math.max(0, 1 - negBinomialCDF(kInt, safeProj, varNB)) / Math.max(1e-6, 1 - pushProb); }
-      else overProb = 1 - negBinomialCDF(kFloor, safeProj, varNB);
-    } else if (dist === "LOGNORMAL") overProb = 1 - logNormalCDF(safeLine, safeProj, safeSd);
-    else overProb = 1 - normalCDF(safeLine, safeProj, safeSd);
+      exactPmfUsed = true;
+      distributionUsed = "PoissonBinomial_ExactDP";
+    } else {
+      // Route every analytic prop family through the exact PMF/CDF evaluator.
+      // NegBin uses the true variance (sd^2 or r-specific mean-variance relation),
+      // guarded only at variance > mean instead of the old 1.2x floor.
+      let variance = safeSd * safeSd;
+      if (dist === "POISSON") variance = safeProj;
+      else if (dist === "NEGBIN") {
+        const spfR = Number(rSpecific);
+        variance = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0)
+          ? Math.max(safeProj * 1.000001, safeProj + (safeProj * safeProj) / spfR)
+          : Math.max(safeProj * 1.000001, safeSd * safeSd);
+      }
+      exact = evalExactDiscretePropLine(safeProj, variance, safeLine, String(dist).toLowerCase());
+      if (exact) {
+        overProb = exact.pOverConditionalNoPush;
+        pushProb = exact.pPush;
+        exactPmfUsed = true;
+        distributionUsed = exact.distributionUsed;
+      } else if (dist === "POISSON") {
+        if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = poissonPMF(kInt, safeProj); overProb = Math.max(0, 1 - poissonCDF(kInt, safeProj)) / Math.max(1e-6, 1 - pushProb); }
+        else overProb = 1 - poissonCDF(kFloor, safeProj);
+        distributionUsed = "Poisson_CDF";
+      } else if (dist === "NEGBIN") {
+        const spfR = Number(rSpecific);
+        const varNB = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0) ? Math.max(safeProj * 1.000001, safeProj + (safeProj * safeProj) / spfR) : Math.max(safeProj * 1.000001, safeSd * safeSd);
+        if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = negBinPMF(kInt, safeProj, varNB); overProb = Math.max(0, 1 - negBinomialCDF(kInt, safeProj, varNB)) / Math.max(1e-6, 1 - pushProb); }
+        else overProb = 1 - negBinomialCDF(kFloor, safeProj, varNB);
+        distributionUsed = "NegativeBinomial_CDF";
+      } else if (dist === "LOGNORMAL") { overProb = 1 - logNormalCDF(safeLine, safeProj, safeSd); distributionUsed = "LogNormal_CDF"; }
+      else { overProb = 1 - normalCDF(safeLine, safeProj, safeSd); distributionUsed = "Normal_CDF"; }
+    }
 
     const clampedOver = clampProb(overProb), underProb = clampProb(1 - clampedOver);
+    const finalPush = Math.max(0, Math.min(1, Number(pushProb) || 0));
+    const nonPushMass = Math.max(0, 1 - finalPush);
+    const pOverRaw = clampedOver * nonPushMass;
+    const pUnderRaw = Math.max(0, nonPushMass - pOverRaw);
     const equation = dist === "POISSON_BINOMIAL" ? `P(X > ${safeLine}) via Poisson-Binomial(μ=${safeProj.toFixed(2)})`
       : dist === "POISSON" ? `P(X > ${safeLine}) via Poisson(λ=${safeProj.toFixed(2)})`
       : dist === "NEGBIN" ? `P(X > ${safeLine}) via NegBin(μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
       : dist === "LOGNORMAL" ? `1 - Φ_LN(${safeLine}; μ=${safeProj.toFixed(2)}, σ=${safeSd.toFixed(2)})`
       : `1 - Φ((${safeLine} - ${safeProj.toFixed(2)}) / ${safeSd.toFixed(2)})`;
-    const res = { dist, overProb: clampedOver, underProb, pushProb: Number(pushProb.toFixed(4)), equation };
+    const res = {
+      dist, overProb: clampedOver, underProb, pushProb: Number(finalPush.toFixed(4)), equation,
+      exactPmf: exactPmfUsed, zeroMonteCarloError: true, distributionUsed,
+      pOverRaw: Number(pOverRaw.toFixed(8)), pUnderRaw: Number(pUnderRaw.toFixed(8)), pPush: Number(finalPush.toFixed(8)),
+      pOverConditionalNoPush: clampedOver, pUnderConditionalNoPush: underProb
+    };
     cdfMemoCache.set(memoKey, res);
     return res;
   }
@@ -474,13 +506,32 @@
     return { mcOverProb: clampProb(overCount / denom), mcMean: sumY / trials, mcPushProb: Number((pushCount / trials).toFixed(4)) };
   }
 
+  function estimateEmpiricalLegCorrelationV8(a, b, structuralPrior) {
+    if (!_PC?.computeEmpiricalPropCorrelation || !ratingStore?.playerStats || !a?.player || !b?.player) return null;
+    const pkA = canonicalPlayerKey(a.player), pkB = canonicalPlayerKey(b.player);
+    const mkA = normalizePlayerStatKey(a.market || "", a.sport || "");
+    const mkB = normalizePlayerStatKey(b.market || "", b.sport || "");
+    const entA = ratingStore.playerStats.get(`${String(a.sport || "other").toLowerCase()}|${pkA}`) || ratingStore.playerStats.get(pkA);
+    const entB = ratingStore.playerStats.get(`${String(b.sport || "other").toLowerCase()}|${pkB}`) || ratingStore.playerStats.get(pkB);
+    const kvA = entA?.stats?.[mkA]?.keyedVals;
+    const kvB = entB?.stats?.[mkB]?.keyedVals;
+    if (!kvA || !kvB) return null;
+    const pairedLogs = [];
+    for (const key of Object.keys(kvA)) {
+      if (!Object.prototype.hasOwnProperty.call(kvB, key)) continue;
+      const va = Number(kvA[key]), vb = Number(kvB[key]);
+      if (Number.isFinite(va) && Number.isFinite(vb)) pairedLogs.push({ x: va, y: vb });
+    }
+    return _PC.computeEmpiricalPropCorrelation(pairedLogs, "x", "y", structuralPrior, 12);
+  }
+
   function simulateCorrelatedPropsCopula(legs = [], {trials = 2000, df = 6, seedKey = "copula"} = {}) {
     if (!Array.isArray(legs)) throw new TypeError("legs must be an array");
     trials = Math.floor(Number(trials));
     if (!Number.isFinite(trials) || trials < 100 || trials > 100000) throw new RangeError("trials must be 100..100000");
     const m = legs.length;
     if (m > 64) throw new RangeError("At most 64 copula legs supported");
-    if (!m) return {jointWinProb:0, independentProb:0, copulaLiftPct:0, legWinProbs:[], minEigBefore:1};
+    if (!m) return {jointWinProb:0, independentProb:0, copulaLiftPct:0, legWinProbs:[], minEigBefore:1, empiricalPairs:0, totalPairs:0, correlationSource:"HEURISTIC_NOT_FITTED", empiricalEstimator:"none"};
     const probs = legs.map(l => {
       if (!l || l.line === null || l.line === "" || !Number.isFinite(Number(l.line)) || l.projection === null || l.projection === "" || !Number.isFinite(Number(l.projection))) throw new TypeError("Each leg needs a real line and projection");
       const res = computePropOverUnderProb({line:Number(l.line), projection:Number(l.projection), sd:l.sd, market:l.market || "", sport:l.sport || "", distOverride:l.dist || "AUTO", rSpecific:l.rSpecific});
@@ -489,6 +540,7 @@
     });
     const R = new Float64Array(m*m);
     let empiricalPairs = 0, totalPairs = 0;
+    const empiricalCorrelations = [];
     for (let i=0;i<m;i++) {
       R[i*m+i]=1;
       for(let j=i+1;j<m;j++) {
@@ -498,12 +550,26 @@
         let rho = sameGame ? (samePlayer ? 0.55 : (a.team && a.team === b.team ? 0.18 : 0.08)) : 0;
         if(sameGame && samePlayer && normalizePlayerStatKey(a.market,a.sport) === normalizePlayerStatKey(b.market,b.sport)) {
           rho=0.9999;
-        } else if (sameGame && _PC?.estimateEmpiricalLegCorrelation) {
-          const emp = _PC.estimateEmpiricalLegCorrelation(a, b, {
-            ratingStore, canonicalPlayerKey, normalizePlayerStatKey, structuralPrior: rho
-          });
-          rho = emp.rho;
-          if (emp.empirical) empiricalPairs++;
+        } else if (sameGame) {
+          let emp = estimateEmpiricalLegCorrelationV8(a, b, rho);
+          if (!emp && _PC?.estimateEmpiricalLegCorrelation) {
+            emp = _PC.estimateEmpiricalLegCorrelation(a, b, {
+              ratingStore, canonicalPlayerKey, normalizePlayerStatKey, structuralPrior: rho
+            });
+          }
+          if (emp) {
+            rho = emp.rho;
+            if (emp.empirical) {
+              empiricalPairs++;
+              if (empiricalCorrelations.length < 64) {
+                empiricalCorrelations.push({
+                  i, j, rho: Number(emp.rho.toFixed(4)), empiricalRho: emp.empiricalRho === null || emp.empiricalRho === undefined ? null : Number(emp.empiricalRho.toFixed(4)),
+                  sampleSize: emp.sampleSize ?? emp.nShared ?? 0, shrinkageWeight: emp.shrinkageWeight ?? null,
+                  standardError: emp.standardError ?? null, source: emp.source || "empirical_shrinkage"
+                });
+              }
+            }
+          }
         }
         totalPairs++;
         const opp = String(a.side || "OVER").toUpperCase() !== String(b.side || "OVER").toUpperCase();
@@ -530,7 +596,9 @@
     const independentProb=probs.reduce((a,b)=>a*b,1), jointWinProb=joint/trials;
     return {jointWinProb, independentProb, copulaLiftPct:independentProb ? 100*(jointWinProb-independentProb)/independentProb : 0,
       legWinProbs:Array.from(hits,h=>h/trials), targetLegWinProbs:probs, minEigBefore:psd.minEigBefore, projected:psd.projected,
-      copulaFamily, df: nu, requestedDf:df, correlationSource: empiricalPairs > 0 ? "EMPIRICAL_SHRINKAGE" : "HEURISTIC_NOT_FITTED", empiricalPairs, totalPairs, settlement:"ALL_LEGS_OUTRIGHT_WIN", standardError:Math.sqrt(jointWinProb*(1-jointWinProb)/trials)};
+      copulaFamily, df: nu, requestedDf:df, correlationSource: empiricalPairs > 0 ? "EMPIRICAL_SHRINKAGE" : "HEURISTIC_NOT_FITTED", empiricalPairs, totalPairs,
+      empiricalEstimator: empiricalPairs > 0 ? "ledoit_wolf_shrinkage" : "heuristic", empiricalCorrelations,
+      settlement:"ALL_LEGS_OUTRIGHT_WIN", standardError:Math.sqrt(jointWinProb*(1-jointWinProb)/trials)};
   }
 
     function applyTeammateUsageRedistribution({ projection, player = "", team = "", sport = "", market = "" } = {}) {

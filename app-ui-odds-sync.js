@@ -96,12 +96,12 @@
         const [pb] = await Promise.all([
           settingsStore.getDataSettings().enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
           (typeof fetchEspnGameSummaryWithFallback === "function" ? fetchEspnGameSummaryWithFallback(g, cfg, dsTimeout) : fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/summary?event=${g.id}`, dsTimeout))
-            .then(sumJson => {
+            .then(async sumJson => {
               const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
               if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
               const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
-              if (typeof recordSummaryMetrics === "function") {
-                Promise.resolve(recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport)).catch(() => {});
+              if (typeof recordSummaryMetrics === "function" && sumJson) {
+                try { await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport); } catch (_) {}
               }
               if (count > 0 || injCount > 0 || lineupCount > 0) {
                 logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);
