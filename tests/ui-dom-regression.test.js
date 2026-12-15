@@ -478,6 +478,27 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("kpiBrier").textContent, "0.2100");
   });
 
+  it("shows the applied post-shrinkage calibration values in the Lab", () => {
+    const { AR, QE, getEl, sandbox } = loadRenderersHarness();
+    sandbox.window.EspnHistoricalOdds = { runEspnWalkForwardBacktest: () => ({}) };
+    QE.ratingStore.calibration.probCal = {
+      sampleCount: 40, temp: 1.4, bias: 0.1,
+      evaluationScope: "out-of-sample-chronological-holdout",
+      sourceLabel: "ESPN (40G · 1S)"
+    };
+    QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    const applied = QE.getActiveCalibrationParams();
+    assert.equal(applied.temp, 1.2667);
+    assert.equal(applied.bias, 0.0667);
+    AR.renderLab();
+    const lab = getEl("labWeightsBox").innerHTML;
+    assert.ok(lab.includes("T=1.267 / b=+0.067"), `Expected applied shrinkage params, got ${lab}`);
+    assert.ok(!lab.includes("T=1.400"), "The Lab must not show the raw pre-shrinkage temperature");
+    const appliedSoccer = QE.getActiveCalibrationParams("soccer");
+    const soccerBias = `${appliedSoccer.bias >= 0 ? "+" : ""}${appliedSoccer.bias.toFixed(2)}`;
+    assert.ok(lab.includes(`SOC:T=${appliedSoccer.temp.toFixed(2)}/b=${soccerBias}`), "Expected the applied per-sport temperature and bias");
+  });
+
   it("renders the Lab and KPI with old calibration data without throwing", () => {
     const { AR, QE, getEl, sandbox } = loadRenderersHarness();
     const CAL = sandbox.window.Calibration;
@@ -492,10 +513,10 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("kpiBrier").textContent, "—");
     assert.equal(getEl("kpiEce").textContent, "ECE: —");
 
-    QE.ratingStore.calibration.probCal = { evaluationScope: "out-of-sample-chronological-holdout", temp: -2, bias: 0.05, sourceLabel: "ESPN" };
+    QE.ratingStore.calibration.probCal = { sampleCount: 40, evaluationScope: "out-of-sample-chronological-holdout", temp: -2, bias: 0.05, sourceLabel: "ESPN" };
     AR.renderLab();
     const badTempLab = getEl("labWeightsBox").innerHTML;
-    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.050"), "Non-positive saved temp must display neutral T=1.000");
+    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.033"), "Non-positive saved temp must display neutral T=1.000 with applied bias");
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {

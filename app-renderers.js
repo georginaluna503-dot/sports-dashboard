@@ -1681,9 +1681,10 @@
     const calTargetLabel = _CAL.getTargetLabel(cal.target);
     const calScopeInfo = _CAL.getScopeInfo(cal.evaluationScope);
     const calScopeLabel = calScopeInfo.label;
-    const calTempText = _CAL.getCalibrationTemp(cal.temp, 1.0).toFixed(3);
-    const calBias = _CAL.getCalibrationBias(cal.bias, 0.0);
-    const calBiasText = `${calBias >= 0 ? "+" : ""}${calBias.toFixed(3)}`;
+    // Show the post-shrinkage values the engine actually applies.
+    const appliedCal = _CAL.getActiveCalibrationParams(ratingStore.calibration);
+    const calTempText = appliedCal.temp.toFixed(3);
+    const calBiasText = `${appliedCal.bias >= 0 ? "+" : ""}${appliedCal.bias.toFixed(3)}`;
     document.getElementById("labWeightsBox").innerHTML = `
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>MOV-Elo Weight</span><span class="font-semibold text-sky-400 tabular-nums">${(empW.wElo * 100).toFixed(1)}%</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Glicko-2 Weight</span><span class="font-semibold text-indigo-400 tabular-nums">${(empW.wGlicko * 100).toFixed(1)}%</span></div>
@@ -1692,7 +1693,7 @@
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Source</span><span class="font-semibold text-slate-200 tabular-nums">${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Target</span><span class="font-semibold text-amber-300 tabular-nums">${escapeHtml(calTargetLabel)}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k, v]) => `${k.slice(0, 3).toUpperCase()}:T=${(Number.isFinite(Number(v?.temp)) ? Number(v.temp) : 1).toFixed(2)}`).join(" · ") || "Global Fallback"}</span></div>
+      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback"}</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.4.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
     `;

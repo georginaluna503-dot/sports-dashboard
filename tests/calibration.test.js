@@ -73,11 +73,9 @@ describe("Calibration module", () => {
     assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.BASELINE), "Baseline");
     assert.equal(C.getScopeLabel("unknown-scope"), "Baseline");
     assert.equal(C.getScopeLabel(undefined, { short: true }), "Baseline");
-
-    assert.equal(C.isOutOfSampleScope(C.EVALUATION_SCOPES.OUT_OF_SAMPLE), true);
-    assert.equal(C.isOutOfSampleScope(C.EVALUATION_SCOPES.IN_SAMPLE), false);
-    assert.equal(C.isOutOfSampleScope(C.EVALUATION_SCOPES.BASELINE), false);
-    assert.equal(C.isOutOfSampleScope(undefined), false);
+    assert.equal(C.getScopeInfo(C.EVALUATION_SCOPES.OUT_OF_SAMPLE).outOfSample, true);
+    assert.equal(C.getScopeInfo(C.EVALUATION_SCOPES.IN_SAMPLE).outOfSample, false);
+    assert.equal(C.getScopeInfo(undefined).outOfSample, false);
   });
 
   it("owns the target labels", () => {
@@ -88,22 +86,24 @@ describe("Calibration module", () => {
     assert.equal(C.getTargetLabel(undefined), "Home win");
   });
 
-  it("validates saved temperatures and biases for both engine and UI", () => {
-    assert.equal(C.getCalibrationTemp(0), 1);
-    assert.equal(C.getCalibrationTemp(-2), 1);
-    assert.equal(C.getCalibrationTemp("bad"), 1);
-    assert.equal(C.getCalibrationTemp(null), 1);
-    assert.equal(C.getCalibrationTemp(undefined), 1);
-    assert.equal(C.getCalibrationTemp(""), 1);
-    assert.equal(C.getCalibrationTemp(1.25), 1.25);
-    assert.equal(C.getCalibrationTemp("1.25"), 1.25);
-    assert.equal(C.getCalibrationTemp(0, 0.8), 0.8);
-    assert.equal(C.getCalibrationBias("bad"), 0);
-    assert.equal(C.getCalibrationBias(-0.2), -0.2);
-    assert.equal(C.getCalibrationBias("0.1"), 0.1);
-    assert.equal(C.getCalibrationBias(undefined, 0.05), 0.05);
-    assert.equal(C.finiteCalibrationNumber("bad", 4), 4);
-    assert.equal(C.finiteCalibrationNumber("12", 4), 12);
+  it("validates saved temperatures and biases before applying shrinkage", () => {
+    const check = (temp, bias, expectedTemp, expectedBias) => {
+      const calibration = C.createDefaultCalibration();
+      calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp, bias });
+      const applied = C.getActiveCalibrationParams(calibration);
+      assert.equal(applied.temp, expectedTemp, `temp ${String(temp)}`);
+      assert.equal(applied.bias, expectedBias, `bias ${String(bias)}`);
+    };
+    const w = 40 / 60;
+    for (const badTemp of [0, -2, "bad", null, undefined, ""]) {
+      check(badTemp, 0, 1, 0);
+    }
+    const shrunkValidTemp = Number((w * 1.25 + (1 - w) * 1).toFixed(4));
+    const shrunkBias = (b) => Number((w * b).toFixed(4));
+    check("1.25", "0.1", shrunkValidTemp, shrunkBias(0.1));
+    check(1.4, "bad", 1.2667, 0);
+    check(1.4, undefined, 1.2667, 0);
+    check(1.4, -0.2, 1.2667, shrunkBias(-0.2));
   });
 
   it("renders the KPI calibration text for fitted and old data", () => {
@@ -140,6 +140,84 @@ describe("Calibration module", () => {
     C.renderCalibrationKpis(undefined, null);
     C.renderCalibrationKpis({}, {});
     C.renderCalibrationKpis({}, { getElementById: () => null });
+  });
+
+  it("computes the applied shrinkage parameters and calibrated probabilities", () => {
+    const calibration = C.createDefaultCalibration();
+    calibration.probCal = C.createProbCalRecord({ sampleCount: 40, temp: 1.4, bias: 0.1 });
+    const applied = C.getActiveCalibrationParams(calibration);
+    assert.equal(applied.temp, 1.2667);
+    assert.equal(applied.bias, 0.0667);
+    assert.equal(applied.count, 40);
+    assert.equal(applied.sport, "global");
+
+    calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2 } };
+    const soccer = C.getActiveCalibrationParams(calibration, "soccer");
+    assert.equal(soccer.temp, 1.4222);
+    assert.equal(soccer.bias, 0.1556);
+    assert.equal(soccer.sport, "soccer");
+
+    const empty = C.createDefaultCalibration();
+    const neutral = C.getActiveCalibrationParams(empty);
+    assert.equal(neutral.temp, 1);
+    assert.equal(neutral.bias, 0);
+    assert.ok(Math.abs(C.calibrateProbability(empty, 0.6) - 0.6) < 1e-12, "No samples must leave the probability unchanged");
+    const expected = 1 / (1 + Math.exp(-(applied.temp * Math.log(0.6 / 0.4) + applied.bias)));
+    assert.ok(Math.abs(C.calibrateProbability(calibration, 0.6) - expected) < 1e-12);
+
+    empty.sigmaBySport = { basketball: { sigma: 12, sampleCount: 40 } };
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 11.333);
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10) > 10, true);
+    empty.sigmaBySport.basketball = { sigma: 12 };
+    assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 10);
+  });
+
+  it("normalizes 3-way probabilities into the bounded simplex", () => {
+    for (const raw of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.9999, 0.00005, 0.00005], [0, 0, 0]]) {
+      const out = C.normalizeBoundedThreeWay(...raw);
+      assert.ok(Math.abs(out.reduce((a, b) => a + b, 0) - 1) < 1e-12);
+      for (const p of out) assert.ok(p >= 0.0015 - 1e-12 && p <= 0.9985 + 1e-12);
+    }
+    const normal = [0.5, 0.3, 0.2];
+    C.normalizeBoundedThreeWay(...normal).forEach((p, i) => assert.ok(Math.abs(p - normal[i]) < 1e-12));
+  });
+
+  it("fits calendar records inside the module and keeps old calibration when no ESPN games arrive", () => {
+    const ratingStore = { calibration: C.createDefaultCalibration() };
+    const deps = {
+      ratingStore,
+      scores: [{
+        id: "g1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL",
+        homeFull: "Boston Celtics", awayFull: "Los Angeles Lakers",
+        homeScore: 110, awayScore: 100, status: "Final", completed: true,
+        startTimestamp: 1000, source: "ESPN"
+      }],
+      isGameConcluded: (g) => Boolean(g.completed),
+      normalizeTeamKey: (s) => String(s).toLowerCase().replace(/\s+/g, ""),
+      getSportHfa: () => 60,
+      sportPythExp: { basketball: 13.91 },
+      getLeagueScoringBaseline: () => ({ avg: 110, homeAdv: 3 }),
+      toPointsShare: (p) => p,
+      poissonPMF: () => 0,
+      glicko2Step: (p) => p,
+      fitCalibrationTemperature: () => ({ temp: 1.1, bias: 0.02 }),
+      computeReliabilityBins: () => ({ brierCal: 0.2, eceCal: 0.03, bins: [{ rangeLabel: "50-60%", count: 1 }] })
+    };
+    const result = C.runEspnCalibration(deps);
+    assert.equal(result.changed, true);
+    assert.equal(ratingStore.calibration.probCal, result.probCal);
+    assert.equal(result.probCal.temp, 1.1);
+    assert.equal(result.probCal.bias, 0.02);
+    assert.equal(result.probCal.sampleCount, 1);
+    assert.equal(result.probCal.espnCount, 1);
+    assert.equal(result.probCal.fitCount, 1);
+    assert.equal(result.probCal.holdoutCount, 0);
+    assert.equal(result.probCal.evaluationScope, C.EVALUATION_SCOPES.IN_SAMPLE);
+    assert.equal(result.probCal.sourceLabel, "ESPN (1G · 0S)");
+
+    const kept = C.runEspnCalibration({ ratingStore, scores: [], isGameConcluded: () => true });
+    assert.equal(kept.changed, false);
+    assert.equal(kept.probCal, result.probCal);
   });
 
   it("loads as a browser global and by require", () => {
