@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { loadAppUi } = require("./app-ui-harness.js");
+const { loadAppUi, dispatch, waitFor, settle } = require("./app-ui-harness.js");
 
 const root = path.join(__dirname, "..");
 
@@ -541,4 +541,216 @@ test("actual odds and completed-summary fetch paths enrich live games and await 
   assert.ok(cdnEntry, "CDN fallback box score must be parsed into player stats");
   const pointsEntry = cdnEntry.stats && (cdnEntry.stats.Points || cdnEntry.stats.points);
   assert.ok(pointsEntry && pointsEntry.count >= 1, "CDN fallback player points sample must be recorded");
+});
+
+test("unified multi-book consensus drives probabilities, dispersion, labels, and metadata", () => {
+  const { QE } = loadEngine();
+  const [row] = QE.evaluateAllMatchups([basketballGame({ id: "g-unified-consensus", espnEventId: "g-unified-consensus" })]);
+  const cm = row.consensusMeta;
+  assert.equal(row.oddsConsensusMeta, cm, "Both metadata fields must reference one consensus object");
+  assert.equal(cm.source, "multi_book_ldw_devig");
+  assert.equal(cm.providerCount, 2);
+  assert.equal(cm.bookCount, 2);
+  assert.equal(cm.marketDispersionSd, cm.dispersionStdProb);
+  assert.equal(cm.dispersionBps, Math.round(cm.marketDispersionSd * 10000));
+  assert.equal(cm.multiBookConsensusHomeProb, cm.consensusHomeProb);
+  assert.equal(cm.consensusProbs[0], cm.consensusHomeProb);
+  assert.equal(cm.consensusProbs[1], cm.consensusAwayProb);
+  assert.equal(cm.probabilities.home, cm.consensusHomeProb);
+  assert.equal(cm.probabilities.away, cm.consensusAwayProb);
+  assert.ok(Math.abs(cm.consensusHomeProb + cm.consensusAwayProb - 1) < 1e-9);
+  assert.equal(cm.bestExecutableHomeMl, -140);
+  assert.equal(cm.bestExecutableAwayMl, 130);
+  assert.equal(cm.bestHomeBook, "DraftKings");
+  assert.equal(cm.bestAwayBook, "ESPN BET");
+  assert.match(cm.label, /Multi-book consensus/);
+  assert.equal(cm.shortLabel, "Synthetic consensus (not live Pinnacle)");
+
+  const direct = QE.InDashboardUpgrades.getMultiBookConsensus(gameBooksForUnifiedTest());
+  assert.ok(Math.abs(cm.consensusHomeProb - direct.consensusHomeProb) < 1e-12);
+  assert.ok(Math.abs(cm.marketDispersionSd - direct.dispersionStdProb) < 1e-12);
+
+  const soccerBooks = [
+    { providerId: "58", providerName: "ESPN BET", homeMl: 150, drawMl: 230, awayMl: 190, spread: -0.5, homeSpreadOdds: -110, awaySpreadOdds: -110 },
+    { providerId: "41", providerName: "DraftKings", homeMl: 160, drawMl: 225, awayMl: 185, spread: -0.5, homeSpreadOdds: -110, awaySpreadOdds: -110 }
+  ];
+  const [soccerRow] = QE.evaluateAllMatchups([basketballGame({
+    id: "g-unified-soccer", espnEventId: "g-unified-soccer", sport: "soccer", league: "EPL",
+    away: "CHE", awayFull: "Chelsea", home: "ARS", homeFull: "Arsenal",
+    drawMl: 230, allOdds: soccerBooks, homeSpread: -0.5, overUnder: 2.6,
+    homeSpreadOdds: -110, awaySpreadOdds: -110
+  })]);
+  const scm = soccerRow.consensusMeta;
+  assert.equal(soccerRow.oddsConsensusMeta, scm);
+  assert.equal(scm.source, "multi_book_ldw_devig");
+  assert.equal(scm.bookCount, 2);
+  assert.ok(scm.consensusDrawProb > 0.15 && scm.consensusDrawProb < 0.45);
+  assert.ok(Math.abs(scm.consensusHomeProb + scm.consensusDrawProb + scm.consensusAwayProb - 1) < 1e-9);
+  assert.equal(scm.consensusProbs[0], scm.consensusHomeProb);
+  assert.equal(scm.consensusProbs[1], scm.consensusDrawProb);
+  assert.equal(scm.consensusProbs[2], scm.consensusAwayProb);
+  assert.equal(scm.probabilities.draw, scm.consensusDrawProb);
+  assert.equal(scm.marketDispersionSd, scm.dispersionStdProb);
+  assert.ok(scm.effectiveHold > 0.025 && scm.effectiveHold < 0.08, `Soccer effective hold must be realistic, got ${scm.effectiveHold}`);
+});
+
+function gameBooksForUnifiedTest() {
+  return [
+    { providerId: "58", providerName: "ESPN BET", homeMl: -150, awayMl: 130, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -105, overUnder: 224.5 },
+    { providerId: "41", providerName: "DraftKings", homeMl: -140, awayMl: 120, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -115, overUnder: 225.5 }
+  ];
+}
+
+test("real refresh orchestrator enriches games, writes unified consensus metadata, and stores completed summaries", async () => {
+  const now = Date.now();
+  const boardDate = new Date(now + 3600000).toISOString();
+  const finalDate = new Date(now - 3600000).toISOString();
+  const nbaScoreboard = {
+    leagues: [{ calendar: [] }],
+    events: [
+      {
+        id: "777", date: boardDate, name: "LAL at BOS", shortName: "LAL @ BOS",
+        status: { type: { state: "pre", completed: false, description: "Scheduled", shortDetail: "7:00 PM" } },
+        competitions: [{
+          id: "777", date: boardDate,
+          status: { type: { state: "pre", completed: false, description: "Scheduled", shortDetail: "7:00 PM" } },
+          competitors: [
+            { homeAway: "home", team: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", shortDisplayName: "Celtics" }, score: "0", records: [], leaders: [] },
+            { homeAway: "away", team: { id: "13", displayName: "Los Angeles Lakers", abbreviation: "LAL", shortDisplayName: "Lakers" }, score: "0", records: [], leaders: [] }
+          ],
+          odds: []
+        }]
+      },
+      {
+        id: "888", date: finalDate, name: "GSW at DEN", shortName: "GSW @ DEN",
+        status: { type: { state: "post", completed: true, description: "Final", shortDetail: "Final" } },
+        competitions: [{
+          id: "888", date: finalDate,
+          status: { type: { state: "post", completed: true, description: "Final", shortDetail: "Final" } },
+          competitors: [
+            { homeAway: "home", team: { id: "7", displayName: "Denver Nuggets", abbreviation: "DEN", shortDisplayName: "Nuggets" }, score: "101", records: [], leaders: [] },
+            { homeAway: "away", team: { id: "9", displayName: "Golden State Warriors", abbreviation: "GSW", shortDisplayName: "Warriors" }, score: "98", records: [], leaders: [] }
+          ],
+          odds: []
+        }]
+      }
+    ]
+  };
+  const oddsItem = (providerId, homeMl, awayMl, homeSpreadOdds, awaySpreadOdds, overUnder) => ({
+    provider: { $ref: `https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/providers/${providerId}` },
+    homeTeamOdds: { moneyLine: homeMl, spreadOdds: homeSpreadOdds, open: { moneyLine: { american: homeMl - 5 } } },
+    awayTeamOdds: { moneyLine: awayMl, spreadOdds: awaySpreadOdds, open: { moneyLine: { american: awayMl + 5 } } },
+    spread: -4.5, overUnder, details: "BOS -4.5",
+    moneyline: {
+      home: { open: { odds: String(homeMl - 5) }, close: { odds: String(homeMl) } },
+      away: { open: { odds: `+${awayMl + 5}` }, close: { odds: `+${awayMl}` } }
+    },
+    pointSpread: {
+      home: { close: { line: "-4.5", odds: String(homeSpreadOdds) } },
+      away: { close: { line: "4.5", odds: String(awaySpreadOdds) } }
+    },
+    total: { over: { open: { line: String(overUnder) }, close: { line: String(overUnder) } } }
+  });
+  const makeSummary = (id, homeAbbr, homeName, awayAbbr, awayName, player) => ({
+    header: { id, competitions: [{ date: boardDate, competitors: [
+      { homeAway: "home", team: { displayName: homeName, abbreviation: homeAbbr }, score: "110" },
+      { homeAway: "away", team: { displayName: awayName, abbreviation: awayAbbr }, score: "104" }
+    ] }] },
+    boxscore: {
+      players: [{ team: { displayName: homeName, abbreviation: homeAbbr }, statistics: [{
+        labels: ["MIN", "PTS", "REB"],
+        athletes: [{ athlete: { displayName: player, id: `${id}01` }, stats: ["36", "30", "8"], starter: true }]
+      }] }],
+      teams: [{ team: { displayName: homeName, abbreviation: homeAbbr }, statistics: [
+        { name: "fieldGoalPct", displayValue: "48.5" }, { name: "totalRebounds", displayValue: "44" }, { name: "turnovers", displayValue: "12" }
+      ] }]
+    },
+    winprobability: [{ homeWinPercentage: 0.82 }]
+  });
+  const siteSummary = makeSummary("777", "BOS", "Boston Celtics", "LAL", "Los Angeles Lakers", "Jayson Tatum");
+  const cdnSummary = makeSummary("888", "DEN", "Denver Nuggets", "GSW", "Golden State Warriors", "CDN Orchestrator Player");
+  const jsonRes = (body, status = 200) => Promise.resolve({
+    ok: status >= 200 && status < 300, status,
+    headers: { get: () => null },
+    json: async () => body,
+    text: async () => JSON.stringify(body)
+  });
+  const mockFetch = (url) => {
+    const u = String(url);
+    if (u.includes("/scoreboard")) {
+      if (u.includes("/basketball/nba/scoreboard?limit=200")) return jsonRes(nbaScoreboard);
+      return jsonRes({ events: [], leagues: [{ calendar: [] }] });
+    }
+    if (u.includes("/propBets")) return jsonRes({ count: 0, pageCount: 1, items: [] });
+    if (u.includes("/events/777/competitions/777/odds?limit=")) {
+      return jsonRes({
+        count: 2, pageCount: 1,
+        items: [
+          { $ref: "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/777/competitions/777/odds/1001" },
+          { $ref: "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/777/competitions/777/odds/1002" }
+        ]
+      });
+    }
+    if (u.endsWith("/events/777/competitions/777/odds/1001")) return jsonRes(oddsItem("58", -150, 130, -110, -105, 224.5));
+    if (u.endsWith("/events/777/competitions/777/odds/1002")) return jsonRes(oddsItem("41", -140, 120, -105, -115, 225.5));
+    const provMatch = u.match(/\/providers\/(\d+)$/);
+    if (provMatch) {
+      const id = provMatch[1];
+      return jsonRes({ id, name: id === "58" ? "ESPN BET" : id === "41" ? "DraftKings" : `Book ${id}` });
+    }
+    if (u.includes("summary?event=777")) return jsonRes(siteSummary);
+    if (u.includes("summary?event=888")) return jsonRes({ error: "not found" }, 404);
+    if (u.includes("cdn.espn.com/core/nba/game?xhr=1&gameId=888")) return jsonRes({ gamepackageJSON: cdnSummary });
+    return jsonRes({ events: [], leagues: [{ calendar: [] }], items: [], categories: [], articles: [], projections: [], data: [], sports: [] });
+  };
+
+  const harness = loadAppUi({ fetch: mockFetch });
+  const sandbox = harness.sandbox;
+  const state = sandbox.window.__QUANT_STATE__;
+  state.sportCat = "basketball";
+  state.dataSettings = {
+    ...state.dataSettings,
+    enableEspnSite: true, enableEspnCore: true, enableEspnStats: false,
+    enableBetBetter: false, enablePrizePicks: false,
+    espnUpcomingDays: 1, espnLookbackDays: 1, maxConcurrency: 4, requestTimeoutMs: 1000
+  };
+  await settle(30);
+  dispatch(harness.getEl("btnRefreshData"), "click");
+  const finished = await waitFor(() => harness.getEl("refreshBtnText").textContent === "Refresh ESPN" && !harness.getEl("btnRefreshData").disabled, 5000);
+  assert.equal(finished, true, "Real refresh orchestrator must finish");
+
+  const urls = harness.fetchCalls.map(c => c.url);
+  assert.ok(urls.some(u => u.includes("/events/777/competitions/777/odds?limit=")), "Refresh must call Core odds fetch");
+  assert.ok(urls.some(u => u.includes("summary?event=777")), "Refresh must call site summary");
+  assert.ok(urls.some(u => u.includes("summary?event=888")), "Refresh must try site summary for completed game");
+  assert.ok(urls.some(u => u.includes("cdn.espn.com/core/nba/game?xhr=1&gameId=888")), "Refresh must fall back to CDN summary");
+
+  const enriched = state.scores.find(g => String(g.espnEventId || g.id) === "777");
+  assert.ok(enriched, "Refreshed upcoming game must exist in state");
+  assert.equal(enriched.allOdds.length, 2);
+  assert.equal(enriched.oddsConsensus.providerCount, 2);
+  assert.equal(enriched.oddsConsensus.bestExecutableHomeMl, -140);
+  assert.equal(enriched.homeMl, -150);
+  const completedGame = state.scores.find(g => String(g.espnEventId || g.id) === "888");
+  assert.equal(completedGame.completed, true);
+  assert.ok(await sandbox.window.DashboardPitStore.getSummaryMetrics("777"), "Refresh must store 777 summary metrics");
+  assert.ok(await sandbox.window.DashboardPitStore.getSummaryMetrics("888"), "Refresh must store 888 CDN summary metrics");
+
+  const QE = sandbox.window.QuantEngine;
+  const [row] = QE.evaluateAllMatchups(state.scores).filter(r => String(r.espnEventId || r.id) === "777");
+  const cm = row.consensusMeta;
+  assert.equal(row.oddsConsensusMeta, cm);
+  assert.equal(cm.source, "multi_book_ldw_devig");
+  assert.equal(cm.providerCount, 2);
+  assert.equal(cm.bookCount, 2);
+  assert.equal(cm.marketDispersionSd, cm.dispersionStdProb);
+  assert.equal(cm.dispersionBps, Math.round(cm.marketDispersionSd * 10000));
+  assert.equal(cm.multiBookConsensusHomeProb, cm.consensusHomeProb);
+  assert.equal(cm.consensusProbs[0], cm.consensusHomeProb);
+  assert.equal(cm.probabilities.home, cm.consensusHomeProb);
+  assert.ok(Math.abs(cm.consensusHomeProb + cm.consensusAwayProb - 1) < 1e-9);
+  assert.equal(cm.bestExecutableHomeMl, -140);
+  assert.equal(cm.bestExecutableAwayMl, 130);
+  assert.match(cm.label, /Multi-book consensus/);
+  assert.match(harness.getEl("marketsTableBody").innerHTML, /Synthetic consensus \(not live Pinnacle\)/);
 });

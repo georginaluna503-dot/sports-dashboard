@@ -712,44 +712,81 @@
         : (item.providerName || item.book || item.name || (item.provider && item.provider.id ? `book_${item.provider.id}` : `book_${i}`));
       const homeMl = pickOdds(item.homeTeamOdds?.moneyLine, item.homeTeamOdds?.current?.moneyLine?.american, item.homeMl, item.homeOdds, item.moneylineHome);
       const awayMl = pickOdds(item.awayTeamOdds?.moneyLine, item.awayTeamOdds?.current?.moneyLine?.american, item.awayMl, item.awayOdds, item.moneylineAway);
+      const drawMl = pickOdds(item.drawMl, item.drawOdds?.moneyLine, item.drawOdds?.current?.moneyLine?.american, item.moneyline?.draw?.close?.odds, item.moneyline?.draw?.open?.odds);
       const spread = pickLine(item.spread, item.homeSpread, item.homeTeamOdds?.spread, item.homeTeamOdds?.pointSpread?.line, item.pointSpread?.home?.close?.line, item.pointSpread?.home?.open?.line);
       const totalObj = item.total && typeof item.total === "object" ? item.total : null;
       const overUnder = pickLine(item.overUnder, item.total, totalObj?.over?.close?.line, totalObj?.over?.open?.line, totalObj?.over?.line);
       const pH = americanToImpliedProbRaw(homeMl);
       const pA = americanToImpliedProbRaw(awayMl);
+      const pD = americanToImpliedProbRaw(drawMl);
       const devig = (pH !== null && pA !== null) ? devigTwoWayPower(pH, pA) : null;
+      let pHomeFair = devig ? devig.pHome : null;
+      let pAwayFair = devig ? devig.pAway : null;
+      let pDrawFair = null;
+      let overround = devig ? Math.max(0.005, devig.overround) : 0.045;
+      let isThreeWay = false;
+      if (pH !== null && pA !== null && pD !== null) {
+        const threeWay = noVigMultiWay([awayMl, drawMl, homeMl]);
+        if (Array.isArray(threeWay) && threeWay.length === 3 && threeWay.every(p => Number.isFinite(p))) {
+          pHomeFair = threeWay[2];
+          pDrawFair = threeWay[1];
+          pAwayFair = threeWay[0];
+          overround = Math.max(0.005, (pH + pA + pD) - 1);
+          isThreeWay = true;
+        }
+      }
       parsedBooks.push({
         provider: provName,
-        homeMl, awayMl, spread, total: overUnder,
-        pHomeFair: devig ? devig.pHome : null,
-        pAwayFair: devig ? devig.pAway : null,
-        overround: devig ? Math.max(0.005, devig.overround) : 0.045
+        homeMl, awayMl, drawMl, spread, total: overUnder,
+        pHomeFair,
+        pDrawFair,
+        pAwayFair,
+        isThreeWay,
+        overround
       });
     }
-    const validMlBooks = parsedBooks.filter(b => b.pHomeFair !== null && b.pAwayFair !== null);
-    if (!validMlBooks.length) return null;
-    let wSum = 0, wHomeProb = 0;
+    const validThreeWayBooks = parsedBooks.filter(b => b.isThreeWay && b.pHomeFair !== null && b.pDrawFair !== null && b.pAwayFair !== null);
+    const validTwoWayBooks = parsedBooks.filter(b => !b.isThreeWay && b.pHomeFair !== null && b.pAwayFair !== null);
+    const consensusBooks = validThreeWayBooks.length ? validThreeWayBooks : validTwoWayBooks;
+    if (!consensusBooks.length) return null;
+    const hasThreeWayConsensus = validThreeWayBooks.length > 0;
+    const lineBooks = parsedBooks.filter(b => b.homeMl !== null && b.awayMl !== null);
+    let wSum = 0, wHomeProb = 0, wAwayProb = 0, wDrawProb = 0, holdWeighted = 0;
     let bestHomeMl = null, bestAwayMl = null, bestHomeBook = null, bestAwayBook = null;
-    for (const b of validMlBooks) {
+    for (const b of consensusBooks) {
       const w = 1 / Math.max(0.008, b.overround);
       wSum += w;
       wHomeProb += w * b.pHomeFair;
-      if (b.homeMl !== null && (bestHomeMl === null || b.homeMl > bestHomeMl)) { bestHomeMl = b.homeMl; bestHomeBook = b.provider; }
-      if (b.awayMl !== null && (bestAwayMl === null || b.awayMl > bestAwayMl)) { bestAwayMl = b.awayMl; bestAwayBook = b.provider; }
+      wAwayProb += w * b.pAwayFair;
+      if (hasThreeWayConsensus && b.pDrawFair !== null) wDrawProb += w * b.pDrawFair;
+      holdWeighted += w * b.overround;
+    }
+    for (const b of lineBooks) {
+      if (bestHomeMl === null || b.homeMl > bestHomeMl) { bestHomeMl = b.homeMl; bestHomeBook = b.provider; }
+      if (bestAwayMl === null || b.awayMl > bestAwayMl) { bestAwayMl = b.awayMl; bestAwayBook = b.provider; }
     }
     const consensusHomeProb = wSum > 0 ? wHomeProb / wSum : 0.5;
+    const consensusAwayProb = wSum > 0 ? wAwayProb / wSum : 1 - consensusHomeProb;
+    const consensusDrawProb = hasThreeWayConsensus && wSum > 0 ? wDrawProb / wSum : null;
     let varSum = 0;
-    for (const b of validMlBooks) {
+    for (const b of consensusBooks) {
       const diff = b.pHomeFair - consensusHomeProb;
       varSum += diff * diff;
     }
-    const stdDevProb = validMlBooks.length > 1 ? Math.sqrt(varSum / (validMlBooks.length - 1)) : 0;
+    const stdDevProb = consensusBooks.length > 1 ? Math.sqrt(varSum / (consensusBooks.length - 1)) : 0;
+    const effectiveHold = wSum > 0 ? Number((holdWeighted / wSum).toFixed(4)) : null;
     return {
-      providerCount: validMlBooks.length,
+      providerCount: consensusBooks.length,
       consensusHomeProb,
-      consensusAwayProb: 1 - consensusHomeProb,
+      consensusAwayProb,
+      consensusDrawProb,
+      consensusProbs: hasThreeWayConsensus && consensusDrawProb !== null
+        ? [consensusHomeProb, consensusDrawProb, consensusAwayProb]
+        : [consensusHomeProb, consensusAwayProb],
       dispersionStdProb: stdDevProb,
+      marketDispersionSd: stdDevProb,
       dispersionBps: Math.round(stdDevProb * 10000),
+      effectiveHold,
       bestExecutableHomeMl: bestHomeMl,
       bestExecutableAwayMl: bestAwayMl,
       bestHomeBook,
