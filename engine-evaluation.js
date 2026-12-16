@@ -81,7 +81,7 @@
     ratingStore, canonicalTeamKey, clamp, clampProb, mulberry32, seededHash, sampleStandardNormal, probToAmerican
   });
   const _propModule = _PROPS.createPropEvaluation(ctx);
-  const { computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps } = _propModule;
+  const { computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps, buildEvaluatedPropsAsync, evaluateAllPropsAsync } = _propModule;
   const soccerPointsFromWin = _SOCCER && typeof _SOCCER.pointsShareFromWinProb === "function"
     ? _SOCCER.pointsShareFromWinProb
     : null;
@@ -675,6 +675,24 @@
   let _matchupsEvalCache = { key: "", rows: [] };
   const { evaluateGolfTournament } = _golfModule;
 
+  function gamesEvalSignature(gamesList) {
+    let h = 2166136261 >>> 0;
+    const mix = (str) => {
+      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    };
+    const list = Array.isArray(gamesList) ? gamesList : [];
+    for (const g of list) {
+      if (!g) continue;
+      mix(`${g.id || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0};`);
+      const books = Array.isArray(g.allOdds) ? g.allOdds : [];
+      for (const b of books) {
+        if (!b) continue;
+        mix(`${b.providerId ?? ""}|${b.providerName || b.book || ""}|${b.homeMl ?? ""}|${b.awayMl ?? ""}|${b.drawMl ?? ""}|${b.spread ?? ""}|${b.homeSpreadOdds ?? ""}|${b.awaySpreadOdds ?? ""}|${b.overUnder ?? ""}|${b.sourceQuoteAt ?? ""};`);
+      }
+    }
+    return `${list.length}:${h >>> 0}`;
+  }
+
   function buildMatchupCacheKey(gamesList, cal) {
     const isDefaultList = gamesList === state.scores;
     const ledgerSig = seededHash(JSON.stringify((state.betLedger || []).slice(-100).map(b => [
@@ -685,17 +703,12 @@
     const openLedgerSig = seededHash(JSON.stringify((state.betLedger || [])
       .filter(b => b && String(b.status || "OPEN").toUpperCase() === "OPEN")
       .map(b => [b?.id, b?.stakeFraction, b?.portfolioKellyPct, b?.stakeUnits])));
-    const cacheKey = isDefaultList ? `${Math.floor(Date.now() / 15000)}|${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${openLedgerSig}|${_cacheContentSignature()}` : "";
+    const gamesSig = isDefaultList ? gamesEvalSignature(gamesList) : "";
+    const cacheKey = isDefaultList ? `${getEngineVersion()}|${gamesSig}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${openLedgerSig}|${_cacheContentSignature()}` : "";
     return { isDefaultList, cacheKey };
   }
 
-  function evaluateAllMatchups(gamesList = state.scores) {
-    const cal = ratingStore.calibration.probCal || {};
-    const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
-    if (isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
-      return _matchupsEvalCache.rows;
-    }
-    const evaluated = (gamesList || []).filter(g => g && !isGameConcluded(g)).map(evaluateSingleMatchup);
+  function finalizeEvaluatedMatchups(evaluated) {
     for (const m of evaluated) {
       if (m.missingModelData) { m.mlSignal="PASS"; m.mlEv=m.spEv=m.bestEv=m.bestEdgePct=-99; m.bestKelly=m.singleKelly=m.mlKelly=0; m.actionable=false; }
       if (!m.sizingEligible) {
@@ -724,18 +737,165 @@
     for (const m of evaluated) {
       if (mktPortOut.has(m.id)) m.bestKelly = mktPortOut.get(m.id);
     }
+    return evaluated;
+  }
+
+  function evaluateAllMatchups(gamesList = state.scores, options = {}) {
+    const cal = ratingStore.calibration.probCal || {};
+    const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
+    const force = Boolean(options && options.force);
+    if (!force && isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
+      return _matchupsEvalCache.rows;
+    }
+    const evaluated = finalizeEvaluatedMatchups((gamesList || []).filter(g => g && !isGameConcluded(g)).map(evaluateSingleMatchup));
     if (isDefaultList && cacheKey) _matchupsEvalCache = { key: cacheKey, rows: evaluated };
     return evaluated;
   }
 
-    function resetCaches() { _matchupsEvalCache = { key: "", rows: [] }; }
+  let _matchupJobSeq = 0;
+  let _matchupsEvalJob = null;
+  let _matchupsEvalOnDone = null;
+  let _matchupsEvalFailedKey = "";
+  function yieldMatchupEvaluation() {
+    return new Promise(resolve => {
+      // scheduler.yield() can resolve without yielding in some embedded Chromium
+      // builds. A clamped timer is a real macrotask yield and keeps the UI responsive.
+      if (typeof setTimeout === "function") { setTimeout(resolve, 0); return; }
+      resolve();
+    });
+  }
+  function matchupNow() {
+    return (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+  }
+  function notifyMatchupsEvalDone(generation, rows, cacheKey, failed) {
+    if (generation !== _matchupJobSeq) return;
+    _matchupsEvalJob = null;
+    _matchupsEvalFailedKey = failed ? cacheKey : "";
+    const cb = _matchupsEvalOnDone;
+    _matchupsEvalOnDone = null;
+    if (typeof cb === "function") { try { cb(rows, cacheKey, Boolean(failed)); } catch (_) {} }
+  }
+  function cancelMatchupJob() {
+    _matchupJobSeq++;
+    _matchupsEvalJob = null;
+    _matchupsEvalOnDone = null;
+  }
+  function evaluateAllMatchupsProgressive(options = {}) {
+    const gamesList = options.gamesList || state.scores;
+    const cal = ratingStore.calibration.probCal || {};
+    const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
+    const force = Boolean(options.force);
+    if (!force && isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
+      return { ready: true, pending: false, rows: _matchupsEvalCache.rows };
+    }
+    const active = (gamesList || []).filter(g => g && !isGameConcluded(g));
+    const thresholdRaw = Number(options.threshold);
+    const threshold = Number.isFinite(thresholdRaw) && thresholdRaw > 0 ? thresholdRaw : 80;
+    if (!isDefaultList || active.length <= threshold) {
+      cancelMatchupJob();
+      return { ready: true, pending: false, rows: evaluateAllMatchups(gamesList, { force }) };
+    }
+    if (typeof options.onDone === "function") _matchupsEvalOnDone = options.onDone;
+    const stale = _matchupsEvalCache.rows && _matchupsEvalCache.rows.length ? _matchupsEvalCache.rows : [];
+    if (_matchupsEvalJob && _matchupsEvalJob.key === cacheKey) {
+      return { ready: false, pending: true, rows: stale };
+    }
+    if (!force && _matchupsEvalFailedKey === cacheKey) {
+      cancelMatchupJob();
+      return { ready: true, pending: false, rows: stale };
+    }
+    const generation = ++_matchupJobSeq;
+    _matchupsEvalJob = { key: cacheKey, generation, kind: "progressive" };
+    const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
+    const job = async () => {
+      const evaluated = new Array(active.length);
+      let sliceStart = matchupNow();
+      for (let i = 0; i < active.length; i++) {
+        evaluated[i] = evaluateSingleMatchup(active[i]);
+        if (matchupNow() - sliceStart >= sliceBudgetMs) {
+          await yieldMatchupEvaluation();
+          if (generation !== _matchupJobSeq) return;
+          sliceStart = matchupNow();
+        }
+      }
+      await yieldMatchupEvaluation();
+      if (generation !== _matchupJobSeq) return;
+      const rows = finalizeEvaluatedMatchups(evaluated);
+      if (generation !== _matchupJobSeq) return;
+      _matchupsEvalCache = { key: cacheKey, rows };
+      notifyMatchupsEvalDone(generation, rows, cacheKey, false);
+    };
+    Promise.resolve().then(job).catch(() => {
+      if (generation !== _matchupJobSeq) return;
+      notifyMatchupsEvalDone(generation, stale, cacheKey, true);
+    });
+    return { ready: false, pending: true, rows: stale };
+  }
+
+  async function evaluateAllMatchupsAsync(gamesList = state.scores, options = {}) {
+    const cal = ratingStore.calibration.probCal || {};
+    const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
+    const doneKey = isDefaultList ? cacheKey : "";
+    const active = (gamesList || []).filter(g => g && !isGameConcluded(g));
+    const thresholdRaw = Number(options.threshold);
+    const threshold = Number.isFinite(thresholdRaw) && thresholdRaw > 0 ? thresholdRaw : 80;
+    if (active.length <= threshold) {
+      const generation = ++_matchupJobSeq;
+      _matchupsEvalJob = null;
+      try {
+        const rows = evaluateAllMatchups(gamesList, options);
+        notifyMatchupsEvalDone(generation, rows, doneKey, false);
+        return rows;
+      } catch (err) {
+        if (generation === _matchupJobSeq) notifyMatchupsEvalDone(generation, _matchupsEvalCache.rows || [], doneKey, true);
+        throw err;
+      }
+    }
+    const generation = ++_matchupJobSeq;
+    _matchupsEvalJob = { key: cacheKey, generation, kind: "async" };
+    const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
+    try {
+      const evaluated = new Array(active.length);
+      let sliceStart = matchupNow();
+      for (let i = 0; i < active.length; i++) {
+        evaluated[i] = evaluateSingleMatchup(active[i]);
+        if (matchupNow() - sliceStart >= sliceBudgetMs) {
+          await yieldMatchupEvaluation();
+          if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
+          sliceStart = matchupNow();
+        }
+      }
+      await yieldMatchupEvaluation();
+      if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
+      const rows = finalizeEvaluatedMatchups(evaluated);
+      if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
+      if (isDefaultList && cacheKey) _matchupsEvalCache = { key: cacheKey, rows };
+      notifyMatchupsEvalDone(generation, rows, doneKey, false);
+      return rows;
+    } catch (err) {
+      if (generation === _matchupJobSeq) notifyMatchupsEvalDone(generation, _matchupsEvalCache.rows || [], doneKey, true);
+      throw err;
+    }
+  }
+
+    function resetCaches() {
+      _matchupJobSeq++;
+      _matchupsEvalJob = null;
+      _matchupsEvalOnDone = null;
+      _matchupsEvalFailedKey = "";
+      _matchupsEvalCache = { key: "", rows: [] };
+    }
     return Object.freeze({
       computeInjuryUsageShock,
       buildEvaluatedProps,
       evaluateAllProps,
+      buildEvaluatedPropsAsync,
+      evaluateAllPropsAsync,
       pickSportsbookLineForGame,
       evaluateGolfTournament,
       evaluateAllMatchups,
+      evaluateAllMatchupsProgressive,
+      evaluateAllMatchupsAsync,
       resetCaches
     });
   }

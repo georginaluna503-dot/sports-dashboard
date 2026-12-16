@@ -312,6 +312,80 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(clvHtml.includes("ESPN Core v2"));
   });
 
+  it("shows FDR FAIL decisions in the Lab for a zero-bet backtest", () => {
+    const BH = require(path.join(__dirname, "..", "backtest-harness.js"));
+    const fdr = BH.evaluateBacktestFdr(null, null, 0.05);
+    const { AR, getEl } = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 261,
+        bets: 0,
+        winRatePct: 0,
+        flatRoiPct: 0,
+        kellyRoiPct: 0,
+        maxDdPct: 0,
+        avgClvPct: null,
+        clvCount: 0,
+        clvTStat: null,
+        clvPValue: null,
+        clvFdrSignificant: fdr.clvSignificant,
+        clvFdrQValue: fdr.clv.qValue,
+        roiTStat: null,
+        roiPValue: null,
+        roiFdrSignificant: fdr.roiSignificant,
+        roiFdrQValue: fdr.roi.qValue,
+        fdrControl: fdr,
+        brier: 0.2145,
+        logLoss: 0.618,
+        bssPct: 4.2,
+        profitFactor: null,
+        bySport: [],
+        equityCurve: []
+      },
+      betLedger: [],
+      pregameSnapshots: {}
+    });
+
+    AR.renderBacktestPanel();
+    assert.equal(getEl("btAvgClv").textContent, "N/A (No Open) · CLV FDR FAIL q=1.0000, alpha=0.05");
+    assert.ok(
+      getEl("btBrierLogLoss").textContent.includes("· ROI FDR FAIL q=1.0000, alpha=0.05"),
+      getEl("btBrierLogLoss").textContent
+    );
+
+    const zeroGames = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 0,
+        bets: 0,
+        winRatePct: 0,
+        flatRoiPct: 0,
+        kellyRoiPct: 0,
+        maxDdPct: 0,
+        avgClvPct: null,
+        clvCount: 0,
+        clvTStat: null,
+        clvPValue: null,
+        clvFdrSignificant: fdr.clvSignificant,
+        clvFdrQValue: fdr.clv.qValue,
+        roiTStat: null,
+        roiPValue: null,
+        roiFdrSignificant: fdr.roiSignificant,
+        roiFdrQValue: fdr.roi.qValue,
+        fdrControl: fdr,
+        brier: null,
+        logLoss: null,
+        bssPct: null,
+        profitFactor: null,
+        bySport: [],
+        equityCurve: []
+      },
+      betLedger: [],
+      pregameSnapshots: {}
+    });
+    zeroGames.AR.renderBacktestPanel();
+    assert.equal(zeroGames.getEl("btAvgClv").textContent, "N/A (No Open) · CLV FDR FAIL q=1.0000, alpha=0.05");
+    assert.equal(zeroGames.getEl("btBrierLogLoss").textContent, "ROI FDR FAIL q=1.0000, alpha=0.05");
+  });
+
   it("hides legacy CLV records captured after kickoff", () => {
     const { AR, getEl } = loadRenderersHarness({
       backtestResults: {

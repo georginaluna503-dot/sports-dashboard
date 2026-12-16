@@ -31,7 +31,8 @@
       renderLiveScoresTab,
       scoresStore,
       state,
-      evaluateAllMatchups
+      evaluateAllMatchups,
+      evaluateAllMatchupsAsync
     } = ctx;
 
     let liveRefreshInFlight = false;
@@ -105,11 +106,14 @@
           // Re-evaluate matchups on every live refresh so the odds history
           // grows and synthetic-consensus steam moves are detected.
           try {
-            if (typeof evaluateAllMatchups === "function") {
-              const evalRows = evaluateAllMatchups(scoresStore.getScores()) || [];
-              const steamCount = evalRows.filter(r => r && r.steamDetected).length;
-              if (steamCount > 0) logTerminal("STEAM", `${steamCount} game(s) show a rapid market move (synthetic consensus).`, "warn");
+            let evalRows = [];
+            if (typeof evaluateAllMatchupsAsync === "function") {
+              evalRows = (await evaluateAllMatchupsAsync(scoresStore.getScores(), { force: true })) || [];
+            } else if (typeof evaluateAllMatchups === "function") {
+              evalRows = evaluateAllMatchups(scoresStore.getScores()) || [];
             }
+            const steamCount = evalRows.filter(r => r && r.steamDetected).length;
+            if (steamCount > 0) logTerminal("STEAM", `${steamCount} game(s) show a rapid market move (synthetic consensus).`, "warn");
           } catch (_) {}
           recordClientOddsSnapshots(scoresStore.getScores());
           recorded = true;

@@ -24,6 +24,7 @@
       dedupePropsList,
       dedupeProvidersList,
       evaluateAllProps,
+      evaluateAllPropsAsync,
       feedsSyncTools,
       getClientClvSummary,
       hydrateTools,
@@ -48,6 +49,12 @@
     let isRefreshing = false;
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
+
+    async function evaluatePropsForRefresh() {
+      if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();
+      evaluateAllProps();
+      return null;
+    }
 
     async function refreshFromEspn() {
       if (getIsRefreshing()) return;
@@ -79,7 +86,7 @@
           if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
             propsStore.setProps(dedupePropsList([...liveProps, ...preservedMid]));
           }
-          evaluateAllProps();
+          await evaluatePropsForRefresh();
           renderAll();
         }
 
@@ -101,8 +108,8 @@
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
           propsStore.setProps(dedupePropsList([...liveProps, ...preservedProps]));
         }
-        if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps());
-        evaluateAllProps();
+        if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
+        await evaluatePropsForRefresh();
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         scoresStore.setLastUpdated(Date.now());
         seedRatingsFromGames(scoresStore.getScores());
@@ -151,7 +158,7 @@
         if (updatedBooks > 0) {
           providersStore.setProviderSyncEntry("espnCore", { status: "ok", detail: `${providersStore.getProviders().length}B · ${updatedBooks}G` });
         }
-        evaluateAllProps();
+        await evaluatePropsForRefresh();
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         seedRatingsFromGames(scoresStore.getScores());
         runEspnCalibration({ log: true });

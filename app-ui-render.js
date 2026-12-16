@@ -24,6 +24,7 @@
       cmpNullableOdds,
       escapeHtml,
       evaluateAllMatchups,
+      evaluateAllMatchupsProgressive,
       getGameTimeMs,
       getSportEmoji,
       isGameLive,
@@ -107,7 +108,17 @@
     document.getElementById("statusMessage").textContent =
       `Showing ${state.sportCat === "all" ? "all 11 sports" : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;
 
-    const evaluatedMarkets = evaluateAllMatchups();
+    let evaluatedMarkets = [];
+    if (typeof evaluateAllMatchupsProgressive === "function") {
+      const progressive = evaluateAllMatchupsProgressive({
+        onDone: () => { if (typeof setTimeout === "function") setTimeout(() => renderAll(), 0); }
+      });
+      evaluatedMarkets = progressive && Array.isArray(progressive.rows) ? progressive.rows : [];
+      state.marketsEvaluating = Boolean(progressive && progressive.pending);
+    } else {
+      evaluatedMarkets = evaluateAllMatchups();
+      state.marketsEvaluating = false;
+    }
     const filteredMarkets = evaluatedMarkets.filter(m => {
       if (state.sportCat !== "all" && m.sport !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;

@@ -1430,7 +1430,7 @@
     return resolvedAny;
   }
 
-  async function refreshAllTrackedPlayers(propsList, maxPlayers = 100, forceAll = false) {
+  async function refreshAllTrackedPlayers(propsList, maxPlayers = 100, forceAll = false, options = {}) {
     const btn = document.getElementById("btnRefreshAllProps");
     if (btn && forceAll) { btn.disabled = true; btn.textContent = "Syncing Stats..."; }
     try {
@@ -1466,11 +1466,14 @@
       state.providerSync.espnStats = resolvedCount > 0
         ? { status: "ok", detail: `${resolvedCount}/${uniquePlayers.length}` }
         : { status: uniquePlayers.length ? "warn" : "idle", detail: `${resolvedCount}/${uniquePlayers.length}` };
-      evaluateAllProps();
-      buildTeamAndPropFeatureStore(state.scores, state.props);
-      saveDataCache();
-      renderProviderSyncBadge();
-      renderAll();
+      if (!options || !options.skipPostSync) {
+        if (typeof QE.evaluateAllPropsAsync === "function") await QE.evaluateAllPropsAsync();
+        else evaluateAllProps();
+        buildTeamAndPropFeatureStore(state.scores, state.props);
+        saveDataCache();
+        renderProviderSyncBadge();
+        renderAll();
+      }
     } finally {
       if (btn && forceAll) { btn.disabled = false; btn.textContent = "Sync ESPN Player Stats"; }
     }

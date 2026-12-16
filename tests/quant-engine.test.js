@@ -1563,4 +1563,78 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(alt.kellyMultiplierDampener < 1);
     assert.equal(EHO.aggregateMultiBookProviders([{ provider: { name: "NoOdds" }, spread: -3 }]), null);
   });
+
+  it("computes the async matchup cache key before chunked evaluation starts", async () => {
+    const games = Array.from({ length: 5 }, (_, i) => ({
+      id: `g_async_${i}`, sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600_000, status: "Scheduled", completed: false,
+      source: "ESPN", hasRealMl: true, homeMl: -150, awayMl: 130, homeSpread: -4.5, overUnder: 224.5
+    }));
+    const { QE, state } = loadQuantEngine({ scores: games });
+    state.settings.bbWeight = 0.65;
+    const pending = QE.evaluateAllMatchupsAsync(state.scores, { force: true, threshold: 2, sliceBudgetMs: 2 });
+    state.settings.bbWeight = 0.45;
+    const rows = await pending;
+    assert.equal(rows.length, 5);
+    const after = QE.evaluateAllMatchups(state.scores);
+    assert.notEqual(after, rows, "Async evaluation must not serve old-settings rows under the new-settings cache key");
+  });
+
+  it("notifies the pending progressive callback when async matchup evaluation replaces it", async () => {
+    const games = Array.from({ length: 5 }, (_, i) => ({
+      id: `g_async_cb_${i}`, sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600_000, status: "Scheduled", completed: false,
+      source: "ESPN", hasRealMl: true, homeMl: -150, awayMl: 130, homeSpread: -4.5, overUnder: 224.5
+    }));
+    const { QE, state } = loadQuantEngine({ scores: games });
+    let onDoneCalls = 0;
+    const first = QE.evaluateAllMatchupsProgressive({ threshold: 2, onDone: () => { onDoneCalls++; }, sliceBudgetMs: 2 });
+    assert.equal(first.pending, true, "Progressive evaluation must run async above the threshold");
+    const rows = await QE.evaluateAllMatchupsAsync(state.scores, { force: true, threshold: 2, sliceBudgetMs: 2 });
+    assert.equal(rows.length, 5);
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(onDoneCalls, 1, "Async refresh must notify the pending progressive callback");
+    const after = QE.evaluateAllMatchupsProgressive({ threshold: 2 });
+    assert.equal(after.ready, true, "Progressive render must use the fresh async cache");
+    assert.equal(after.pending, false);
+  });
+
+  it("clears a failed progressive matchup job and reports the failure to the UI callback", async () => {
+    const games = Array.from({ length: 5 }, (_, i) => ({
+      id: `g_async_fail_${i}`, sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600_000, status: "Scheduled", completed: false,
+      source: "ESPN", hasRealMl: true, homeMl: -150, awayMl: 130, homeSpread: -4.5, overUnder: 224.5
+    }));
+    Object.defineProperty(games[2], "sport", { configurable: true, get() { throw new Error("boom"); } });
+    const { QE, state } = loadQuantEngine({ scores: games });
+    const calls = [];
+    const first = QE.evaluateAllMatchupsProgressive({ threshold: 2, onDone: (...args) => { calls.push(args); }, sliceBudgetMs: 2 });
+    assert.equal(first.pending, true);
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(calls.length, 1, "Failed progressive job must invoke onDone");
+    assert.equal(calls[0][2], true, "onDone must receive the failure flag");
+    const after = QE.evaluateAllMatchupsProgressive({ threshold: 2 });
+    assert.equal(after.ready, true, "Failed key must not stay pending or retry in a loop");
+    assert.equal(after.pending, false);
+    assert.equal(state.scores.length, 5);
+  });
+
+  it("does not overwrite newer props with a stale async prop evaluation", async () => {
+    const props = Array.from({ length: 251 }, (_, i) => ({
+      id: `p_async_${i}`, sport: "basketball", league: "NBA", player: `Player ${i}`,
+      team: "LAL", matchup: "LAL @ BOS", market: "Points", line: 24.5,
+      overOdds: null, underOdds: null, sportsbook: "ESPN BET"
+    }));
+    const { QE, state } = loadQuantEngine({ props });
+    const pending = QE.evaluateAllPropsAsync({ sliceBudgetMs: 2 });
+    const newerProps = [{ ...props[0], id: "p_newer", player: "Newer Player" }];
+    state.props = newerProps;
+    const result = await pending;
+    assert.equal(result, null, "Stale async prop evaluation must return null");
+    assert.equal(state.props, newerProps, "Async prop evaluation must not overwrite newer props");
+    assert.equal(state.props.length, 1);
+  });
 });

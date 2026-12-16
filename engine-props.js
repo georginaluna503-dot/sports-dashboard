@@ -284,19 +284,29 @@
     return Number(Math.min(rawKellyPct, adjusted).toFixed(2));
   }
 
+  function hasValidPropPrice(v) {
+    return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0;
+  }
+
   function resolvePropModelProbability({ p, row, useFullSim }) {
     const probRes = computePropOverUnderProb({ line: row.line, projection: row.projection, sd: row.sd, market: p.market, sport: p.sport, rSpecific: row.rSpecific });
     const mcPlan = typeof resolveMcTrialBudget === "function" ? resolveMcTrialBudget(state.dataSettings?.mcTrials, "", {}) : null;
     const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450)));
     const seedKey = `${p.player}|${p.market}|${row.line}|${p.sport}`;
     const exactPmfPricing = probRes.zeroMonteCarloError === true;
-    const mcPricingMethod = exactPmfPricing ? "EXACT_PMF" : "MONTE_CARLO";
+    // A prop cannot signal without two-sided prices, and an OUT player is forced
+    // to PASS. Skip the expensive MC/MCMC ensemble when it cannot affect a decision.
+    const hasBothOdds = hasValidPropPrice(p.overOdds) && hasValidPropPrice(p.underOdds);
+    const skipEnsemble = row.isOut || !hasBothOdds;
+    const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
+    const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
+    const mcPricingMethod = exactPmfPricing ? "EXACT_PMF" : (useMc ? "MONTE_CARLO" : "ANALYTIC");
     let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd], mcmcRhat = 1.000;
-    if (!exactPmfPricing && (row.hasProfile || useFullSim)) {
+    if (useMc) {
       const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount) });
       mcOverProb = mcRes.mcOverProb;
     }
-    if (row.hasProfile && probRes.dist !== "POISSON_BINOMIAL") {
+    if (useMcmc) {
       const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
       const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "" });
       mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
@@ -477,16 +487,52 @@
     }
   }
 
+  function filterValidProps(rawProps) {
+    return (Array.isArray(rawProps) ? rawProps : []).filter(p => p && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
+  }
+
+  function evaluateSingleProp(p, env) {
+    const row = resolvePropRowContext(p, env);
+    const model = resolvePropModelProbability({ p, row, useFullSim: env.useFullSim });
+    const market = resolvePropMarketProbability({ p, row, model, sharpAnchorMap: env.sharpAnchorMap });
+    return buildPropDecisionRow({ p, row, model, market, scoreIdx: env.scoreIdx, ledgerFeedback: env.ledgerFeedback });
+  }
+
   function buildEvaluatedProps(rawProps) {
-    rawProps = (Array.isArray(rawProps) ? rawProps : []).filter(p => p && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
+    rawProps = filterValidProps(rawProps);
     const env = preparePropEvaluationContext(rawProps);
     env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
-    const evaluated = rawProps.map(p => {
-      const row = resolvePropRowContext(p, env);
-      const model = resolvePropModelProbability({ p, row, useFullSim: env.useFullSim });
-      const market = resolvePropMarketProbability({ p, row, model, sharpAnchorMap: env.sharpAnchorMap });
-      return buildPropDecisionRow({ p, row, model, market, scoreIdx: env.scoreIdx, ledgerFeedback: env.ledgerFeedback });
+    const evaluated = rawProps.map(p => evaluateSingleProp(p, env));
+    applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
+    return evaluated;
+  }
+
+  function yieldPropEvaluation() {
+    return new Promise(resolve => {
+      // scheduler.yield() can resolve without yielding in some embedded Chromium
+      // builds. A clamped timer is a real macrotask yield and keeps the UI responsive.
+      if (typeof setTimeout === "function") { setTimeout(resolve, 0); return; }
+      resolve();
     });
+  }
+
+  async function buildEvaluatedPropsAsync(rawProps, options = {}) {
+    const list = filterValidProps(rawProps);
+    const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
+    const now = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+    const env = preparePropEvaluationContext(list);
+    env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
+    const evaluated = new Array(list.length);
+    let sliceStart = now();
+    for (let i = 0; i < list.length; i++) {
+      evaluated[i] = evaluateSingleProp(list[i], env);
+      if (now() - sliceStart >= sliceBudgetMs) {
+        await yieldPropEvaluation();
+        if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
+        sliceStart = now();
+      }
+    }
+    if (list.length > 250) await yieldPropEvaluation();
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
     return evaluated;
   }
@@ -495,10 +541,32 @@
     state.props = buildEvaluatedProps(state.props);
     state.betBetterProps = buildEvaluatedProps(state.betBetterProps || []);
   }
+
+  async function evaluateAllPropsAsync(options = {}) {
+    const propsRef = state.props;
+    const bbRef = state.betBetterProps;
+    const propsRaw = propsRef || [];
+    const bbRaw = bbRef || [];
+    if (propsRaw.length + bbRaw.length <= 250) {
+      evaluateAllProps();
+      return { props: (state.props || []).length, betBetterProps: (state.betBetterProps || []).length };
+    }
+    const props = await buildEvaluatedPropsAsync(propsRaw, options);
+    if (props === null) return null;
+    if (state.props !== propsRef) return null;
+    const betBetterProps = await buildEvaluatedPropsAsync(bbRaw, options);
+    if (betBetterProps === null) return null;
+    if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
+    state.props = props;
+    state.betBetterProps = betBetterProps;
+    return { props: props.length, betBetterProps: betBetterProps.length };
+  }
     return Object.freeze({
       computeInjuryUsageShock,
       buildEvaluatedProps,
-      evaluateAllProps
+      evaluateAllProps,
+      buildEvaluatedPropsAsync,
+      evaluateAllPropsAsync
     });
   }
 

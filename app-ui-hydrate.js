@@ -22,6 +22,7 @@
       dedupeGamesList,
       dedupePropsList,
       evaluateAllProps,
+      evaluateAllPropsAsync,
       hydrateSettingsFromCache,
       idbReadPayload,
       loadDataCache,
@@ -128,7 +129,8 @@
         return;
       }
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
-      evaluateAllProps();
+      if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
+      else evaluateAllProps();
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
       runEspnCalibration({ log: false });

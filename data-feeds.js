@@ -746,13 +746,13 @@
         const raw = JSON.stringify(payload);
         if (!raw) return false;
         if (raw === _lastIdbWrittenRaw) return true;
-        const clean = JSON.parse(raw);
-        if (!clean) return false;
         state.lastIdbBytes = raw.length;
         const db = await openCacheDb();
+        // Store the serialized string directly. Parsing back to an object and
+        // structured-cloning it again can block the UI for ~0.6s on large caches.
         await new Promise((resolve, reject) => {
           const tx = db.transaction(IDB_STORE, "readwrite");
-          tx.objectStore(IDB_STORE).put(clean, IDB_KEY);
+          tx.objectStore(IDB_STORE).put(raw, IDB_KEY);
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error || new Error("IDB write error"));
           tx.onabort = () => reject(tx.error || new Error("IDB write aborted"));
@@ -770,13 +770,17 @@
   async function idbReadPayload() {
     try {
       const db = await openCacheDb();
-      return await new Promise((resolve, reject) => {
+      const result = await new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, "readonly");
         const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => reject(req.error || new Error("IDB read error"));
         tx.onabort = () => reject(tx.error || new Error("IDB read aborted"));
       });
+      if (typeof result === "string") {
+        try { return JSON.parse(result); } catch (_) { return null; }
+      }
+      return result || null;
     } catch (_) {
       _idbConn = null;
       return null;

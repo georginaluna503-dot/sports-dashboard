@@ -193,7 +193,7 @@
     const fdr = bt.fdrControl && typeof bt.fdrControl === "object" ? bt.fdrControl : null;
     const fdrAlpha = fdr && Number.isFinite(Number(fdr.alpha)) ? Number(fdr.alpha) : 0.05;
     const fmtP = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v))) ? Number(v).toFixed(4) : "—";
-    const fdrDecisionTxt = (key, fallbackFlag, fallbackQ) => {
+    const fdrDecisionCore = (key, fallbackFlag, fallbackQ) => {
       const entry = fdr && fdr[key] && typeof fdr[key] === "object" ? fdr[key] : null;
       const sig = entry && typeof entry.isSignificant === "boolean" ? entry.isSignificant : fallbackFlag;
       if (typeof sig !== "boolean") return "";
@@ -201,19 +201,31 @@
         ? Number(entry.qValue)
         : (fallbackQ !== null && fallbackQ !== undefined && Number.isFinite(Number(fallbackQ)) ? Number(fallbackQ) : null);
       const qTxt = qRaw !== null ? ` q=${qRaw.toFixed(4)}` : "";
-      return `, FDR ${sig ? "PASS" : "FAIL"}${qTxt}, alpha=${fdrAlpha}`;
+      return `FDR ${sig ? "PASS" : "FAIL"}${qTxt}, alpha=${fdrAlpha}`;
     };
-    const clvFdrTxt = fdrDecisionTxt("clv", bt.clvFdrSignificant, bt.clvFdrQValue);
-    const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${fmtP(bt.clvPValue)}${clvFdrTxt})` : "";
-    setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : (hasBt ? "N/A (No Open)" : "—"));
-    const roiFdrTxt = fdrDecisionTxt("roi", bt.roiFdrSignificant, bt.roiFdrQValue);
-    const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${fmtP(bt.roiPValue)}${roiFdrTxt})` : "";
+    const clvFdrCore = fdrDecisionCore("clv", bt.clvFdrSignificant, bt.clvFdrQValue);
+    const clvHasT = bt.clvTStat !== null && bt.clvTStat !== undefined;
+    const clvSigTxt = clvHasT
+      ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${fmtP(bt.clvPValue)}${clvFdrCore ? `, ${clvFdrCore}` : ""})`
+      : (clvFdrCore ? ` · CLV ${clvFdrCore}` : "");
+    const clvValueTxt = bt.avgClvPct !== null && bt.avgClvPct !== undefined
+      ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}`
+      : (hasBt ? `N/A (No Open)${clvSigTxt}` : "—");
+    setTxt("btAvgClv", clvValueTxt);
+    const roiFdrCore = fdrDecisionCore("roi", bt.roiFdrSignificant, bt.roiFdrQValue);
+    const roiHasT = bt.roiTStat !== null && bt.roiTStat !== undefined;
+    const roiSigTxt = roiHasT
+      ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${fmtP(bt.roiPValue)}${roiFdrCore ? `, ${roiFdrCore}` : ""})`
+      : (roiFdrCore ? ` · ROI ${roiFdrCore}` : "");
     const mb = bt.marketBaseline || null;
     const eceTxt = (bt.ece !== null && bt.ece !== undefined && Number.isFinite(Number(bt.ece))) ? ` · ECE ${(Number(bt.ece) * 100).toFixed(1)}%` : "";
     const mktTxt = mb && mb.brier !== null && mb.brier !== undefined
       ? ` · mkt Brier ${mb.brier} / LL ${mb.logLoss}${mb.ece !== null && mb.ece !== undefined ? ` / ECE ${(Number(mb.ece) * 100).toFixed(1)}%` : ""} (${mb.games ?? "—"}G)`
       : "";
-    setTxt("btBrierLogLoss", bt.brier !== null && bt.brier !== undefined ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null && bt.bssPct !== undefined ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.profitFactor !== null && bt.profitFactor !== undefined ? ` · PF ${bt.profitFactor}` : ""}${roiSigTxt}` : "—");
+    const brierCore = bt.brier !== null && bt.brier !== undefined
+      ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null && bt.bssPct !== undefined ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.profitFactor !== null && bt.profitFactor !== undefined ? ` · PF ${bt.profitFactor}` : ""}${roiSigTxt}`
+      : (roiSigTxt ? roiSigTxt.replace(/^ · /, "") : "—");
+    setTxt("btBrierLogLoss", brierCore);
     const dsr = bt.dsrMetrics || null;
     const dsrVal = dsr && dsr.dsr !== null && dsr.dsr !== undefined && Number.isFinite(Number(dsr.dsr)) ? Number(dsr.dsr) : null;
     setTxt("btDsr", dsrVal !== null

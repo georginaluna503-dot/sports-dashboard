@@ -75,17 +75,29 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.ok(sw.opened.length >= 1 && sw.opened.every(n => n === SW_CACHE_NAME));
     assert.ok(sw.added.includes("./index.html"));
     assert.ok(sw.added.includes("./app-ui-state.js"));
-    assert.ok(sw.added.includes("./app-ui-live.js"));
+    assert.ok(sw.added.includes("./app-ui-live.js?v=1.21.0"));
     assert.ok(sw.added.includes("./app-ui-ledger-tools.js"));
     assert.ok(sw.added.includes("./app-ui-refresh-store.js"));
     assert.ok(sw.added.includes("./app-ui-scoreboard-sync.js"));
     assert.ok(sw.added.includes("./app-ui-odds-sync.js"));
     assert.ok(sw.added.includes("./app-ui-sync-feeds.js"));
-    assert.ok(sw.added.includes("./app-ui-hydrate.js"));
+    assert.ok(sw.added.includes("./app-ui-hydrate.js?v=1.21.0"));
     assert.ok(sw.added.includes("./app-ui-auto-refresh.js"));
     assert.ok(sw.added.includes("./app-ui-events-controls.js"));
     assert.ok(sw.added.includes("./app-ui-events-io.js"));
-    assert.ok(sw.added.includes("./app-ui.js"));
+    assert.ok(sw.added.includes("./app-ui.js?v=1.21.0"));
+    const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    const scriptSrcs = [...idxHtml.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]);
+    assert.ok(scriptSrcs.length > 20, "index.html must load external scripts");
+    const shellScripts = sw.added.filter(a => /\.js(\?|$)/.test(a)).sort();
+    assert.deepEqual(shellScripts, [...new Set(scriptSrcs)].sort(), "Service worker shell script URLs must match index.html script URLs");
+    const swVersion = SW_CACHE_NAME.replace(/^quant-sports-v/, "");
+    const versionedSrcs = scriptSrcs.filter(s => s.includes("?v="));
+    assert.ok(versionedSrcs.length > 0, "index.html must version changed scripts");
+    for (const src of versionedSrcs) {
+      assert.equal(new URL(src, "https://app.example").searchParams.get("v"), swVersion, `Script version must match service worker cache version: ${src}`);
+    }
+    assert.ok(idxHtml.includes(`navigator.serviceWorker.register("./sw.js?v=${swVersion}")`), "Service worker registration URL must match cache version");
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
     assert.ok(!sw.added.some(u => /PaperMono-(Regular|Medium|SemiBold|Bold|ExtraBold|Light|ExtraLight|Thin)\.woff2/.test(u)), "install must not preload static PaperMono weights");
     assert.ok(sw.added.length > 20, "install must request every shell asset");

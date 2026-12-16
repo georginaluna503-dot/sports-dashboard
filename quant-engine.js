@@ -121,7 +121,7 @@
    * 3. PATCHED MODELING ENGINE V1.1
    * ─────────────────────────────────────────────────────────────── */
   const LruMap = _MATH.LruMap;
-  const matchupSimCache = new LruMap(500);
+  const matchupSimCache = new LruMap(2048);
   let _engineVersion = 1;
   const _cacheStats = { hits: 0, misses: 0 };
 
@@ -728,8 +728,9 @@
     detectMarketSteamMove, teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {
-    computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps, pickSportsbookLineForGame,
-    evaluateGolfTournament, evaluateAllMatchups
+    computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps, buildEvaluatedPropsAsync, evaluateAllPropsAsync,
+    pickSportsbookLineForGame, evaluateGolfTournament, evaluateAllMatchups,
+    evaluateAllMatchupsProgressive, evaluateAllMatchupsAsync
   } = _evalModule;
 
   function getOptionalEngineModule(globalName, modulePath) {
@@ -950,8 +951,12 @@
     resolveGameTimestampForProp,
     buildEvaluatedProps,
     evaluateAllProps,
+    buildEvaluatedPropsAsync,
+    evaluateAllPropsAsync,
     pickSportsbookLineForGame,
     evaluateGolfTournament,
-    evaluateAllMatchups
+    evaluateAllMatchups,
+    evaluateAllMatchupsProgressive,
+    evaluateAllMatchupsAsync
   });
 });

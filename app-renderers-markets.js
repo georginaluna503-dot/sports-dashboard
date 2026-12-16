@@ -12,6 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
   const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+  let _marketsRenderToken = 0;
 
   function renderPortfolioRiskStrip() {
     const text = formatPortfolioRiskSummary(getPortfolioRiskSummary());
@@ -24,13 +25,15 @@
 
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const renderToken = ++_marketsRenderToken;
     renderPortfolioRiskStrip();
     document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
     const tbody = document.getElementById("marketsTableBody");
     const mlTopEl = document.getElementById("topProbableMoneylinesBody");
     const spTopEl = document.getElementById("topProbableSpreadsBody");
     if (!rows.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No matchups match the current sport or edge filter.</td></tr>`;
+      const emptyMsg = state.marketsEvaluating ? "Updating matchup models..." : "No matchups match the current sport or edge filter.";
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">${emptyMsg}</td></tr>`;
       if (mlTopEl) mlTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active matchups available.</div>`;
       if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
       return;
@@ -89,7 +92,7 @@
         </div>
       `).join("") : `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
     }
-    tbody.innerHTML = rows.map(m => {
+    const buildRowHtml = (m) => {
       const edgeCls = m.bestEdgePct >= 2 ? "text-emerald-400" : (m.bestEdgePct >= 0 ? "text-sky-400" : "text-slate-400");
       const awayBadgeCls = m.awayOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
       const homeBadgeCls = m.homeOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
@@ -154,7 +157,27 @@
           <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button></td>
         </tr>
       `;
-    }).join("");
+    };
+    const buildRowsHtml = (start, end) => {
+      let html = "";
+      for (let i = start; i < end; i++) html += buildRowHtml(rows[i]);
+      return html;
+    };
+    if (rows.length <= 120) {
+      tbody.innerHTML = buildRowsHtml(0, rows.length);
+    } else {
+      const FIRST_CHUNK = 80, CHUNK = 50;
+      const firstEnd = Math.min(rows.length, FIRST_CHUNK);
+      tbody.innerHTML = buildRowsHtml(0, firstEnd);
+      const pump = (start) => {
+        if (renderToken !== _marketsRenderToken) return;
+        const end = Math.min(rows.length, start + CHUNK);
+        if (typeof tbody.insertAdjacentHTML === "function") tbody.insertAdjacentHTML("beforeend", buildRowsHtml(start, end));
+        else tbody.innerHTML += buildRowsHtml(start, end);
+        if (end < rows.length) setTimeout(() => pump(end), 0);
+      };
+      if (firstEnd < rows.length) setTimeout(() => pump(firstEnd), 0);
+    }
   }
 
   function renderPropMarketPills(marketCounts, totalCount) {

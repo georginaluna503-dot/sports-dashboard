@@ -51,7 +51,8 @@
   const {
     ratingStore, clamp, canonicalTeamKey, canonicalPlayerKey, normalizePlayerStatKey,
     buildScoreLookupIndex, impliedProb, noVigTwoWay, buildTeamAndPropFeatureStore,
-    evaluateAllProps, evaluateAllMatchups, isGameConcluded, isPropGameConcluded,
+    evaluateAllProps, evaluateAllPropsAsync, evaluateAllMatchups, evaluateAllMatchupsProgressive,
+    evaluateAllMatchupsAsync, isGameConcluded, isPropGameConcluded,
     rebuildSpforgeAgg, runEspnCalibration, seedRatingsFromGames, getEngineVersion
   } = QE;
 
@@ -89,7 +90,7 @@
    * ─────────────────────────────────────────────────────────────── */
   const renderTools = window.AppUiRender.createRenderTools(wire({
     ALL_ESPN_LEAGUES, CAL, SPORT_CONFIG, buildScoreLookupIndex, cmpNullableNum, cmpNullableOdds,
-    escapeHtml, evaluateAllMatchups, getGameTimeMs, getSportEmoji, isGameLive, isGamePlayingSoon,
+    escapeHtml, evaluateAllMatchups, evaluateAllMatchupsProgressive, getGameTimeMs, getSportEmoji, isGameLive, isGamePlayingSoon,
     isPropGameConcluded, ratingStore, renderBetBetterPage, renderBetLedger, renderCalendarTab,
     renderCharts, renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLab,
     renderLiveScoresTab, renderMarketsTable, renderPropMarketPills, renderPropsTable,
@@ -145,7 +146,7 @@
   }));
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
-    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps,
+    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
     cacheStore, feedsStore, hydrateSettingsFromCache, idbReadPayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
@@ -153,7 +154,7 @@
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList,
-    dedupeProvidersList, evaluateAllProps, feedsSyncTools, getClientClvSummary, hydrateTools, logTerminal,
+    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
     renderAll, renderProviderSyncBadge, runEspnCalibration, saveDataCache, scoreboardSyncTools,
     scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
@@ -167,7 +168,8 @@
     ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, fetchJsonWithTimeout,
     getActiveOddsModalGameId, getIsRefreshing, isGameLive, logTerminal, mapWithConcurrency,
     openOddsModalForGameId, parseEspnScoreboard, recordClientOddsSnapshots, renderLiveScoresTab,
-    scoresStore, state, evaluateAllMatchups: (list) => QE.evaluateAllMatchups(list)
+    scoresStore, state, evaluateAllMatchups: (list) => QE.evaluateAllMatchups(list),
+    evaluateAllMatchupsAsync
   }));
   const {
     refreshLiveScoresFromEspn, getLiveCountdownSec, setLiveCountdownSec,
