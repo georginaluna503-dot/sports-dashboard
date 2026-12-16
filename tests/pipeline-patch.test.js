@@ -1,0 +1,390 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const root = path.join(__dirname, "..");
+const FT = require("../forward-test.js");
+const DF = require("../data-feeds.js");
+
+function loadDataFeeds() {
+  const state = {
+    scores: [], props: [], futures: [], providers: [], pregameSnapshots: {},
+    settings: {}, dataSettings: {}, filters: {}, betBetterFeeds: {}, betLedger: []
+  };
+  const sandbox = {
+    window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON,
+    isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.fetch = async () => { throw new Error("Unexpected network call in data-feeds test"); };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "data-feeds.js"), "utf8"), sandbox);
+  const api = sandbox.window.DataFeeds;
+  api.configure({
+    getState: () => state,
+    log: () => {},
+    getQE: () => ({
+      clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v))),
+      clampProb: (v) => Math.min(1, Math.max(0, Number(v))),
+      canonicalTeamKey: (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""),
+      canonicalPlayerKey: (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""),
+      normalizePlayerStatKey: (m) => String(m || "").toLowerCase(),
+      getStatDispersionCV: () => 0.25,
+      parseAmericanOdds: (s) => {
+        const n = Number(String(s).replace(/[^0-9.+-]/g, ""));
+        return Number.isFinite(n) && n !== 0 ? n : null;
+      },
+      probToAmerican: (p) => (p >= 0.5 ? -Math.round(100 * p / (1 - p)) : Math.round(100 * (1 - p) / p)),
+      noVigTwoWay: () => ({ p1: 0.5, p2: 0.5 }),
+      impliedProb: () => 0.5
+    })
+  });
+  return { DF: api, state };
+}
+
+function loadEngineWithFetch(fetchImpl) {
+  const state = {
+    scores: [], props: [], betBetterProps: [], providers: [], futures: [],
+    betBetterRankings: [], betBetterPredictions: [], standings: [], teamHistory: {},
+    leagueStats: {}, pregameSnapshots: {}, marketSteamHistory: {}, oddsHistory: [],
+    filters: { sportsbook: "PRIMARY" },
+    settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+    dataSettings: { maxConcurrency: 4, requestTimeoutMs: 1000, corsProxyUrl: "", enableEspnCore: true },
+    sportCat: "all"
+  };
+  const sandbox = {
+    console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON, Promise,
+    Error, TypeError, RangeError, isNaN, isFinite, parseFloat, parseInt,
+    setTimeout, clearTimeout, Float64Array, Int32Array, Uint8Array,
+    URLSearchParams: globalThis.URLSearchParams, AbortController: globalThis.AbortController, URL: globalThis.URL,
+    fetch: fetchImpl
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  const files = [
+    "kelly-optimizer.js", "sport-models.js", "calibration.js", "stats-utils.js",
+    "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
+    "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
+    "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js",
+    "engine-props.js", "market-integrity.js", "engine-evaluation.js", "quant-engine.js",
+    "espn-historical-odds.js"
+  ];
+  for (const f of files) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox, { filename: f });
+  sandbox.window.QuantEngine.configure({ getState: () => state, log: () => {}, fmtGameDateTime: () => "", dedupeGamesList: x => x });
+  sandbox.window.EspnHistoricalOdds.configure({ getState: () => state, log: () => {} });
+  return { sandbox, state, EHO: sandbox.window.EspnHistoricalOdds };
+}
+
+describe("Pipeline patch regressions", () => {
+  it("rejects appends to a tampered forward log and does not heal missing chains on load", () => {
+    const now = 1800000000000;
+    const params = FT.freezeParams({ bbWeight: 0.25, minEdge: 2, kellyMult: 0.25, engineVersion: "1.7.0-quant" });
+    const cand = (eventId) => ({
+      eventId, league: "NBA", sport: "basketball", matchup: "LAL @ BOS", side: "HOME",
+      modelProbability: 0.62, marketProbability: 0.55, kickoffAt: now + 3600000, predictionAt: now,
+      quoteBook: "ESPN BET", homeOdds: -150, awayOdds: 130, sourceQuoteAt: now - 1000, source: "ESPN public feed"
+    });
+    const log = FT.createLog({ params, now });
+    const first = FT.appendCandidates(log, [cand("fwd-1")], { now, params });
+    assert.equal(first.added, 1);
+    const tampered = JSON.parse(JSON.stringify(log));
+    tampered.records[0].modelProbability = 0.99;
+    const retry = FT.appendCandidates(tampered, [cand("fwd-2")], { now, params });
+    assert.equal(retry.added, 0, "tampered log must not accept new records");
+    assert.equal(retry.skipped[0].reason, "existing-log-invalid");
+    assert.equal(FT.verifyLog(tampered).valid, false);
+
+    const storage = { getItem: () => JSON.stringify({ ...log, hashChain: null }), setItem: () => {} };
+    const loaded = FT.loadLog(storage);
+    assert.equal(loaded.hashChain, null, "loadLog must not silently rebuild a missing chain");
+    assert.equal(FT.verifyLog(loaded).valid, false);
+    const fromLoaded = FT.appendCandidates(loaded, [cand("fwd-3")], { now, params });
+    assert.equal(fromLoaded.added, 0);
+    assert.equal(fromLoaded.skipped[0].reason, "existing-log-invalid");
+  });
+
+  it("handles same-batch forward duplicates without mixing recommendation and market sides", () => {
+    const now = 1800000000000;
+    const params = FT.freezeParams({ bbWeight: 0.25, minEdge: 2, kellyMult: 0.25, engineVersion: "1.7.0-quant" });
+    const cand = {
+      eventId: "fwd-dup", league: "NBA", sport: "basketball", matchup: "LAL @ BOS", side: "HOME",
+      modelProbability: 0.6, marketProbability: 0.55, kickoffAt: now + 3600000, predictionAt: now,
+      quoteBook: "ESPN BET", homeOdds: -150, awayOdds: 130, sourceQuoteAt: now - 1000
+    };
+    const log = FT.createLog({ params, now });
+    const out = FT.appendCandidates(log, [cand, { ...cand }], { now, params });
+    assert.equal(out.added, 1);
+    assert.equal(out.skipped.length, 1);
+    assert.equal(out.skipped[0].reason, "duplicate-game-decision");
+    assert.equal(FT.verifyLog(log).valid, true);
+
+    const rows = [{
+      id: "mix", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+      startTimestamp: now + 3600000, mlRecProb: 0.62, mlRecSide: "AWAY", mlAwayProb: 0.38,
+      mlHomeProb: null, nvHome: 0.55, effHomeMl: -150, effAwayMl: 130, sourceQuoteAt: now - 1000
+    }];
+    assert.equal(FT.candidatesFromEvaluated(rows, now).length, 0, "missing mlHomeProb must not pair with nvHome");
+  });
+
+  it("parses Core v2 live-shaped open spread and total display values", async () => {
+    const oddsRef = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/401910117/competitions/401910117/odds/1001";
+    const listUrl = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/401910117/competitions/401910117/odds?limit=";
+    const oddsItem = {
+      provider: { id: "58", name: "ESPN BET" },
+      homeTeamOdds: {
+        moneyLine: { american: "-543" },
+        open: { moneyLine: { american: "-559" }, pointSpread: { alternateDisplayValue: "-11.5" } },
+        close: { moneyLine: { american: "-543" } }
+      },
+      awayTeamOdds: {
+        moneyLine: { american: "409" },
+        open: { moneyLine: { american: "419" } },
+        close: { moneyLine: { american: "409" } }
+      },
+      pointSpread: {
+        home: { close: { line: "-11.5", odds: "-115" } },
+        away: { close: { line: "11.5", odds: "-105" } }
+      },
+      total: { over: { close: { line: "217.5", odds: "-110" } } },
+      open: { total: { alternateDisplayValue: "215.5" } },
+      overUnder: 217.5
+    };
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      let body = null;
+      if (u.includes("/odds?limit=")) body = { count: 1, pageIndex: 1, pageSize: 100, pageCount: 1, items: [{ $ref: oddsRef }] };
+      else if (u.endsWith("/odds/1001")) body = oddsItem;
+      if (!body) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+    };
+    const { EHO } = loadEngineWithFetch(fetchImpl);
+    const game = {
+      id: "401910117", espnEventId: "401910117", espnCompId: "401910117", sport: "basketball",
+      home: "BOS", away: "WSH", homeSpread: -11.5, overUnder: 217.5
+    };
+    const books = await EHO.fetchEspnEventOdds(game, { sport: "basketball", league: "nba" });
+    assert.equal(books.length, 1);
+    const b = books[0];
+    assert.equal(b.openHomeMl, -559);
+    assert.equal(b.openAwayMl, 419);
+    assert.equal(b.closeHomeMl, -543);
+    assert.equal(b.closeAwayMl, 409);
+    assert.equal(b.openSpread, -11.5);
+    assert.equal(b.openTotal, 215.5);
+    assert.equal(b.closeSpread, -11.5);
+    assert.equal(b.closeTotal, 217.5);
+  });
+
+  it("parses BetBetter selections without fabricated 0.5 lines and uses binary market names", () => {
+    const { DF: api } = loadDataFeeds();
+    const cfg = { sportCat: "soccer", league: "EPL", imported: false };
+    const skipped = api.parseBetBetterProps([{
+      player: "Mystery Player", market: "Shots", selection: "Mystery Player", game: "ARS vs CHE"
+    }], cfg);
+    assert.equal(skipped.length, 0, "unparseable non-binary prop must be skipped, not given line 0.5");
+
+    const binary = api.parseBetBetterProps([{
+      player: "Bukayo Saka", market: "Anytime Goalscorer", selection: "Bukayo Saka",
+      game: "ARS vs CHE", fairOdds: "+140"
+    }], cfg);
+    assert.equal(binary.length, 1);
+    assert.equal(binary[0].line, 0.5);
+    assert.equal(binary[0].lineDisplay, "Yes");
+    assert.equal(binary[0].allowedWagerTypes, "over");
+
+    const explicit = api.parseBetBetterProps([{
+      player: "Cole Palmer", market: "Shots on Target", selection: "Cole Palmer Over 2.5 Shots on Target",
+      game: "CHE vs LIV", line: 2.5
+    }], cfg);
+    assert.equal(explicit.length, 1);
+    assert.equal(explicit[0].line, 2.5);
+    assert.equal(explicit[0].lineDisplay, "2.5");
+  });
+
+  it("dedupeGamesList keeps fresher status and merges cached odds and team/date identity", () => {
+    const { DF: api } = loadDataFeeds();
+    const older = {
+      id: "g1", sport: "basketball", away: "LAL", home: "BOS", date: "2026-12-16T18:00:00Z",
+      completed: false, status: "Scheduled", statusState: "pre", oddsUpdatedAt: 1000,
+      allOdds: [{ providerId: "58" }, { providerId: "41" }]
+    };
+    const newer = {
+      id: "g1", sport: "basketball", away: "LAL", home: "BOS", date: "2026-12-16T18:00:00Z",
+      completed: false, status: "In Progress", statusState: "in", homeScore: 12, awayScore: 9,
+      oddsUpdatedAt: 2000, allOdds: []
+    };
+    const merged = api.dedupeGamesList([older, newer]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].statusState, "in");
+    assert.equal(merged[0].status, "In Progress");
+    assert.equal(merged[0].homeScore, 12);
+    assert.equal(merged[0].oddsUpdatedAt, 2000);
+    assert.equal(merged[0].allOdds.length, 2, "cached multi-book odds must survive a status-only refresh");
+
+    const noId = {
+      sport: "basketball", away: "LAL", home: "BOS", date: "2026-12-17T18:00:00Z",
+      completed: false, status: "Scheduled", statusState: "pre", oddsUpdatedAt: 3000
+    };
+    const withId = { ...noId, id: "espn-fallback-1", oddsUpdatedAt: 2500 };
+    const deduped = api.dedupeGamesList([withId, noId]);
+    assert.equal(deduped.length, 1, "team/date fallback must dedupe rows carrying and missing an id");
+    assert.equal(deduped[0].id, "espn-fallback-1");
+    assert.equal(deduped[0].oddsUpdatedAt, 3000);
+  });
+
+  it("does not label the current spread/total as the ESPN Core v2 open when the open is missing", () => {
+    const { DF: api, state } = loadDataFeeds();
+    const t0 = 1797000000000;
+    const base = {
+      id: "core-open-test", sport: "basketball", league: "NBA", startTimestamp: t0 + 7200000,
+      statusState: "post", completed: true, awayMl: 135, homeMl: -155,
+      homeSpread: -3.5, overUnder: 221.5,
+      openHomeMl: -130, openAwayMl: 110,
+      closeAwayMl: 135, closeHomeMl: -155, closeSpread: -3.5, closeTotal: 221.5
+    };
+    api.recordClientOddsSnapshots([base], t0 + 8000000);
+    let snap = state.pregameSnapshots["core-open-test"];
+    assert.equal(snap.openSource, "ESPN Core v2");
+    assert.equal(snap.openSpread, null, "missing Core open spread must stay null, not copy close");
+    assert.equal(snap.openTotal, null, "missing Core open total must stay null, not copy close");
+    assert.equal(snap.closeSpread, -3.5);
+    assert.equal(snap.closeTotal, 221.5);
+
+    api.recordClientOddsSnapshots([{
+      ...base, id: "core-open-test-2", openSpread: -2.5, openTotal: 219.5
+    }], t0 + 8000000);
+    snap = state.pregameSnapshots["core-open-test-2"];
+    assert.equal(snap.openSpread, -2.5);
+    assert.equal(snap.openTotal, 219.5);
+  });
+
+  it("merges partial prop refreshes and preserves cached props for unreturned games", async () => {
+    const harness = require("./app-ui-harness.js").loadAppUi();
+    await require("./app-ui-harness.js").waitReady(harness);
+    const { sandbox } = harness;
+    const DFmod = sandbox.window.DataFeeds;
+    const tools = sandbox.window.AppUiRefresh.createRefreshTools({ dedupePropsList: DFmod.dedupePropsList });
+    const current = [
+      { id: "espn-g1-old", gameId: "g1", sportsbook: "ESPN BET", source: "ESPN", player: "A", market: "Points", line: 20, lineDisplay: "20", chosenProb: 0.5 },
+      { id: "espn-g2-cached", gameId: "g2", sportsbook: "ESPN BET", source: "ESPN", player: "B", market: "Points", line: 21, lineDisplay: "21", chosenProb: 0.55 },
+      { id: "pp-1", sportsbook: "PrizePicks", source: "PrizePicks", player: "C", market: "Rebounds", line: 8, lineDisplay: "8" },
+      { id: "bb-1", sportsbook: "BetBetter", source: "BetBetter", player: "D", market: "Assists", line: 5, lineDisplay: "5" }
+    ];
+    const fresh = [
+      { id: "espn-g1-new", gameId: "g1", sportsbook: "ESPN BET", source: "ESPN", player: "A", market: "Points", line: 20, lineDisplay: "20", chosenProb: 0.62 }
+    ];
+    const merged = tools.mergeRefreshedProps(current, fresh, "all");
+    const g1 = merged.filter(p => p.gameId === "g1");
+    assert.equal(g1.length, 1);
+    assert.equal(g1[0].id, "espn-g1-new", "fresh prop must replace cached stale row for the same key");
+    assert.equal(g1[0].chosenProb, 0.62);
+    assert.ok(merged.some(p => p.id === "espn-g2-cached"), "cached prop for an unreturned game must be kept");
+    assert.ok(merged.some(p => p.id === "pp-1"));
+    assert.ok(merged.some(p => p.id === "bb-1"));
+  });
+
+  it("clears stale multi-book odds and advances oddsUpdatedAt on a live scoreboard market change", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const harness = loadAppUi();
+    const { sandbox } = harness;
+    const prev = {
+      id: "live-g1", sport: "basketball", league: "NBA", homeMl: -110, awayMl: -110,
+      homeSpread: -1.5, overUnder: 219.5, status: "Scheduled", statusState: "pre", completed: false,
+      oddsUpdatedAt: 123, sourceQuoteAt: 456,
+      allOdds: [{ providerId: "58", homeMl: -200, sourceQuoteAt: 456 }],
+      oddsConsensus: { consensusHomeProb: 0.7 }
+    };
+    const store = {
+      scores: [prev],
+      getScores() { return this.scores; },
+      setScores(next) { this.scores = next; }
+    };
+    const live = sandbox.window.AppUiLive.createLiveTools({
+      ALL_ESPN_LEAGUES: [{ sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" }],
+      ESPN_SCOREBOARD_LIMIT: 50, autoGradeBetLedger: () => {},
+      fetchJsonWithTimeout: async () => ({}), getActiveOddsModalGameId: () => null,
+      getIsRefreshing: () => false, isGameLive: () => false, logTerminal: () => {},
+      mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      openOddsModalForGameId: () => {},
+      parseEspnScoreboard: () => [{
+        id: "live-g1", sport: "basketball", league: "NBA", homeMl: -120, awayMl: 100, hasRealMl: true,
+        homeSpread: -2.5, overUnder: 220.5, status: "Scheduled", statusState: "pre", completed: false
+      }],
+      recordClientOddsSnapshots: () => {}, renderLiveScoresTab: () => {}, scoresStore: store,
+      state: { dataSettings: {}, liveLastUpdated: 0 },
+      evaluateAllMatchups: () => [], evaluateAllMatchupsAsync: async () => []
+    });
+    const recorded = await live.refreshLiveScoresFromEspn({ silent: true });
+    assert.equal(recorded, true);
+    const g = store.scores[0];
+    assert.equal(g.homeMl, -120);
+    assert.equal(g.homeSpread, -2.5);
+    assert.equal(g.overUnder, 220.5);
+    assert.ok(g.oddsUpdatedAt > 123, "oddsUpdatedAt must advance for any fresh market");
+    assert.equal(g.allOdds, undefined, "stale multi-book list must be cleared after a fresh scoreboard move");
+    assert.equal(g.oddsConsensus, undefined);
+    assert.equal(g.sourceQuoteAt, null);
+  });
+
+  it("preserves cached games from failed leagues during a partial scoreboard refresh", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const harness = loadAppUi();
+    const { sandbox } = harness;
+    const DFmod = sandbox.window.DataFeeds;
+    const cached = [
+      { id: "nba-old", sport: "basketball", league: "NBA", espnLeague: "nba", home: "BOS", away: "LAL", statusState: "pre", completed: false, startTimestamp: Date.now() + 3600000 },
+      { id: "nfl-cached", sport: "football", league: "NFL", espnLeague: "nfl", home: "BUF", away: "KC", statusState: "pre", completed: false, startTimestamp: Date.now() + 7200000 }
+    ];
+    const store = {
+      scores: cached,
+      getScores() { return this.scores; },
+      setScores(next) { this.scores = next; },
+      setDataSource() {},
+      getDataSource() { return "test"; },
+      setGolfTournaments() {}
+    };
+    const tools = sandbox.window.AppUiScoreboardSync.createScoreboardSyncTools({
+      ALL_ESPN_LEAGUES: [
+        { sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" },
+        { sportCat: "football", sport: "football", league: "nfl", label: "NFL" }
+      ],
+      ESPN_SCOREBOARD_LIMIT: 50,
+      dedupeGamesList: DFmod.dedupeGamesList,
+      fetchEspnCoreCalendar: async () => [],
+      fetchEspnScoreboardWithFallback: async (cfg) => {
+        if (cfg.league === "nfl") throw new Error("NFL down");
+        return { league: cfg.league };
+      },
+      fetchJsonWithTimeout: async (url) => {
+        if (String(url).includes("/nfl/")) throw new Error("NFL down");
+        return { league: "nba" };
+      },
+      isGameConcluded: (g) => g.completed === true || g.statusState === "post",
+      logTerminal: () => {},
+      mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      parseEspnGolfTournaments: () => [],
+      parseEspnScoreboard: (json, sportCat, label) => {
+        if (json.league !== "nba") return [];
+        return [{ id: "nba-fresh", sport: "basketball", league: "NBA", espnLeague: "nba", home: "BOS", away: "LAL", statusState: "pre", completed: false, startTimestamp: Date.now() + 3600000 }];
+      },
+      providersStore: { setProviderSyncEntry: () => {} },
+      recordClientOddsSnapshots: () => {}, renderAll: () => {}, renderProviderSyncBadge: () => {},
+      seedRatingsFromGames: () => {}, scoresStore: store, setSyncStatus: () => {}, setTerminalProgress: () => {},
+      settingsStore: {
+        getDataSettings: () => ({ enableEspnSite: true, enableEspnCore: false, maxConcurrency: 2, requestTimeoutMs: 1000, upcomingDays: 1, espnLookbackDays: 1 }),
+        getSportCat: () => "all"
+      },
+      yyyymmddOffset: () => "20261216"
+    });
+    await tools.fetchFullScoreboards();
+    const ids = store.scores.map(g => g.id);
+    assert.ok(ids.includes("nba-fresh"), "fresh NBA game must be stored");
+    assert.ok(ids.includes("nfl-cached"), "cached NFL game must stay when the NFL scoreboard request fails");
+    assert.equal(ids.includes("nba-old"), false, "stale NBA row must be replaced by the fresh game");
+  });
+});

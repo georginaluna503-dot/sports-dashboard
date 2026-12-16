@@ -57,6 +57,21 @@
       return null;
     }
 
+    function mergeRefreshedProps(currentProps, freshProps, sportCat) {
+      const fresh = Array.isArray(freshProps) ? freshProps : [];
+      const freshGameIds = new Set(fresh.map(p => String(p && (p.gameId || p.eventId) || "")).filter(Boolean));
+      const current = Array.isArray(currentProps) ? currentProps : [];
+      const preserved = current.filter(p => {
+        if (!p) return false;
+        if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") return true;
+        if (sportCat !== "all" && p.sport !== sportCat) return true;
+        const gid = String(p.gameId || p.eventId || "");
+        // Keep cached ESPN props for games not returned by a partial refresh.
+        return !(gid && freshGameIds.has(gid));
+      });
+      return dedupePropsList([...fresh, ...preserved]);
+    }
+
     async function refreshFromEspn() {
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
@@ -83,9 +98,8 @@
 
         if (liveProps.length > 0 || fetchedGames.length > 0) {
           const sportCat = settingsStore.getSportCat();
-          const preservedMid = propsStore.getProps().filter(p => (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") || (sportCat !== "all" && p.sport !== sportCat));
           if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
-            propsStore.setProps(dedupePropsList([...liveProps, ...preservedMid]));
+            propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
           }
           await evaluatePropsForRefresh();
           renderAll();
@@ -108,9 +122,8 @@
         }
         renderProviderSyncBadge();
 
-        const preservedProps = propsStore.getProps().filter(p => (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") || (sportCat !== "all" && p.sport !== sportCat));
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
-          propsStore.setProps(dedupePropsList([...liveProps, ...preservedProps]));
+          propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         }
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
         await evaluatePropsForRefresh();
@@ -194,7 +207,8 @@
       refreshFromEspn,
       refreshOddsOnly,
       initDashboardData,
-      getIsRefreshing
+      getIsRefreshing,
+      mergeRefreshedProps
     });
   }
 

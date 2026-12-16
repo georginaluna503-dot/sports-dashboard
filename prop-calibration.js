@@ -5,8 +5,10 @@
  * - estimateEmpiricalLegCorrelation(): Computes Pearson r on shared game-keyed
  *   logs (`st.keyedVals`, n >= 5) with Bayesian shrinkage n / (n + 10) toward
  *   structural prior; falls back to structural prior when shared logs < 5.
- * - runEspnPropCalibration(): 60%/40% chronological warm-up/held-out split on
- *   `st.recentVals`, gated at >= 30 held-out samples (>= 20 per sport).
+ * - runEspnPropCalibration(): 60% chronological warm-up on `st.recentVals`,
+ *   then the remaining 40% is split 50% fit / 50% held-out evaluation. Gated at
+ *   >= 30 total samples with >= 10 held-out evaluation samples (>= 20 total /
+ *   >= 10 held-out evaluation per sport).
  * - Known Caveat: Evaluates held-out logs against a rolling half-point mean
  *   proxy line when historical sportsbook prop closing lines are unavailable.
  * ═══════════════════════════════════════════════════════════════════════ */
@@ -55,7 +57,8 @@
       }
     }
     // Fallback: same-player recentVals series when keyed game logs are absent or too short.
-    if (xs.length < minSharedGames) {
+    // Never align different players by series index; that pairing is not a shared game.
+    if (xs.length < minSharedGames && pkA && pkA === pkB) {
       const rA = Array.isArray(entA?.stats?.[mkA]?.recentVals) ? entA.stats[mkA].recentVals : [];
       const rB = Array.isArray(entB?.stats?.[mkB]?.recentVals) ? entB.stats[mkB].recentVals : [];
       const nR = Math.min(rA.length, rB.length);
@@ -143,8 +146,9 @@
 
   /**
    * Build a held-out chronological prop calibration dataset from playerStats.recentVals.
-   * For each player+stat with >= 6 game logs, warm-up uses the first 60% (>=4 games)
-   * and evaluates rolling predictions on the held-out final 40% (no lookahead).
+   * For each player+stat with >= 6 game logs, warm-up uses the first 60% (>=4 games);
+   * the remaining 40% is split chronologically into fit and held-out evaluation
+   * samples (no lookahead).
    */
   function runEspnPropCalibration(deps) {
     const {
@@ -172,7 +176,7 @@
           for (let i = 0; i < splitIdx; i++) {
             sum += vals[i]; sumSq += vals[i] * vals[i]; cnt++;
           }
-          const holdStart = splitIdx + Math.ceil((vals.length - splitIdx) * 0.7);
+          const holdStart = splitIdx + Math.ceil((vals.length - splitIdx) * 0.5);
           for (let t = splitIdx; t < vals.length; t++) {
             const mean = sum / cnt;
             const empVar = Math.max(0, (sumSq / cnt) - mean * mean);
@@ -207,9 +211,9 @@
       const unfitted = {
         temp: 1.0, bias: 0.0, brierCal: null, eceCal: null,
         sampleCount: samples.length,
-        sourceLabel: samples.length > 0 ? `Held-Out Props (${samples.length}/30 min)` : "Unfitted (Need >=30 held-out props)",
+        sourceLabel: samples.length > 0 ? `Props (${samples.length}/30 total · no holdout)` : "Unfitted (Need >=30 held-out props)",
         evaluationScope: "baseline",
-        sampleGate: { minHeldOut: 30, heldOut: samples.length, passed: false },
+        sampleGate: { minTotal: 30, minFit: 1, minHoldoutEval: 10, totalCount: samples.length, fitCount: 0, holdoutCount: 0, holdoutEvaluated: 0, heldOut: 0, passed: false },
         bins: []
       };
       if (ratingStore?.calibration) {
@@ -219,8 +223,8 @@
       return unfitted;
     }
 
-    const useHoldout = evalSamples.length >= 10;
-    const gatePassed = useHoldout && samples.length >= 30;
+    const useHoldout = evalSamples.length >= 10 && fitSamples.length >= 1;
+    const gatePassed = useHoldout && fitSamples.length >= 1 && samples.length >= 30;
     const fit = fitCalibrationTemperature(useHoldout ? fitSamples : samples);
     const metrics = computeReliabilityBins(useHoldout ? evalSamples : samples, fit.temp, fit.bias, 10);
     const metricsIn = useHoldout ? computeReliabilityBins(samples, fit.temp, fit.bias, 10) : metrics;
@@ -229,8 +233,8 @@
       if (spSamples.length >= 20) {
         const spFitSamples = bySportFitMap.get(sk) || [];
         const spEvalSamples = bySportEvalMap.get(sk) || [];
-        const spHoldout = spEvalSamples.length >= 10;
-        const spPassed = spHoldout && spSamples.length >= 20;
+        const spHoldout = spEvalSamples.length >= 10 && spFitSamples.length >= 1;
+        const spPassed = spHoldout && spFitSamples.length >= 1 && spSamples.length >= 20;
         const spFit = fitCalibrationTemperature(spHoldout ? spFitSamples : spSamples);
         const spMet = computeReliabilityBins(spHoldout ? spEvalSamples : spSamples, spFit.temp, spFit.bias, 10);
         const spMetIn = spHoldout ? computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10) : spMet;
@@ -243,7 +247,7 @@
           fitCount: spHoldout ? spFitSamples.length : spSamples.length,
           holdoutCount: spHoldout ? spEvalSamples.length : 0,
           evaluationScope: spHoldout ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
-          sampleGate: { minHeldOut: 20, minHoldoutEval: 10, holdoutCount: spHoldout ? spEvalSamples.length : 0, passed: spPassed }
+          sampleGate: { minTotal: 20, minFit: 1, minHoldoutEval: 10, totalCount: spSamples.length, fitCount: spHoldout ? spFitSamples.length : spSamples.length, holdoutCount: spHoldout ? spEvalSamples.length : 0, holdoutEvaluated: spHoldout ? spEvalSamples.length : 0, heldOut: spHoldout ? spEvalSamples.length : 0, passed: spPassed }
         };
       }
     }
@@ -255,11 +259,16 @@
       sampleCount: samples.length,
       fitCount: useHoldout ? fitSamples.length : samples.length,
       holdoutCount: useHoldout ? evalSamples.length : 0,
-      sourceLabel: `Held-Out Props (${samples.length}S)`,
+      sourceLabel: `Held-Out Props (${useHoldout ? evalSamples.length : 0} eval · ${useHoldout ? fitSamples.length : samples.length} fit · ${samples.length} total)`,
       evaluationScope: gatePassed ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
       sampleGate: {
-        minHeldOut: 30, heldOut: samples.length, passed: gatePassed,
-        minHoldoutEval: 10, holdoutEvaluated: useHoldout ? evalSamples.length : 0
+        minTotal: 30, minFit: 1, minHoldoutEval: 10,
+        totalCount: samples.length,
+        fitCount: useHoldout ? fitSamples.length : samples.length,
+        holdoutCount: useHoldout ? evalSamples.length : 0,
+        holdoutEvaluated: useHoldout ? evalSamples.length : 0,
+        heldOut: useHoldout ? evalSamples.length : 0,
+        passed: gatePassed
       },
       bins: metrics.bins
     };

@@ -158,6 +158,12 @@
       return { added: false, reason: "frozen-params-mismatch" };
     }
     if (f.predictionAt >= f.kickoffAt) return { added: false, reason: "not-pregame" };
+    // Never repair a tampered or incomplete chain by appending to it. Existing
+    // records must verify against the stored hash chain first.
+    if (log.records.length > 0 || log.hashChain) {
+      const existing = verifyLog(log);
+      if (!existing.chainValid) return { added: false, reason: "existing-log-invalid", errors: existing.errors };
+    }
     const key = `${f.eventId}|${f.market}|${f.side}`;
     if (log.records.some(r => `${r.eventId}|${r.market}|${r.side}` === key)) return { added: false, reason: "duplicate-game-decision" };
     const record = {
@@ -174,7 +180,11 @@
   function appendCandidates(log, candidates, opts = {}) {
     const out = { added: 0, skipped: [], records: [] };
     const frozenParams = opts.params || (log && log.paramsFrozen) || {};
+    const seenBatchKeys = new Set();
     for (const c of (Array.isArray(candidates) ? candidates : [])) {
+      const batchKey = `${c && c.eventId !== undefined && c.eventId !== null ? c.eventId : ""}|${MARKET}|${String((c && c.side) || "HOME").toUpperCase()}`;
+      if (seenBatchKeys.has(batchKey)) { out.skipped.push({ eventId: c && c.eventId, reason: "duplicate-game-decision" }); continue; }
+      seenBatchKeys.add(batchKey);
       const freeze = createFreeze(c, { now: opts.now, params: frozenParams });
       if (!freeze.ok) { out.skipped.push({ eventId: c && c.eventId, reason: freeze.reason }); continue; }
       const res = appendPrediction(log, freeze, opts);
@@ -343,7 +353,7 @@
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || parsed.schema !== SCHEMA || !Array.isArray(parsed.records)) return null;
-      if (!parsed.hashChain) refreshChain(parsed);
+      // Do not rebuild a missing hash chain on load; verifyLog must report it.
       return parsed;
     } catch (_) { return null; }
   }
@@ -371,7 +381,9 @@
       const homeName = String(row.home || "").trim(), awayName = String(row.away || "").trim();
       if (!homeName || !awayName) continue;
       if (/\bTBA\b/i.test(homeName) || /\bTBA\b/i.test(awayName) || /\bTBD\b/i.test(homeName) || /\bTBD\b/i.test(awayName)) continue;
-      const modelProbability = SU.finite(row.mlHomeProb ?? row.mlRecProb);
+      // Pair the HOME side with the home model and home market probabilities only.
+      // Never mix an AWAY recommendation probability with the HOME market price.
+      const modelProbability = SU.finite(row.mlHomeProb);
       const marketProbability = SU.finite(row.nvHome);
       if (modelProbability === null || marketProbability === null) continue;
       const homeMl = SU.finite(row.effHomeMl ?? row.homeMl);

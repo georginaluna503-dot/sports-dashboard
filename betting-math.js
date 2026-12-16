@@ -71,9 +71,16 @@
     const tot = raw.reduce((a, b) => a + b, 0);
     return raw.map(p => clampProb(p / tot));
   }
+  function hasProbValue(v) {
+    return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  }
   function blendLogitProbability(mktProb, modProb, w = 0.25) {
-    const pM = clampProb(mktProb); if (!Number.isFinite(Number(modProb))) return pM;
-    const pMod = clampProb(modProb), wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
+    const hasMkt = hasProbValue(mktProb), hasMod = hasProbValue(modProb);
+    if (!hasMkt && !hasMod) return null;
+    if (!hasMkt) return clampProb(Number(modProb));
+    if (!hasMod) return clampProb(Number(mktProb));
+    const pM = clampProb(Number(mktProb)), pMod = clampProb(Number(modProb));
+    const wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
   }
   // Shrink the model probability toward the market in proportion to model uncertainty.
@@ -96,20 +103,20 @@
   }
   function expectedValue(prob, odds) {
     const dec = decimalFromAmerican(odds);
-    if (!Number.isFinite(dec)) return null;
-    const p = clampProb(prob), b = dec - 1;
+    if (!Number.isFinite(dec) || !hasProbValue(prob)) return null;
+    const p = clampProb(Number(prob)), b = dec - 1;
     return p * b - (1 - p);
   }
   function kellyFraction(prob, odds, mult) {
     const dec = decimalFromAmerican(odds);
-    if (!Number.isFinite(dec)) return 0;
+    if (!Number.isFinite(dec) || !hasProbValue(prob)) return 0;
     const b = dec - 1; if (b <= 0) return 0;
-    const p = clampProb(prob); return Math.max(0, ((p * b - (1 - p)) / b) * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25));
+    const p = clampProb(Number(prob)); return Math.max(0, ((p * b - (1 - p)) / b) * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25));
   }
   function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = 0.25, marketProb = null) {
     const dec = decimalFromAmerican(odds);
-    if (!Number.isFinite(dec)) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
-    const p = clampProb(prob), b = dec - 1;
+    if (!Number.isFinite(dec) || !hasProbValue(prob)) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
+    const p = clampProb(Number(prob)), b = dec - 1;
     if (!Number.isFinite(b) || b <= 0) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
     // Shrink toward the supplied market probability (fallback: break-even implied price)
     // by posterior uncertainty, then compute Kelly on the shrunk probability.

@@ -188,11 +188,11 @@
     if (!state || !WA || typeof WA.isWatched !== "function") return;
     document.querySelectorAll(".btn-watch-game").forEach(btn => {
       const id = btn.dataset && btn.dataset.watchGameId;
-      if (id !== undefined) btn.textContent = WA.isWatched(state.watchlist, "game", id) ? "★ Watching" : "☆ Watch Game";
+      if (id !== undefined) btn.textContent = WA.isWatched(state.watchlist, "game", id) ? "Watching" : "Watch Game";
     });
     document.querySelectorAll(".btn-watch-prop").forEach(btn => {
       const id = btn.dataset && btn.dataset.watchPropId;
-      if (id !== undefined) btn.textContent = WA.isWatched(state.watchlist, "prop", id) ? "★ Watching" : "☆ Watch Prop";
+      if (id !== undefined) btn.textContent = WA.isWatched(state.watchlist, "prop", id) ? "Watching" : "Watch Prop";
     });
   }
 

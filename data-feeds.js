@@ -250,18 +250,24 @@
           } else {
             if (!player) player = sel;
             if (!market) market = sel;
-            if (!Number.isFinite(line)) line = 0.5;
           }
         }
       }
     }
+    const binaryMarketText = /\b(anytime goalscorer|anytime goal scorer|to score(?: anytime)?|first goalscorer|to record\b.*|yes\/no)\b/i;
+    if (binaryMarketText.test(market || "") || binaryMarketText.test(sel)) isBinary = true;
     if (!side && it.verdict) {
       const vUp = String(it.verdict).toUpperCase();
       if (/\bUNDER\b/.test(vUp)) side = "UNDER";
       else if (/\bOVER\b/.test(vUp)) side = "OVER";
     }
-    if (!Number.isFinite(line)) line = 0.5;
-    if (isBinary) lineDisplay = side === "UNDER" ? "No" : "Yes";
+    // Only verified binary markets may use the 0.5 yes/no threshold. Items
+    // without a parseable line are skipped instead of receiving a made-up line.
+    if (!Number.isFinite(line) && isBinary) line = 0.5;
+    if (isBinary) {
+      if (!side) side = /\bno\b/i.test(market || "") && !/\byes\b/i.test(market || "") ? "UNDER" : "OVER";
+      lineDisplay = side === "UNDER" ? "No" : "Yes";
+    }
     return { player, market: market || "Prop", line, lineDisplay, side, isBinary, selection: sel };
   }
 
@@ -345,6 +351,7 @@
         lineDisplay: parsedSel.lineDisplay || null,
         allowedWagerTypes: (parsedSel.isBinary && parsedSel.side === "OVER") ? "over" : "under_or_over",
         projection: Number.isFinite(proj) ? proj : line,
+        hasModelProjection: Number.isFinite(proj),
         bbProjection: Number.isFinite(proj) ? proj : null,
         bbHitRate,
         bbWinProb,
@@ -844,17 +851,52 @@
     return _idbWriteChain;
   }
   function dedupeGamesList(list = []) {
-    const map = new Map();
+    const entries = [];
+    const byId = new Map();
+    const byTeam = new Map();
+    const freshTs = (g) => Math.max(Number(g?.oddsUpdatedAt) || 0, Number(g?.lastUpdated) || 0, Number(g?.updatedAt) || 0);
+    const mergeGame = (prev, next) => {
+      const prevTs = freshTs(prev), nextTs = freshTs(next);
+      const newer = nextTs >= prevTs ? next : prev;
+      const older = newer === next ? prev : next;
+      const merged = { ...older, ...newer };
+      // Fill fields the newer row lacks without overwriting fresh status, score,
+      // or market values with older data.
+      for (const k of Object.keys(older)) {
+        const ov = older[k], nv = merged[k];
+        if (nv === undefined || nv === null || nv === "" || (Array.isArray(nv) && nv.length === 0)) {
+          if (ov !== undefined && ov !== null && ov !== "") merged[k] = ov;
+        }
+      }
+      if ((!Array.isArray(newer.allOdds) || !newer.allOdds.length) && Array.isArray(older.allOdds) && older.allOdds.length) {
+        merged.allOdds = older.allOdds;
+      }
+      return merged;
+    };
     for (const g of list) {
       if (!g) continue;
       const dateTag = String(g.date || "").slice(0, 10);
-      const key = g.id ? `id:${g.id}` : `m:${g.sport}|${canonicalTeamKey(g.away)}@${canonicalTeamKey(g.home)}|${dateTag}`;
-      const existing = map.get(key);
-      if (!existing || (g.allOdds?.length || 0) >= (existing.allOdds?.length || 0)) {
-        map.set(key, g);
+      const teamKey = `m:${g.sport}|${canonicalTeamKey(g.away)}@${canonicalTeamKey(g.home)}|${dateTag}`;
+      const idKey = g.id ? String(g.id) : "";
+      let idx = idKey ? byId.get(idKey) : undefined;
+      if (idx === undefined) {
+        const ti = byTeam.get(teamKey);
+        if (ti !== undefined) {
+          const cand = entries[ti];
+          if (!idKey || !cand?.id || String(cand.id) === idKey) idx = ti;
+        }
       }
+      if (idx === undefined) {
+        idx = entries.length;
+        entries.push(g);
+      } else {
+        entries[idx] = mergeGame(entries[idx], g);
+      }
+      const stored = entries[idx];
+      if (stored?.id) byId.set(String(stored.id), idx);
+      if (!byTeam.has(teamKey)) byTeam.set(teamKey, idx);
     }
-    return Array.from(map.values());
+    return entries;
   }
   function dedupePropsList(list = []) {
     const map = new Map();
@@ -1218,7 +1260,8 @@
           matchup: matchupName,
           startTimestamp: Number(g.startTimestamp || 0) || 0,
           openAwayMl: espnOpenAwayMl ?? awayMl, openHomeMl: espnOpenHomeMl ?? homeMl,
-          openSpread: espnOpenSpread ?? spread, openTotal: espnOpenTotal ?? total, openTs: nowMs,
+          openSpread: hasEspnOpen ? espnOpenSpread : (espnOpenSpread ?? spread),
+          openTotal: hasEspnOpen ? espnOpenTotal : (espnOpenTotal ?? total), openTs: nowMs,
           openSource: hasEspnOpen ? "ESPN Core v2" : "ESPN Live Poll",
           closeAwayMl: frozen ? espnCloseAwayMl : awayMl, closeHomeMl: frozen ? espnCloseHomeMl : homeMl,
           closeSpread: frozen ? espnCloseSpread : spread, closeTotal: frozen ? espnCloseTotal : total, closeTs: nowMs,
@@ -1238,11 +1281,18 @@
           if (espnOpenSpread !== null) snap.openSpread = espnOpenSpread;
           if (espnOpenTotal !== null) snap.openTotal = espnOpenTotal;
           snap.openSource = "ESPN Core v2";
-        } else {
+        } else if (snap.openSource !== "ESPN Core v2") {
           if (snap.openAwayMl === undefined || snap.openAwayMl === null) snap.openAwayMl = awayMl;
           if (snap.openHomeMl === undefined || snap.openHomeMl === null) snap.openHomeMl = homeMl;
           if (snap.openSpread === undefined || snap.openSpread === null) snap.openSpread = spread;
           if (snap.openTotal === undefined || snap.openTotal === null) snap.openTotal = total;
+        } else {
+          // ESPN Core v2 marks an explicit open. Never label the current line as
+          // the open when the provider did not supply that open field.
+          if ((snap.openAwayMl === undefined || snap.openAwayMl === null) && espnOpenAwayMl !== null) snap.openAwayMl = espnOpenAwayMl;
+          if ((snap.openHomeMl === undefined || snap.openHomeMl === null) && espnOpenHomeMl !== null) snap.openHomeMl = espnOpenHomeMl;
+          if ((snap.openSpread === undefined || snap.openSpread === null) && espnOpenSpread !== null) snap.openSpread = espnOpenSpread;
+          if ((snap.openTotal === undefined || snap.openTotal === null) && espnOpenTotal !== null) snap.openTotal = espnOpenTotal;
         }
         if (!snap.openTs) snap.openTs = snap.capturedAt || nowMs;
         if (!snap.frozen && !frozen) {

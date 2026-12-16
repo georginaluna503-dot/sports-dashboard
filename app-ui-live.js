@@ -74,13 +74,16 @@
         });
         if (fresh.length) {
           const byId = new Map(scoresStore.getScores().map(g => [g.id, g]));
+          const hasSpread = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+          const hasTotal = (v) => hasSpread(v) && Number(v) > 0;
           for (const fg of fresh) {
             const prev = byId.get(fg.id);
-            const hasFreshMarket = Boolean(fg.hasRealMl)
-              || (fg.homeSpread !== null && fg.homeSpread !== undefined)
-              || (Number.isFinite(Number(fg.overUnder)) && Number(fg.overUnder) > 0);
+            const hasFreshMarket = Boolean(fg.hasRealMl) || hasSpread(fg.homeSpread) || hasTotal(fg.overUnder);
             if (prev) {
-              byId.set(fg.id, {
+              const marketChanged = hasFreshMarket && (Boolean(fg.hasRealMl) && (fg.homeMl !== prev.homeMl || fg.awayMl !== prev.awayMl)
+                || (hasSpread(fg.homeSpread) && Number(fg.homeSpread) !== Number(prev.homeSpread))
+                || (hasTotal(fg.overUnder) && Number(fg.overUnder) !== Number(prev.overUnder)));
+              const next = {
                 ...prev,
                 homeScore: fg.homeScore,
                 awayScore: fg.awayScore,
@@ -92,12 +95,20 @@
                 statusDetail: fg.statusDetail,
                 situation: fg.situation,
                 completed: fg.completed,
-                homeSpread: fg.homeSpread ?? prev.homeSpread,
-                overUnder: fg.overUnder ?? prev.overUnder,
+                homeSpread: hasSpread(fg.homeSpread) ? fg.homeSpread : prev.homeSpread,
+                overUnder: hasTotal(fg.overUnder) ? fg.overUnder : prev.overUnder,
                 homeMl: fg.hasRealMl ? fg.homeMl : prev.homeMl,
                 awayMl: fg.hasRealMl ? fg.awayMl : prev.awayMl,
-                oddsUpdatedAt: fg.hasRealMl ? Date.now() : (prev.oddsUpdatedAt ?? (hasFreshMarket ? Date.now() : undefined))
-              });
+                oddsUpdatedAt: hasFreshMarket ? Date.now() : prev.oddsUpdatedAt
+              };
+              if (marketChanged) {
+                // Fresh scoreboard lines supersede cached multi-book lines; stale
+                // books must not override the new top-level market in the engine.
+                delete next.allOdds;
+                delete next.oddsConsensus;
+                next.sourceQuoteAt = fg.sourceQuoteAt ?? null;
+              }
+              byId.set(fg.id, next);
             } else {
               byId.set(fg.id, hasFreshMarket ? { ...fg, oddsUpdatedAt: fg.oddsUpdatedAt || Date.now() } : fg);
             }

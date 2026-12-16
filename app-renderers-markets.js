@@ -329,8 +329,8 @@
       const sigBadge = formatPlayRecBadge(p);
 
       const statusBtn = p.espnResolved
-        ? `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 tabular-nums">● ESPN (GP ${p.gamesPlayed})</button>`
-        : `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/25 tabular-nums">○ Sync ESPN</button>`;
+        ? `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 tabular-nums">ESPN (GP ${p.gamesPlayed})</button>`
+        : `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/25 tabular-nums">Sync ESPN</button>`;
 
       const hasModelData = !p.missingModelData;
       const hasProjNum = hasModelData && p.projection !== null && p.projection !== undefined && p.projection !== "" && Number.isFinite(Number(p.projection));
@@ -340,7 +340,8 @@
       const hasLineDiff = hasProjNum && hasLineNum;
       const diff = hasLineDiff ? (projNum - lineNum) : null;
       const diffStr = hasLineDiff ? `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}` : "—";
-      const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : (hasLineNum ? String(lineNum) : "—");
+      const lineDisplayTxt = (p.lineDisplay !== null && p.lineDisplay !== undefined) ? String(p.lineDisplay).trim() : "";
+      const lineLabel = lineDisplayTxt !== "" ? lineDisplayTxt : (hasLineNum ? String(lineNum) : "—");
       const fmtBlend = (v) => { if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return "—"; return `${(Number(v) * 100).toFixed(1)}%`; };
       const hasEv = hasModelData && p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
       const evNum = hasEv ? Number(p.evPct) : null;

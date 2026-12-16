@@ -53,7 +53,7 @@
     }
     const icon = document.getElementById("themeToggleIcon");
     const lbl = document.getElementById("themeToggleLabel");
-    if (icon) icon.textContent = mode === "light" ? "🌙" : "☀️";
+    if (icon) icon.textContent = "";
     if (lbl) lbl.textContent = mode === "light" ? "Dark Mode" : "Light Mode";
     if (typeof Chart !== "undefined" && Chart.defaults) {
       Chart.defaults.color = mode === "light" ? "#111827" : "#94a3b8";

@@ -1,10 +1,8 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * app-ui-modals.js — Odds, Prop & PrizePicks Modal Views (UMD)
  *
- * Developer Notes:
- * - Owns the active odds-modal game id for the dashboard.
- * - Modal DOM elements are passed directly; open/close listeners live in app-ui-events-data.js.
- * - Modal open/close event listeners live in app-ui-events-data.js.
+ * Owns the active odds-modal game id, prop/odds modals and focus handling.
+ * Open/close listeners live in app-ui-events-data.js.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -44,6 +42,33 @@
   let activeOddsModalGameId = null;
   const getActiveOddsModalGameId = () => activeOddsModalGameId;
   const setActiveOddsModalGameId = (v) => { activeOddsModalGameId = v; };
+  let _modalReturnFocus = null, _modalA11yReady = false;
+  const _modalList = () => [oddsModal, propModal, ppModal].filter(Boolean);
+  const _isModalOpen = (m) => Boolean(m && m.classList && !m.classList.contains("hidden"));
+  const _focusableIn = (m) => {
+    if (!m || typeof m.querySelectorAll !== "function") return [];
+    try { return Array.from(m.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(el => !el.disabled && (typeof el.offsetParent === "undefined" || el.offsetParent !== null)); } catch (_) { return []; }
+  };
+  const _focusFirstInModal = (m) => { const n = _focusableIn(m); const t = n.find(el => /^btnClose/.test(el.id || "")) || n[0]; if (t && typeof t.focus === "function") t.focus(); };
+  const _rememberFocus = () => { const a = typeof document !== "undefined" ? document.activeElement : null; if (!a || a === document.body || _modalList().some(m => m.contains && m.contains(a))) return; _modalReturnFocus = a; };
+  const _restoreModalFocus = () => { const el = _modalReturnFocus; _modalReturnFocus = null; if (el && typeof el.focus === "function" && (typeof document === "undefined" || !document.contains || document.contains(el))) { try { el.focus(); } catch (_) {} } };
+  const _setupModalA11y = () => {
+    if (_modalA11yReady) return; _modalA11yReady = true;
+    const modals = _modalList();
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (e) => {
+        if (!e || e.key !== "Tab") return;
+        const open = modals.find(_isModalOpen); if (!open) return;
+        const nodes = _focusableIn(open); if (!nodes.length) return;
+        const first = nodes[0], last = nodes[nodes.length - 1], active = document.activeElement;
+        const inside = Boolean(active && open.contains && open.contains(active));
+        if ((e.shiftKey && (!inside || active === first)) || (!e.shiftKey && (!inside || active === last))) { e.preventDefault(); const to = e.shiftKey ? last : first; if (typeof to.focus === "function") to.focus(); }
+      });
+    }
+    if (typeof MutationObserver !== "function") return;
+    modals.forEach(m => { if (!m || !m.classList) return; let wasHidden = m.classList.contains("hidden"); new MutationObserver(() => { const nowHidden = m.classList.contains("hidden"); if (wasHidden && !nowHidden) { _rememberFocus(); _focusFirstInModal(m); } else if (!wasHidden && nowHidden && !modals.some(_isModalOpen)) _restoreModalFocus(); wasHidden = nowHidden; }).observe(m, { attributes: true, attributeFilter: ["class"] }); });
+  };
+  const _openModal = (m) => { _setupModalA11y(); _rememberFocus(); if (m.classList) { m.classList.remove("hidden"); m.classList.add("flex"); } _focusFirstInModal(m); };
   function openOddsModalForGameId(gameId) {
     const g = state.scores.find(s => s.id === gameId);
     if (!g) return false;
@@ -73,7 +98,7 @@
         <div class="mt-1.5 flex flex-wrap gap-4 text-slate-300">
           <span>Open ML: <strong class="text-white">${fmtOdds(snap.openAwayMl)} / ${fmtOdds(snap.openHomeMl)}</strong></span>
           <span>Close/Cur ML: <strong class="text-white">${fmtOdds(snap.closeAwayMl)} / ${fmtOdds(snap.closeHomeMl)}</strong></span>
-          <span>Spread: <strong class="text-indigo-300">${snap.openSpread !== null && snap.openSpread !== undefined ? fmtSpread(snap.openSpread) : "—"} → ${snap.closeSpread !== null && snap.closeSpread !== undefined ? fmtSpread(snap.closeSpread) : "—"}</strong></span>
+          <span>Spread: <strong class="text-indigo-300">${snap.openSpread !== null && snap.openSpread !== undefined ? fmtSpread(snap.openSpread) : "—"} to ${snap.closeSpread !== null && snap.closeSpread !== undefined ? fmtSpread(snap.closeSpread) : "—"}</strong></span>
         </div>
       </div>` : "";
     const simForModal = evaluateAllMatchups([g])[0];
@@ -125,7 +150,7 @@
       </div>` : "";
     const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
     const _gameWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "game", g.id) : false;
-    const watchBox = `<div class="mb-3 flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-game rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-game-id="${escapeHtml(g.id)}">${_gameWatched ? "★ Watching" : "☆ Watch Game"}</button><button type="button" class="btn-explain-market rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-game-id="${escapeHtml(g.id)}">Why This Pick?</button></div>`;
+    const watchBox = `<div class="mb-3 flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-game rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-game-id="${escapeHtml(g.id)}">${_gameWatched ? "Watching" : "Watch Game"}</button><button type="button" class="btn-explain-market rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-game-id="${escapeHtml(g.id)}">Why This Pick?</button></div>`;
     document.getElementById("oddsModalBody").innerHTML = `${watchBox}${clvBox}${sitBox}${mcBox}${tennisBox}
       <table class="w-full text-left text-xs">
         <thead id="oddsModalThead" class="border-b border-[#2F3139] text-[11px] uppercase text-slate-400">
@@ -139,10 +164,9 @@
           }).join("")}
         </tbody>
       </table>`;
-    oddsModal.classList.remove("hidden"); oddsModal.classList.add("flex");
+    _openModal(oddsModal);
     applyDashboardLanguage(state.lang);
   }
-
   const openPropModalById = (propId) => {
     const prop = findPropByIdAnyStore(propId); if (!prop) return;
     const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
@@ -152,7 +176,8 @@
     const avgTxt = hasModelData && hasNum(prop.seasonAvg) ? Number(prop.seasonAvg).toFixed(1) : "—";
     const chosenPct = hasNum(prop.chosenProb) ? (Number(prop.chosenProb) * 100).toFixed(1) : (hasNum(prop.bbWinProbabilityPct) ? Number(prop.bbWinProbabilityPct).toFixed(1) : "—");
     const bePct = hasNum(prop.breakEvenProb) ? (Number(prop.breakEvenProb) * 100).toFixed(1) : "—";
-    const lineLabel = (prop.lineDisplay !== null && prop.lineDisplay !== undefined && prop.lineDisplay !== "") ? String(prop.lineDisplay) : (hasNum(prop.line) ? String(Number(prop.line)) : "—");
+    const lineDisplayTxt = (prop.lineDisplay !== null && prop.lineDisplay !== undefined) ? String(prop.lineDisplay).trim() : "";
+    const lineLabel = lineDisplayTxt !== "" ? lineDisplayTxt : (hasNum(prop.line) ? String(Number(prop.line)) : "—");
     const lineNum = hasNum(prop.line) ? Number(prop.line) : NaN;
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : null;
     const _rv = Array.isArray(prop.recentVals) ? prop.recentVals.map(Number).filter(v => Number.isFinite(v)) : [];
@@ -164,7 +189,7 @@
     }
     const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
     const _propWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "prop", prop.id || propId) : false;
-    const propWatchBox = `<div class="flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-prop rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-prop-id="${escapeHtml(prop.id || propId)}">${_propWatched ? "★ Watching" : "☆ Watch Prop"}</button><button type="button" class="btn-explain-prop rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-prop-id="${escapeHtml(prop.id || propId)}">Why This Prop?</button></div>`;
+    const propWatchBox = `<div class="flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-prop rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-prop-id="${escapeHtml(prop.id || propId)}">${_propWatched ? "Watching" : "Watch Prop"}</button><button type="button" class="btn-explain-prop rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-prop-id="${escapeHtml(prop.id || propId)}">Why This Prop?</button></div>`;
     const mcPct = hasModelData && hasNum(prop.mcOverProb) ? `${(Number(prop.mcOverProb) * 100).toFixed(1)}%` : "—";
     const mcmcPct = hasModelData && hasNum(prop.mcmcOverProb) ? `${(Number(prop.mcmcOverProb) * 100).toFixed(1)}%` : "—";
     const ciTxt = hasModelData && Array.isArray(prop.mcmcCi) && prop.mcmcCi.length >= 2 ? `[${prop.mcmcCi[0]}–${prop.mcmcCi[1]} · R̂=${prop.mcmcRhat || 1.0}]` : "";
@@ -188,7 +213,7 @@
       ${prop.contextMeta ? `<div class="rounded-lg border border-[#2F3139] bg-slate-950/60 p-2.5 text-[11px] text-slate-300 tabular-nums"><span class="font-semibold text-sky-300">Context Multipliers:</span> OppDef ${prop.contextMeta.oppDefMult}x · Pace ${prop.contextMeta.paceMult}x · Home/Away ${prop.contextMeta.homeMult}x · Starter ${prop.contextMeta.starterMult}x · Inj/Usage ${((Number.isFinite(Number(prop.contextMeta.injMult)) ? Number(prop.contextMeta.injMult) : 1) * (Number.isFinite(Number(prop.contextMeta.usageBoost)) ? Number(prop.contextMeta.usageBoost) : 1)).toFixed(3)}x</div>` : ""}
       ${bars ? `<div><div class="mb-1.5 font-semibold text-slate-300">ESPN Game Log Samples (vs ${escapeHtml(lineLabel)}):</div><div class="flex flex-wrap gap-1.5">${bars}</div></div>` : `<div class="text-[11px] text-slate-400">Click Sync Stats to pull live ESPN game log.</div>`}
     `;
-    propModal.classList.remove("hidden"); propModal.classList.add("flex");
+    _openModal(propModal);
     applyDashboardLanguage(state.lang);
   };
 
@@ -253,6 +278,7 @@
     refreshAllTrackedPlayers(parsed, 24).catch(() => {});
   };
 
+    _setupModalA11y();
     return Object.freeze({
       openOddsModalForGameId,
       openPropModalById,

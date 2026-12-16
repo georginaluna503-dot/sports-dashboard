@@ -18,6 +18,7 @@
   "use strict";
 
   function createPropEvaluation(ctx) {
+  const hasFiniteValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   const {
     DEFAULT_MC_TRIALS,
     resolveMcTrialBudget,
@@ -213,7 +214,7 @@
     if (hasProfile) {
       const bayes = bayesianPropShrinkage({ line, profile, sport: p.sport, market: p.market });
       const rawBayes = bayes.bayesMean * contextMult;
-      const bbProjNum = Number(p.bbProjection);
+      const bbProjNum = hasFiniteValue(p.bbProjection) ? Number(p.bbProjection) : NaN;
       projection = Number((Number.isFinite(bbProjNum) && bbProjNum > 0 ? (0.70 * rawBayes + 0.30 * bbProjNum) : rawBayes).toFixed(2));
       if (typeof applyTeammateUsageRedistribution === "function") {
         teammateUse = applyTeammateUsageRedistribution({ projection, player: p.player, team: resolvedTeam, sport: p.sport, market: p.market });
@@ -247,13 +248,13 @@
       }
     } else {
       const altShift = p.oddsType === "goblin" ? 1.035 : (p.oddsType === "demon" ? 0.965 : 1.0);
-      projection = Number.isFinite(Number(p.bbProjection)) ? Number(Number(p.bbProjection).toFixed(2)) : Number((line * altShift).toFixed(2));
+      projection = hasFiniteValue(p.bbProjection) ? Number(Number(p.bbProjection).toFixed(2)) : Number((line * altShift).toFixed(2));
       if (typeof applyTeammateUsageRedistribution === "function") {
         teammateUse = applyTeammateUsageRedistribution({ projection, player: p.player, team: resolvedTeam, sport: p.sport, market: p.market });
         projection = Number(Number(teammateUse.adjustedProjection).toFixed(2));
       }
       sd = Math.max(0.45, Math.abs(line) * cv);
-      if (Number.isFinite(Number(p.bbHitRate))) {
+      if (hasFiniteValue(p.bbHitRate)) {
         hitRateOverPct = p.bbSignal === "UNDER" ? Number((100 - Number(p.bbHitRate)).toFixed(1)) : Number(p.bbHitRate);
         hitRateUnderPct = Number((100 - hitRateOverPct).toFixed(1));
       } else {
@@ -315,7 +316,7 @@
     const mcPlan = typeof resolveMcTrialBudget === "function" ? resolveMcTrialBudget(state.dataSettings?.mcTrials, "", {}) : null;
     const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450)));
     const seedKey = `${p.player}|${p.market}|${row.line}|${p.sport}`;
-    const exactPmfPricing = probRes.zeroMonteCarloError === true;
+    const exactPmfPricing = probRes.exactPmf === true;
     // A prop cannot signal without two-sided prices, and an OUT player is forced
     // to PASS. Skip the expensive MC/MCMC ensemble when it cannot affect a decision.
     const hasOverOdds = hasValidPropPrice(p.overOdds);
@@ -326,7 +327,7 @@
     const skipEnsemble = row.isOut || !canPriceProp;
     const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
     const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
-    const mcPricingMethod = exactPmfPricing ? "EXACT_PMF" : (useMc ? "MONTE_CARLO" : "ANALYTIC");
+    const mcPricingMethod = useMc ? "MONTE_CARLO" : (exactPmfPricing ? "EXACT_PMF" : "ANALYTIC");
     let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd], mcmcRhat = 1.000;
     if (useMc) {
       const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount) });
@@ -343,12 +344,13 @@
     // (prop-calibration.js), so calibrate that analytic probability first.
     // Applying it to the full ensemble would use a mapping never fitted.
     const calibratedAnalyticOver = calibratePropProbability(probRes.overProb, p.sport);
-    const hasBbProb = p.source === "BetBetter" && Number.isFinite(Number(p.bbWinProb));
+    const bbWinNum = hasFiniteValue(p.bbWinProb) ? Number(p.bbWinProb) : NaN;
+    const hasBbProb = p.source === "BetBetter" && Number.isFinite(bbWinNum) && bbWinNum > 0 && bbWinNum < 1;
     let rawEnsembleOver = row.hasProfile
       ? blendLogitProbability(calibratedAnalyticOver, blendLogitProbability(mcOverProb, mcmcOverProb, 0.45), 0.50)
       : blendLogitProbability(calibratedAnalyticOver, mcOverProb, 0.35);
     if (hasBbProb) {
-      const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - Number(p.bbWinProb)) : clampProb(Number(p.bbWinProb));
+      const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - bbWinNum) : clampProb(bbWinNum);
       rawEnsembleOver = row.hasProfile ? blendLogitProbability(rawEnsembleOver, bbOverP, 0.40) : bbOverP;
     }
     return { probRes, mcOverProb, mcmcOverProb, mcmcCi, mcmcRhat, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
@@ -451,7 +453,7 @@
       : null;
     const edgePct = (canPrice && hasChosenPrice && Number.isFinite(breakEvenProb)) ? Number(((chosenProb - breakEvenProb) * 100).toFixed(1)) : null;
     const confidenceLabel = p.bbConfidence || (chosenProb >= 0.62 ? "Strong" : (chosenProb >= 0.57 ? "Good" : (chosenProb >= 0.53 ? "Lean" : "Toss-Up")));
-    const effectiveFairOdds = Number.isFinite(Number(p.bbFairOdds)) ? Number(p.bbFairOdds) : probToAmerican(chosenProb);
+    const effectiveFairOdds = (hasFiniteValue(p.bbFairOdds) && Number(p.bbFairOdds) !== 0) ? Number(p.bbFairOdds) : probToAmerican(chosenProb);
     const displayPlayRec = (missingModelData || row.isOut) ? playRec : (p.bbVerdict || playRec);
 
     const modelPct = getEmpiricalBinConfidence(chosenProb);
@@ -465,7 +467,8 @@
     const hasModelData = !missingModelData;
     return {
       ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
-      gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile?.curSeasonAvg ?? row.profile?.avg ?? row.projection) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
+      gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
+      hasModelProjection: Boolean(row.hasProfile || hasExternalProjection),
       projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
       pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,

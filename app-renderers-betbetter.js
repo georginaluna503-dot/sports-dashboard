@@ -16,6 +16,13 @@
   let chartBbProbOutcome = null;
   const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   const numOrNull = (v) => hasNum(v) ? Number(v) : null;
+  const cmpNumDir = (a, b, dir = 1) => {
+    const an = hasNum(a) ? Number(a) : null, bn = hasNum(b) ? Number(b) : null;
+    if (an === null && bn === null) return 0;
+    if (an === null) return 1;
+    if (bn === null) return -1;
+    return dir * (an - bn);
+  };
   const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
 
   function buildBetBetterGamesView(evaluatedMarkets) {
@@ -95,8 +102,9 @@
       let effEdge = null;
       if (normProb !== null) {
         if (linked && hasNum(linked.mlNoVig)) {
-          const fallbackEdge = linkedEdge ?? 0;
-          effEdge = Number((((normProb - Number(linked.mlNoVig)) * 100) * 0.6 + (Number.isFinite(edgeNum) ? edgeNum * 0.4 : fallbackEdge * 0.4)).toFixed(1));
+          const probEdge = (normProb - Number(linked.mlNoVig)) * 100;
+          const secondaryEdge = Number.isFinite(edgeNum) ? edgeNum : linkedEdge;
+          effEdge = Number((secondaryEdge !== null ? probEdge * 0.6 + secondaryEdge * 0.4 : probEdge).toFixed(1));
         } else if (Number.isFinite(edgeNum)) {
           effEdge = Number(edgeNum.toFixed(1));
         }
@@ -258,8 +266,18 @@
       }
     }
 
+    const dedupedRows = new Map();
+    for (const r of rows) {
+      const key = r.gameId
+        ? `${r.sport}|${r.gameId}`
+        : `${r.sport}|${r.league}|${canonicalTeamKey(r.awayName)}|${canonicalTeamKey(r.homeName)}|${r.startTimestamp === Number.MAX_SAFE_INTEGER ? r.gameDateTime : r.startTimestamp}`;
+      const score = (r.gameId ? 4 : 0) + (r.mlProb !== null ? 2 : 0) + (r.edgePct !== null ? 1 : 0) + (r.hitRate !== null ? 1 : 0) + (r.spreadTxt !== "—" ? 1 : 0);
+      const prev = dedupedRows.get(key);
+      if (!prev || score > prev.score) dedupedRows.set(key, { row: r, score });
+    }
+    const uniqueRows = Array.from(dedupedRows.values()).map(x => x.row);
     const bbSort = state.tableSort.bbGames;
-    return rows.filter(r => {
+    return uniqueRows.filter(r => {
       if (sigF === "ACTIONABLE" && r.mlProb < 0.55) return false;
       if (sigF === "HIGH_HIT" && r.hitRate < 58) return false;
       if (q && !`${r.league} ${r.matchup} ${r.pickTxt}`.toLowerCase().includes(q)) return false;
@@ -332,12 +350,12 @@
       const ps = state.tableSort.bbProps, dir = ps.dir === "asc" ? 1 : -1;
       if (ps.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)));
       if (ps.col === "player") return dir * String(a.selection || a.player).localeCompare(String(b.selection || b.player));
-      if (ps.col === "line") return dir * ((a.line || 0) - (b.line || 0));
-      if (ps.col === "projection") return dir * ((a.projection || 0) - (b.projection || 0));
-      if (ps.col === "prob") return dir * ((a.chosenProb || 0) - (b.chosenProb || 0));
-      if (ps.col === "hit") return dir * ((getBbConfScore(a) ?? -1) - (getBbConfScore(b) ?? -1));
+      if (ps.col === "line") return cmpNumDir(a.line, b.line, dir);
+      if (ps.col === "projection") return cmpNumDir(a.projection, b.projection, dir);
+      if (ps.col === "prob") return cmpNumDir(a.chosenProb, b.chosenProb, dir);
+      if (ps.col === "hit") return cmpNumDir(getBbConfScore(a), getBbConfScore(b), dir);
       if (ps.col === "signal") return dir * String(a.bbVerdict || a.playRec || a.signal).localeCompare(String(b.bbVerdict || b.playRec || b.signal));
-      if (ps.col === "ev") return dir * ((a.evPct || 0) - (b.evPct || 0));
+      if (ps.col === "ev") return cmpNumDir(a.evPct, b.evPct, dir);
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0));
     });
 
@@ -545,11 +563,12 @@
         const hasBbWin = hasNum(p.bbWinProbabilityPct) && !p.espnCalibrated;
         const hasBbEv = hasNum(p.evPct);
         const safeEvPct = hasBbEv ? Number(p.evPct) : null;
-        const safeProjTxt = hasNum(p.projection) ? Number(p.projection).toFixed(2) : "—";
+        const hasRealProj = p.hasModelProjection === true || (p.hasModelProjection === undefined && (hasNum(p.bbProjection) || hasNum(p.seasonAvg)));
+        const safeProjTxt = (!p.missingModelData && hasRealProj && hasNum(p.projection)) ? Number(p.projection).toFixed(2) : "—";
         const displayProbPct = hasBbWin ? Number(p.bbWinProbabilityPct).toFixed(1) : (hasChosenProb ? (safeChosenProb * 100).toFixed(1) : null);
         const displayFairOdds = hasNum(p.bbFairOdds) ? fmtOdds(p.bbFairOdds) : (hasNum(p.fairOdds) ? fmtOdds(p.fairOdds) : (hasChosenProb && safeChosenProb !== null ? fmtOdds(probToAmerican(safeChosenProb)) : "—"));
-        const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : (hasNum(p.line) ? String(Number(p.line)) : "—");
-        const kellyTxt = hasNum(p.propKelly) ? Number(p.propKelly).toFixed(2) : "0.00";
+        const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && String(p.lineDisplay).trim() !== "") ? String(p.lineDisplay).trim() : (hasNum(p.line) ? String(Number(p.line)) : "—");
+        const hasKelly = hasNum(p.propKelly);
         const confTxt = p.bbConfidence ? escapeHtml(p.bbConfidence) : (hasNum(p.hitRate) ? `${Number(p.hitRate).toFixed(0)}%` : "—");
         const verdictBadge = p.bbVerdict
           ? `<span class="rounded-md ${/PASS|SKIP|AVOID|NO/i.test(p.bbVerdict) ? "bg-slate-800 text-slate-400" : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"} px-2 py-0.5 text-[11px] font-semibold">${escapeHtml(p.bbVerdict)}</span>`
@@ -573,7 +592,7 @@
           <td class="px-3 py-3 font-semibold text-sky-300">${displayProbPct !== null ? `${displayProbPct}%` : "—"} ${escapeHtml(p.sideLean || p.bbSignal || "—")}</td>
           <td class="px-3 py-3 text-right"><div class="font-semibold text-emerald-400">${confTxt}</div><div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div></td>
           <td class="px-3 py-3 text-center">${verdictBadge}</td>
-          <td class="px-4 py-3 text-right"><div class="font-semibold ${hasBbEv && safeEvPct >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasBbEv ? `${safeEvPct >= 0 ? "+" : ""}${safeEvPct.toFixed(1)}%` : "—"}</div><div class="text-[10px] text-amber-300">${kellyTxt}% Kelly</div></td>
+          <td class="px-4 py-3 text-right"><div class="font-semibold ${hasBbEv && safeEvPct >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasBbEv ? `${safeEvPct >= 0 ? "+" : ""}${safeEvPct.toFixed(1)}%` : "—"}</div><div class="text-[10px] text-amber-300">${hasKelly ? `${Number(p.propKelly).toFixed(2)}% Kelly` : "—"}</div></td>
         </tr>`;
       }).join("") : `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No BetBetter props loaded (isolated from PrizePicks). Click + Import BetBetter Props or Sync BetBetter Live.</td></tr>`;
     }

@@ -95,15 +95,21 @@
     body.light-theme .bg-\[\#1E1F25\],
     body.light-theme .bg-\[\#191A20\],
     body.light-theme .bg-\[\#121318\],
+    body.light-theme .bg-\[\#070b14\],
     body.light-theme .bg-slate-900,
     body.light-theme .bg-slate-950,
+    body.light-theme .bg-slate-950\/40,
     body.light-theme .bg-slate-950\/50,
     body.light-theme .bg-slate-950\/60,
     body.light-theme .bg-slate-950\/70,
     body.light-theme .bg-slate-950\/80,
+    body.light-theme .bg-slate-950\/90,
     body.light-theme .bg-slate-900\/60,
+    body.light-theme .bg-slate-900\/70,
     body.light-theme .bg-slate-900\/80,
-    body.light-theme .bg-slate-900\/95 {
+    body.light-theme .bg-slate-900\/90,
+    body.light-theme .bg-slate-900\/95,
+    body.light-theme #dataTerminalPanel {
       background-color: #ffffff !important;
       color: #000000 !important;
     }
@@ -270,7 +276,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
     <div class="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div id="sportEmojiBox" class="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-lg shadow-lg shadow-sky-500/20" aria-label="Selected Sport">🏆</div>
+          <div id="sportEmojiBox" class="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-bold text-white shadow-lg shadow-sky-500/20" aria-label="Selected Sport">ALL</div>
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <h1 class="text-base font-bold tracking-tight text-white sm:text-lg">Sports Analytics</h1>
@@ -283,10 +289,10 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </div>
         </div>
 
-        <button id="btnHeaderMenu" type="button" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">&#9776; Menu</button>
+        <button id="btnHeaderMenu" type="button" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">Menu</button>
         <div id="headerActions" class="flex flex-wrap items-center gap-2">
           <button id="btnToggleTheme" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white" aria-label="Toggle light or dark theme">
-            <span id="themeToggleIcon">☀️</span>
+            <span id="themeToggleIcon" class="hidden" aria-hidden="true"></span>
             <span id="themeToggleLabel">Light Mode</span>
           </button>
 
@@ -296,14 +302,14 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </button>
 
           <button id="btnToggleTerminal" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#6DD58C]/40 bg-[#6DD58C]/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
               <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
             </svg>
             <span id="toggleTerminalLabel">Hide Terminal</span>
           </button>
 
           <button id="btnToggleMobileView" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-white">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
               <rect x="7" y="2" width="10" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
             </svg>
             <span id="mobileViewLabel">Mobile View</span>
@@ -318,7 +324,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </select>
 
           <button id="btnRefreshBetBetter" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/15 px-3.5 py-1.5 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/25">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
               <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/>
             </svg>
             <span id="refreshBetBetterText">Sync BetBetter</span>
@@ -329,7 +335,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </button>
 
           <button id="btnRefreshData" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-[#A8C7FA] px-4 py-1.5 text-xs font-semibold text-[#062E6F] shadow-sm shadow-sky-500/30 transition hover:bg-sky-400 disabled:opacity-60">
-            <svg id="refreshIcon" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <svg id="refreshIcon" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true" focusable="false">
               <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
             </svg>
             <span id="refreshBtnText">Refresh ESPN</span>
@@ -340,32 +346,32 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
       <!-- Sport Category Bar + Tabs -->
       <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#2F3139]/80 pt-3">
         <div id="sportPills" class="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
-          <button type="button" data-sport="all" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🏆 All Sports</button>
-          <button type="button" data-sport="basketball" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🏀 Basketball</button>
-          <button type="button" data-sport="football" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🏈 Football</button>
-          <button type="button" data-sport="hockey" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🏒 Hockey</button>
-          <button type="button" data-sport="baseball" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">⚾ Baseball</button>
-          <button type="button" data-sport="soccer" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">⚽ Soccer</button>
-          <button type="button" data-sport="tennis" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🎾 Tennis</button>
-          <button type="button" data-sport="mma" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🥋 MMA</button>
-          <button type="button" data-sport="boxing" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🥊 Boxing</button>
-          <button type="button" data-sport="golf" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">⛳ Golf</button>
-          <button type="button" data-sport="racing" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🏎️ Racing</button>
-          <button type="button" data-sport="esports" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🎮 Esports</button>
+          <button type="button" data-sport="all" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">All Sports</button>
+          <button type="button" data-sport="basketball" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Basketball</button>
+          <button type="button" data-sport="football" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Football</button>
+          <button type="button" data-sport="hockey" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Hockey</button>
+          <button type="button" data-sport="baseball" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Baseball</button>
+          <button type="button" data-sport="soccer" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Soccer</button>
+          <button type="button" data-sport="tennis" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Tennis</button>
+          <button type="button" data-sport="mma" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">MMA</button>
+          <button type="button" data-sport="boxing" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Boxing</button>
+          <button type="button" data-sport="golf" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Golf</button>
+          <button type="button" data-sport="racing" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Racing</button>
+          <button type="button" data-sport="esports" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Esports</button>
         </div>
 
         <nav role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
-          <button type="button" role="tab" aria-selected="false" data-tab="live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
-          <button type="button" role="tab" aria-selected="false" data-tab="markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📅 Calendar</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🏆 Recap &amp; Standings</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🧠 Intelligence</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📒 Bet Ledger</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="live" id="navTab-live" aria-controls="tab-live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
+          <button type="button" role="tab" aria-selected="false" data-tab="markets" id="navTab-markets" aria-controls="tab-markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="props" id="navTab-props" aria-controls="tab-props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="calendar" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="recap" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="futures" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="lab" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="intel" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="ledger" id="navTab-ledger" aria-controls="tab-ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Bet Ledger</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="sources" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
         </nav>
       </div>
 
@@ -432,7 +438,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: LIVE SCORES & GAME CLOCK -->
-        <section id="tab-live" class="hidden space-y-4">
+        <section id="tab-live" role="tabpanel" aria-labelledby="navTab-live" tabindex="0" class="hidden space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] px-4 py-3">
             <div>
               <div class="flex items-center gap-2">
@@ -504,7 +510,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB 1: MONEYLINES, SPREADS & TEAM O/U -->
-        <section id="tab-markets" class="space-y-5">
+        <section id="tab-markets" role="tabpanel" aria-labelledby="navTab-markets" tabindex="0" class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center gap-4">
               <div>
@@ -549,15 +555,15 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                 <option value="TIME_ASC" selected>Sort: Date &amp; Time (Earliest)</option>
                 <option value="TIME_DESC">Sort: Date &amp; Time (Latest)</option>
                 <option value="CAT_LEAGUE">Sort: Sport &amp; League</option>
-                <option value="EDGE_DESC">Sort: Best Edge (High → Low)</option>
-                <option value="OU_PROB_DESC">Sort: Total O/U Prob (High → Low)</option>
-                <option value="KELLY_DESC">Sort: Kelly % (High → Low)</option>
-                <option value="ML_ODDS_ASC">Sort: Moneyline (Low → High)</option>
-                <option value="ML_ODDS_DESC">Sort: Moneyline (High → Low)</option>
+                <option value="EDGE_DESC">Sort: Best Edge (High to Low)</option>
+                <option value="OU_PROB_DESC">Sort: Total O/U Prob (High to Low)</option>
+                <option value="KELLY_DESC">Sort: Kelly % (High to Low)</option>
+                <option value="ML_ODDS_ASC">Sort: Moneyline (Low to High)</option>
+                <option value="ML_ODDS_DESC">Sort: Moneyline (High to Low)</option>
               </select>
               <div class="relative w-full sm:w-64">
                 <input id="searchMarkets" aria-label="Search markets" type="text" placeholder="Search team, league, sport, or book..." class="w-full rounded-lg border border-slate-700 bg-slate-800/90 py-1.5 pl-3 pr-7 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
-                <button type="button" id="btnClearSearchMarkets" aria-label="Clear search" title="Clear search" class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 py-0.5 text-[11px] font-bold text-slate-400 hover:bg-slate-700 hover:text-white transition">✕</button>
+                <button type="button" id="btnClearSearchMarkets" aria-label="Clear search" title="Clear search" class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 rounded px-1 py-0.5 text-[11px] font-bold text-slate-400 hover:bg-slate-700 hover:text-white transition">X</button>
               </div>
             </div>
           </div>
@@ -647,7 +653,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB 2: PLAYER PROPS -->
-        <section id="tab-props" class="hidden space-y-5">
+        <section id="tab-props" role="tabpanel" aria-labelledby="navTab-props" tabindex="0" class="hidden space-y-5">
           <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex flex-wrap items-center gap-2">
@@ -656,8 +662,8 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                   <option value="TIME_ASC" selected>Sort: Date &amp; Time (Earliest)</option>
                   <option value="TIME_DESC">Sort: Date &amp; Time (Latest)</option>
                   <option value="EV_DESC">Sort: Best Edge / EV %</option>
-                  <option value="PROB_DESC">Sort: Win Probability (High → Low)</option>
-                  <option value="HIT_DESC">Sort: Hit Rate (High → Low)</option>
+                  <option value="PROB_DESC">Sort: Win Probability (High to Low)</option>
+                  <option value="HIT_DESC">Sort: Hit Rate (High to Low)</option>
                   <option value="CAT_LEAGUE">Sort: Sport &amp; League</option>
                 </select>
                 <select id="filterPropSignal" aria-label="Filter player props by signal" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
@@ -733,7 +739,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB 2.5: ODDS, FUTURES & SPORTSBOOK PROVIDERS (CORE API v2 + SITE API v2) -->
-        <section id="tab-futures" class="hidden space-y-5">
+        <section id="tab-futures" role="tabpanel" aria-labelledby="navTab-futures" tabindex="0" class="hidden space-y-5">
           <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
               <div>
@@ -805,7 +811,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB 3: MODELING LAB & CACHE -->
-        <section id="tab-lab" class="hidden space-y-5">
+        <section id="tab-lab" role="tabpanel" aria-labelledby="navTab-lab" tabindex="0" class="hidden space-y-5">
           <div class="grid gap-4 lg:grid-cols-3">
             <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <h3 class="text-sm font-semibold text-white">Ensemble Weights &amp; Calibration</h3>
@@ -1057,8 +1063,8 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
               <a href="https://github.com/topics/ufc-prediction" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">fight_foresight</span><span class="text-[11px] text-slate-400">GitHub — ufc-prediction</span></a>
               <a href="https://github.com/topics/esports-analytics" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">esportsmath-labs</span><span class="text-[11px] text-slate-400">GitHub — esports-analytics</span></a>
               <a href="https://github.com/alanakil/tennis_as_a_markov_chain" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">tennis_as_a_markov_chain</span><span class="text-[11px] text-slate-400">GitHub — Tennis Markov Chain</span></a>
-              <a href="https://github.com/marb0r0/app1" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300 hover:border-sky-500/50 hover:text-white transition"><span>marb0r0/app1 (Soccer Poisson-Form)</span><span class="text-sky-400">↗</span></a>
-                <a href="https://github.com/footballd3" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300 hover:border-sky-500/50 hover:text-white transition"><span>footballd3 (Goal-Share &amp; Form Predictor)</span><span class="text-sky-400">↗</span></a>
+              <a href="https://github.com/marb0r0/app1" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300 hover:border-sky-500/50 hover:text-white transition"><span>marb0r0/app1 (Soccer Poisson-Form)</span><span class="text-[11px] text-slate-400">External</span></a>
+                <a href="https://github.com/footballd3" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300 hover:border-sky-500/50 hover:text-white transition"><span>footballd3 (Goal-Share &amp; Form Predictor)</span><span class="text-[11px] text-slate-400">External</span></a>
                 <a href="https://github.com/opisthokonta/goalmodel" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">goalmodel</span><span class="text-[11px] text-slate-400">GitHub — Dixon-Coles 1X2 &amp; O/U</span></a>
               <a href="https://github.com/pbulsink/HockeyModel" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">HockeyModel</span><span class="text-[11px] text-slate-400">GitHub — NHL xG &amp; OT/SO</span></a>
               <a href="https://github.com/PatrickJWalsh/NBA-Win-Predictor" target="_blank" rel="noopener" class="flex items-center justify-between rounded-lg border border-[#2F3139] bg-slate-950/60 px-3 py-2 text-slate-200 hover:border-sky-500/50 hover:text-sky-300 transition"><span class="font-semibold">NBA-Win-Predictor</span><span class="text-[11px] text-slate-400">GitHub — Four Factors</span></a>
@@ -1071,7 +1077,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: BETBETTER MODELING HUB -->
-        <section id="tab-betbetter" class="hidden space-y-5">
+        <section id="tab-betbetter" role="tabpanel" aria-labelledby="navTab-betbetter" tabindex="0" class="hidden space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center gap-2.5">
               <input id="searchBetBetter" aria-label="Search BetBetter" type="search" placeholder="Search team, player, market, or league..." class="w-full sm:w-64 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-violet-400 focus:outline-none" />
@@ -1231,10 +1237,10 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                     <option value="racing/f1">racing/f1 (F1)</option>
                     <option value="esports/lol">esports/lol (Esports)</option>
                   </select>
-                  <input id="bbPropsFileInput" type="file" accept=".json,application/json" class="text-[11px] text-slate-300 file:mr-2 file:rounded-md file:border-0 file:bg-slate-800 file:px-2.5 file:py-1 file:text-[11px] file:font-semibold file:text-emerald-300 hover:file:bg-slate-700" />
+                  <input id="bbPropsFileInput" type="file" accept=".json,application/json" aria-label="Upload BetBetter props JSON file" class="text-[11px] text-slate-300 file:mr-2 file:rounded-md file:border-0 file:bg-slate-800 file:px-2.5 file:py-1 file:text-[11px] file:font-semibold file:text-emerald-300 hover:file:bg-slate-700" />
                 </div>
               </div>
-              <textarea id="bbPropsJsonInput" rows="4" placeholder='Paste getPropBets("soccer/epl") JSON here, e.g. {"picks":[{"game":"Arsenal vs Chelsea","selection":"Bukayo Saka Over 1.5 Shots on Target","winProbabilityPct":62.4,"fairOdds":-166,"confidence":"High","verdict":"PLAY"}]}' class="w-full rounded-xl border border-slate-700 bg-slate-900/90 p-2.5 font-mono text-[11px] text-slate-200 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"></textarea>
+              <textarea id="bbPropsJsonInput" rows="4" aria-label="Paste BetBetter props JSON" placeholder='Paste getPropBets("soccer/epl") JSON here, e.g. {"picks":[{"game":"Arsenal vs Chelsea","selection":"Bukayo Saka Over 1.5 Shots on Target","winProbabilityPct":62.4,"fairOdds":-166,"confidence":"High","verdict":"PLAY"}]}' class="w-full rounded-xl border border-slate-700 bg-slate-900/90 p-2.5 font-mono text-[11px] text-slate-200 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"></textarea>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span id="bbImportFeedback" class="text-[11px] text-slate-400">Imported props remain isolated in the BetBetter tab.</span>
                 <div class="flex items-center gap-2">
@@ -1289,7 +1295,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: CALENDAR -->
-        <section id="tab-calendar" class="hidden space-y-5">
+        <section id="tab-calendar" role="tabpanel" aria-labelledby="navTab-calendar" tabindex="0" class="hidden space-y-5">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
@@ -1297,15 +1303,15 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                 <p class="text-xs text-slate-400">Browse upcoming, live, and completed matchups across all 11 sports and individual tours grouped by date.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <input id="calendarSearchInput" type="search" placeholder="Search team, player, league..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
-                <select id="calendarDateSelect" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
+                <input id="calendarSearchInput" type="search" aria-label="Search calendar" placeholder="Search team, player, league..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                <select id="calendarDateSelect" aria-label="Filter calendar by date" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
                   <option value="ALL">All Dates</option>
                   <option value="TODAY">Today</option>
                   <option value="TOMORROW">Tomorrow</option>
                   <option value="NEXT7">Next 7 Days</option>
                   <option value="PAST">Recent Results</option>
                 </select>
-                <select id="calendarStatusSelect" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
+                <select id="calendarStatusSelect" aria-label="Filter calendar by status" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
                   <option value="ALL">All Statuses</option>
                   <option value="UPCOMING">Upcoming</option>
                   <option value="LIVE">Live Now</option>
@@ -1319,7 +1325,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: MATCH RECAP & STANDINGS -->
-        <section id="tab-recap" class="hidden space-y-5">
+        <section id="tab-recap" role="tabpanel" aria-labelledby="navTab-recap" tabindex="0" class="hidden space-y-5">
           <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
             <div class="xl:col-span-6 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] pb-3">
@@ -1328,7 +1334,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                   <p class="text-xs text-slate-400">Final scores, spread/total outcomes, and Elo/model win-probability accuracy.</p>
                 </div>
                 <div class="flex items-center gap-2">
-                  <input id="recapSearchInput" type="search" placeholder="Filter completed matches..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                  <input id="recapSearchInput" type="search" aria-label="Search completed matches" placeholder="Filter completed matches..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
                   <span id="recapCountBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 tabular-nums">0 finals</span>
                 </div>
               </div>
@@ -1340,7 +1346,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                   <h2 class="text-sm font-semibold text-white">League Standings &amp; Power Ratings</h2>
                   <p class="text-xs text-slate-400">Official ESPN standings tables with point differential and live Elo ratings.</p>
                 </div>
-                <select id="standingsLeagueSelect" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-slate-200">
+                <select id="standingsLeagueSelect" aria-label="Filter standings by league" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-slate-200">
                   <option value="ALL">All Leagues</option>
                 </select>
               </div>
@@ -1358,8 +1364,8 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                 <p class="text-xs text-slate-400">Individual player round stats, live leaderboard, and 1,600-trial antithetic Monte Carlo win/Top-5/Top-10/Cut probabilities.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <input id="golfSearchInput" type="search" placeholder="Search golfer or country..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
-                <select id="golfSortSelect" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
+                <input id="golfSearchInput" type="search" aria-label="Search golfers" placeholder="Search golfer or country..." class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                <select id="golfSortSelect" aria-label="Sort golf leaderboard" class="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200">
                   <option value="winProb">Sort: Model Win %</option>
                   <option value="pos">Sort: Leaderboard Pos</option>
                   <option value="projToPar">Sort: Projected Score</option>
@@ -1399,7 +1405,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
 
 
         <!-- TAB: BET LEDGER (CLIENT-SIDE PAPER TRADE TRACKER) -->
-        <section id="tab-ledger" class="hidden space-y-5">
+        <section id="tab-ledger" role="tabpanel" aria-labelledby="navTab-ledger" tabindex="0" class="hidden space-y-5">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
@@ -1489,7 +1495,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB 5: DATA PROVIDERS & DYNAMIC SETTINGS -->
-        <section id="tab-sources" class="hidden space-y-5">
+        <section id="tab-sources" role="tabpanel" aria-labelledby="navTab-sources" tabindex="0" class="hidden space-y-5">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] pb-3">
               <div>
@@ -1573,7 +1579,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: INTELLIGENCE -->
-        <section id="tab-intel" class="hidden space-y-4" aria-label="Intelligence">
+        <section id="tab-intel" role="tabpanel" aria-labelledby="navTab-intel" tabindex="0" class="hidden space-y-4" aria-label="Intelligence">
           <div class="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div>
               <h2 class="text-sm font-semibold text-white">Intelligence — Market Microstructure, Model Governance &amp; Data Hygiene</h2>
@@ -1645,11 +1651,11 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
 
   <!-- Multi-Sportsbook Odds Modal (Core API v2) -->
   <nav id="mobileBottomNav" aria-label="Quick sections" class="fixed inset-x-0 bottom-0 z-40 grid-cols-5 gap-1 border-t border-[#2F3139] bg-[#191A20]/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur">
-    <button type="button" data-mobile-tab="live" class="mobile-nav-btn"><span aria-hidden="true">📡</span><span>Live</span></button>
-    <button type="button" data-mobile-tab="markets" class="mobile-nav-btn"><span aria-hidden="true">📈</span><span>Markets</span></button>
-    <button type="button" data-mobile-tab="props" class="mobile-nav-btn"><span aria-hidden="true">🎯</span><span>Props</span></button>
-    <button type="button" data-mobile-tab="intel" class="mobile-nav-btn"><span aria-hidden="true">🧠</span><span>Intel</span></button>
-    <button type="button" data-mobile-tab="ledger" class="mobile-nav-btn"><span aria-hidden="true">📒</span><span>Ledger</span></button>
+    <button type="button" data-mobile-tab="live" class="mobile-nav-btn"><span>Live</span></button>
+    <button type="button" data-mobile-tab="markets" class="mobile-nav-btn"><span>Markets</span></button>
+    <button type="button" data-mobile-tab="props" class="mobile-nav-btn"><span>Props</span></button>
+    <button type="button" data-mobile-tab="intel" class="mobile-nav-btn"><span>Intel</span></button>
+    <button type="button" data-mobile-tab="ledger" class="mobile-nav-btn"><span>Ledger</span></button>
   </nav>
 
   <div id="oddsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
@@ -1659,7 +1665,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           <h3 id="oddsModalTitle" class="text-base font-bold text-white">Sportsbook Odds Comparison</h3>
           <p id="oddsModalSub" class="text-xs text-slate-400"></p>
         </div>
-        <button id="btnCloseOddsModal" type="button" aria-label="Close sportsbook odds comparison" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+        <button id="btnCloseOddsModal" type="button" aria-label="Close sportsbook odds comparison" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">Close</button>
       </div>
       <div id="oddsModalBody" class="mt-4 overflow-x-auto text-xs text-slate-300"></div>
     </div>
@@ -1675,7 +1681,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </div>
         <div class="flex items-center gap-1.5">
           <button id="btnHidePpModal" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white">Hide</button>
-          <button id="btnClosePpModal" type="button" aria-label="Close PrizePicks import" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+          <button id="btnClosePpModal" type="button" aria-label="Close PrizePicks import" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">Close</button>
         </div>
       </div>
       <div class="mt-4 space-y-4 text-xs">
@@ -1693,7 +1699,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           <input id="ppFileInput" aria-label="Upload PrizePicks projections JSON file" type="file" accept=".json,application/json" class="mt-1.5 block w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-sky-300 hover:file:bg-slate-700" />
         </div>
         <div class="border-t border-[#2F3139] pt-3">
-          <label class="block font-semibold text-slate-300">2. Paste PrizePicks JSON</label>
+          <label for="ppRawJson" class="block font-semibold text-slate-300">2. Paste PrizePicks JSON</label>
           <textarea id="ppRawJson" rows="4" placeholder='{"data": [...], "included": [...]}' class="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200 focus:border-purple-500 focus:outline-none"></textarea>
           <div class="mt-2 flex items-center justify-between">
             <span id="ppFeedback" class="text-slate-400">Ready to import into IndexedDB cache.</span>
@@ -1740,7 +1746,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           <h3 id="propModalTitle" class="text-base font-bold text-white">Player Prop Breakdown</h3>
           <p id="propModalSub" class="text-xs text-slate-400"></p>
         </div>
-        <button id="btnClosePropModal" type="button" aria-label="Close player prop breakdown" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">&times;</button>
+        <button id="btnClosePropModal" type="button" aria-label="Close player prop breakdown" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">Close</button>
       </div>
       <div id="propModalBody" class="mt-4 space-y-3 text-xs text-slate-300"></div>
     </div>

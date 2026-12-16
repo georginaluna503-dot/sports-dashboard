@@ -148,6 +148,14 @@
     const verify = FT && FT.verifyLog ? FT.verifyLog(log) : { valid: false, errors: ["forward-test.js not loaded"] };
     const ev = FT && FT.evaluateLog ? FT.evaluateLog(log, state.scores || []) : null;
     const params = log.paramsFrozen || {};
+    const currentParams = FT && FT.hashParams ? currentFreezeParams(state, FT) : null;
+    const paramsMismatch = Boolean(currentParams && log.paramsHash && FT.hashParams(currentParams) !== log.paramsHash);
+    const mismatchNote = paramsMismatch
+      ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. New captures are paused so the frozen log stays comparable. Archive this log to start a new one.</div>'
+      : '';
+    const archiveAction = paramsMismatch
+      ? '<button type="button" id="btnForwardStartNew" onclick="window.AppUiResearch.startNewLog()" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">Archive log and start new log</button>'
+      : '';
     const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(new Date(r.predictionAt).toISOString().replace("T", " ").slice(0, 16))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(new Date(r.kickoffAt).toISOString().slice(0, 16).replace("T", " "))}</td></tr>`).join("");
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
       <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div>
@@ -155,6 +163,8 @@
       ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p>`}
       <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="mt-1 text-[10px] text-slate-500">${verify.valid ? "Every record timestamp is before kickoff and the hash chain matches." : esc((verify.errors || []).slice(0, 3).join("; "))}</div>
+      ${mismatchNote}
+      <div class="mt-2 flex flex-wrap gap-2">${mismatchNote ? archiveAction : ""}</div>
       ${footer}</div>`;
     if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"}`);
   }
@@ -185,13 +195,27 @@
     const candidates = FTmod.candidatesFromEvaluated(state._lastEvaluatedMarkets || [], nowMs);
     const marketKey = FTmod.MARKET || "moneyline-two-way";
     let log = state.forwardLog;
-    // Filter out games already frozen before validation so routine refreshes do
-    // not report duplicate decisions as warnings.
+    // Filter out games already frozen and same-batch duplicate decisions before
+    // validation so routine refreshes never warn about expected duplicates.
     const existingKeys = new Set((log && Array.isArray(log.records) ? log.records : []).map(r => `${r.eventId}|${r.market || marketKey}|${r.side || "HOME"}`));
-    const fresh = candidates.filter(c => !existingKeys.has(`${c.eventId}|${c.market || marketKey}|${c.side || "HOME"}`));
+    const fresh = [];
+    const seenFresh = new Set();
+    for (const c of candidates) {
+      const key = `${c.eventId}|${c.market || marketKey}|${c.side || "HOME"}`;
+      if (existingKeys.has(key) || seenFresh.has(key)) continue;
+      seenFresh.add(key);
+      fresh.push(c);
+    }
     const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
     if (!avail.length) { renderForwardBox(); return 0; }
+    if (log && FTmod.verifyLog && !FTmod.verifyLog(log).chainValid) { renderForwardBox(); return 0; }
     const currentParams = currentFreezeParams(state, FTmod);
+    // A changed build or changed settings pause capture until the user
+    // explicitly archives the old frozen log and starts a new one.
+    if (log && log.paramsHash && FTmod.hashParams && FTmod.hashParams(currentParams) !== log.paramsHash) {
+      renderForwardBox();
+      return 0;
+    }
     if (!log) {
       log = FTmod.createLog({ params: currentParams, now: nowMs });
     }
@@ -214,6 +238,26 @@
     } catch (_) {}
     renderForwardBox();
     return added;
+  }
+
+  function startNewLog(nowMs = Date.now()) {
+    const state = getState();
+    const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
+    if (!FTmod || typeof FTmod.createLog !== "function") return false;
+    const store = typeof window !== "undefined" ? window.localStorage : (typeof localStorage !== "undefined" ? localStorage : null);
+    try {
+      if (store) {
+        const key = FTmod.STORAGE_KEY || "sa_forward_predictions_v1";
+        if (state.forwardLog) store.setItem(`${key}_archive_${nowMs}`, JSON.stringify(state.forwardLog));
+        store.removeItem(key);
+      }
+    } catch (_) {}
+    const params = currentFreezeParams(state, FTmod);
+    state.forwardLog = FTmod.createLog({ params, now: nowMs });
+    try { FTmod.saveLog && FTmod.saveLog(store, state.forwardLog); } catch (_) {}
+    renderForwardBox();
+    if (deps.logTerminal) deps.logTerminal("ForwardTest", "Archived previous forward log and started a new frozen log.", "ok");
+    return true;
   }
 
   function exportBundle() {
@@ -267,7 +311,7 @@
     return api;
   }
 
-  const api = { init, onRender, capture, exportBundle, renderForwardBox, renderReport, loadReport, paintBacktestExtras, reliabilitySvg, renderSeparate, renderSoccer, currentFreezeParams };
+  const api = { init, onRender, capture, exportBundle, renderForwardBox, renderReport, loadReport, paintBacktestExtras, reliabilitySvg, renderSeparate, renderSoccer, currentFreezeParams, startNewLog };
   if (typeof window !== "undefined") window.AppUiResearch = api;
   return api;
 });

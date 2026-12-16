@@ -20,17 +20,17 @@
   const ESPN_SCOREBOARD_LIMIT = 200;
 
   const SPORT_CONFIG = {
-    basketball: { sport: "basketball", league: "nba", label: "NBA", emoji: "🏀" },
-    football:   { sport: "football",   league: "nfl", label: "NFL", emoji: "🏈" },
-    hockey:     { sport: "hockey",     league: "nhl", label: "NHL", emoji: "🏒" },
-    baseball:   { sport: "baseball",   league: "mlb", label: "MLB", emoji: "⚾" },
-    soccer:     { sport: "soccer",     league: "eng.1", label: "EPL", emoji: "⚽" },
-    tennis:     { sport: "tennis",     league: "atp", label: "ATP", emoji: "🎾" },
-    mma:        { sport: "mma",        league: "ufc", label: "UFC", emoji: "🥋" },
-    boxing:     { sport: "boxing",     league: "boxing", label: "Boxing", emoji: "🥊" },
-    golf:       { sport: "golf",       league: "pga", label: "PGA", emoji: "⛳" },
-    racing:     { sport: "racing",     league: "f1",  label: "F1",  emoji: "🏎️" },
-    esports:    { sport: "esports",    league: "lol", label: "Esports", emoji: "🎮" }
+    basketball: { sport: "basketball", league: "nba", label: "NBA", badge: "NBA" },
+    football:   { sport: "football",   league: "nfl", label: "NFL", badge: "NFL" },
+    hockey:     { sport: "hockey",     league: "nhl", label: "NHL", badge: "NHL" },
+    baseball:   { sport: "baseball",   league: "mlb", label: "MLB", badge: "MLB" },
+    soccer:     { sport: "soccer",     league: "eng.1", label: "EPL", badge: "EPL" },
+    tennis:     { sport: "tennis",     league: "atp", label: "ATP", badge: "ATP" },
+    mma:        { sport: "mma",        league: "ufc", label: "UFC", badge: "UFC" },
+    boxing:     { sport: "boxing",     league: "boxing", label: "Boxing", badge: "BOX" },
+    golf:       { sport: "golf",       league: "pga", label: "PGA", badge: "PGA" },
+    racing:     { sport: "racing",     league: "f1",  label: "F1",  badge: "F1" },
+    esports:    { sport: "esports",    league: "lol", label: "Esports", badge: "ESP" }
   };
 
   const ALL_ESPN_LEAGUES = [
@@ -220,7 +220,7 @@
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function getSportEmoji(cat) {
-    return cat === "all" ? "🏆" : (SPORT_CONFIG[cat]?.emoji || "🏆");
+    return cat === "all" ? "ALL" : (SPORT_CONFIG[cat]?.badge || "ALL");
   }
   function fmtOdds(o) {
     if (o === null || o === undefined || o === "") return "—";

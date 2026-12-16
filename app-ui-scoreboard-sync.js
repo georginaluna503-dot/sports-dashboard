@@ -91,6 +91,26 @@
       const fetchedGames = [];
       const fetchedGolfTournaments = [];
       let liveHits = 0;
+      const failedLeagueKeys = new Set();
+      const leagueKeyFor = (cfg) => `${cfg.sportCat}|${String(cfg.league || "").toLowerCase()}`;
+      const gameLeagueKeys = (g) => {
+        const out = [];
+        if (g && g.sport && g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`);
+        if (g && g.sport && g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`);
+        return out;
+      };
+      const mergeScoreboardGames = () => {
+        const sportCat = settingsStore.getSportCat();
+        const cached = scoresStore.getScores();
+        const preserved = cached.filter(g => {
+          if (!g) return false;
+          if (sportCat !== "all" && g.sport !== sportCat) return true;
+          // A partial scoreboard refresh must not drop cached upcoming/live games
+          // from a league whose request failed.
+          return !isGameConcluded(g) && gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
+        });
+        scoresStore.setScores(dedupeGamesList([...fetchedGames, ...preserved]));
+      };
       const scoreboardTasks = buildScoreboardTasks(espnTargets, calDates, -3, 45);
       const calDateSet = new Set([yyyymmddOffset(0), ...calDates]);
       const extraCalendarTasks = [];
@@ -133,6 +153,7 @@
             }
           }
         } catch (err) {
+          failedLeagueKeys.add(leagueKeyFor(cfg));
           if (isToday) logTerminal("WARN", `${cfg.label} Scoreboard (${err.message}).`, "warn");
         }
       };
@@ -141,9 +162,7 @@
       if (settings.enableEspnSite) {
         await mapWithConcurrency(todayTasks, dsConc, runScoreboardTask);
         if (fetchedGames.length > 0) {
-          const sportCat = settingsStore.getSportCat();
-          const preservedToday = sportCat !== "all" ? scoresStore.getScores().filter(g => g.sport !== sportCat) : [];
-          scoresStore.setScores(dedupeGamesList([...fetchedGames, ...preservedToday]));
+          mergeScoreboardGames();
           scoresStore.setDataSource(`Live ESPN (${liveHits} feeds)`);
           providersStore.setProviderSyncEntry("espnSite", { status: "ok", detail: `${Math.round((liveHits / Math.max(1, espnTargets.length)) * 100)}% (${liveHits}/${espnTargets.length})` });
           seedRatingsFromGames(scoresStore.getScores());
@@ -163,7 +182,7 @@
               fetchedGames.push(...parsed);
               logTerminal("PARSE", `${cfg.label} Next Matchday: ${parsed.length} games parsed.`);
             }
-          } catch (_) {}
+          } catch (_) { failedLeagueKeys.add(leagueKeyFor(cfg)); }
         });
       }
       const hasUclInFetched = fetchedGames.some(g => g.espnLeague === "uefa.champions" || g.league === "UCL");
@@ -214,11 +233,7 @@
         ? { status: "ok", detail: `${espnPct}% (${liveHits}/${espnTargets.length})` }
         : { status: "warn", detail: "0% (0 feeds)" });
       renderProviderSyncBadge();
-      if (fetchedGames.length > 0) {
-        const sportCat = settingsStore.getSportCat();
-        const preservedGames = sportCat !== "all" ? scoresStore.getScores().filter(g => g.sport !== sportCat) : [];
-        scoresStore.setScores(dedupeGamesList([...fetchedGames, ...preservedGames]));
-      }
+      if (fetchedGames.length > 0) mergeScoreboardGames();
       mergeGolfTournaments(fetchedGolfTournaments);
       scoresStore.setDataSource(fetchedGames.length > 0
         ? `Live ESPN (${liveHits} feeds)`
@@ -230,7 +245,15 @@
     async function fetchOddsScoreboards() {
       const espnTargets = ALL_ESPN_LEAGUES;
       const freshGames = [];
+      const failedLeagueKeys = new Set();
       let liveHits = 0;
+      const leagueKeyFor = (cfg) => `${cfg.sportCat}|${String(cfg.league || "").toLowerCase()}`;
+      const gameLeagueKeys = (g) => {
+        const out = [];
+        if (g && g.sport && g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`);
+        if (g && g.sport && g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`);
+        return out;
+      };
       const { settings, concurrency: roConc, timeoutMs: roTimeout, upcomingDays: roUpDays } = readSyncSettings();
       const upcomingDates = [];
       for (let d = 1; d <= roUpDays; d++) upcomingDates.push(yyyymmddOffset(d));
@@ -247,11 +270,15 @@
             const gt = parseEspnGolfTournaments(json, cfg.sportCat, cfg.label, cfg.league);
             if (gt.length) roGolfTours.push(...gt);
           }
-        } catch (_) {}
+        } catch (_) { failedLeagueKeys.add(leagueKeyFor(cfg)); }
       });
       mergeGolfTournaments(roGolfTours);
       if (freshGames.length) {
-        const preserved = scoresStore.getScores().filter(g => isGameConcluded(g));
+        const preserved = scoresStore.getScores().filter(g => {
+          if (!g) return false;
+          if (isGameConcluded(g)) return true;
+          return gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
+        });
         scoresStore.setScores(dedupeGamesList([...freshGames, ...preserved]));
       }
       return { liveHits };

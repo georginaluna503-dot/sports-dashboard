@@ -358,11 +358,33 @@
           const n = Number(String(v).trim().replace(/^\+/, ""));
           return Number.isFinite(n) ? n : null;
         };
-        const openTotal = parseLineNum(o.total?.over?.open?.line ?? o.open?.overUnder);
-        const nestedCloseTotal = parseLineNum(o.total?.over?.close?.line ?? o.close?.overUnder);
+        const openTotal = parseLineNum(
+          o.total?.over?.open?.line ??
+          o.total?.over?.open?.alternateDisplayValue ??
+          o.total?.open?.line ??
+          o.total?.open?.alternateDisplayValue ??
+          o.open?.total?.line ??
+          o.open?.total?.alternateDisplayValue ??
+          o.open?.overUnder
+        );
+        const nestedCloseTotal = parseLineNum(o.total?.over?.close?.line ?? o.total?.over?.close?.alternateDisplayValue ?? o.close?.overUnder);
         const resolvedTotal = parseLineNum(o.overUnder) ?? nestedCloseTotal ?? openTotal ?? game.overUnder;
-        const openSpread = parseLineNum(o.pointSpread?.home?.open?.line ?? o.pointSpread?.home?.open?.alternateDisplayValue ?? o.open?.spread ?? o.homeTeamOdds?.open?.pointSpread?.line);
-        const closeSpread = parseLineNum(o.pointSpread?.home?.close?.line ?? o.pointSpread?.home?.close?.alternateDisplayValue ?? o.close?.spread) ?? resolvedSpread;
+        const openSpread = parseLineNum(
+          o.pointSpread?.home?.open?.line ??
+          o.pointSpread?.home?.open?.alternateDisplayValue ??
+          o.homeTeamOdds?.open?.pointSpread?.line ??
+          o.homeTeamOdds?.open?.pointSpread?.alternateDisplayValue ??
+          o.open?.spread ??
+          o.open?.pointSpread?.home?.line ??
+          o.open?.pointSpread?.home?.alternateDisplayValue
+        );
+        const closeSpread = parseLineNum(
+          o.pointSpread?.home?.close?.line ??
+          o.pointSpread?.home?.close?.alternateDisplayValue ??
+          o.homeTeamOdds?.close?.pointSpread?.line ??
+          o.homeTeamOdds?.close?.pointSpread?.alternateDisplayValue ??
+          o.close?.spread
+        ) ?? resolvedSpread;
         const closeTotal = nestedCloseTotal ?? resolvedTotal;
         return {
           providerId: pid,
@@ -619,19 +641,19 @@
         // different prices. Keep one row per player/market/line/book at the best
         // available price and keep the newest provider timestamp.
         const deduped = new Map();
-        const overScore = (x) => (x && x.overOdds !== null && x.overOdds !== undefined && Number.isFinite(Number(x.overOdds)) ? Number(x.overOdds) : -Infinity);
+        const priceScore = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0 ? Number(v) : -Infinity);
+        const lineKey = (p) => (p.line !== null && p.line !== undefined && p.line !== "" && Number.isFinite(Number(p.line)) ? Number(p.line) : (p.lineDisplay ?? ""));
         for (const p of valid) {
-          const k = `${p.player}|${p.market}|${p.lineDisplay ?? p.line}|${p.allowedWagerTypes}|${p.sportsbook}`;
+          const k = `${p.player}|${p.market}|${lineKey(p)}|${p.sportsbook}`;
           const prev = deduped.get(k);
-          if (!prev) { deduped.set(k, p); continue; }
-          let keep = prev;
-          if (overScore(p) > overScore(prev)) {
-            keep = p;
-            deduped.set(k, keep);
-          }
-          if (p.sourceQuoteAt && (!keep.sourceQuoteAt || p.sourceQuoteAt > keep.sourceQuoteAt)) {
-            keep.sourceQuoteAt = p.sourceQuoteAt;
-            keep.quoteTs = p.sourceQuoteAt;
+          if (!prev) { deduped.set(k, { ...p }); continue; }
+          if (priceScore(p.overOdds) > priceScore(prev.overOdds)) prev.overOdds = p.overOdds;
+          if (priceScore(p.underOdds) > priceScore(prev.underOdds)) prev.underOdds = p.underOdds;
+          if (priceScore(prev.overOdds) > -Infinity && priceScore(prev.underOdds) > -Infinity) prev.allowedWagerTypes = "under_or_over";
+          if ((!prev.lineDisplay || !String(prev.lineDisplay).trim()) && p.lineDisplay) prev.lineDisplay = p.lineDisplay;
+          if (p.sourceQuoteAt && (!prev.sourceQuoteAt || p.sourceQuoteAt > prev.sourceQuoteAt)) {
+            prev.sourceQuoteAt = p.sourceQuoteAt;
+            prev.quoteTs = p.sourceQuoteAt;
           }
         }
         const unique = Array.from(deduped.values());
@@ -1119,8 +1141,18 @@
           oddsConsensus: aggregateMultiBookProviders(Array.isArray(comp.odds) ? comp.odds : []),
           openHomeMl: Number.isFinite(parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds)) ? parseOddsSortable(oddsObj?.homeTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.home?.open?.odds) : null,
           openAwayMl: Number.isFinite(parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds)) ? parseOddsSortable(oddsObj?.awayTeamOdds?.open?.moneyLine?.american ?? oddsObj?.moneyline?.away?.open?.odds) : null,
-          openSpread: Number.isFinite(Number(oddsObj?.open?.spread)) ? Number(oddsObj.open.spread) : null,
-          openTotal: Number.isFinite(Number(oddsObj?.open?.overUnder)) ? Number(oddsObj.open.overUnder) : null,
+          openSpread: (() => {
+            const raw = oddsObj?.open?.spread ?? oddsObj?.homeTeamOdds?.open?.pointSpread?.alternateDisplayValue ?? oddsObj?.pointSpread?.home?.open?.alternateDisplayValue;
+            if (raw === null || raw === undefined || raw === "") return null;
+            const n = Number(String(raw).trim().replace(/^\+/, ""));
+            return Number.isFinite(n) ? n : null;
+          })(),
+          openTotal: (() => {
+            const raw = oddsObj?.open?.overUnder ?? oddsObj?.open?.total?.alternateDisplayValue ?? oddsObj?.total?.over?.open?.alternateDisplayValue;
+            if (raw === null || raw === undefined || raw === "") return null;
+            const n = Number(String(raw).trim());
+            return Number.isFinite(n) && n > 0 ? n : null;
+          })(),
           weather: (() => {
             const wObj = comp.weather || ev.weather || {};
             const vObj = comp.venue || ev.venue || {};
@@ -1920,7 +1952,9 @@
           spAcc.bets++; if (won) spAcc.wins++; spAcc.profit += uPnl;
           bySport.set(sport, spAcc);
           const w = g.weather || {};
-          if (!w.isIndoor && ((Number(w.windMph) >= 12) || (Number(w.tempF) <= 35) || w.precip)) {
+          const windNum = (w.windMph === null || w.windMph === undefined || w.windMph === "") ? null : Number(w.windMph);
+          const tempNum = (w.tempF === null || w.tempF === undefined || w.tempF === "") ? null : Number(w.tempF);
+          if (!w.isIndoor && ((windNum !== null && Number.isFinite(windNum) && windNum >= 12) || (tempNum !== null && Number.isFinite(tempNum) && tempNum <= 35) || w.precip)) {
             sitStats.weather.bets++; if (won) sitStats.weather.wins++; sitStats.weather.profit += uPnl;
           }
           if (w.isHighAltitude) {
@@ -2284,8 +2318,8 @@
                   matchup: `${g.awayFull || g.away} @ ${g.homeFull || g.home}`,
                   startTimestamp: g.startTimestamp || 0,
                   openHomeMl: primary.openHomeMl, openAwayMl: primary.openAwayMl,
-                  openSpread: primary.openSpread ?? g.homeSpread ?? null,
-                  openTotal: primary.openTotal ?? g.overUnder ?? null,
+                  openSpread: primary.openSpread ?? null,
+                  openTotal: primary.openTotal ?? null,
                   closeHomeMl: closeH, closeAwayMl: closeA,
                   closeSpread: primary.closeSpread ?? primary.spread ?? g.homeSpread ?? null,
                   closeTotal: primary.closeTotal ?? primary.overUnder ?? g.overUnder ?? null,

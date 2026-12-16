@@ -71,7 +71,7 @@
       const visibleLeagues = state.sportCat === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === state.sportCat);
       const btns = [{ label: "ALL", text: "All Leagues" }, ...visibleLeagues.map(l => ({ label: l.label, text: l.label }))];
       const golfStatPill = state.sportCat === "golf"
-        ? `<button type="button" id="btnSubbarGolfStats" class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${state.activeTab === "golf" ? "bg-emerald-500 text-slate-950" : "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"}">⛳ Golf Stats &amp; Sim</button>`
+        ? `<button type="button" id="btnSubbarGolfStats" class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${state.activeTab === "golf" ? "bg-emerald-500 text-slate-950" : "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"}">Golf Stats &amp; Sim</button>`
         : "";
       leagueBox.innerHTML = golfStatPill + btns.map(b => {
         const active = state.leagueFilter === b.label;
@@ -83,7 +83,7 @@
       btn.className = active
         ? "nav-tab shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition"
         : "nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-200";
-      if (btn.setAttribute) btn.setAttribute("aria-current", active ? "page" : "false");
+      if (btn.setAttribute) { btn.setAttribute("aria-selected", active ? "true" : "false"); btn.setAttribute("tabindex", active ? "0" : "-1"); }
     });
     document.querySelectorAll("#mobileBottomNav [data-mobile-tab]").forEach(btn => {
       const active = btn.dataset.mobileTab === state.activeTab;
@@ -216,20 +216,28 @@
       if (state.filters.propMarket !== "ALL" && p.market !== state.filters.propMarket) return false;
       if (state.filters.propSearch) {
         const q = state.filters.propSearch.toLowerCase();
-        if (!`${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""}`.toLowerCase().includes(q)) return false;
+        const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase();
+        if (!searchHay.includes(q)) return false;
       }
       return true;
     });
     const pSort = state.tableSort.props;
+    const cmpNullable = (a, b) => {
+      const an = (a !== null && a !== undefined && a !== "" && Number.isFinite(Number(a))) ? Number(a) : null;
+      const bn = (b !== null && b !== undefined && b !== "" && Number.isFinite(Number(b))) ? Number(b) : null;
+      if (an === null && bn === null) return 0;
+      if (an === null) return 1; if (bn === null) return -1;
+      return an - bn;
+    };
     filteredProps.sort((a, b) => {
       const dir = pSort.dir === "asc" ? 1 : -1;
       if (pSort.col === "player") return dir * String(a.player).localeCompare(String(b.player));
       if (pSort.col === "espn") return dir * ((a.espnResolved ? 1 : 0) - (b.espnResolved ? 1 : 0));
-      if (pSort.col === "avg") return dir * ((a.seasonAvg || 0) - (b.seasonAvg || 0));
-      if (pSort.col === "line") return dir * ((a.line || 0) - (b.line || 0));
-      if (pSort.col === "projection") return dir * ((a.projection || 0) - (b.projection || 0));
-      if (pSort.col === "prob") return dir * (a.chosenProb - b.chosenProb);
-      if (pSort.col === "hit") return dir * (a.hitRate - b.hitRate);
+      if (pSort.col === "avg") return dir * cmpNullable(a.seasonAvg, b.seasonAvg);
+      if (pSort.col === "line") return dir * cmpNullable(a.line, b.line);
+      if (pSort.col === "projection") return dir * cmpNullable(a.projection, b.projection);
+      if (pSort.col === "prob") return dir * cmpNullable(a.chosenProb, b.chosenProb);
+      if (pSort.col === "hit") return dir * cmpNullable(a.hitRate, b.hitRate);
       if (pSort.col === "signal") return dir * String(a.signal).localeCompare(String(b.signal));
       const evNum = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) ? Number(v) : -Infinity;
       if (pSort.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player)));
@@ -238,8 +246,8 @@
       if (mode === "TIME_ASC") return (getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
       if (mode === "TIME_DESC") return (getGameTimeMs(b, 0) - getGameTimeMs(a, 0)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
       if (mode === "EV_DESC") return evNum(b.evPct) - evNum(a.evPct);
-      if (mode === "PROB_DESC") return b.chosenProb - a.chosenProb;
-      if (mode === "HIT_DESC") return b.hitRate - a.hitRate;
+      if (mode === "PROB_DESC") return cmpNullable(b.chosenProb, a.chosenProb);
+      if (mode === "HIT_DESC") return cmpNullable(b.hitRate, a.hitRate);
       if (mode === "CAT_LEAGUE") return String(a.sport).localeCompare(String(b.sport)) || String(a.league).localeCompare(String(b.league)) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player));
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
     });

@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getSportEmoji, parseSafeDate, cmpNullableNum, cmpNullableOdds, getAllEspnLeagues, getSportConfig, getEloState, normalizeTeamKey, isGameConcluded, infoBtnGame, evaluateAllMatchups, evaluateGolfTournament, safeHref } = core;
+  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, parseSafeDate, cmpNullableNum, cmpNullableOdds, getAllEspnLeagues, getSportConfig, getEloState, normalizeTeamKey, isGameConcluded, infoBtnGame, evaluateAllMatchups, evaluateGolfTournament, safeHref } = core;
 
   function isGamePlayingSoon(g, windowHours = 3) {
     if (!g || isGameConcluded(g) || isGameLive(g)) return false;
@@ -217,7 +217,7 @@
             return `
               <div data-game-id="${escapeHtml(g.id)}" class="market-row cursor-pointer rounded-xl border border-slate-800 bg-slate-900/60 p-3 hover:border-sky-500/40 hover:bg-slate-800/50 transition">
                 <div class="flex items-center justify-between gap-2 text-[11px]">
-                  <span class="rounded bg-slate-800 px-1.5 py-0.5 font-bold text-sky-400">${escapeHtml(getSportEmoji(g.sport))} ${escapeHtml(g.league)}</span>
+                  <span class="rounded bg-slate-800 px-1.5 py-0.5 font-bold text-sky-400">${escapeHtml(g.league)}</span>
                   <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeCls}">${escapeHtml(live ? "LIVE" : (concluded ? "FINAL" : timeStr))}</span>
                 </div>
                 <div class="mt-2 flex items-center justify-between text-xs font-semibold text-white">
@@ -289,7 +289,7 @@
           return `
             <div data-game-id="${escapeHtml(g.id)}" class="market-row cursor-pointer rounded-xl border border-slate-800 bg-slate-900/60 p-3 hover:border-slate-700 transition">
               <div class="flex items-center justify-between text-[11px]">
-                <span class="font-bold text-sky-400">${escapeHtml(getSportEmoji(g.sport))} ${escapeHtml(g.league)} · ${escapeHtml(fmtGameDateTime(g.startTimestamp, g.date || g.dateIso, g.status))}</span>
+                <span class="font-bold text-sky-400">${escapeHtml(g.league)} · ${escapeHtml(fmtGameDateTime(g.startTimestamp, g.date || g.dateIso, g.status))}</span>
                 ${modelHit !== null ? `<span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${modelHit ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}">${modelHit ? "Elo Hit" : "Upset"}</span>` : ""}
               </div>
               <div class="mt-2 grid grid-cols-3 items-center gap-2 text-xs">
@@ -379,7 +379,7 @@
         standingsBox.innerHTML = visibleBlocks.map(b => b.groups.slice(0, 4).map(grp => `
           <div class="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
             <div class="flex items-center justify-between bg-slate-900 px-3 py-2 text-xs font-semibold text-white">
-              <span>${escapeHtml(getSportEmoji(b.sportCat))} ${escapeHtml(b.league)} · ${escapeHtml(grp.name)}</span>
+              <span>${escapeHtml(b.league)} · ${escapeHtml(grp.name)}</span>
               <span class="text-[10px] text-slate-400">${grp.rows.length} teams</span>
             </div>
             <table class="w-full text-left text-xs">
@@ -441,7 +441,7 @@
     if (pillsEl) {
       pillsEl.innerHTML = tours.map(t => {
         const active = t.id === activeTour.id;
-        return `<button type="button" data-golf-id="${escapeHtml(t.id)}" class="golf-tour-pill rounded-full px-3 py-1 text-xs font-semibold transition ${active ? "bg-[#A8C7FA] text-[#062E6F]" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}">⛳ ${escapeHtml(t.league)}: ${escapeHtml(t.name)}</button>`;
+        return `<button type="button" data-golf-id="${escapeHtml(t.id)}" class="golf-tour-pill rounded-full px-3 py-1 text-xs font-semibold transition ${active ? "bg-[#A8C7FA] text-[#062E6F]" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}">${escapeHtml(t.league)}: ${escapeHtml(t.name)}</button>`;
       }).join("");
     }
     if (hdrEl) {

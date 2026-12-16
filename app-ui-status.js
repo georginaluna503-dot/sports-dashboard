@@ -38,8 +38,8 @@
             : item.status === "syncing"
               ? "text-sky-400"
               : "text-slate-400";
-        const dot = item.status === "ok" ? "●" : item.status === "warn" ? "○" : item.status === "syncing" ? "◌" : "·";
-        return `<span class="${cls}" title="${escapeHtml(label)}: ${escapeHtml(item.detail)}">${dot} ${escapeHtml(label)}: ${escapeHtml(item.detail)}</span>`;
+        const statusText = item.status === "ok" ? "OK" : (item.status === "warn" ? "WARN" : (item.status === "syncing" ? "SYNC" : "IDLE"));
+        return `<span class="${cls}" title="${escapeHtml(label)}: ${escapeHtml(item.detail)}">${statusText} ${escapeHtml(label)}: ${escapeHtml(item.detail)}</span>`;
       };
       const espnLoadedLeagues = new Set((state.scores || []).filter(g => /ESPN/i.test(String(g.source || ""))).map(g => `${g.sport}:${g.espnLeague || g.league}`)).size;
       const espnFallbackPct = Math.min(100, Math.round((espnLoadedLeagues / Math.max(1, ALL_ESPN_LEAGUES.length)) * 100));

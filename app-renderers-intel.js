@@ -71,12 +71,12 @@
         `<span class="font-semibold ${b.weight > 1.02 ? "text-emerald-300" : (b.weight < 0.98 ? "text-rose-300" : "text-slate-200")}">${Number(b.weight).toFixed(2)}×</span>`,
         badge(b.tier, b.tier === "LEADER" ? "good" : (b.tier === "FOLLOWER" ? "bad" : (b.tier === "UNRATED" ? "warn" : "")))
       ]),
-      `No book leadership data yet. Archive snapshots with ≥${minEvents} events and open→close pairs are required.`,
+      `No book leadership data yet. Archive snapshots with ≥${minEvents} events and open to close pairs are required.`,
       ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"]
     );
     setHtml("intelLeadershipBox", card(
       "Book Leadership & Consensus Weights",
-      `Who moves first in archived snapshots and who closes toward consensus. Shrunk to neutral 0.5, weight = 2×shrunk (0.50–2.00). Reliable requires ≥${minEvents} events, ≥10 quotes and ≥3 moves. ${leadership ? `${leadership.eventCount || 0} events · ${leadership.transitionCount || 0} transitions · ${leadership.openCloseEventCount || 0} open→close events` : ""}`,
+      `Who moves first in archived snapshots and who closes toward consensus. Shrunk to neutral 0.5, weight = 2×shrunk (0.50–2.00). Reliable requires ≥${minEvents} events, ≥10 quotes and ≥3 moves. ${leadership ? `${leadership.eventCount || 0} events · ${leadership.transitionCount || 0} transitions · ${leadership.openCloseEventCount || 0} open to close events` : ""}`,
       `${leaderBody}<p class="mt-2 text-[11px] text-slate-400">Neutral weight is 1.00×. Weights feed multi-book consensus only for leadership-scored books; others stay at 1.00×. This is an observational proxy, not causal proof of sharpness.</p>`
     ));
 
@@ -102,7 +102,7 @@
     );
     setHtml("intelDevigBox", card(
       "Per-Book / League De-vig & Hold Calibration",
-      `Empirical power de-vig solved by bisection per group (min ${profile?.minSamples ?? 20} quotes). Lookup order: book+league → league → book → global → standard no-vig fallback.`,
+      `Empirical power de-vig solved by bisection per group (min ${profile?.minSamples ?? 20} quotes). Lookup order: book and league, then league, then book, then global, then standard no-vig fallback.`,
       `${devigBody}<p class="mt-2 text-[11px] text-slate-400">Mean/median hold is overround in percent. Groups below the sample gate are shown but never applied; the engine falls back to standard no-vig.</p>`
     ));
 
@@ -117,7 +117,7 @@
     ]);
     setHtml("intelConflictsBox", card(
       "Cross-Market Conflict Detector",
-      `Checks ML hold, ML↔spread consistency, total plausibility, implied team totals, multi-book dispersion and prop line/hold conflicts. ${report ? `${report.gamesChecked} games · ${report.propsChecked} props · ${report.errorCount} errors · ${report.warnCount} warnings · ${report.infoCount} info` : ""}`,
+      `Checks ML hold, ML and spread consistency, total plausibility, implied team totals, multi-book dispersion and prop line/hold conflicts. ${report ? `${report.gamesChecked} games · ${report.propsChecked} props · ${report.errorCount} errors · ${report.warnCount} warnings · ${report.infoCount} info` : ""}`,
       `${conflicts.length ? table(["Sev", "Code", "Finding", "Game / Player"], conflictRows, "") : `<div class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-300">No cross-market conflicts found in the current pregame feed.</div>`}<p class="mt-2 text-[11px] text-slate-400">Heuristic review cues only — a flag is not proof of an error or an arbitrage opportunity.</p>`
     ));
   }
@@ -304,7 +304,7 @@
         </div>
         <label class="inline-flex items-center gap-2 text-[11px] text-slate-300"><input id="chkIntelNotify" type="checkbox" ${notifyOn ? "checked" : ""} ${perm === "unsupported" ? "disabled" : ""} class="h-3.5 w-3.5"> Browser alerts (warn only) <span class="text-slate-400">· permission: ${esc(perm)}</span></label>
       </div>
-      <div class="mt-3">${table(["Kind", "Watched entry", ""], entryRows, "Watchlist is empty. Click ☆ Watch in a game odds modal or a prop modal to track line moves, stale quotes and model edges.", ["", "", "text-right"])}</div>
+      <div class="mt-3">${table(["Kind", "Watched entry", ""], entryRows, "Watchlist is empty. Click Watch in a game odds modal or a prop modal to track line moves, stale quotes and model edges.", ["", "", "text-right"])}</div>
       <div class="mt-4"><div class="mb-1.5 text-[11px] font-semibold text-slate-300">Triggered alerts (${alertsRes.alertCount})</div>${alertRows.length ? table(["Sev", "Entry", "Alert", "Type"], alertRows, "") : `<div class="rounded-lg border border-dashed border-slate-700 px-3 py-3 text-center text-xs text-slate-400">No alerts triggered from the current feed.</div>`}</div>
       <p class="mt-2 text-[11px] text-slate-400">Rules: spread/total move ≥0.5, prop line move ≥0.5, moneyline/prop odds move ≥8, model EV ≥3%, quote stale &gt;10 min, game live, or missing from feed. Stored locally (localStorage); browser notifications are opt-in and deduped for 15 minutes.</p>`;
     setHtml("intelWatchlistBox", card("Watchlist & Local Alerts", "Local-only watchlist with baseline snapshots and rule-based alerts. No account and no server.", body));

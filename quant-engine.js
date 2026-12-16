@@ -281,12 +281,13 @@
     }
     return typeof fn === "function" ? fn(providers) : null;
   }
+  const hasFiniteScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   function backtestDatasetSignature(games, context = {}) {
     const ctx = context && typeof context === "object" ? context : {};
     const snaps = ctx.pregameSnapshots && typeof ctx.pregameSnapshots === "object" ? ctx.pregameSnapshots : {};
     const rows = (Array.isArray(games) ? games : [])
       .filter(g => g && isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) &&
-        Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) &&
+        hasFiniteScoreValue(g.homeScore) && hasFiniteScoreValue(g.awayScore) &&
         Number(g.homeScore) !== Number(g.awayScore))
       .map(g => {
         const s = snaps[g.id] || null;
@@ -354,9 +355,23 @@
       }
       return `${map.size}:${h >>> 0}`;
     };
+    const hashArray = (arr, fields) => {
+      if (!Array.isArray(arr) || !arr.length) return "0";
+      const parts = arr.map(v => fields ? fields.map(f => v?.[f] ?? "").join(",") : JSON.stringify(v));
+      parts.sort();
+      let h = 2166136261 >>> 0;
+      for (const s of parts) { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } }
+      return `${arr.length}:${h >>> 0}`;
+    };
     return `${hashMap(ratingStore.injuries, ["statusCode", "injuryType", "team", "position"])}`
       + `|${hashMap(ratingStore.teamInjuries, ["outCount", "doubtfulCount", "questionableCount", "probableCount"])}`
-      + `|${hashMap(ratingStore.teamEfficiency, ["fgPct", "threePct", "turnovers", "rebounds", "yardsPerPlay", "totalYards", "shotsOnGoal", "possessionPct"])}`;
+      + `|${hashMap(ratingStore.teamEfficiency, ["fgPct", "threePct", "turnovers", "rebounds", "yardsPerPlay", "totalYards", "shotsOnGoal", "possessionPct"])}`
+      + `|${hashMap(ratingStore.standingsMap, ["wins", "losses", "ties", "winPct", "homeWinPct", "awayWinPct", "lastTenWinPct", "streakNum", "games"])}`
+      + `|${hashMap(ratingStore.teamStats, ["avgFor", "avgAgainst", "atk", "def", "pyth", "games"])}`
+      + `|${hashMap(ratingStore.betBetterSrs, ["rating", "record", "pf", "pa"])}`
+      + `|${hashArray(state.standings || [], ["sport", "league", "team", "teamFull", "wins", "losses", "ties", "winPct", "homeWinPct", "awayWinPct", "lastTenWinPct", "streakNum", "pf", "pa"])}`
+      + `|${hashArray(state.betBetterPredictions || [], ["sportCat", "league", "home", "away", "home_team", "away_team", "win_prob", "prob", "edge", "pick"])}`
+      + `|${hashArray(state.betBetterRankings || [], ["sportCat", "league", "team", "rating", "record", "pf", "pa"])}`;
   }
   function getCalibratedMarginSigma(sportCat, staticSigma) {
     return _CAL.getCalibratedMarginSigma(ratingStore.calibration, sportCat, staticSigma);
@@ -457,8 +472,8 @@
       const aKey = `${sportTag}:${aNorm}`, hKey = `${sportTag}:${hNorm}`;
       const gameKey = `${sportTag}|${g.id || `${aNorm}@${hNorm}`}|${ts}`;
       if (!aNorm || !hNorm || ratingStore.processedGames.has(gameKey)) continue;
+      if (!hasFiniteScoreValue(g.awayScore) || !hasFiniteScoreValue(g.homeScore)) continue;
       const aNum = Number(g.awayScore), hNum = Number(g.homeScore);
-      if (!Number.isFinite(aNum) || !Number.isFinite(hNum)) continue;
       ratingStore.processedGames.add(gameKey);
 
       const eloA = getEloState(aKey), eloH = getEloState(hKey), gA = getGlicko2State(aKey), gH = getGlicko2State(hKey);

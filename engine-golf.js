@@ -91,10 +91,14 @@
       }
 
       const evaluatedPlayers = players.map((pl, i) => {
-        const winProb = clampProb(winHits[i] / trials);
-        const top5Prob = clampProb(top5Hits[i] / trials);
-        const top10Prob = clampProb(top10Hits[i] / trials);
-        const makeCutProb = curRnd >= 3 && !/CUT|WD|DQ/i.test(String(pl.pos || pl.statusText || "")) ? 0.995 : clampProb(cutHits[i] / trials);
+        const hitProb = (hits) => {
+          const p = hits / trials;
+          return p > 0 ? clampProb(p) : 0;
+        };
+        const winProb = hitProb(winHits[i]);
+        const top5Prob = hitProb(top5Hits[i]);
+        const top10Prob = hitProb(top10Hits[i]);
+        const makeCutProb = curRnd >= 3 && !/CUT|WD|DQ/i.test(String(pl.pos || pl.statusText || "")) ? 0.995 : hitProb(cutHits[i]);
         const projToPar = Number((sumProj[i] / trials).toFixed(1));
         return {
           ...pl,
@@ -105,7 +109,7 @@
           projToPar,
           projToParDisplay: projToPar === 0 ? "E" : (projToPar > 0 ? `+${projToPar}` : `${projToPar}`),
           projSgRound: Number(sgRound[i].toFixed(2)),
-          fairWinOdds: probToAmerican(winProb)
+          fairWinOdds: winHits[i] > 0 ? probToAmerican(winProb) : null
         };
       }).sort((a, b) => (b.winProbPct - a.winProbPct) || (a.projToPar - b.projToPar));
 

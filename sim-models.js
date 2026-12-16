@@ -167,7 +167,9 @@
     const { fitDixonColesForSport } = deps;
     // footballsim (Intent-Action-Physics discrete 90-min zone & fatigue simulator)
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
-    const simSeed = seedKey || `footballsim|${eloH}|${eloA}|${mktTotal}`;
+    const hasMktTotal = mktTotal !== null && mktTotal !== undefined && mktTotal !== "" && Number.isFinite(Number(mktTotal)) && Number(mktTotal) > 0;
+    const safeMktTotal = hasMktTotal ? Number(mktTotal) : 2.65;
+    const simSeed = seedKey || `footballsim|${eloH}|${eloA}|${safeMktTotal}`;
     // Uniform event draws stay PRNG so consecutive uniform draws are independent.
     const rng = mulberry32(seededHash(simSeed));
     const hasRho = rho !== null && rho !== undefined && rho !== "" && Number.isFinite(Number(rho));
@@ -175,7 +177,7 @@
       : (typeof fitDixonColesForSport === "function" ? fitDixonColesForSport("soccer") : null);
     const fitRho = Number(dcFit?.rho);
     const rates = footballSimSoccerRates({
-      featH, featA, eloH, eloA, baseAvg, mktTotal, rho,
+      featH, featA, eloH, eloA, baseAvg, mktTotal: safeMktTotal, rho,
       rhoFallback: Number.isFinite(fitRho) ? fitRho : -0.09,
       lamH, lamA
     });
@@ -183,7 +185,7 @@
       possShareH, totScale, avgShotH, avgShotA,
       avgPAction, nSteps, avgXgH, avgXgA, dcUseLamH, dcUseLamA, dcRho
     } = rates;
-    const totalLine = Number.isFinite(Number(mktTotal)) ? Number(mktTotal) : null;
+    const totalLine = hasMktTotal ? Number(mktTotal) : null;
     let wHome = 0, wDraw = 0, wAway = 0, wTot = 0, sumXgH = 0, sumXgA = 0, overW = 0, pushW = 0;
     for (let t = 0; t < nTrials; t++) {
       let gH = 0, gA = 0, xgH = 0, xgA = 0;
@@ -234,8 +236,8 @@
       winProbHome: pHome,
       xGHome: Number((sumXgH / nTrials).toFixed(2)),
       xGAway: Number((sumXgA / nTrials).toFixed(2)),
-      overProb: clampProb(overW / Math.max(1e-9, safeTot - pushW)),
-      pushProb: clampProb(pushW / safeTot)
+      overProb: totalLine === null ? null : clampProb(overW / Math.max(1e-9, safeTot - pushW)),
+      pushProb: totalLine === null ? null : clampProb(pushW / safeTot)
     };
   }
 

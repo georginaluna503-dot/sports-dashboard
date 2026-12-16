@@ -751,13 +751,20 @@
     const list = Array.isArray(gamesList) ? gamesList : [];
     for (const g of list) {
       if (!g) continue;
+      try {
       const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
       const advSig = adv ? `${adv.homeExpectedGoals ?? ""},${adv.awayExpectedGoals ?? ""},${adv.xgSource ?? ""},${adv.basketballPlayByPlay?.pacePossessions ?? adv.empiricalPacePossessions ?? ""},${adv.homeShotQualityXgProxy ?? ""},${adv.awayShotQualityXgProxy ?? ""}` : "";
-      mix(`${g.id || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0}|${advSig};`);
+      mix(`${g.id || ""}|${g.home || ""}|${g.away || ""}|${g.homeFull || ""}|${g.awayFull || ""}|${g.sport || ""}|${g.league || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0}|${advSig};`);
+      const w = g.weather && typeof g.weather === "object" ? g.weather : {};
+      mix(`meta:${g.startTimestamp ?? g.date ?? ""}|${g.neutralSite ? 1 : 0}|${g.status ?? ""}|${g.statusState ?? ""}|${g.period ?? ""}|${g.clock ?? ""}|${g.homeRecord ?? ""}|${g.awayRecord ?? ""}|${g.bookName ?? ""}|${g.openHomeMl ?? ""}|${g.openAwayMl ?? ""}|${g.openSpread ?? ""}|${g.openTotal ?? ""}|${g.closeHomeMl ?? ""}|${g.closeAwayMl ?? ""}|${g.closeSpread ?? ""}|${g.closeTotal ?? ""}|${w.tempF ?? ""}|${w.windMph ?? ""}|${w.precip ? 1 : 0}|${w.isIndoor ? 1 : 0}|${w.isHighAltitude ? 1 : 0}|${g.situation ? JSON.stringify(g.situation) : ""};`);
       const books = Array.isArray(g.allOdds) ? g.allOdds : [];
       for (const b of books) {
         if (!b) continue;
         mix(`${b.providerId ?? ""}|${b.providerName || b.book || ""}|${b.homeMl ?? ""}|${b.awayMl ?? ""}|${b.drawMl ?? ""}|${b.spread ?? ""}|${b.homeSpreadOdds ?? ""}|${b.awaySpreadOdds ?? ""}|${b.overUnder ?? ""}|${b.sourceQuoteAt ?? ""};`);
+      }
+      } catch (_) {
+        let id = ""; try { id = String(g.id ?? ""); } catch (_e) {}
+        mix(`unreadable:${id};`);
       }
     }
     return `${list.length}:${h >>> 0}`;

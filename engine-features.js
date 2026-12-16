@@ -359,8 +359,10 @@
     ratingStore.standingsMap.clear();
     for (const st of (standings || [])) {
       if (!st || !st.sport) continue;
+      const hasStandingValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
       const gp = (Number(st.wins) || 0) + (Number(st.losses) || 0) + (Number(st.ties) || 0);
-      const wp = Number(st.winPct) > 1 ? Number(st.winPct) / 100 : Number(st.winPct);
+      const hasWinPct = hasStandingValue(st.winPct);
+      const wp = hasWinPct ? (Number(st.winPct) > 1 ? Number(st.winPct) / 100 : Number(st.winPct)) : NaN;
       const rec = {
         winPct: Number.isFinite(wp) ? clampProb(wp) : 0.5,
         pf: Number(st.pf) || 0,
@@ -369,10 +371,10 @@
         avgPa: Number(st.avgPa) || 0,
         diff: Number(st.diff) || 0,
         games: gp,
-        homeWinPct: Number.isFinite(Number(st.homeWinPct)) ? clampProb(Number(st.homeWinPct)) : null,
-        awayWinPct: Number.isFinite(Number(st.awayWinPct)) ? clampProb(Number(st.awayWinPct)) : null,
-        lastTenWinPct: Number.isFinite(Number(st.lastTenWinPct)) ? clampProb(Number(st.lastTenWinPct)) : null,
-        streakNum: Number.isFinite(Number(st.streakNum)) ? clamp(Number(st.streakNum), -15, 15) : 0
+        homeWinPct: hasStandingValue(st.homeWinPct) ? clampProb(Number(st.homeWinPct)) : null,
+        awayWinPct: hasStandingValue(st.awayWinPct) ? clampProb(Number(st.awayWinPct)) : null,
+        lastTenWinPct: hasStandingValue(st.lastTenWinPct) ? clampProb(Number(st.lastTenWinPct)) : null,
+        streakNum: hasStandingValue(st.streakNum) ? clamp(Number(st.streakNum), -15, 15) : 0
       };
       for (const nm of [st.teamFull, st.team]) {
         const k = canonicalTeamKey(nm || "");
@@ -380,8 +382,9 @@
       }
     }
     const stats = new Map(), nowMs = Date.now();
+    const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
     for (const g of games) {
-      if (!g.completed) continue;
+      if (!g.completed || !hasScoreValue(g.awayScore) || !hasScoreValue(g.homeScore)) continue;
       const aNum = Number(g.awayScore), hNum = Number(g.homeScore);
       if (!Number.isFinite(aNum) || !Number.isFinite(hNum)) continue;
       const aKey = canonicalTeamKey(g.awayFull || g.away), hKey = canonicalTeamKey(g.homeFull || g.home);

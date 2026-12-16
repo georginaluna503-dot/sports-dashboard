@@ -1022,6 +1022,33 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(!bbPropsHtml.includes("50.0%"), "Missing probability must not default to 50.0%");
   });
 
+  it("dedupes BetBetter game rows and hides line-fallback projections", () => {
+    const start = Date.now() + 3600000;
+    const pred = {
+      sportCat: "basketball", league: "NBA", away: "Los Angeles Lakers", home: "Boston Celtics",
+      game: "Los Angeles Lakers @ Boston Celtics", team: "Boston Celtics", win_prob: 0.6, startTimestamp: start
+    };
+    const propBase = {
+      league: "EPL", sport: "soccer", game: "ARS vs CHE", market: "Shots", line: 24.5, lineDisplay: "24.5",
+      source: "BetBetter", sportsbook: "BetBetter", bbSignal: "OVER", bbWinProbabilityPct: 55,
+      chosenProb: 0.55, missingModelData: false, signal: "OVER", sideLean: "OVER", propKelly: null, hitRate: null, evPct: null
+    };
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterPredictions: [pred, { ...pred }],
+      betBetterProps: [
+        { ...propBase, id: "bb_fake", player: "Fake Player", selection: "Fake Player Over 24.5 Shots", projection: 24.5, hasModelProjection: false, bbProjection: null, seasonAvg: null },
+        { ...propBase, id: "bb_real", player: "Real Player", selection: "Real Player Over 24.5 Shots", projection: 27.2, hasModelProjection: true, bbProjection: 27.2, seasonAvg: 26.8 }
+      ]
+    });
+    AR.renderBetBetterPage([]);
+    const gamesHtml = getEl("betBetterPredBody").innerHTML;
+    assert.equal((gamesHtml.match(/<tr/g) || []).length, 1, "Duplicate BetBetter game rows must collapse to one");
+    assert.equal((getEl("bbTopProbableMoneylinesBody").innerHTML.match(/bb-game-row/g) || []).length, 1, "Top probable list must not repeat a game");
+    const propsHtml = getEl("betBetterPropsBody").innerHTML;
+    assert.ok(propsHtml.includes("27.20"), "Real model projection must display");
+    assert.ok(!propsHtml.includes("24.50"), "Line fallback must not display as a projection");
+  });
+
   it("ships the model card, data-limit notices and accessibility basics", () => {
     const { html } = loadRenderersHarness();
     assert.ok(html.includes('href="#mainContentCol"'), "Expected a skip link to main content");

@@ -107,7 +107,8 @@
           flags.push(`Wind ${wind}mph`);
         }
       }
-      if (Number.isFinite(Number(w.tempF)) && Number(w.tempF) <= 35 && /^(football|baseball|soccer)$/.test(sp)) {
+      const hasTemp = w.tempF !== null && w.tempF !== undefined && w.tempF !== "" && Number.isFinite(Number(w.tempF));
+      if (hasTemp && Number(w.tempF) <= 35 && /^(football|baseball|soccer)$/.test(sp)) {
         const tf = Number(w.tempF);
         totalMult *= tf <= 20 ? 0.94 : 0.97;
         if (sp === "football") passMult *= 0.96;
@@ -182,12 +183,23 @@
     };
   }
 
+  function hashSimCacheParts(parts = []) {
+    let h = 2166136261 >>> 0;
+    const s = parts.join("|");
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h.toString(36);
+  }
+
   function buildMatchupCacheKey({
     sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
     parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch, pregameAdv
   }) {
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
-    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}|${Number(rosterScratch.eloDeltaHome) || 0}|${pregameAdv && pregameAdv.signature ? pregameAdv.signature : "no-pregame-adv"}`;
+    const gameSig = `${gameObj?.id || ""}:${gameObj?.startTimestamp ?? ""}:${gameObj?.date ?? ""}:${gameObj?.statusState || ""}:${gameObj?.completed ? 1 : 0}:${gameObj?.homeScore ?? ""}:${gameObj?.awayScore ?? ""}:${gameObj?.neutralSite ? 1 : 0}`;
+    const standingsSig = hashSimCacheParts((state.standings || []).map(s => `${s?.sport || ""},${s?.team || s?.teamFull || ""},${s?.wins ?? ""},${s?.losses ?? ""},${s?.ties ?? ""},${s?.winPct ?? ""},${s?.homeWinPct ?? ""},${s?.awayWinPct ?? ""},${s?.lastTenWinPct ?? ""},${s?.streakNum ?? ""},${s?.pf ?? ""},${s?.pa ?? ""}`).sort());
+    const predsSig = hashSimCacheParts((state.betBetterPredictions || []).map(p => `${p?.sportCat || ""},${p?.home || p?.home_team || ""},${p?.away || p?.away_team || ""},${p?.win_prob ?? p?.prob ?? ""}`).sort());
+    const scoresSig = hashSimCacheParts((state.scores || []).slice(-200).map(g => `${g?.id || ""},${g?.statusState || ""},${g?.completed ? 1 : 0},${g?.homeScore ?? ""},${g?.awayScore ?? ""},${g?.startTimestamp ?? ""}`).sort());
+    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${gameSig}|${standingsSig}|${predsSig}|${scoresSig}|${_cacheContentSignature()}|${simTrials}:${mcTrials}|${Number(rosterScratch.eloDeltaHome) || 0}|${pregameAdv && pregameAdv.signature ? pregameAdv.signature : "no-pregame-adv"}`;
   }
 
   function teamIdentityKeys(names) {
@@ -399,7 +411,7 @@
     };
   }
 
-  function resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj }) {
+  function resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj, hasBaseProb = true }) {
     const leagueTxt = `${gameObj?.league || leagueCode || ""} ${gameObj?.name || ""}`;
     const calTennis = ratingStore.calibration?.tennis || null;
     const inferred = typeof _SIM.inferTennisFormat === "function"
@@ -424,7 +436,9 @@
     const bestOf5Tennis = inferred ? inferred.bestOf5 : (explicitBestOf === 5 || (explicitBestOf !== 3 && isMajorTennis && !isWomenTennis && !isDoubles));
     const finalSetSuperTb = inferred ? inferred.finalSetSuperTiebreak : !isMajorTennis;
     const serveEdge = inferred && Number.isFinite(Number(inferred.serveEdge)) ? Number(inferred.serveEdge) : 0.07;
-    const targetMatchLogit = 0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18;
+    const targetMatchLogit = hasBaseProb
+      ? (0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18)
+      : (safeLogit(glickoProbHome) + spforgeLogitAdj * 0.18);
     const modelTargetMatchProb = clampProb(sigmoid(targetMatchLogit));
     let targetMatchProb = modelTargetMatchProb;
     let marketShrink = null;
@@ -566,14 +580,14 @@
     const d3 = footballd3Probabilities(d3Rates.d3LamH, d3Rates.d3LamA);
     const fbSimSoc = simulateFootballSim({
       featH, featA, eloH, eloA, baseAvg: base.avg,
-      mktTotal: Number.isFinite(Number(mktTotal)) ? Number(mktTotal) : 2.65,
+      mktTotal: totLine,
       rho: rhoDC, lamH, lamA,
       trials: simTrials,
       seedKey: `${gameObj?.id || ""}|footballsim|${awayName}@${homeName}`
     });
     const zenSoc = simulateZenGM({
       sportCat: "soccer", featH, featA, eloH, eloA, g2H, g2A, hfaElo,
-      mktTotal: Number.isFinite(Number(mktTotal)) ? Number(mktTotal) : null,
+      mktTotal: totLine,
       rho: rhoDC, lamH, lamA, trials: simTrials,
       seedKey: `${gameObj?.id || ""}|zengm|${awayName}@${homeName}`
     });
@@ -655,16 +669,20 @@
 
   function resolveOtherModel({
     sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
-    eloH, eloA, expectedMargin, baseSigma, pythProbHome
+    eloH, eloA, expectedMargin, baseSigma, pythProbHome, hasBaseProb = true
   }) {
     if (sportCat === "racing") {
       // Plackett-Luce pairwise logistic strength (RoPillay / Yamauchi)
       const thH = (eloH - 1500) / 173.7178, thA = (eloA - 1500) / 173.7178;
-      return blendLogitProbability(effBaseProbHome, sigmoid((thH - thA) + spforgeLogitAdj), 0.50);
+      const sideProb = sigmoid((thH - thA) + spforgeLogitAdj);
+      return hasBaseProb ? blendLogitProbability(effBaseProbHome, sideProb, 0.50) : clampProb(sideProb);
     }
     if (sportCat === "esports") {
       // Bradley-Terry map win prob -> Bo3 / Bo5 series (Downey112/mpl-my-s18-ml-predictor)
-      const pMapH = clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj) * 0.85 + 0.075);
+      const baseLogit = hasBaseProb
+        ? (0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome))
+        : safeLogit(glickoProbHome);
+      const pMapH = clampProb(sigmoid(baseLogit + spforgeLogitAdj) * 0.85 + 0.075);
       const isBo5 = Number(gameObj?.bestOf) === 5;
       return Number(gameObj?.bestOf) === 1 ? pMapH : isBo5
         ? clampProb(Math.pow(pMapH, 3) * (1 + 3 * (1 - pMapH) + 6 * Math.pow(1 - pMapH, 2)))
@@ -672,11 +690,14 @@
     }
     if (sportCat === "mma" || sportCat === "boxing") {
       // Symmetric logit differential (tobioj/UFC-MMA-Predictor)
-      return clampProb(sigmoid(0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome) + spforgeLogitAdj));
+      const baseLogit = hasBaseProb
+        ? (0.55 * safeLogit(effBaseProbHome) + 0.45 * safeLogit(glickoProbHome))
+        : safeLogit(glickoProbHome);
+      return clampProb(sigmoid(baseLogit + spforgeLogitAdj));
     }
     if (sportCat === "golf") {
       // Strokes-Gained normal round differential (abodesy14/stRokes_gained)
-      const sgDiff = (safeLogit(effBaseProbHome) * 0.9 + safeLogit(glickoProbHome) * 1.1 + spforgeAdj * 0.65);
+      const sgDiff = (hasBaseProb ? safeLogit(effBaseProbHome) * 0.9 : 0) + safeLogit(glickoProbHome) * 1.1 + spforgeAdj * 0.65;
       return clampProb(normalCDF(sgDiff, 0, 2.75));
     }
     return clampProb(0.65 * normalCDF(expectedMargin, 0, baseSigma) + 0.35 * pythProbHome);
@@ -861,14 +882,14 @@
     const richInputsUsed = { soccerExpectedGoals: false, basketballPlayByPlay: false, xgSource: null, source: null, gamesUsed: null, pregameOnly: true };
 
     if (sportCat === "tennis") {
-      const tennis = resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj });
+      const tennis = resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj, hasBaseProb });
       sportModelProbHome = tennis.sportModelProbHome;
       tennisDetail = tennis.tennisDetail;
       tennisFormat = tennis.formatMeta;
     } else if (sportCat === "racing" || sportCat === "esports" || sportCat === "mma" || sportCat === "boxing" || sportCat === "golf") {
       sportModelProbHome = resolveOtherModel({
         sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
-        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome
+        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome, hasBaseProb
       });
     } else if (sportCat === "soccer" || sportCat === "hockey" || sportCat === "baseball") {
       const dcFit = (sportCat === "soccer" || sportCat === "hockey") ? (ratingStore.dcParams?.[sportCat] || fitDixonColesForSport(sportCat, state.scores)) : null;
@@ -942,7 +963,7 @@
     } else {
       sportModelProbHome = resolveOtherModel({
         sportCat, gameObj, effBaseProbHome, glickoProbHome, spforgeLogitAdj, spforgeAdj,
-        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome
+        eloH, eloA, expectedMargin: lockedExpectedMargin, baseSigma, pythProbHome, hasBaseProb
       });
     }
     if (sportCat === "baseball" || sportCat === "hockey") {

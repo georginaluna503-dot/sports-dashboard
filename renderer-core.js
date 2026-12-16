@@ -35,7 +35,7 @@
     fmtOdds: (o) => String(o ?? "—"),
     fmtSpread: (s) => String(s ?? "—"),
     getGameTimeMs: () => 0,
-    getSportEmoji: () => "🏆",
+    getSportEmoji: () => "ALL",
     logTerminal: () => {},
     openOddsModalForGameId: () => {},
     parseSafeDate: (d) => new Date(d),

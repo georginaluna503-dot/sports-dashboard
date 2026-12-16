@@ -495,6 +495,8 @@
     const grandSlam = {};
     let setScoreCount = 0, oddsMatchCount = 0, grandSlamMatches = 0, grandSlamObservedBestOf5 = 0;
     for (const g of games) {
+      const hasScoreRaw = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+      if (!hasScoreRaw(g.homeScore) || !hasScoreRaw(g.awayScore)) continue;
       const hs = Number(g.homeScore), as = Number(g.awayScore);
       if (!Number.isFinite(hs) || !Number.isFinite(as) || hs === as) continue;
       const winnerSets = Math.max(hs, as), loserSets = Math.min(hs, as);
@@ -755,8 +757,9 @@
     const calibration = ratingStore?.calibration;
     if (!calibration) throw new Error("runEspnCalibration: ratingStore.calibration is required");
 
+    const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
     const allCompleted = dedupeGamesList(scores || []).filter(
-      g => isGameConcluded(g) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore))
+      g => isGameConcluded(g) && hasScoreValue(g.homeScore) && hasScoreValue(g.awayScore)
     );
     const completed = allCompleted
       .filter(g => /ESPN/i.test(String(g.source || "")))
