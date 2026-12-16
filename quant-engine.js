@@ -215,8 +215,8 @@
   function kellyFraction(prob, odds, mult = state.settings.kellyMult) {
     return _betKellyFraction(prob, odds, mult);
   }
-  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = state.settings.kellyMult) {
-    return _betQuantKellySizing(prob, odds, posteriorSd, mult);
+  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = state.settings.kellyMult, marketProb = null) {
+    return _betQuantKellySizing(prob, odds, posteriorSd, mult, marketProb);
   }
   const { jacobiEigenSymmetric, projectCorrelationToPSD, projectCappedSimplex } = _BET;
   let _kellyOpt = null;

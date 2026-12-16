@@ -8,13 +8,11 @@
     "test:vitest": "vitest run",
     "test:e2e": "playwright test",
     "seed:espn": "node scripts/fetch-espn-archive-seed.js",
-    "test:a11y": "playwright test tests/a11y.spec.js",
     "report:generate": "node scripts/generate-calibration-report.js",
     "report:check": "node scripts/check-calibration-report.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
-    "vitest": "^2.1.8",
-    "axe-core": "^4.10.0"
+    "vitest": "^2.1.8"
   }
 }

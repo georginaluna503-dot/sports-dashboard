@@ -34,7 +34,7 @@ function loadEngine(opts = {}) {
   vm.createContext(sandbox);
   const files = [
     "kelly-optimizer.js", "import-export.js", "sport-models.js", "calibration.js",
-    "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
+    "stats-utils.js", "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
     "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js",
     "engine-props.js", "market-integrity.js", "engine-evaluation.js", "ledger-controller.js",

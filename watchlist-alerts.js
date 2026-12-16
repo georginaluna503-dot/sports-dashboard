@@ -11,18 +11,16 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./stats-utils.js"));
   else root.WatchlistAlerts = factory(root.StatsUtils);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(SU) {
   "use strict";
+  if (!SU || typeof SU.finite !== "function") throw new Error("watchlist-alerts.js requires stats-utils.js");
 
   const STORAGE_KEY = "sa_watchlist_v1";
   const NOTIFY_KEY = "sa_watchlist_notify_v1";
   const MAX_ENTRIES = 200;
   const MAX_ALERTS = 120;
 
-  const finite = _SU ? _SU.finite : function(v) {
-    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
-    const n = Number(v); return Number.isFinite(n) ? n : null;
-  };
+  const finite = SU.finite;
   function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
   function tsOf(v) {
     if (typeof v === "number" && Number.isFinite(v) && v > 0) return v < 1e12 ? v * 1000 : v;

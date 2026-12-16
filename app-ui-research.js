@@ -46,7 +46,10 @@
         <div class="mt-0.5 flex justify-between text-[10px] text-slate-400 tabular-nums"><span>n=${lg.n}${lg.ece !== null && lg.ece !== undefined ? ` · ECE ${(Number(lg.ece) * 100).toFixed(1)}%` : ""}</span><span>${lg.powerGate ? esc(lg.powerGate.text || "") : ""}</span></div>
       </div>`;
     }).join("");
-    return `<div class="mb-1.5 text-[11px] text-slate-400">Bins show predicted vs observed (diagonal = perfect). Bars are 95% Wilson intervals. THIN = fewer than ${reliability.minGames || 5} games; do not trust thin-league probabilities.</div><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">${cards}</div>`;
+    const minG = Number(reliability && reliability.minGames) || 30;
+    const effPp = Number(reliability && reliability.targetBrierEffect);
+    const effTxt = Number.isFinite(effPp) && effPp > 0 ? ` or below 80% power for a ${(effPp * 100).toFixed(1)}pp Brier effect` : " or below 80% power";
+    return `<div class="mb-1.5 text-[11px] text-slate-400">Bins show predicted vs observed (diagonal = perfect). Bars are 95% Wilson intervals. THIN = fewer than ${minG} games${effTxt}; do not trust thin-league probabilities.</div><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">${cards}</div>`;
   }
 
   function renderSeparate(sep, fit) {
@@ -60,7 +63,7 @@
       ${row("Closing line baseline", mk, "")}
       </tbody></table></div>
       <div class="mt-2 text-[11px] text-slate-400">Head-to-head (market-informed minus model-only) Brier: ${esc(ciText((sep.informedVsModelOnly || {}).brierImprovement))} · LogLoss: ${esc(ciText((sep.informedVsModelOnly || {}).logLossImprovement))}. Paired CIs below zero mean the market-informed blend scores worse than the pure model; positive mean improvement means the model beats the closing line. ${sep.powerGate ? esc(sep.powerGate.text || "") : ""}</div>
-      ${fitRows ? `<details class="mt-2 text-[11px] text-slate-400"><summary class="cursor-pointer text-sky-300">Per-league fitted weights (70/30 out-of-sample log loss; never auto-applied)</summary><table class="mt-1.5 w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">League</th><th class="px-2 py-1 text-right">Holdout</th><th class="px-2 py-1 text-right">LL</th><th class="px-2 py-1 text-right">Recommended w</th></tr></thead><tbody>${fitRows}</tbody></table></details>` : ""}`;
+      ${fitRows ? `<details class="mt-2 text-[11px] text-slate-400"><summary class="cursor-pointer text-sky-300">Per-league fitted weights (chosen on 70% train log loss, scored once on untouched 30% holdout; never auto-applied)</summary><table class="mt-1.5 w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">League</th><th class="px-2 py-1 text-right">Holdout</th><th class="px-2 py-1 text-right">LL</th><th class="px-2 py-1 text-right">Recommended w</th></tr></thead><tbody>${fitRows}</tbody></table></details>` : ""}`;
   }
 
   function renderSoccer(sb) {
@@ -148,7 +151,7 @@
     const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(new Date(r.predictionAt).toISOString().replace("T", " ").slice(0, 16))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(new Date(r.kickoffAt).toISOString().slice(0, 16).replace("T", " "))}</td></tr>`).join("");
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
       <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div>
-      <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>
+      <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x, cal temp/bias ${num(params.calibrationTemp, 2)}/${num(params.calibrationBias, 2)}${params.engineFingerprint ? ` · engine code ${esc(String(params.engineFingerprint).slice(0, 12))}…` : ""} · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>
       ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p>`}
       <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="mt-1 text-[10px] text-slate-500">${verify.valid ? "Every record timestamp is before kickoff and the hash chain matches." : esc((verify.errors || []).slice(0, 3).join("; "))}</div>
@@ -156,15 +159,39 @@
     if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"}`);
   }
 
+  function currentFreezeParams(state, FTmod) {
+    const QE = (typeof window !== "undefined" && window.QuantEngine) || {};
+    const cal = typeof QE.getActiveCalibrationParams === "function" ? (QE.getActiveCalibrationParams() || {}) : {};
+    const params = FTmod.freezeParams({
+      ...(state.settings || {}),
+      engineVersion: QE.version || "1.0",
+      calibrationTemp: cal.temp,
+      calibrationBias: cal.bias
+    });
+    try {
+      const fns = ["evaluateAllMatchups", "evaluateSingleMatchup", "quantKellySizing"].map(k => typeof QE[k] === "function" ? QE[k].toString() : "");
+      const scripts = typeof document !== "undefined" && document.scripts ? Array.from(document.scripts).map(s => s.getAttribute("src") || "").filter(Boolean) : [];
+      if (RA && typeof RA.sha256Hex === "function") {
+        params.engineFingerprint = RA.sha256Hex([params.engineVersion || "unknown", ...fns, ...scripts].join("|"));
+      }
+    } catch (_) {}
+    return params;
+  }
+
   function capture(nowMs = Date.now()) {
     const state = getState();
     const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
     if (!FTmod) return 0;
     const candidates = FTmod.candidatesFromEvaluated(state._lastEvaluatedMarkets || [], nowMs);
-    const avail = candidates.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
-    if (!avail.length) { renderForwardBox(); return 0; }
-    const currentParams = FTmod.freezeParams({ ...(state.settings || {}), engineVersion: (typeof window !== "undefined" && window.QuantEngine?.version) || "1.0" });
+    const marketKey = FTmod.MARKET || "moneyline-two-way";
     let log = state.forwardLog;
+    // Filter out games already frozen before validation so routine refreshes do
+    // not report duplicate decisions as warnings.
+    const existingKeys = new Set((log && Array.isArray(log.records) ? log.records : []).map(r => `${r.eventId}|${r.market || marketKey}|${r.side || "HOME"}`));
+    const fresh = candidates.filter(c => !existingKeys.has(`${c.eventId}|${c.market || marketKey}|${c.side || "HOME"}`));
+    const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
+    if (!avail.length) { renderForwardBox(); return 0; }
+    const currentParams = currentFreezeParams(state, FTmod);
     if (!log) {
       log = FTmod.createLog({ params: currentParams, now: nowMs });
     }
@@ -174,7 +201,7 @@
       added = out && typeof out.added === "number" ? out.added : (out && Array.isArray(out) ? out.length : 0);
       if (out && Array.isArray(out.skipped) && out.skipped.length && deps.logTerminal) {
         const reasons = Array.from(new Set(out.skipped.map(s => s.reason))).join(", ");
-        deps.logTerminal("ForwardTest", `Skipped ${out.skipped.length} forward capture(s): ${reasons}`, "warn");
+        deps.logTerminal("ForwardTest", `Skipped ${out.skipped.length} new forward capture(s): ${reasons}`, "warn");
       }
     } catch (err) {
       deps.logTerminal && deps.logTerminal("ForwardTest", `Capture rejected: ${err && err.message ? err.message : err}`, "warn");
@@ -197,7 +224,8 @@
       const ev = FTmod.evaluateLog(state.forwardLog, state.scores || []);
       const bundle = FTmod.buildAuditBundle(state.forwardLog, state.scores || [], { engineVersion: (typeof window !== "undefined" && window.QuantEngine?.version) || "1.0" }, { forwardSummary: ev });
       if (typeof deps.downloadJsonFile === "function") deps.downloadJsonFile("forward-test-audit-bundle.json", bundle);
-      deps.logTerminal && deps.logTerminal("ForwardTest", "Exported hash-chained forward-test audit bundle.", "ok");
+      const evInfo = bundle && bundle.evaluation ? bundle.evaluation : {};
+      deps.logTerminal && deps.logTerminal("ForwardTest", `Exported hash-chained forward-test audit bundle: ${evInfo.accepted ?? 0} accepted / ${evInfo.supplied ?? state.forwardLog.records.length} supplied; unverified provider timestamps are rejected.`, "ok");
     } catch (err) {
       deps.logTerminal && deps.logTerminal("ForwardTest", `Export failed: ${err && err.message ? err.message : err}`, "error");
     }
@@ -239,7 +267,7 @@
     return api;
   }
 
-  const api = { init, onRender, capture, exportBundle, renderForwardBox, renderReport, loadReport, paintBacktestExtras, reliabilitySvg, renderSeparate, renderSoccer };
+  const api = { init, onRender, capture, exportBundle, renderForwardBox, renderReport, loadReport, paintBacktestExtras, reliabilitySvg, renderSeparate, renderSoccer, currentFreezeParams };
   if (typeof window !== "undefined") window.AppUiResearch = api;
   return api;
 });

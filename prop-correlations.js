@@ -14,6 +14,7 @@
   else root.PropCorrelations = factory(root.EngineBettingMath, root.StatsUtils);
 })(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
   "use strict";
+  if (!_SU || typeof _SU.finite !== "function") throw new Error("prop-correlations.js requires stats-utils.js");
 
   const DEFAULT_MIN_OVERLAP = 5;
   const DEFAULT_SHRINK = 10;
@@ -23,10 +24,7 @@
     const x = normMarket(a), y = normMarket(b);
     return x <= y ? `${x}|${y}` : `${y}|${x}`;
   }
-  const finite = _SU ? _SU.finite : function(v) {
-    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
-    const n = Number(v); return Number.isFinite(n) ? n : null;
-  };
+  const finite = _SU.finite;
   function entriesOf(v) {
     if (!v) return [];
     if (v instanceof Map) return [...v.entries()];

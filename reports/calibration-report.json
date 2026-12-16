@@ -236,9 +236,11 @@
     }
   },
   "leagueWeightFit": {
-    "method": "chronological-70-30-holdout-log-loss-grid",
+    "method": "chronological-70-30-train-fit-holdout-eval",
     "defaultWeight": 0.25,
     "appliedAutomatically": false,
+    "minTrain": 20,
+    "minHoldout": 30,
     "grid": [
       0,
       0.1,
@@ -255,118 +257,141 @@
         "samples": 42,
         "trainSamples": 29,
         "holdoutSamples": 13,
-        "reliable": true,
-        "fittedWeight": 0.3,
-        "holdoutLogLoss": 0.487828,
-        "marketOnlyHoldoutLogLoss": 0.495888,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": false,
+        "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
+        "holdoutLogLoss": null,
+        "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": true,
-        "recommendedWeight": 0.3,
-        "gridLosses": {
-          "0": 0.495888,
-          "0.1": 0.491226,
-          "0.2": 0.488437,
-          "0.25": 0.487839,
-          "0.3": 0.487828,
-          "0.4": 0.489761,
-          "0.5": 0.49466,
-          "0.6": 0.503016
-        }
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 29/13)."
       },
       "NHL": {
         "league": "NHL",
         "samples": 48,
         "trainSamples": 33,
         "holdoutSamples": 15,
-        "reliable": true,
-        "fittedWeight": 0.6,
-        "holdoutLogLoss": 0.696397,
-        "marketOnlyHoldoutLogLoss": 0.722293,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": false,
+        "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
+        "holdoutLogLoss": null,
+        "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": true,
-        "recommendedWeight": 0.6,
-        "gridLosses": {
-          "0": 0.722293,
-          "0.1": 0.716538,
-          "0.2": 0.711356,
-          "0.25": 0.70898,
-          "0.3": 0.706749,
-          "0.4": 0.702721,
-          "0.5": 0.69927,
-          "0.6": 0.696397
-        }
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 33/15)."
       },
       "NBA": {
         "league": "NBA",
         "samples": 41,
         "trainSamples": 28,
         "holdoutSamples": 13,
-        "reliable": true,
-        "fittedWeight": 0.1,
-        "holdoutLogLoss": 0.592677,
-        "marketOnlyHoldoutLogLoss": 0.592708,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": false,
+        "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
+        "holdoutLogLoss": null,
+        "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": true,
-        "recommendedWeight": 0.1,
-        "gridLosses": {
-          "0": 0.592708,
-          "0.1": 0.592677,
-          "0.2": 0.593297,
-          "0.25": 0.593858,
-          "0.3": 0.594588,
-          "0.4": 0.596567,
-          "0.5": 0.599249,
-          "0.6": 0.602647
-        }
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 28/13)."
       },
       "NCAAW": {
         "league": "NCAAW",
         "samples": 13,
         "trainSamples": 9,
         "holdoutSamples": 4,
+        "minTrain": 20,
+        "minHoldout": 30,
         "reliable": false,
         "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
         "holdoutLogLoss": null,
         "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
         "improvesOverMarketOnly": false,
         "recommendedWeight": 0,
-        "gridLosses": {}
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 9/4)."
       },
       "NFL": {
         "league": "NFL",
         "samples": 15,
         "trainSamples": 10,
         "holdoutSamples": 5,
+        "minTrain": 20,
+        "minHoldout": 30,
         "reliable": false,
         "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
         "holdoutLogLoss": null,
         "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
         "improvesOverMarketOnly": false,
         "recommendedWeight": 0,
-        "gridLosses": {}
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 10/5)."
       },
       "NCAAF": {
         "league": "NCAAF",
         "samples": 8,
         "trainSamples": 5,
         "holdoutSamples": 3,
+        "minTrain": 20,
+        "minHoldout": 30,
         "reliable": false,
         "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
         "holdoutLogLoss": null,
         "marketOnlyHoldoutLogLoss": null,
         "modelOnlyHoldoutLogLoss": null,
         "improvesOverMarketOnly": false,
         "recommendedWeight": 0,
-        "gridLosses": {}
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 5/3)."
       }
     }
   },
   "leagueReliability": {
     "generatedBy": "perLeagueReliability",
     "bins": 5,
-    "minGames": 5,
+    "minGames": 30,
+    "targetBrierEffect": 0.01,
+    "labelRule": "OK requires n >= minGames and 80% power for the target Brier effect; otherwise THIN.",
     "leagues": [
       {
         "league": "NHL",
@@ -425,7 +450,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 48,
           "sd": 0.5025250259446704,
@@ -438,7 +463,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=48/19819 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": true,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       },
       {
         "league": "NCAAB",
@@ -497,7 +524,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 42,
           "sd": 0.4670028911743148,
@@ -510,7 +537,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=42/17117 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": true,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       },
       {
         "league": "NBA",
@@ -569,7 +598,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 41,
           "sd": 0.4939573943871497,
@@ -582,7 +611,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=41/19149 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": true,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       },
       {
         "league": "NFL",
@@ -641,7 +672,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 15,
           "sd": 0.4963363102842683,
@@ -654,7 +685,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=15/19334 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": false,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       },
       {
         "league": "NCAAW",
@@ -713,7 +746,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 13,
           "sd": 0.4634279482336929,
@@ -726,7 +759,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=13/16856 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": false,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       },
       {
         "league": "NCAAF",
@@ -785,7 +820,7 @@
             "ciHigh": null
           }
         ],
-        "reliable": true,
+        "reliable": false,
         "powerGate": {
           "n": 8,
           "sd": 0.4822361177439298,
@@ -798,7 +833,9 @@
           "label": "UNDERPOWERED",
           "text": "UNDERPOWERED (n=8/18251 for 1.00pp at 80% power)"
         },
-        "label": "OK"
+        "sampleOk": false,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
       }
     ]
   },

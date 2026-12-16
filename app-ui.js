@@ -71,7 +71,8 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, hydrateSettingsFromCache,
-    saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics
+    saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
+    getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
   const {
@@ -147,14 +148,14 @@
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
-    cacheStore, feedsStore, hydrateSettingsFromCache, idbReadPayload, loadDataCache, logTerminal,
+    cacheStore, feedsStore, hydrateSettingsFromCache, hydrateSummaryMetrics, idbReadPayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
   }));
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList,
-    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, hydrateTools, logTerminal,
+    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, hydrateSummaryMetrics, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
     renderAll, renderProviderSyncBadge, runEspnCalibration, saveDataCache, scoreboardSyncTools,
     scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state

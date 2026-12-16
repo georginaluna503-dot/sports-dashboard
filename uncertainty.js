@@ -15,16 +15,43 @@
   const { Z95, clamp, finite, tCritical95, wilsonInterval, proportionBand, meanCi95 } = SU;
   const finiteOrNull = finite;
 
-  function sampleGate(n, minN = 30) {
+  /**
+   * Count-based sample gate with an optional statistical-power gate. When
+   * `opts.powerGate` is given, the gate passes only if count >= minN AND the
+   * power gate passed (80% power for the target effect).
+   */
+  function sampleGate(n, minN = 30, opts = {}) {
     const count = Math.max(0, Math.floor(finiteOrNull(n) || 0));
     const need = Math.max(1, Math.floor(finiteOrNull(minN) || 30));
-    const passed = count >= need;
+    const power = opts && opts.powerGate && typeof opts.powerGate === "object" ? opts.powerGate : null;
+    const countOk = count >= need;
+    const powerOk = !power || power.passed === true;
+    const passed = countOk && powerOk;
+    const powerSuffix = power
+      ? (power.requiredN !== null && power.requiredN !== undefined
+        ? `, power ${powerOk ? "PASSED" : "FAILED"} ${count}/${power.requiredN}`
+        : `, power ${powerOk ? "PASSED" : "FAILED"} (variance unavailable)`)
+      : "";
     return {
-      n: count, minN: need, passed,
+      n: count, minN: need, passed, countOk, powerOk, powerGate: power,
       label: passed ? "OK" : "SMALL",
       shortfall: Math.max(0, need - count),
-      text: passed ? `OK (n=${count}/${need})` : `SMALL (n=${count}/${need})`
+      requiredN: power && power.requiredN !== null && power.requiredN !== undefined ? Math.max(need, power.requiredN) : need,
+      text: passed ? `OK (n=${count}/${need}${powerSuffix})` : `SMALL (n=${count}/${need}${powerSuffix})`
     };
+  }
+
+  /** One-sided-mean power gate for unit returns (ROI) using sample standard deviation. */
+  function returnsPowerGate(unitReturns, opts = {}) {
+    const vals = (Array.isArray(unitReturns) ? unitReturns : []).map(finiteOrNull).filter(v => v !== null);
+    const n = vals.length;
+    const mean = n ? vals.reduce((s, v) => s + v, 0) / n : 0;
+    const sd = n > 1 ? Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1)) : null;
+    return SU.powerGate({
+      n, sd,
+      targetEffect: finiteOrNull(opts.targetEffect) ?? 0.02,
+      minN: Math.max(1, Math.floor(finiteOrNull(opts.minN) ?? 100))
+    });
   }
 
   function fmtSignedPct(v, digits = 1) {
@@ -62,7 +89,7 @@
   }
 
   return Object.freeze({
-    Z95, tCritical95, wilsonInterval, proportionBand, meanCi95, sampleGate,
+    Z95, tCritical95, wilsonInterval, proportionBand, meanCi95, sampleGate, returnsPowerGate, powerGate: SU.powerGate,
     fmtSignedPct, fmtPctBand, fmtMeanBandPct, fmtMeanBand, roiCi95
   });
 });

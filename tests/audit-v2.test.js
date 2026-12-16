@@ -32,8 +32,8 @@ function loadEngineSandbox(customState = {}) {
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   for (const f of [
-    "kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js",
-    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "stats-utils.js", "betting-math.js",
+    "kelly-optimizer.js", "sport-models.js", "calibration.js", "stats-utils.js", "prop-calibration.js", "ml-ratings.js",
+    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js",
     "backtest-report.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js",
     "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js", "quant-engine.js",
     "backtest-harness.js"
@@ -130,20 +130,30 @@ describe("Separate backtests, league fitting, soccer RPS and reliability", () =>
     assert.ok(res.powerGate && res.powerGate.text);
   });
 
-  it("fits per-league weights on a chronological holdout and never auto-applies them", () => {
-    const rows = Array.from({ length: 60 }, (_, i) => ({
+  it("fits per-league weights on train log loss and scores the fixed weight once on untouched holdout", () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({
       league: "EPL", sport: "soccer", ts: i, outcome: i % 2,
-      modelProb: 0.70 + (i % 2 ? 0.05 : -0.05), marketProb: 0.52
+      modelProb: i % 2 ? 0.75 : 0.25, marketProb: 0.52
     }));
     const fit = BR.fitLeagueBlendWeights(rows, {});
     assert.equal(fit.appliedAutomatically, false);
     assert.equal(fit.defaultWeight, 0.25);
+    assert.equal(fit.method, "chronological-70-30-train-fit-holdout-eval");
+    assert.equal(fit.minHoldout, 30);
     const lg = fit.byLeague.EPL;
     assert.equal(lg.reliable, true);
-    assert.equal(lg.trainSamples, 42);
-    assert.equal(lg.holdoutSamples, 18);
+    assert.equal(lg.trainSamples, 70);
+    assert.equal(lg.holdoutSamples, 30);
+    assert.equal(lg.fittedOn, "train-only-log-loss");
     assert.ok(lg.fittedWeight !== null && lg.recommendedWeight > 0, "a model with real edge should earn positive weight");
-    assert.ok(lg.holdoutLogLoss <= lg.marketOnlyHoldoutLogLoss);
+    const trainBest = Number(Object.entries(lg.gridTrainLosses).sort((a, b) => a[1] - b[1])[0][0]);
+    assert.equal(lg.fittedWeight, trainBest, "weight must be the train-loss minimiser");
+    assert.equal(lg.holdoutLogLoss, lg.gridHoldoutLosses[String(lg.fittedWeight)], "holdout log loss is evaluated once for the fixed train weight");
+    assert.equal(lg.trainLogLoss, lg.gridTrainLosses[String(lg.fittedWeight)]);
+    assert.ok(lg.holdoutLogLoss < lg.marketOnlyHoldoutLogLoss);
+    const small = BR.fitLeagueBlendWeights(rows.slice(0, 60), {});
+    assert.equal(small.byLeague.EPL.reliable, false, "18 holdout games are below the 30-game holdout floor");
+    assert.equal(small.byLeague.EPL.fittedWeight, null);
   });
 
   it("scores soccer three-way Dixon-Coles predictions with RPS on real seed games", () => {
@@ -160,18 +170,26 @@ describe("Separate backtests, league fitting, soccer RPS and reliability", () =>
     assert.ok(res.sampleGate && res.sampleGate.passed === false, "79 soccer games are still underpowered for 1pp RPS");
   });
 
-  it("produces per-league reliability curves with Wilson intervals and thin labels", () => {
+  it("produces per-league reliability curves and only labels OK when count floor and power gate pass", () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({ league: "NBA", sport: "basketball", pred: i % 2 ? 0.65 : 0.35, outcome: i % 2 }));
     rows.push({ league: "UECL", sport: "soccer", pred: 0.6, outcome: 1 }, { league: "UECL", sport: "soccer", pred: 0.6, outcome: 0 });
     const rel = BR.perLeagueReliability(rows, { minGames: 5 });
     const nba = rel.leagues.find(l => l.league === "NBA");
     const uecl = rel.leagues.find(l => l.league === "UECL");
-    assert.equal(nba.label, "OK");
+    assert.equal(nba.label, "THIN", "12 games cannot pass 80% power for a 1pp Brier effect");
+    assert.equal(nba.powerGate.passed, false);
     assert.equal(uecl.label, "THIN");
     assert.equal(uecl.reliable, false);
+    assert.equal(rel.minGames, 5, "explicit minGames option is respected");
+    assert.equal(BR.perLeagueReliability(rows).minGames, 30, "default count floor is 30 games, not 5");
+    assert.match(rel.labelRule, /power/i);
     const bin = nba.bins.find(b => b.n > 0);
     assert.ok(bin.ciLow <= bin.observed && bin.observed <= bin.ciHigh);
     assert.ok(bin.ciHigh <= 1);
+    const poweredRows = Array.from({ length: 40 }, (_, i) => ({ league: "EPL", sport: "soccer", pred: i % 2 ? 0.7 : 0.3, outcome: i % 2 }));
+    const powered = BR.perLeagueReliability(poweredRows, { minGames: 30, targetBrierEffect: 0.5 });
+    assert.equal(powered.leagues[0].powerGate.passed, true);
+    assert.equal(powered.leagues[0].label, "OK");
   });
 });
 
@@ -183,7 +201,11 @@ describe("Real risk sizing and bankroll Monte Carlo", () => {
     assert.ok(high.shrinkWeight > 0);
     assert.ok(low.pSizing > high.pSizing, "lower uncertainty must shrink less");
     assert.ok(high.kellyPct >= 0 && high.kellyPct < low.kellyPct);
-    assert.equal(high.tailLossEstimate, -high.kellyPct, "single-bet worst case is the stake");
+    assert.equal("tailLossEstimate" in high, false, "stale duplicate tail-loss field is removed; stake is the worst case");
+    assert.equal(high.marketProb, 0.5, "explicit market probability must be used");
+    const defaultMult = BM.quantKellySizing(0.75, -110, 0.12);
+    const explicitMult = BM.quantKellySizing(0.75, -110, 0.12, 0.25);
+    assert.equal(defaultMult.kellyPct, explicitMult.kellyPct, "default Kelly multiplier must be 0.25");
     const biased = BM.quantKellySizing(0.75, -110, 0.12, 0.25, 0.52);
     assert.ok(biased.pSizing < BM.shrinkProbabilityTowardMarket(0.75, 0.75, 0.12).pShrunk);
   });
@@ -290,8 +312,18 @@ describe("Frozen pregame forward test", () => {
     assert.equal(c[0].predictionAt, now);
     assert.equal(c[0].sourceQuoteAt, now - 1000);
     assert.equal(c[1].eventId, "noquote");
-    assert.equal(c[1].sourceQuoteAt, now, "unverified scoreboard quote uses observation time at capture");
+    assert.equal(c[1].sourceQuoteAt, null, "unverified scoreboard quote must not claim a provider timestamp");
     assert.match(c[1].source, /observed at capture/);
+    const unverifiedFreeze = FT.createFreeze(c[1], { now });
+    assert.equal(unverifiedFreeze.ok, true);
+    assert.equal(unverifiedFreeze.record.quote.providerTimestamp, null);
+    assert.equal(unverifiedFreeze.record.quote.providerTimeVerified, false);
+    const unverifiedLog = FT.createLog({ params: FT.freezeParams({}), now });
+    FT.appendCandidates(unverifiedLog, [c[1]], { now });
+    const uGames = [{ id: "noquote", completed: true, homeScore: 27, awayScore: 20, endTimestamp: now + 7200000 }];
+    const uBundle = FT.buildAuditBundle(unverifiedLog, uGames, {}, {}, { now: now + 7200000 });
+    assert.equal(uBundle.evaluation.accepted, 0, "unverified provider time must fail the audit evaluator");
+    assert.ok(uBundle.evaluation.rejected.some(r => (r.reasons || []).includes("unknown-or-invalid-provider-time")));
   });
 });
 
@@ -332,22 +364,45 @@ describe("Richer inputs: xG and basketball play-by-play", () => {
     assert.equal(fb.empiricalPacePossessions, fb.basketballPlayByPlay.pacePossessions);
   });
 
-  it("records richInputsUsed and modelOnlyProbHome in simulation results", () => {
+  it("uses only prior completed-game rolling rich inputs, never the target game's own summary", () => {
     const eng = loadEngineSandbox();
     eng.QE.resetEngine();
-    const soccerSim = eng.QE.runEnsembleSimulationForMatchup({
+    eng.state.scores = [];
+    const T0 = 1900000000000;
+    const soccerArgs = {
       awayName: "Arsenal", homeName: "Chelsea", sportCat: "soccer", leagueCode: "EPL", baseProbHome: 0.45,
-      gameObj: { id: "s-xg", advancedSummary: { homeExpectedGoals: 2.1, awayExpectedGoals: 0.7, xgSource: "ESPN boxscore" } }
-    });
+      gameObj: { id: "s-xg", startTimestamp: T0 + 86400000, advancedSummary: { homeExpectedGoals: 9, awayExpectedGoals: 9, xgSource: "same-game leak" } }
+    };
+    const noHistory = eng.QE.runEnsembleSimulationForMatchup(soccerArgs);
+    assert.equal(noHistory.richInputsUsed.soccerExpectedGoals, false, "target game's own advancedSummary must be ignored");
+    eng.state.scores = [
+      { id: "prior-1", sport: "soccer", league: "EPL", completed: true, home: "Chelsea", away: "Spurs", startTimestamp: T0, advancedSummary: { homeExpectedGoals: 2.1, awayExpectedGoals: 0.7, xgSource: "ESPN boxscore" } },
+      { id: "prior-2", sport: "soccer", league: "EPL", completed: true, home: "Everton", away: "Arsenal", startTimestamp: T0, advancedSummary: { homeExpectedGoals: 1.0, awayExpectedGoals: 1.8, xgSource: "ESPN boxscore" } },
+      { id: "future-leak", sport: "soccer", league: "EPL", completed: true, home: "Chelsea", away: "Arsenal", startTimestamp: T0 + 2 * 86400000, advancedSummary: { homeExpectedGoals: 4.0, awayExpectedGoals: 4.0, xgSource: "future leak" } }
+    ];
+    const soccerSim = eng.QE.runEnsembleSimulationForMatchup(soccerArgs);
     assert.equal(soccerSim.richInputsUsed.soccerExpectedGoals, true);
-    assert.equal(soccerSim.richInputsUsed.xgSource, "ESPN boxscore");
+    assert.equal(soccerSim.richInputsUsed.pregameOnly, true);
+    assert.equal(soccerSim.richInputsUsed.source, "soccer-pregame-rolling-xg");
+    assert.match(soccerSim.richInputsUsed.xgSource, /prior-game/);
+    assert.equal(soccerSim.richInputsUsed.gamesUsed.home, 1, "later completed games must not leak into pregame inputs");
+    assert.equal(soccerSim.richInputsUsed.gamesUsed.away, 1, "later completed games must not leak into pregame inputs");
     assert.ok(Number.isFinite(soccerSim.modelOnlyProbHome));
+    assert.ok(Number.isFinite(soccerSim.posteriorSd) && soccerSim.posteriorSd >= 0.02 && soccerSim.posteriorSd <= 0.20);
+
+    eng.state.scores = [
+      { id: "bp-1", sport: "basketball", league: "NBA", completed: true, home: "Celtics", away: "Knicks", startTimestamp: T0, advancedSummary: { basketballPlayByPlay: { pacePossessions: 116 }, empiricalPacePossessions: 116 } },
+      { id: "bp-2", sport: "basketball", league: "NBA", completed: true, home: "Heat", away: "Lakers", startTimestamp: T0, advancedSummary: { basketballPlayByPlay: { pacePossessions: 108 }, empiricalPacePossessions: 108 } }
+    ];
     const bballSim = eng.QE.runEnsembleSimulationForMatchup({
       awayName: "Lakers", homeName: "Celtics", sportCat: "basketball", leagueCode: "NBA", baseProbHome: 0.55, spreadNum: -4.5,
-      gameObj: { id: "b-pbp", advancedSummary: { basketballPlayByPlay: { pacePossessions: 116 }, empiricalPacePossessions: 116 } }
+      gameObj: { id: "b-pbp", startTimestamp: T0 + 86400000, advancedSummary: { basketballPlayByPlay: { pacePossessions: 60 }, empiricalPacePossessions: 60 } }
     });
     assert.equal(bballSim.richInputsUsed.basketballPlayByPlay, true);
-    assert.equal(bballSim.richInputsUsed.source, "basketball-play-by-play");
+    assert.equal(bballSim.richInputsUsed.pregameOnly, true);
+    assert.equal(bballSim.richInputsUsed.source, "basketball-pregame-rolling-pace");
+    assert.equal(bballSim.richInputsUsed.gamesUsed.home, 1);
+    assert.equal(bballSim.richInputsUsed.gamesUsed.away, 1);
     assert.ok(Number.isFinite(bballSim.modelOnlyProbHome));
   });
 });
@@ -438,6 +493,12 @@ describe("Dashboard research UI and forward log capture", () => {
     assert.equal(state.forwardLog.records.length, 1);
     assert.equal(sandbox.ForwardTest.verifyLog(state.forwardLog).valid, true);
     assert.ok(app.storage.getItem("sa_forward_predictions_v1").includes("fwd-ui-1"), "forward log must persist locally");
+    const frozen = state.forwardLog.paramsFrozen;
+    assert.ok(Number.isFinite(frozen.calibrationTemp) && Number.isFinite(frozen.calibrationBias), "freeze must record active calibration temp and bias");
+    assert.match(frozen.engineFingerprint || "", /^[0-9a-f]{64}$/, "freeze must record a SHA-256 engine code fingerprint");
+    assert.equal(sandbox.AppUiResearch.capture(now), 0, "same game must not append twice");
+    assert.equal(state.forwardLog.records.length, 1);
+    assert.equal((state.terminalLogs || []).some(l => /duplicate-game-decision/.test(String(l && l.message || ""))), false, "routine refresh must not warn about already-frozen games");
 
     const kickoff = state.forwardLog.records[0].kickoffAt;
     state.scores = [{ id: "fwd-ui-1", completed: true, statusState: "post", homeScore: 110, awayScore: 101, endTimestamp: kickoff + 7200000 }];

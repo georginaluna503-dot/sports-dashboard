@@ -145,7 +145,7 @@
     return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
   }
 
-  function adjustKellyWithLedger(rawKellyPct, prob, odds, adj, posteriorSd = 0.035) {
+  function adjustKellyWithLedger(rawKellyPct, prob, odds, adj, posteriorSd = 0.035, marketProb = null) {
     if (!Number.isFinite(rawKellyPct) || rawKellyPct <= 0) return 0;
     const haircut = Math.max(0, Number(adj?.edgeHaircutProb) || 0);
     const dampRaw = Number(adj?.kellyMultiplierDampener);
@@ -159,7 +159,7 @@
     const rawEdge = prob * b - (1 - prob);
     const netEdge = rawEdge - haircut;
     const pAdj = clampProb((netEdge + 1) / (b + 1));
-    const sized = quantKellySizing(pAdj, odds, posteriorSd, state.settings.kellyMult);
+    const sized = quantKellySizing(pAdj, odds, posteriorSd, state.settings.kellyMult, marketProb);
     const adjusted = Math.max(0, sized.kellyPct * dampener);
     return Number(Math.min(rawKellyPct, adjusted).toFixed(2));
   }
@@ -618,16 +618,17 @@
     const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
     const mlLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["moneyline", "ml", "market"]);
     const spreadLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["spread", "market"]);
-    const mlKellyRaw = (hasMlLine && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, 0.035, state.settings.kellyMult).kellyPct : 0;
-    const mlKelly = adjustKellyWithLedger(mlKellyRaw, mlRecProb, mlRecOdds, mlLedgerAdj, 0.035);
+    const simPosteriorSd = Number.isFinite(Number(sim.posteriorSd)) ? clamp(Number(sim.posteriorSd), 0.02, 0.20) : 0.035;
+    const mlKellyRaw = (hasMlLine && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0;
+    const mlKelly = adjustKellyWithLedger(mlKellyRaw, mlRecProb, mlRecOdds, mlLedgerAdj, simPosteriorSd, mlNoVig);
     const bestIsSpread = hasSpreadLine && (!hasMlLine || spEv > mlEv);
     const bestEdgePct = bestIsSpread ? (spRecProb - spRecNoVig) * 100 : (hasMlLine ? (mlRecProb - mlNoVig) * 100 : -99);
     const bestEv = hasSpreadLine ? (hasMlLine ? Math.max(mlEv, spEv) : spEv) : (hasMlLine ? mlEv : -99);
     const bestLedgerAdj = bestIsSpread ? spreadLedgerAdj : mlLedgerAdj;
     const bestKellyRaw = bestIsSpread
-      ? quantKellySizing(spRecProb, spRecOdds, 0.035, state.settings.kellyMult).kellyPct
-      : (hasMlLine ? quantKellySizing(mlRecProb, mlRecOdds, 0.035, state.settings.kellyMult).kellyPct : 0);
-    const bestKelly = adjustKellyWithLedger(bestKellyRaw, bestIsSpread ? spRecProb : mlRecProb, bestIsSpread ? spRecOdds : mlRecOdds, bestLedgerAdj, 0.035);
+      ? quantKellySizing(spRecProb, spRecOdds, simPosteriorSd, state.settings.kellyMult, spRecNoVig).kellyPct
+      : (hasMlLine ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0);
+    const bestKelly = adjustKellyWithLedger(bestKellyRaw, bestIsSpread ? spRecProb : mlRecProb, bestIsSpread ? spRecOdds : mlRecOdds, bestLedgerAdj, simPosteriorSd, bestIsSpread ? spRecNoVig : mlNoVig);
 
     const mlOverroundPct = hasMlLine ? Number(((impliedProb(effAwayMl) + impliedProb(effHomeMl) + (soccer3Way ? impliedProb(drawMlVal) : 0) - 1) * 100).toFixed(1)) : 0;
     const highVigWarning = hasMlLine && mlOverroundPct > 12;
@@ -701,7 +702,7 @@
       spreadConsensusMeta: spreadConsensus ? { synthetic: false, verifiedObserved: true, bookCount: spreadConsensus.bookCount, marketDispersionSd: spreadConsensus.marketDispersionSd, sourceQuoteAt: spreadConsensus.sourceQuoteAt ?? null, quoteSkewMs: spreadConsensus.quoteSkewMs ?? null, label: spreadConsensus.label, shortLabel: spreadConsensus.shortLabel } : null,
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
-      sim, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
+      sim, posteriorSd: simPosteriorSd, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
       effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
@@ -723,7 +724,9 @@
     const list = Array.isArray(gamesList) ? gamesList : [];
     for (const g of list) {
       if (!g) continue;
-      mix(`${g.id || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0};`);
+      const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
+      const advSig = adv ? `${adv.homeExpectedGoals ?? ""},${adv.awayExpectedGoals ?? ""},${adv.xgSource ?? ""},${adv.basketballPlayByPlay?.pacePossessions ?? adv.empiricalPacePossessions ?? ""},${adv.homeShotQualityXgProxy ?? ""},${adv.awayShotQualityXgProxy ?? ""}` : "";
+      mix(`${g.id || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0}|${advSig};`);
       const books = Array.isArray(g.allOdds) ? g.allOdds : [];
       for (const b of books) {
         if (!b) continue;
@@ -766,7 +769,7 @@
         team: bestIsSpread ? m.spRecTeam : m.mlRecTeam,
         prob: bestIsSpread ? m.spRecProb : m.mlRecProb,
         odds: bestIsSpread ? m.spRecOdds : m.mlRecOdds,
-        ev: m.bestEv / 100, posteriorSd: 0.035,
+        ev: m.bestEv / 100, posteriorSd: Number.isFinite(Number(m.posteriorSd)) ? Number(m.posteriorSd) : 0.035,
         quoteAgeMin: m.quoteAgeMin,
         sizingEligible: true,
         liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(m.bookCount) || 1)))

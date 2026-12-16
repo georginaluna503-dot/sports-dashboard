@@ -184,10 +184,124 @@
 
   function buildMatchupCacheKey({
     sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
-    parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch
+    parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch, pregameAdv
   }) {
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
-    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}|${Number(rosterScratch.eloDeltaHome) || 0}`;
+    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${_cacheContentSignature()}|${(state.betBetterPredictions || []).length}|${simTrials}:${mcTrials}|${gameObj?.id || ""}|${Number(rosterScratch.eloDeltaHome) || 0}|${pregameAdv && pregameAdv.signature ? pregameAdv.signature : "no-pregame-adv"}`;
+  }
+
+  function teamIdentityKeys(names) {
+    const out = new Set();
+    for (const raw of (Array.isArray(names) ? names : [names])) {
+      if (raw === null || raw === undefined) continue;
+      const s = String(raw).trim();
+      if (!s) continue;
+      const c = canonicalTeamKey(s);
+      if (c) out.add(c);
+      const n = normalizeTeamKey(s);
+      if (n) out.add(n);
+    }
+    return out;
+  }
+  function identityKeysOverlap(a, b) {
+    for (const k of a) if (b.has(k)) return true;
+    return false;
+  }
+  function isCompletedScoreGame(g) {
+    if (!g || typeof g !== "object") return false;
+    if (g.completed === true) return true;
+    const st = String(g.statusState || g.status || "").toLowerCase();
+    return st === "post" || st === "final" || st === "completed" || /\b(final|completed)\b/.test(st);
+  }
+  /**
+   * Build pregame rolling rich inputs from completed games only. Only games
+   * that finished before the target kickoff count, so no same-game boxscore or
+   * play-by-play can leak into the prediction.
+   */
+  function computePregameRollingAdvanced({ awayName, homeName, sportCat, leagueCode, gameObj, scores }) {
+    const empty = { soccer: null, basketball: null, signature: "none" };
+    if (sportCat !== "soccer" && sportCat !== "basketball") return empty;
+    const list = Array.isArray(scores) ? scores : [];
+    const targetId = gameObj?.id === null || gameObj?.id === undefined ? "" : String(gameObj.id);
+    const targetTsRaw = Number(gameObj?.startTimestamp ?? gameObj?.dateMs ?? gameObj?.kickoffAt);
+    const targetTs = Number.isFinite(targetTsRaw) && targetTsRaw > 0 ? targetTsRaw : null;
+    if (targetTs === null) return empty;
+    const homeKeys = teamIdentityKeys([homeName, gameObj?.homeFull, gameObj?.home, gameObj?.homeTeam]);
+    const awayKeys = teamIdentityKeys([awayName, gameObj?.awayFull, gameObj?.away, gameObj?.awayTeam]);
+    if (!homeKeys.size || !awayKeys.size) return empty;
+    const targetLeague = String(leagueCode || gameObj?.league || "").toLowerCase();
+    const homeSamples = { xgFor: [], xgAgainst: [], pace: [] };
+    const awaySamples = { xgFor: [], xgAgainst: [], pace: [] };
+    const prior = [];
+    for (const g of list) {
+      if (!g || typeof g !== "object") continue;
+      if (targetId && String(g.id ?? g.espnEventId ?? "") === targetId) continue;
+      if (!isCompletedScoreGame(g)) continue;
+      const tsRaw = Number(g.startTimestamp ?? g.dateMs ?? g.completedAt ?? g.endTimestamp);
+      const ts = Number.isFinite(tsRaw) && tsRaw > 0 ? tsRaw : null;
+      if (ts === null || ts >= targetTs) continue;
+      if (g.sport && String(g.sport).toLowerCase() !== sportCat) continue;
+      if (g.league && targetLeague && String(g.league).toLowerCase() !== targetLeague) continue;
+      const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
+      if (!adv) continue;
+      prior.push({ g, adv, ts });
+    }
+    prior.sort((a, b) => b.ts - a.ts);
+    const maxGames = 10;
+    for (const item of prior) {
+      const g = item.g, adv = item.adv;
+      const gHome = teamIdentityKeys([g.homeFull, g.home, g.homeTeam, g.homeName]);
+      const gAway = teamIdentityKeys([g.awayFull, g.away, g.awayTeam, g.awayName]);
+      const matchesHome = identityKeysOverlap(homeKeys, gHome);
+      const matchesAway = identityKeysOverlap(awayKeys, gAway);
+      const targetHomeAsAway = identityKeysOverlap(homeKeys, gAway);
+      const targetAwayAsHome = identityKeysOverlap(awayKeys, gHome);
+      if (sportCat === "soccer") {
+        const xgH = Number(adv.homeExpectedGoals), xgA = Number(adv.awayExpectedGoals);
+        if (!Number.isFinite(xgH) || !Number.isFinite(xgA) || xgH < 0 || xgA < 0) continue;
+        if (matchesHome && homeSamples.xgFor.length < maxGames) { homeSamples.xgFor.push(xgH); homeSamples.xgAgainst.push(xgA); }
+        if (targetHomeAsAway && homeSamples.xgFor.length < maxGames) { homeSamples.xgFor.push(xgA); homeSamples.xgAgainst.push(xgH); }
+        if (matchesAway && awaySamples.xgFor.length < maxGames) { awaySamples.xgFor.push(xgA); awaySamples.xgAgainst.push(xgH); }
+        if (targetAwayAsHome && awaySamples.xgFor.length < maxGames) { awaySamples.xgFor.push(xgH); awaySamples.xgAgainst.push(xgA); }
+      } else {
+        const paceRaw = adv.basketballPlayByPlay && adv.basketballPlayByPlay.pacePossessions !== undefined
+          ? Number(adv.basketballPlayByPlay.pacePossessions) : Number(adv.empiricalPacePossessions);
+        if (!Number.isFinite(paceRaw) || paceRaw <= 30 || paceRaw >= 160) continue;
+        if ((matchesHome || targetHomeAsAway) && homeSamples.pace.length < maxGames) homeSamples.pace.push(paceRaw);
+        if ((matchesAway || targetAwayAsHome) && awaySamples.pace.length < maxGames) awaySamples.pace.push(paceRaw);
+      }
+    }
+    const mean = (arr) => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
+    if (sportCat === "soccer") {
+      if (homeSamples.xgFor.length && awaySamples.xgFor.length) {
+        const homeFor = mean(homeSamples.xgFor), homeAgainst = mean(homeSamples.xgAgainst);
+        const awayFor = mean(awaySamples.xgFor), awayAgainst = mean(awaySamples.xgAgainst);
+        const nEff = Math.min(homeSamples.xgFor.length, awaySamples.xgFor.length);
+        const weight = clamp(nEff / (nEff + 6), 0, 0.4);
+        const soccer = {
+          homeXg: 0.5 * (homeFor + awayAgainst),
+          awayXg: 0.5 * (awayFor + homeAgainst),
+          homeXgFor: homeFor, homeXgAgainst: homeAgainst,
+          awayXgFor: awayFor, awayXgAgainst: awayAgainst,
+          homeGames: homeSamples.xgFor.length, awayGames: awaySamples.xgFor.length,
+          weight, source: "pregame-rolling-xg"
+        };
+        return { soccer, basketball: null, signature: `soc:${homeFor.toFixed(3)},${homeAgainst.toFixed(3)},${awayFor.toFixed(3)},${awayAgainst.toFixed(3)},${homeSamples.xgFor.length},${awaySamples.xgFor.length}` };
+      }
+    } else {
+      if (homeSamples.pace.length && awaySamples.pace.length) {
+        const homePace = mean(homeSamples.pace), awayPace = mean(awaySamples.pace);
+        const pace = 0.5 * (homePace + awayPace);
+        const nEff = Math.min(homeSamples.pace.length, awaySamples.pace.length);
+        const weight = clamp(nEff / (nEff + 6), 0, 0.4);
+        const basketball = {
+          pace, homePace, awayPace, homeGames: homeSamples.pace.length, awayGames: awaySamples.pace.length,
+          weight, source: "pregame-rolling-pace"
+        };
+        return { soccer: null, basketball, signature: `bb:${homePace.toFixed(2)},${awayPace.toFixed(2)},${homeSamples.pace.length},${awaySamples.pace.length}` };
+      }
+    }
+    return empty;
   }
 
   function resolveTeamStrengthContext({
@@ -715,9 +829,10 @@
     const rosterScratch = typeof computeRosterScratchEloDelta === "function"
       ? computeRosterScratchEloDelta(sportCat, awayName, homeName)
       : { eloDeltaHome: 0, spreadDeltaHome: 0, awayScratches: 0, homeScratches: 0 };
+    const pregameAdv = computePregameRollingAdvanced({ awayName, homeName, sportCat, leagueCode, gameObj, scores: state.scores });
     const simCacheKey = buildMatchupCacheKey({
       sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
-      parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch
+      parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch, pregameAdv
     });
     if (matchupSimCache.has(simCacheKey)) {
       _cacheStats.hits++;
@@ -742,8 +857,7 @@
 
     let sportModelProbHome, dcLamH = null, dcLamA = null, mcRho = null, dcOverProb = null, dcUnderProb = null, dcDrawProb = null, soccerModels = null, tennisDetail = null;
     let effSimMargin = lockedExpectedMargin, simProjTotal = projTotal, tennisFormat = null;
-    const advSummary = gameObj && gameObj.advancedSummary && typeof gameObj.advancedSummary === "object" ? gameObj.advancedSummary : null;
-    const richInputsUsed = { soccerExpectedGoals: false, basketballPlayByPlay: false, xgSource: null, source: null };
+    const richInputsUsed = { soccerExpectedGoals: false, basketballPlayByPlay: false, xgSource: null, source: null, gamesUsed: null, pregameOnly: true };
 
     if (sportCat === "tennis") {
       const tennis = resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj });
@@ -764,15 +878,17 @@
           leagueKey: gameObj?.league || leagueCode || ""
         });
         dcLamH = lambs.lamH; dcLamA = lambs.lamA;
-        const xgH = advSummary ? Number(advSummary.homeExpectedGoals) : NaN;
-        const xgA = advSummary ? Number(advSummary.awayExpectedGoals) : NaN;
-        if (Number.isFinite(xgH) && Number.isFinite(xgA) && xgH >= 0 && xgA >= 0 && (xgH + xgA) > 0) {
-          // Blend real ESPN expected-goals data into the Dixon-Coles team lambdas.
-          dcLamH = clamp(0.5 * dcLamH + 0.5 * xgH, 0.2, 4.2);
-          dcLamA = clamp(0.5 * dcLamA + 0.5 * xgA, 0.2, 4.2);
+        const preSoccer = pregameAdv.soccer;
+        if (preSoccer && preSoccer.weight > 0) {
+          // Blend prior completed-game rolling xG (never this game's boxscore) into Dixon-Coles lambdas.
+          const w = preSoccer.weight;
+          dcLamH = clamp((1 - w) * dcLamH + w * preSoccer.homeXg, 0.2, 4.2);
+          dcLamA = clamp((1 - w) * dcLamA + w * preSoccer.awayXg, 0.2, 4.2);
           richInputsUsed.soccerExpectedGoals = true;
-          richInputsUsed.xgSource = advSummary.xgSource || "ESPN boxscore";
-          richInputsUsed.source = "soccer-xg";
+          richInputsUsed.xgSource = "ESPN prior-game boxscores (rolling)";
+          richInputsUsed.gamesUsed = { home: preSoccer.homeGames, away: preSoccer.awayGames };
+          richInputsUsed.xgWeight = Number(w.toFixed(4));
+          richInputsUsed.source = "soccer-pregame-rolling-xg";
         }
         const rhoDC = (lambs.rho !== null && lambs.rho !== undefined && Number.isFinite(Number(lambs.rho)))
           ? Number(lambs.rho)
@@ -807,14 +923,15 @@
       sportModelProbHome = bb.sportModelProbHome;
       effSimMargin = bb.effSimMargin;
       simProjTotal = bb.projTotal;
-      const bbPbp = advSummary && advSummary.basketballPlayByPlay && typeof advSummary.basketballPlayByPlay === "object" ? advSummary.basketballPlayByPlay : null;
-      const bbPace = bbPbp && Number.isFinite(Number(bbPbp.pacePossessions)) ? Number(bbPbp.pacePossessions) : (advSummary && Number.isFinite(Number(advSummary.empiricalPacePossessions)) ? Number(advSummary.empiricalPacePossessions) : null);
-      if (bbPace !== null && bbPace > 30 && bbPace < 160) {
-        // Real play-by-play/boxscore pace shifts the projected total modestly.
-        const paceFactor = clamp(bbPace / 100, 0.75, 1.30);
-        simProjTotal = clamp(simProjTotal * (0.75 + 0.25 * paceFactor), Math.max(120, simProjTotal * 0.75), Math.min(320, simProjTotal * 1.25));
+      const preBb = pregameAdv.basketball;
+      if (preBb && preBb.weight > 0) {
+        // Prior completed-game pace (never this game's play-by-play) shifts the projected total modestly.
+        const shift = clamp((preBb.pace / 100 - 1) * preBb.weight * 0.5, -0.06, 0.06);
+        simProjTotal = clamp(simProjTotal * (1 + shift), Math.max(120, simProjTotal * 0.80), Math.min(320, simProjTotal * 1.20));
         richInputsUsed.basketballPlayByPlay = true;
-        richInputsUsed.source = bbPbp ? "basketball-play-by-play" : "basketball-boxscore-pace";
+        richInputsUsed.gamesUsed = { home: preBb.homeGames, away: preBb.awayGames };
+        richInputsUsed.paceWeight = Number(preBb.weight.toFixed(4));
+        richInputsUsed.source = "basketball-pregame-rolling-pace";
       }
     } else if (sportCat === "football") {
       sportModelProbHome = resolveFootballModel({
@@ -884,6 +1001,9 @@
     });
 
     const subModels = [effBaseProbHome, eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
+    const modelComponents = [eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
+    const modelDispersion = Math.sqrt(modelComponents.reduce((acc, p) => acc + Math.pow(p - ensembleHome, 2), 0) / modelComponents.length);
+    const posteriorSd = Number(clamp(Math.max(0.02, modelDispersion), 0.02, 0.20).toFixed(4));
     const favoredHome = ensembleHome >= 0.5;
     const aligned = subModels.filter(p => (p >= 0.5) === favoredHome).length;
     const dispersion = Math.sqrt(subModels.reduce((acc, p) => acc + Math.pow(p - ensembleHome, 2), 0) / subModels.length);
@@ -897,7 +1017,7 @@
       rawAway: scores.rawAway, rawHome: scores.rawHome,
       expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal,
       totalSigma: base.totalSigma,       probHome: ensembleHome, probAway: ensembleAway,
-      modelOnlyProbHome: modelCalibrated,
+      modelOnlyProbHome: modelCalibrated, posteriorSd, pregameRichInputs: pregameAdv.signature,
       richInputsUsed,
       probHomeSemantics: sportCat === "soccer" ? "EXPECTED_POINTS_SHARE" : "WIN_PROBABILITY",
       dcOverProb, dcUnderProb, dcDrawProb, soccerModels, tennis: tennisDetail, tennisFormat,

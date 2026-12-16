@@ -11,42 +11,25 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./stats-utils.js"));
   else root.ModelGovernance = factory(root.StatsUtils);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(SU) {
   "use strict";
-
-  const SU = _SU || {
-    clampProb: p => (Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5),
-    logit: p => { const c = Math.min(0.9985, Math.max(0.0015, Number.isFinite(p) ? p : 0.5)); return Math.log(c / (1 - c)); },
-    sigmoid: z => Math.min(0.9985, Math.max(0.0015, 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z)))))),
-    finite: v => { if (v === null || v === undefined || v === "" || typeof v === "boolean") return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
-  };
+  if (!SU || typeof SU.ece !== "function" || typeof SU.pairedDiffCi !== "function") {
+    throw new Error("model-governance.js requires stats-utils.js");
+  }
   const { clampProb, logit, sigmoid, finite } = SU;
-  const brier = (y, p) => (clampProb(p) - y) * (clampProb(p) - y);
-  const logLoss = (y, p) => { const c = clampProb(p); return -(y * Math.log(c) + (1 - y) * Math.log(1 - c)); };
+  const brier = (y, p) => SU.brier(y, p);
+  const logLoss = (y, p) => SU.logLoss(y, p);
+  const ece = (preds, ys, bins = 10) => SU.ece(preds, ys, bins);
   function nf(v) { const n = finite(v); return n !== null && n > 0 && n < 1 ? n : null; }
 
+  // Default blend weights follow the production 25% model / 75% market anchor.
   const DEFAULT_CANDIDATES = Object.freeze([
-    { id: "market_anchor", label: "Market Anchor (35% model)", blendWeight: 0.35, shrinkToMarket: 0, calibration: "none" },
-    { id: "balanced_shrunk", label: "Balanced Shrunk (55% model, 10% shrink)", blendWeight: 0.55, shrinkToMarket: 0.10, calibration: "none" },
-    { id: "model_heavy", label: "Model Heavy (80% model)", blendWeight: 0.80, shrinkToMarket: 0, calibration: "none" },
-    { id: "calibrated_65", label: "Calibrated 65% (Platt on train)", blendWeight: 0.65, shrinkToMarket: 0, calibration: "fit" }
+    { id: "market_anchor", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
+    { id: "balanced_shrunk", label: "Balanced Shrunk (25% model, 10% shrink)", blendWeight: 0.25, shrinkToMarket: 0.10, calibration: "none" },
+    { id: "model_balanced", label: "Model Balanced (35% model)", blendWeight: 0.35, shrinkToMarket: 0, calibration: "none" },
+    { id: "calibrated_25", label: "Calibrated 25% (Platt on train)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "fit" }
   ]);
-  const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (65% model)", blendWeight: 0.65, shrinkToMarket: 0, calibration: "none" });
-
-  function ece(preds, ys, bins = 10) {
-    if (!SU.ece) {
-      if (!preds.length || preds.length !== ys.length) return null;
-      const acc = Array.from({ length: bins }, () => ({ n: 0, p: 0, y: 0 }));
-      for (let i = 0; i < preds.length; i++) {
-        const b = acc[Math.min(bins - 1, Math.floor(clampProb(preds[i]) * bins))];
-        b.n++; b.p += clampProb(preds[i]); b.y += ys[i];
-      }
-      let out = 0;
-      for (const b of acc) if (b.n > 0) out += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
-      return Number(out.toFixed(4));
-    }
-    return SU.ece(preds, ys, bins);
-  }
+  const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (25% model)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "none" });
 
   function normalizeRows(input) {
     const rows = Array.isArray(input) ? input : (input && Array.isArray(input.rows) ? input.rows : []);
@@ -85,7 +68,7 @@
     if (pM === null && pMod === null) return null;
     if (pM === null) return logit(pMod);
     if (pMod === null) return logit(pM);
-    const w = Math.min(1, Math.max(0, finite(cand.blendWeight) ?? 0.65));
+    const w = Math.min(1, Math.max(0, finite(cand.blendWeight) ?? 0.25));
     const blended = (1 - w) * logit(pM) + w * logit(pMod);
     const shrink = Math.min(0.9, Math.max(0, finite(cand.shrinkToMarket) ?? 0));
     return shrink > 0 ? (1 - shrink) * blended + shrink * logit(pM) : blended;
@@ -164,38 +147,16 @@
       if (!inc) continue;
       diffs.push(logLoss(h.row.homeWon, inc.p) - logLoss(h.row.homeWon, h.p));
     }
-    const n = diffs.length;
-    if (!n) return { n: 0, meanImprovement: null, se: null, tStat: null, pValue: null, ci95: [null, null] };
-    const mean = diffs.reduce((s, v) => s + v, 0) / n;
-    let ss = 0;
-    for (const v of diffs) ss += (v - mean) * (v - mean);
-    const sd = n > 1 ? Math.sqrt(ss / (n - 1)) : 0;
-    const se = n > 0 ? sd / Math.sqrt(n) : null;
-    const tStat = se && se > 1e-12 ? mean / se : null;
-    const pValue = tStat === null ? (n && mean > 0 ? 0 : 1) : 0.5 * (1 - erf(Math.abs(tStat) / Math.SQRT2));
-    const crit = n <= 31 ? (requireT95(n - 1)) : 1.959963984540054;
-    const half = crit * (se || 0);
+    const ci = SU.pairedDiffCi(diffs);
+    if (!ci.n) return { n: 0, meanImprovement: null, se: null, tStat: null, pValue: null, ci95: [null, null] };
     return {
-      n,
-      meanImprovement: Number(mean.toFixed(5)),
-      se: Number((se || 0).toFixed(5)),
-      tStat: tStat === null ? null : Number(tStat.toFixed(3)),
-      pValue: Number(pValue.toFixed(5)),
-      ci95: [Number((mean - half).toFixed(5)), Number((mean + half).toFixed(5))]
+      n: ci.n,
+      meanImprovement: ci.mean === null ? null : Number(ci.mean.toFixed(5)),
+      se: ci.se === null ? null : Number(ci.se.toFixed(5)),
+      tStat: ci.tStat === null ? null : Number(ci.tStat.toFixed(3)),
+      pValue: ci.pValue === null ? (ci.n && ci.mean > 0 ? 0 : 1) : Number(ci.pValue.toFixed(5)),
+      ci95: ci.ci95.map(v => v === null ? null : Number(v.toFixed(5)))
     };
-  }
-
-  function erf(x) {
-    const sign = x < 0 ? -1 : 1;
-    const ax = Math.abs(x);
-    const t = 1 / (1 + 0.3275911 * ax);
-    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
-    return sign * y;
-  }
-  function requireT95(df) {
-    const T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
-    const d = Math.floor(df);
-    return d >= 1 && d <= 30 ? T95[d - 1] : 1.959963984540054;
   }
 
   // Benjamini-Hochberg adjusted q-values; input array of {id, pValue}.
@@ -283,6 +244,7 @@
   return Object.freeze({
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,
+    DEFAULT_MODEL_WEIGHT: 0.25,
     normalizeRows,
     splitChronological,
     fitPlatt,

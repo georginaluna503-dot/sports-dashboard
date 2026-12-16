@@ -1925,17 +1925,7 @@
     }
     const calcEce = (preds, outs, numBins = 10) => {
       if (!Array.isArray(preds) || !preds.length || !Array.isArray(outs) || preds.length !== outs.length) return null;
-      const bins = Array.from({ length: numBins }, () => ({ n: 0, p: 0, y: 0 }));
-      for (let i = 0; i < preds.length; i++) {
-        const p = clampProb(preds[i]);
-        const b = bins[Math.min(numBins - 1, Math.floor(p * numBins))];
-        b.n++; b.p += p; b.y += outs[i];
-      }
-      let eceVal = 0;
-      for (const b of bins) {
-        if (b.n > 0) eceVal += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
-      }
-      return Number(eceVal.toFixed(4));
+      return SU.ece(preds, outs, numBins);
     };
     const wfEce = calcEce(wfModelPreds, wfOutcomes);
     const wfMarketEce = calcEce(wfMarketPreds, wfMarketOutcomes);
@@ -1960,7 +1950,7 @@
     const separateBacktests = BR && typeof BR.evaluateSeparateBacktests === "function" ? BR.evaluateSeparateBacktests(separateRows, { weight: modelWeightUsed }) : null;
     const leagueWeightFit = BR && typeof BR.fitLeagueBlendWeights === "function" ? BR.fitLeagueBlendWeights(separateRows, {}) : null;
     const leagueReliability = BR && typeof BR.perLeagueReliability === "function"
-      ? BR.perLeagueReliability(separateRows.filter(r => r.marketProb !== null).map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 5 })
+      ? BR.perLeagueReliability(separateRows.filter(r => r.marketProb !== null).map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 30, targetBrierEffect: 0.01 })
       : { leagues: [] };
     const soccerBacktest = BR && typeof BR.runSoccerThreeWayBacktest === "function" ? BR.runSoccerThreeWayBacktest(completed, {}) : null;
     return {

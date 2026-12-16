@@ -36,6 +36,7 @@
     if (s.engineVersion !== undefined) params.engineVersion = String(s.engineVersion);
     if (s.calibrationTemp !== undefined && SU.finite(s.calibrationTemp) !== null) params.calibrationTemp = Number(s.calibrationTemp);
     if (s.calibrationBias !== undefined && SU.finite(s.calibrationBias) !== null) params.calibrationBias = Number(s.calibrationBias);
+    if (typeof s.engineFingerprint === "string" && s.engineFingerprint.trim()) params.engineFingerprint = s.engineFingerprint.trim();
     return params;
   }
 
@@ -91,29 +92,37 @@
     const params = freezeParams(input.params || opts.params || {});
     const paramsHash = hashParams(params);
     const engineVersion = String(input.engineVersion || params.engineVersion || "unknown");
-    const sourceQuoteAt = SU.finite(input.sourceQuoteAt ?? input.providerTimestamp);
+    const rawSourceQuoteAt = SU.finite(input.sourceQuoteAt ?? input.providerTimestamp);
     const quoteBook = input.quoteBook || input.book || null;
     const homeOdds = SU.finite(input.homeOdds);
     const awayOdds = SU.finite(input.awayOdds);
-    const validQuote = quoteBook && SU.validAmericanOdds(homeOdds) && SU.validAmericanOdds(awayOdds) && sourceQuoteAt !== null && sourceQuoteAt <= predictionAt;
-    const quote = validQuote ? {
+    const quoteTimeVerified = rawSourceQuoteAt !== null && rawSourceQuoteAt > 0 && rawSourceQuoteAt <= predictionAt && input.quoteTimeVerified !== false;
+    const validOdds = Boolean(quoteBook && SU.validAmericanOdds(homeOdds) && SU.validAmericanOdds(awayOdds));
+    const quote = validOdds ? {
       eventId,
       book: String(quoteBook),
       market: MARKET,
       synchronizedPair: input.synchronizedPair !== false,
       homeOdds, awayOdds,
       capturedAt: predictionAt,
-      providerTimestamp: sourceQuoteAt
+      // Never claim a provider timestamp that the feed did not supply. Unverified
+      // quotes stay explicitly null and fail the audit freshness check.
+      providerTimestamp: quoteTimeVerified ? rawSourceQuoteAt : null,
+      providerTimeVerified: quoteTimeVerified,
+      quoteTimeBasis: quoteTimeVerified ? "provider-timestamp" : "capture-observation"
     } : null;
+    const defaultSource = quoteTimeVerified
+      ? String(input.source || quoteBook || "ESPN public feed")
+      : String(input.source || (validOdds ? `${quoteBook} (odds observed at capture; provider timestamp unavailable)` : "ESPN public feed"));
     const inputs = Array.isArray(input.inputs) && input.inputs.length
       ? input.inputs.map(x => ({
-        source: String(x && x.source || "ESPN public feed"),
-        availableAt: SU.finite(x && x.availableAt) ?? sourceQuoteAt ?? predictionAt,
+        source: String(x && x.source || defaultSource),
+        availableAt: SU.finite(x && x.availableAt) ?? (quoteTimeVerified ? rawSourceQuoteAt : predictionAt),
         capturedAt: SU.finite(x && x.capturedAt) ?? predictionAt
       }))
       : [{
-        source: String(input.source || (validQuote ? quoteBook : "ESPN public feed")),
-        availableAt: sourceQuoteAt ?? predictionAt,
+        source: defaultSource,
+        availableAt: quoteTimeVerified ? rawSourceQuoteAt : predictionAt,
         capturedAt: predictionAt
       }];
     const record = {
@@ -132,6 +141,7 @@
       predictionAt,
       paramsHash,
       params,
+      quoteTimeVerified,
       quote,
       inputs,
       outcome: null,
@@ -322,7 +332,7 @@
     return RA.createBundle(records, { forwardFrozenParams: log.paramsFrozen, paramsHash: log.paramsHash, ...(settings || {}) }, {
       ...(evidence || {}),
       unsettledSkipped,
-      forwardQuoteTimeNote: "Provider timestamp is used when present; unverified ESPN scoreboard quotes use the observation time at capture."
+      forwardQuoteTimeNote: "Verified provider timestamps are kept as supplied. Unverified ESPN scoreboard quotes carry providerTimestamp=null, use the capture observation time only for input provenance, and fail the audit evaluator freshness gate (unknown-or-invalid-provider-time)."
     }, options || {});
   }
 
@@ -369,7 +379,9 @@
       if (homeMl === null || awayMl === null || !SU.validAmericanOdds(homeMl) || !SU.validAmericanOdds(awayMl)) continue;
       const sourceQuoteAt = SU.finite(row.sourceQuoteAt);
       const now = nowMs;
-      const hasProviderTime = sourceQuoteAt !== null && sourceQuoteAt <= now;
+      // Only explicit provider timestamps count. Rows flagged unverified by the
+      // evaluator (or derived from capture time) are never upgraded here.
+      const hasProviderTime = sourceQuoteAt !== null && sourceQuoteAt > 0 && sourceQuoteAt <= now && row.sourceQuoteVerified !== false;
       out.push({
         eventId,
         league: row.league || "",
@@ -382,7 +394,8 @@
         predictionAt: now,
         quoteBook: row.bookName || "ESPN consensus",
         homeOdds: homeMl, awayOdds: awayMl,
-        sourceQuoteAt: hasProviderTime ? sourceQuoteAt : now,
+        sourceQuoteAt: hasProviderTime ? sourceQuoteAt : null,
+        quoteTimeVerified: hasProviderTime,
         source: hasProviderTime
           ? "ESPN public feed"
           : "ESPN scoreboard (odds observed at capture; provider timestamp unavailable)"

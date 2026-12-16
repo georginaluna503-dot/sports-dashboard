@@ -1687,6 +1687,8 @@
   async function getSummaryMetrics(eventId) {
     const idStr = String(eventId || "");
     if (!idStr) return null;
+    const mem = PIT_SUMMARY_MEMORY.get(idStr);
+    if (mem) return mem;
     const db = await openPitDatabase();
     if (db) {
       const row = await new Promise((resolve) => {
@@ -1697,9 +1699,41 @@
           req.onerror = () => resolve(null);
         } catch (_) { resolve(null); }
       });
-      if (row) return row;
+      if (row) {
+        PIT_SUMMARY_MEMORY.set(idStr, row);
+        if (PIT_SUMMARY_MEMORY.size > 500) {
+          const oldestKey = PIT_SUMMARY_MEMORY.keys().next().value;
+          if (oldestKey !== undefined) PIT_SUMMARY_MEMORY.delete(oldestKey);
+        }
+        return row;
+      }
     }
-    return PIT_SUMMARY_MEMORY.get(idStr) || null;
+    return null;
+  }
+
+  /**
+   * Read back point-in-time summary features for completed games that do not
+   * carry them (for example, rows loaded from the older cache schema).
+   */
+  async function hydrateSummaryMetrics(games) {
+    const list = Array.isArray(games) ? games : [];
+    let hydrated = 0;
+    await Promise.all(list.map(async (g) => {
+      if (!g || typeof g !== "object" || !g.completed) return;
+      if (g.advancedSummary && typeof g.advancedSummary === "object") { hydrated++; return; }
+      const id = g.espnEventId || g.id;
+      if (!id) return;
+      let row = null;
+      try { row = await getSummaryMetrics(id); } catch (_) { row = null; }
+      if (!row) return;
+      const features = row.features && typeof row.features === "object" ? row.features : row;
+      if (!features || typeof features !== "object") return;
+      if (row.sport && g.sport && String(row.sport).toLowerCase() !== String(g.sport).toLowerCase()) return;
+      g.advancedSummary = features;
+      g.advancedSummarySource = "pit-summary-store-readback";
+      hydrated++;
+    }));
+    return hydrated;
   }
 
   if (typeof globalThis !== "undefined") {
@@ -1708,7 +1742,8 @@
       getEventPitTrajectory,
       extractAdvancedSummaryFeatures,
       recordSummaryMetrics,
-      getSummaryMetrics
+      getSummaryMetrics,
+      hydrateSummaryMetrics
     };
   }
 
@@ -1719,6 +1754,7 @@
     extractAdvancedSummaryFeatures,
     recordSummaryMetrics,
     getSummaryMetrics,
+    hydrateSummaryMetrics,
     recordClientOddsSnapshots,
     computeSnapshotClv,
     getClientClvSummary,

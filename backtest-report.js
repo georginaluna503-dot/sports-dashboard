@@ -127,14 +127,15 @@
   }
 
   /**
-   * Fit a per-league model weight by minimising out-of-sample log loss against
-   * the closing line (chronological 70/30 split). Never auto-applies weights.
+   * Fit a per-league model weight by minimising log loss on the chronological
+   * training split only, then score that fixed weight once on the untouched
+   * chronological holdout. Never auto-applies weights.
    */
   function fitLeagueBlendWeights(rows, opts = {}) {
     const grid = Array.isArray(opts.grid) && opts.grid.length ? opts.grid.map(Number).filter(v => v >= 0 && v <= 1) : BLEND_GRID;
     const trainFraction = SU.clamp(SU.finite(opts.trainFraction) ?? 0.7, 0.3, 0.9);
     const minTrain = Math.max(5, Math.floor(SU.finite(opts.minTrain) ?? 20));
-    const minHoldout = Math.max(2, Math.floor(SU.finite(opts.minHoldout) ?? 10));
+    const minHoldout = Math.max(2, Math.floor(SU.finite(opts.minHoldout) ?? 30));
     const clean = (Array.isArray(rows) ? rows : []).map((r, idx) => {
       const n = normalizePrediction(r);
       return n && n.marketProb !== null ? { ...n, idx } : null;
@@ -145,45 +146,67 @@
       if (!groups.has(r.league)) groups.set(r.league, []);
       groups.get(r.league).push(r);
     }
+    const avgLoss = (list, w) => {
+      if (!list.length) return null;
+      let sum = 0;
+      for (const r of list) sum += SU.logLoss(r.outcome, SU.blendLogit(r.marketProb, r.modelProb, w));
+      return sum / list.length;
+    };
     const byLeague = {};
     for (const [league, list] of groups.entries()) {
       const cut = Math.max(1, Math.min(list.length - 1, Math.floor(list.length * trainFraction)));
       const train = list.slice(0, cut), holdout = list.slice(cut);
-      let best = null;
-      const losses = {};
-      if (train.length >= minTrain && holdout.length >= minHoldout) {
+      const eligible = train.length >= minTrain && holdout.length >= minHoldout;
+      let fittedWeight = null;
+      const trainLosses = {};
+      const holdoutLosses = {};
+      if (eligible) {
+        let bestTrain = null;
         for (const w of grid) {
-          let lossSum = 0;
-          for (const r of holdout) {
-            const p = SU.blendLogit(r.marketProb, r.modelProb, w);
-            lossSum += SU.logLoss(r.outcome, p);
-          }
-          const loss = lossSum / holdout.length;
-          losses[String(w)] = round(loss);
-          if (best === null || loss < best.loss - 1e-9) best = { weight: w, loss };
+          const loss = avgLoss(train, w);
+          trainLosses[String(w)] = round(loss);
+          // Ties prefer the smaller model weight (more market anchor).
+          if (bestTrain === null || loss < bestTrain.loss - 1e-9) bestTrain = { weight: w, loss };
         }
+        fittedWeight = bestTrain ? bestTrain.weight : null;
+        for (const w of grid) holdoutLosses[String(w)] = round(avgLoss(holdout, w));
       }
-      const marketOnly = losses["0"] ?? null;
-      const modelOnlyW = grid.includes(1) ? losses["1"] : null;
+      const holdoutSelected = fittedWeight !== null ? avgLoss(holdout, fittedWeight) : null;
+      const marketOnly = eligible ? avgLoss(holdout, 0) : null;
+      const modelOnlyW = eligible && grid.includes(1) ? avgLoss(holdout, 1) : null;
+      const trainMarketOnly = eligible ? avgLoss(train, 0) : null;
+      const improves = Boolean(eligible && holdoutSelected !== null && marketOnly !== null && holdoutSelected < marketOnly - 1e-9);
       byLeague[league] = {
         league,
         samples: list.length,
         trainSamples: train.length,
         holdoutSamples: holdout.length,
-        reliable: Boolean(best && train.length >= minTrain && holdout.length >= minHoldout),
-        fittedWeight: best ? best.weight : null,
-        holdoutLogLoss: best ? round(best.loss) : null,
-        marketOnlyHoldoutLogLoss: marketOnly,
-        modelOnlyHoldoutLogLoss: modelOnlyW,
-        improvesOverMarketOnly: Boolean(best && marketOnly !== null && best.loss < marketOnly - 1e-9),
-        recommendedWeight: best && best.loss < (marketOnly ?? Infinity) - 1e-9 ? best.weight : 0,
-        gridLosses: losses
+        minTrain,
+        minHoldout,
+        reliable: eligible,
+        fittedWeight,
+        fittedOn: "train-only-log-loss",
+        trainLogLoss: fittedWeight !== null ? round(avgLoss(train, fittedWeight)) : null,
+        marketOnlyTrainLogLoss: trainMarketOnly === null ? null : round(trainMarketOnly),
+        holdoutLogLoss: holdoutSelected === null ? null : round(holdoutSelected),
+        marketOnlyHoldoutLogLoss: marketOnly === null ? null : round(marketOnly),
+        modelOnlyHoldoutLogLoss: modelOnlyW === null ? null : round(modelOnlyW),
+        improvesOverMarketOnly: improves,
+        recommendedWeight: improves ? fittedWeight : 0,
+        gridTrainLosses: trainLosses,
+        gridHoldoutLosses: holdoutLosses,
+        gridLosses: holdoutLosses,
+        note: eligible
+          ? "Weight chosen on train log loss; holdout scored once with that fixed weight."
+          : `Needs at least ${minTrain} train and ${minHoldout} holdout games (has ${train.length}/${holdout.length}).`
       };
     }
     return {
-      method: "chronological-70-30-holdout-log-loss-grid",
+      method: "chronological-70-30-train-fit-holdout-eval",
       defaultWeight: DEFAULT_MODEL_WEIGHT,
       appliedAutomatically: false,
+      minTrain,
+      minHoldout,
       grid,
       byLeague
     };
@@ -317,8 +340,9 @@
   }
 
   function perLeagueReliability(rows, opts = {}) {
-    const minGames = Math.max(1, Math.floor(SU.finite(opts.minGames) ?? 5));
+    const minGames = Math.max(1, Math.floor(SU.finite(opts.minGames) ?? 30));
     const bins = Math.max(2, Math.floor(SU.finite(opts.bins) ?? 5));
+    const targetBrierEffect = SU.finite(opts.targetBrierEffect) ?? 0.01;
     const clean = (Array.isArray(rows) ? rows : []).map(r => {
       if (!r || typeof r !== "object") return null;
       const pred = SU.finite(r.pred ?? r.modelProb ?? r.modelProbHome ?? r.p);
@@ -333,18 +357,23 @@
     }
     const leagues = Array.from(groups.entries()).map(([league, list]) => {
       const curve = reliabilityCurve(list.map(r => r.pred), list.map(r => r.outcome), { bins });
-      const ci = SU.powerGate({
-        n: list.length,
-        sd: Math.sqrt(Math.max(1e-6, list.reduce((s, r) => s + SU.brier(r.outcome, r.pred), 0) / Math.max(1, list.length))),
-        targetEffect: SU.finite(opts.targetBrierEffect) ?? 0.01, minN: 10
+      const brierSd = Math.sqrt(Math.max(1e-12, list.reduce((s, r) => s + SU.brier(r.outcome, r.pred), 0) / Math.max(1, list.length)));
+      const power = SU.powerGate({
+        n: list.length, sd: brierSd, targetEffect: targetBrierEffect, minN: Math.max(minGames, 30)
       });
+      const sampleOk = list.length >= minGames && curve.n >= minGames;
+      const reliable = Boolean(sampleOk && power.passed);
       return {
         league, sport: list[0]?.sport || "", n: list.length, ece: curve.ece, bins: curve.bins,
-        reliable: list.length >= minGames && curve.n >= minGames, powerGate: ci,
-        label: list.length >= minGames ? "OK" : "THIN"
+        reliable, powerGate: power, sampleOk, targetBrierEffect,
+        label: reliable ? "OK" : "THIN"
       };
     }).sort((a, b) => b.n - a.n);
-    return { generatedBy: "perLeagueReliability", bins, minGames, leagues };
+    return {
+      generatedBy: "perLeagueReliability", bins, minGames, targetBrierEffect,
+      labelRule: "OK requires n >= minGames and 80% power for the target Brier effect; otherwise THIN.",
+      leagues
+    };
   }
 
   return Object.freeze({

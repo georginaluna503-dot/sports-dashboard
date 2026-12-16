@@ -324,20 +324,34 @@ scope above.
 - Default minimum-edge filter is +2% (was -100% / all matchups).
 - Lab runs separate backtests: model-only (no market input) and market-informed (closing no-vig
   blend at weight 0.25), reporting Brier and log loss against the closing line with paired 95% CIs.
-  Per-league blend weights can be fitted chronologically (70/30 holdout log loss) and are never
-  auto-applied.
+  Per-league blend weights are fitted by log loss on the chronological 70% training split only,
+  then scored once on the untouched 30% holdout (minimum 20 train + 30 holdout games); they are
+  never auto-applied.
 - Soccer uses a walk-forward three-way Dixon-Coles backtest scored with ranked probability score
   (RPS), against smoothed league base rates.
 - ROI sample gates require 200 games, a 100-bet floor and 80% statistical power for a 2% ROI edge
   (typically thousands of bets); Brier and CLV are the headline evidence. Post-hoc power is removed.
-- Kelly sizing shrinks probability toward the market by posterior uncertainty and sizes on a
-  half-SD lower-bound probability. The old tail-loss heuristic is replaced by bankroll Monte Carlo
-  drawdown reporting (median/p95 max drawdown, ruin probability, seeded).
+- Kelly sizing shrinks probability toward the chosen side's market probability by posterior
+  uncertainty and sizes on a half-SD lower-bound probability; the QuantEngine wrapper forwards
+  `marketProb`, and matchups pass simulator model dispersion (clamped 2–20%). The duplicated
+  tail-loss field is removed; bankroll Monte Carlo reports drawdown (median/p95 max drawdown,
+  ruin probability, seeded).
 - Forward test: pregame predictions are timestamped before kickoff, frozen to the initial model
-  parameters (SHA-256 params hash) and hash-chained with the research-audit bundle schema.
-- Richer inputs: ESPN boxscore expected goals (xG) blend into soccer Dixon-Coles lambdas;
-  basketball play-by-play / boxscore pace shifts projected totals. Missing inputs are never invented.
+  parameters (SHA-256 params hash including active calibration temperature/bias and a SHA-256
+  engine-code fingerprint) and hash-chained with the research-audit bundle schema. Repeated
+  refreshes silently skip already-frozen games. Unverified ESPN scoreboard quotes keep
+  `providerTimestamp=null` and `providerTimeVerified=false`; the capture observation time is used
+  only for input provenance, and the audit evaluator rejects the record as
+  `unknown-or-invalid-provider-time` rather than treating capture time as provider time.
+- Richer inputs: only prior completed games feed the model. Rolling soccer expected goals and
+  basketball pace come from completed games that started before the target kickoff, read from
+  Point-in-Time summary features (hydrated back by event id via `hydrateSummaryMetrics`). The
+  target game's own summary is never used, and missing inputs are never invented.
 - Committed report: `reports/calibration-report.json` is generated from the real ESPN archive seed
   by `scripts/generate-calibration-report.js`; `npm run report:check` fails CI on calibration regression.
-- Per-league reliability plots show Wilson 95% intervals and label leagues as THIN when under 5 games.
-- Shared statistical helpers are consolidated in `stats-utils.js`.
+- Per-league reliability plots show Wilson 95% intervals and label leagues `OK` only when they meet
+  the count floor (default 30 games) AND pass an 80%-power gate for a 1pp Brier effect; otherwise
+  they are `THIN`. Ledger and Intel bet sample gates use the same statistical-power gate (2pp ROI).
+- Shared statistical helpers are consolidated in `stats-utils.js`; `model-governance.js`,
+  `watchlist-alerts.js` and `prop-calibration.js` require it directly with no silent fallbacks.
+  Default shadow candidates cluster around the 25% model / 75% market anchor.

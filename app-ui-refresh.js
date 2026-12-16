@@ -27,6 +27,7 @@
       evaluateAllPropsAsync,
       feedsSyncTools,
       getClientClvSummary,
+      hydrateSummaryMetrics,
       hydrateTools,
       logTerminal,
       oddsSyncTools,
@@ -91,6 +92,9 @@
         }
 
         const { liveProviders, liveFutures } = await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
+        if (typeof hydrateSummaryMetrics === "function") {
+          await hydrateSummaryMetrics(scoresStore.getScores());
+        }
         const coreBooksCount = liveProviders.length;
         const coreOddsGames = scoresStore.getScores().filter(g => Array.isArray(g.allOdds) && g.allOdds.length && /ESPN/i.test(String(g.source || ""))).length;
         providersStore.setProviderSyncEntry("espnCore", (coreBooksCount > 0 || coreOddsGames > 0 || liveProps.length > 0)

@@ -103,7 +103,9 @@
               if (typeof recordSummaryMetrics === "function" && sumJson) {
                 try {
                   const feats = await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport);
-                  if (feats) g.advancedSummary = feats;
+                  // Rich inputs are only attached to completed games; upcoming games
+                  // must use prior completed games, never their own summary.
+                  if (feats && g.completed) g.advancedSummary = feats;
                 } catch (_) {}
               }
               if (count > 0 || injCount > 0 || lineupCount > 0) {

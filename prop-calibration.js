@@ -12,17 +12,18 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./stats-utils.js"));
   } else {
-    root.PropCalibration = factory();
+    root.PropCalibration = factory(root.StatsUtils);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
   "use strict";
-
-  const _SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof require === "function" ? (() => { try { return require("./stats-utils.js"); } catch (_) { return null; } })() : null);
-  const clamp = _SU ? _SU.clamp : function(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
-  const clampProb = _SU ? _SU.clampProb : function(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; };
-  const safeLogit = _SU ? _SU.logit : function(p) { const c = clampProb(p); return Math.log(c / (1 - c)); };
+  if (!_SU || typeof _SU.clamp !== "function" || typeof _SU.clampProb !== "function" || typeof _SU.logit !== "function") {
+    throw new Error("prop-calibration.js requires stats-utils.js (load stats-utils.js first)");
+  }
+  const clamp = _SU.clamp;
+  const clampProb = _SU.clampProb;
+  const safeLogit = _SU.logit;
 
   /**
    * Estimate empirical Pearson correlation between two prop legs using shared

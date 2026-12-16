@@ -211,8 +211,8 @@ function loadAppUi(options = {}) {
 
   const files = [
     "kelly-optimizer.js", "import-export.js", "sport-models.js", "calibration.js",
-    "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
-    "engine-soccer.js", "sim-models.js", "stats-utils.js", "betting-math.js", "backtest-report.js", "uncertainty.js", "archive-analytics.js",
+    "stats-utils.js", "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
+    "engine-soccer.js", "sim-models.js", "betting-math.js", "backtest-report.js", "uncertainty.js", "archive-analytics.js",
     "model-governance.js", "live-edge.js", "pick-attribution.js", "watchlist-alerts.js", "prop-correlations.js",
     "odds-archive-utils.js", "odds-archive-store.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
@@ -291,7 +291,6 @@ function propFixture(overrides = {}) {
     mcmcCi: [26, 31],
     mcmcRhat: 1.01,
     propKelly: 2.1,
-    tailLossEstimate: 8.4,
     sideLean: "OVER",
     selection: "Jayson Tatum OVER 27.5 Points",
     sportsbook: "PrizePicks",

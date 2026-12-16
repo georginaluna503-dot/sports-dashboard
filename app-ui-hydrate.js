@@ -24,6 +24,7 @@
       evaluateAllProps,
       evaluateAllPropsAsync,
       hydrateSettingsFromCache,
+      hydrateSummaryMetrics,
       idbReadPayload,
       loadDataCache,
       logTerminal,
@@ -89,6 +90,7 @@
               if (!ratingStore.betBetterSrs.has(`${r.sportCat}:${canonicalTeamKey(r.team)}`)) ratingStore.betBetterSrs.set(`${r.sportCat}:${canonicalTeamKey(r.team)}`, r);
             }
           }
+          if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
           scoresStore.setLastUpdated(idbData.savedAt || Date.now());
           scoresStore.setDataSource((idbData.dataSource || "IndexedDB").replace(/\s*\(IndexedDB\)$/, "") + " (IndexedDB)");
           if (Array.isArray(idbData.playerStats)) {
@@ -129,6 +131,7 @@
         return;
       }
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
+      if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
       if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
       else evaluateAllProps();
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());

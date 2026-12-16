@@ -17,6 +17,7 @@
   else root.ArchiveAnalytics = factory(root.EngineBettingMath, root.StatsUtils);
 })(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
   "use strict";
+  if (!_SU || typeof _SU.finite !== "function" || !_BM) throw new Error("archive-analytics.js requires stats-utils.js and betting-math.js");
 
   const SCHEMA_PROFILE = "sports-devig-profile-v1";
   const SCHEMA_LEADERSHIP = "book-leadership-v1";
@@ -25,18 +26,14 @@
   let _activeProfile = null;
   let _activeLeadership = null;
 
-  // Shared helpers live in stats-utils.js; local fallbacks keep standalone loading safe.
-  const finite = _SU ? _SU.finite : function(v) {
-    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  };
+  // Shared helpers live in stats-utils.js.
+  const finite = _SU.finite;
   const validOdds = (v) => { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; };
-  const clamp = _SU ? _SU.clamp : function(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+  const clamp = _SU.clamp;
   function normKey(v) {
     return String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   }
-  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU ? _SU.impliedProb(n) : (n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100)); };
+  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU.impliedProb(n); };
   function standardNoVig(oddsArr) {
     if (!Array.isArray(oddsArr) || oddsArr.length < 2) return null;
     if (_BM && typeof _BM.noVigMultiWay === "function") {

@@ -106,13 +106,13 @@
     const b = dec - 1; if (b <= 0) return 0;
     const p = clampProb(prob); return Math.max(0, ((p * b - (1 - p)) / b) * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25));
   }
-  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = state.settings.kellyMult, marketProb = null) {
+  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = 0.25, marketProb = null) {
     const dec = decimalFromAmerican(odds);
-    if (!Number.isFinite(dec)) return { kellyPct: 0, tailLossEstimate: 0, pSizing: null, shrinkWeight: 0 };
+    if (!Number.isFinite(dec)) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
     const p = clampProb(prob), b = dec - 1;
-    if (!Number.isFinite(b) || b <= 0) return { kellyPct: 0, tailLossEstimate: 0, pSizing: null, shrinkWeight: 0 };
-    // Shrink toward the market (or break-even implied price) by uncertainty,
-    // then compute Kelly on the uncertainty-shrunk probability.
+    if (!Number.isFinite(b) || b <= 0) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
+    // Shrink toward the supplied market probability (fallback: break-even implied price)
+    // by posterior uncertainty, then compute Kelly on the shrunk probability.
     const mkt = (Number.isFinite(Number(marketProb)) && Number(marketProb) > 0 && Number(marketProb) < 1)
       ? Number(marketProb) : (impliedProb(odds) ?? p);
     const shr = shrinkProbabilityTowardMarket(p, mkt, posteriorSd);
@@ -120,9 +120,7 @@
     const fullKelly = Math.max(0, (pSizing * b - (1 - pSizing)) / b);
     const kellyMult = Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25;
     const kellyPct = Number(clamp(fullKelly * kellyMult * 100, 0, 8.0).toFixed(2));
-    // Worst case on one bet is the stake itself; portfolio drawdown is reported by bankroll MC.
-    const tailLossEstimate = Number((-kellyPct).toFixed(2));
-    return { kellyPct, tailLossEstimate, pSizing: Number(pSizing.toFixed(4)), shrinkWeight: Number(shr.shrinkWeight.toFixed(4)), marketProb: Number(mkt.toFixed(4)) };
+    return { kellyPct, pSizing: Number(pSizing.toFixed(4)), shrinkWeight: Number(shr.shrinkWeight.toFixed(4)), marketProb: Number(mkt.toFixed(4)) };
   }
 
   function jacobiEigenSymmetric(mat, n, maxSweeps = 24) {

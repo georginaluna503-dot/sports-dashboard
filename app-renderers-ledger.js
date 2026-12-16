@@ -44,9 +44,16 @@
     const _state = getState() || {};
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
-    const _settled = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase())).length;
-    if (_U && typeof _U.sampleGate === "function") set("riskViewSampleGate", `${_U.sampleGate(_settled, 100).text} · settled-bet floor is 100; Brier and CLV are less noisy than ROI`);
-    else set("riskViewSampleGate", `${_settled} settled`);
+    const _settledBets = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase()));
+    const _settled = _settledBets.length;
+    if (_U && typeof _U.sampleGate === "function") {
+      const _settledReturns = _settledBets.map(b => {
+        const stake = (b && b.stakeUnits !== null && b.stakeUnits !== undefined && Number.isFinite(Number(b.stakeUnits)) && Number(b.stakeUnits) > 0) ? Number(b.stakeUnits) : 1;
+        return (b && b.pnlUnits !== null && b.pnlUnits !== undefined && Number.isFinite(Number(b.pnlUnits))) ? Number(b.pnlUnits) / stake : 0;
+      });
+      const _power = typeof _U.returnsPowerGate === "function" ? _U.returnsPowerGate(_settledReturns, { minN: 100, targetEffect: 0.02 }) : null;
+      set("riskViewSampleGate", `${_U.sampleGate(_settled, 100, { powerGate: _power }).text} · settled-bet floor is 100 with 80% power for a 2pp ROI edge; Brier and CLV are less noisy than ROI`);
+    } else set("riskViewSampleGate", `${_settled} settled`);
     // Bankroll Monte Carlo drawdown distribution from settled ledger bets.
     try {
       const _KO = (typeof window !== "undefined" && window.KellyOptimizer) || (typeof globalThis !== "undefined" ? globalThis.KellyOptimizer : null);
@@ -136,7 +143,8 @@
     if (netEl) netEl.textContent = `${netUnits >= 0 ? "+" : ""}${netUnits.toFixed(2)}u`;
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     if (_U) {
-      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 100) : null;
+      const _power = typeof _U.returnsPowerGate === "function" ? _U.returnsPowerGate(unitReturns, { minN: 100, targetEffect: 0.02 }) : null;
+      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 100, { powerGate: _power }) : null;
       const _roiCi = typeof _U.roiCi95 === "function" ? _U.roiCi95(unitReturns) : null;
       const _clvCi = typeof _U.meanCi95 === "function" ? _U.meanCi95(clvValues) : null;
       const _roiBandTxt = pnlRows === 0 && (wins + losses + pushes) > 0

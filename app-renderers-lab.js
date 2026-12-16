@@ -247,7 +247,7 @@
       const _pg = _gate && _gate.powerGate;
       const _g = _gate
         ? { text: `${_gate.passed ? "PASS" : "SMALL"} (${_gate.games ?? bt.totalGames ?? 0}/${_gate.minGames ?? 200} games, ${_gate.bets ?? bt.bets ?? 0}/${_gate.minBets ?? 100} bets)${_pg && _pg.text ? `; ROI power ${_pg.passed ? "PASS" : "FAIL"} — ${_pg.text}` : ""}` }
-        : _U.sampleGate(bt.bets || 0, 100);
+        : _U.sampleGate(bt.bets || 0, 100, { powerGate: _pg || null });
       const _ciTxt = _ciOk ? ` · ROI 95% CI ${_ci[0] * 100 >= 0 ? "+" : ""}${(_ci[0] * 100).toFixed(1)}% to ${_ci[1] * 100 >= 0 ? "+" : ""}${(_ci[1] * 100).toFixed(1)}% (±${((_ci[1] - _ci[0]) * 50).toFixed(1)}%)` : "";
       setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · Brier and CLV are the headline evidence · units are approximate t-based bands${_ciTxt}`);
     } else setTxt("btRoiUncertainty", "—");

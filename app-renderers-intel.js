@@ -186,14 +186,14 @@
       const ciMean = ci && ci.every(v => num(v) !== null) ? (ci[0] + ci[1]) / 2 * 100 : null;
       const ciHalf = ci && ci.every(v => num(v) !== null) ? (ci[1] - ci[0]) / 2 * 100 : null;
       const gate = bt.sampleGate || { passed: false, minGames: 200, minBets: 30, games: bt.totalGames || 0, bets: bt.bets || 0 };
-      const settledGate = U ? U.sampleGate(bt.bets || 0, gate.minBets || 30) : { passed: Boolean(gate.passed), text: `${bt.bets || 0}` };
+      const settledGate = U ? U.sampleGate(bt.bets || 0, gate.minBets || 100, { powerGate: gate.powerGate || null }) : { passed: Boolean(gate.passed), text: `${bt.bets || 0}` };
       const gameGate = U ? U.sampleGate(bt.totalGames || 0, gate.minGames || 200) : { passed: Boolean(gate.passed), text: `${bt.totalGames || 0}` };
       relHtml = `<div class="grid gap-3 sm:grid-cols-3">
         <div class="rounded-xl border border-[#2F3139] bg-slate-950/50 p-3"><div class="text-[10px] uppercase tracking-wider text-slate-400">Game Sample Gate</div><div class="mt-1 text-sm font-bold ${gameGate.passed ? "text-emerald-300" : "text-amber-300"}">${esc(gameGate.text)}</div><div class="text-[11px] text-slate-400">Walk-forward games</div></div>
         <div class="rounded-xl border border-[#2F3139] bg-slate-950/50 p-3"><div class="text-[10px] uppercase tracking-wider text-slate-400">Bet Sample Gate</div><div class="mt-1 text-sm font-bold ${settledGate.passed ? "text-emerald-300" : "text-amber-300"}">${esc(settledGate.text)}</div><div class="text-[11px] text-slate-400">Graded +EV bets</div></div>
         <div class="rounded-xl border border-[#2F3139] bg-slate-950/50 p-3"><div class="text-[10px] uppercase tracking-wider text-slate-400">ROI 95% CI (unit-return t)</div><div class="mt-1 text-sm font-bold text-sky-300">${ciMean !== null ? `${ciMean >= 0 ? "+" : ""}${ciMean.toFixed(1)}% ±${ciHalf.toFixed(1)}%` : "—"}</div><div class="text-[11px] text-slate-400">${ciMean !== null ? "Mean ROI ± half-width" : "Need ≥3 bets"}</div></div>
       </div>
-      <p class="mt-2 text-[11px] text-slate-400">Overall gate: ${gate.passed ? "PASS" : "SMALL SAMPLE"} (${gate.games || 0}/${gate.minGames || 200} games, ${gate.bets || 0}/${gate.minBets || 30} bets). League rows need 30 games & 10 bets; props need 30 held-out samples. Bands are frequentist approximations, not guarantees.</p>`;
+      <p class="mt-2 text-[11px] text-slate-400">Overall gate: ${gate.passed ? "PASS" : "SMALL SAMPLE"} (${gate.games || bt.totalGames || 0}/${gate.minGames || 200} games, ${gate.bets || bt.bets || 0}/${gate.minBets || 100} bets${gate.powerGate ? `, ROI power ${gate.powerGate.passed ? "PASS" : "FAIL"}: ${esc(gate.powerGate.text || "")}` : ""}). League rows need 30 games & 10 bets; props need 30 held-out samples. Bands are frequentist approximations, not guarantees.</p>`;
     }
     setHtml("intelReliabilityBox", card("Reliability Gates & Uncertainty Bands", "Sample-size gates and confidence bands used across the dashboard.", relHtml));
   }

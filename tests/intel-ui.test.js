@@ -222,7 +222,7 @@ describe("Intelligence UI wiring & navigation", () => {
     sandbox.renderAll();
     assert.match(app.getEl("ledgerRoiBand").textContent, /±.*n=10/);
     assert.match(app.getEl("ledgerClvBand").textContent, /±.*n=10/);
-    assert.match(app.getEl("ledgerSampleGate").textContent, /SMALL \(n=10\/100\)/);
-    assert.match(app.getEl("riskViewSampleGate").textContent, /SMALL \(n=10\/100\)/);
+    assert.match(app.getEl("ledgerSampleGate").textContent, /SMALL \(n=10\/100, power FAILED/);
+    assert.match(app.getEl("riskViewSampleGate").textContent, /SMALL \(n=10\/100, power FAILED/);
   });
 });

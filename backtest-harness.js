@@ -26,44 +26,23 @@
     return Math.max(lo, Math.min(hi, v));
   }
 
+  // Scoring helpers delegate to stats-utils.js so backtest-report.js,
+  // backtest-harness.js and espn-historical-odds.js share one definition.
   function brierScore(preds, outcomes) {
-    if (!preds.length) return null;
+    if (!Array.isArray(preds) || !preds.length) return null;
     let sum = 0;
-    for (let i = 0; i < preds.length; i++) {
-      const d = preds[i] - outcomes[i];
-      sum += d * d;
-    }
+    for (let i = 0; i < preds.length; i++) sum += SU.brier(outcomes[i], preds[i]);
     return sum / preds.length;
   }
-
   function logLoss(preds, outcomes) {
-    if (!preds.length) return null;
+    if (!Array.isArray(preds) || !preds.length) return null;
     let sum = 0;
-    for (let i = 0; i < preds.length; i++) {
-      const p = clamp(preds[i], 1e-6, 1 - 1e-6);
-      const y = outcomes[i];
-      sum -= y * Math.log(p) + (1 - y) * Math.log(1 - p);
-    }
+    for (let i = 0; i < preds.length; i++) sum += SU.logLoss(outcomes[i], preds[i]);
     return sum / preds.length;
   }
-
   function expectedCalibrationError(preds, outcomes, numBins = 5) {
-    if (!preds.length) return null;
-    const bins = Array.from({ length: numBins }, () => ({ count: 0, predSum: 0, outSum: 0 }));
-    for (let i = 0; i < preds.length; i++) {
-      const p = clamp(preds[i], 0, 1);
-      const idx = Math.min(numBins - 1, Math.floor(p * numBins));
-      bins[idx].count++;
-      bins[idx].predSum += p;
-      bins[idx].outSum += outcomes[i];
-    }
-    let ece = 0;
-    for (const b of bins) {
-      if (b.count > 0) {
-        ece += (b.count / preds.length) * Math.abs(b.predSum / b.count - b.outSum / b.count);
-      }
-    }
-    return ece;
+    if (!Array.isArray(preds) || !preds.length) return null;
+    return SU.ece(preds, outcomes, numBins);
   }
 
   function normalCdf(z) {
@@ -464,10 +443,7 @@
           if (simOnly && Number.isFinite(simOnly.probHome)) pModelOnly = clamp(simOnly.modelOnlyProbHome ?? simOnly.probHome, 0.01, 0.99);
         } catch (_) {}
       }
-      const pMarketInformed = SU && typeof SU.blendLogit === "function"
-        ? SU.blendLogit(baseProbHome, pModelOnly, modelWeight)
-        : pModelOnly;
-      separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose, marketInformedProb: pMarketInformed });
+      separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose });
 
       modelPreds.push(pModel);
       outcomes.push(homeWon);
@@ -546,7 +522,7 @@
       : null;
     const leagueWeightFit = BR && typeof BR.fitLeagueBlendWeights === "function" ? BR.fitLeagueBlendWeights(separateRows, {}) : null;
     const leagueReliability = BR && typeof BR.perLeagueReliability === "function"
-      ? BR.perLeagueReliability(separateRowsWithClose.map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 5 })
+      ? BR.perLeagueReliability(separateRowsWithClose.map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 30, targetBrierEffect: 0.01 })
       : { leagues: [] };
     const fdrControl = evaluateBacktestFdr(roiInf.pValue, clvInf.pValue, opts.fdrAlpha);
     const dsrMetrics = calculateDeflatedSharpe(betReturns, numTestedHypotheses);
