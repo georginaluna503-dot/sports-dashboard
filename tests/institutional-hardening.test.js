@@ -123,6 +123,11 @@ describe("Institutional Hardening Regression Tests", () => {
       assert.equal(res.qpMeta.allocationHalted, false);
     }
 
+    const defaultExplicit = optimizer.solvePortfolioKelly([baseBet], 0.25, 0.25, {
+      openPositions: [{ id: "missing-stake" }]
+    });
+    assert.equal(defaultExplicit.qpMeta.openExposurePct, 1);
+
     const unitsHalt = optimizer.solvePortfolioKelly([baseBet], 0.25, 0.25, {
       openPositions: [{ stakeUnits: 245, gameId: "prior" }]
     });

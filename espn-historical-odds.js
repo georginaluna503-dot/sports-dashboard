@@ -1488,7 +1488,6 @@
     const completed = dedupeGamesList(gamesList)
       .filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) && Number(g.homeScore) !== Number(g.awayScore))
       .sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
-    const datasetSignature = backtestDatasetSignature(completed);
     const datasetSource = gamesList === state.scores ? "state.scores" : "custom";
 
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();
@@ -1503,6 +1502,12 @@
       qbInjury: { bets: 0, wins: 0, profit: 0 }
     };
     const minEdge = Number(minEdgePct) || 0;
+    const datasetSignature = backtestDatasetSignature(completed, {
+      pregameSnapshots: state.pregameSnapshots,
+      bbWeight: state.settings.bbWeight,
+      kellyMult: state.settings.kellyMult,
+      minEdge
+    });
 
     for (const g of completed) {
       const sport = g.sport || "other";

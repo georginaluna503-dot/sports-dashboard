@@ -128,6 +128,20 @@
     }
   }
 
+  function getCurrentBacktestSignature() {
+    const state = getState() || {};
+    const qe = getQE() || {};
+    if (typeof qe.backtestDatasetSignature !== "function") return null;
+    const minEdgeEl = typeof document !== "undefined" ? document.getElementById("selectBacktestMinEdge") : null;
+    const minEdge = Number(minEdgeEl?.value || 2);
+    return qe.backtestDatasetSignature(state.scores || [], {
+      pregameSnapshots: state.pregameSnapshots,
+      bbWeight: state.settings?.bbWeight,
+      kellyMult: state.settings?.kellyMult,
+      minEdge
+    });
+  }
+
   function getPortfolioRiskSummary(btOverride = null) {
     const state = getState() || {};
     const qe = getQE() || {};
@@ -147,9 +161,7 @@
     const dsr = dsrRaw !== null && dsrRaw !== undefined && Number.isFinite(Number(dsrRaw)) ? Number(dsrRaw) : null;
     const slipRaw = bt.executionModel && bt.executionModel.slippageHaircutPct;
     const slippagePct = slipRaw !== null && slipRaw !== undefined && Number.isFinite(Number(slipRaw)) ? Number(slipRaw) : null;
-    const currentSignature = bt.datasetSource === "state.scores" && typeof qe.backtestDatasetSignature === "function"
-      ? qe.backtestDatasetSignature(state.scores || [])
-      : null;
+    const currentSignature = bt.datasetSource === "state.scores" ? getCurrentBacktestSignature() : null;
     const stale = Boolean(bt.datasetSignature && currentSignature && bt.datasetSignature !== currentSignature);
     return { openCount: openPositions.length, openExposurePct, maxGrossPct, residualPct, halted, dsr, slippagePct, stale };
   }
@@ -216,6 +228,7 @@
     formatPlayRecBadge,
     getChartThemeColors,
     applyChartTheme,
+    getCurrentBacktestSignature,
     getPortfolioRiskSummary,
     renderPortfolioRiskSummary,
     safeHref

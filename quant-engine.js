@@ -263,15 +263,22 @@
     }
     return typeof fn === "function" ? fn(providers) : null;
   }
-  function backtestDatasetSignature(games) {
+  function backtestDatasetSignature(games, context = {}) {
+    const ctx = context && typeof context === "object" ? context : {};
+    const snaps = ctx.pregameSnapshots && typeof ctx.pregameSnapshots === "object" ? ctx.pregameSnapshots : {};
     const rows = (Array.isArray(games) ? games : [])
       .filter(g => g && isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) &&
         Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) &&
         Number(g.homeScore) !== Number(g.awayScore))
-      .map(g => `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}`)
+      .map(g => {
+        const s = snaps[g.id] || null;
+        const snapPart = s ? `${s.openHomeMl ?? ""},${s.openAwayMl ?? ""},${s.closeHomeMl ?? ""},${s.closeAwayMl ?? ""},${s.frozen ? 1 : 0}` : "";
+        return `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.hasRealMl ? 1 : 0}|${snapPart}`;
+      })
       .sort();
+    const meta = `bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|minEdge=${ctx.minEdge ?? ""}`;
     let h = 2166136261 >>> 0;
-    const s = rows.join(";");
+    const s = `${meta};${rows.join(";")}`;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
     return `${rows.length}:${h >>> 0}`;
   }

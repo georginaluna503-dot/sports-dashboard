@@ -171,7 +171,8 @@ the dashboard already reads:
   `allocationHaltedReason`; `qpMeta` reports `openExposurePct` and
   `effectiveMaxGrossExposurePct`. The UI marks this state as `HALTED` and marks
   a saved backtest as `STALE` when its dataset signature no longer matches
-  current ESPN scores.
+  current ESPN scores, moneylines, pregame snapshots, or blend/min-edge
+  settings.
 - Cross-book consensus rejects dislocated quotes when the best executable line
   per outcome implies a synthetic overround below 0.985. The check covers
   2-way and 3-way markets. `selectBestExecutableLine` returns the best fresh,

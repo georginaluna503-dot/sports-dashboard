@@ -130,6 +130,8 @@
           // Dashboard ledger units are percentage points of bankroll (1u = 1%).
           stake = Number(unitsRaw) / 100;
         }
+        const hasAnyStake = [fracRaw, pctRaw, unitsRaw].some(v => v !== null && v !== undefined && v !== "");
+        if (!hasAnyStake) stake = 0.01;
         if (Number.isFinite(stake) && stake > 0) openExposure += stake;
       }
       const effectiveMaxGrossExposure = Math.max(0, maxGrossExposure - openExposure);

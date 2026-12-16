@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, renderPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, renderPortfolioRiskSummary } = core;
   const _CAL = calibration;
   let _nodeAuditApi = null;
   try {
@@ -81,7 +81,10 @@
   function renderBacktestPanel() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     let bt = state.backtestResults;
-    if (!bt) {
+    const currentSignature = getCurrentBacktestSignature();
+    const btStale = Boolean(bt && bt.datasetSource === "state.scores" && bt.datasetSignature && currentSignature && bt.datasetSignature !== currentSignature);
+    const emptyCached = Boolean(bt && bt.totalGames === 0 && (state.scores || []).length > 0);
+    if (!bt || emptyCached || btStale) {
       bt = runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
       if (bt.totalGames > 0) state.backtestResults = bt;
     }

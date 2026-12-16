@@ -362,6 +362,28 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("btOpenExposure").textContent, "1.50% · 1 open");
   });
 
+  it("recomputes an empty cached backtest and labels zero-variance DSR", () => {
+    const { AR, sandbox, state, getEl } = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 0, bets: 0, winRatePct: 0, flatRoiPct: 0, kellyRoiPct: 0, maxDdPct: 0,
+        avgClvPct: null, clvCount: 0, brier: null, logLoss: null, bssPct: null,
+        sharpeRatio: null, profitFactor: null, bySport: [], equityCurve: []
+      },
+      scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }]
+    });
+    sandbox.window.EspnHistoricalOdds = {
+      runEspnWalkForwardBacktest: () => ({
+        totalGames: 1, bets: 5, winRatePct: 60, flatRoiPct: 1, kellyRoiPct: 2, maxDdPct: 0,
+        avgClvPct: null, clvCount: 0, brier: null, logLoss: null, bssPct: null,
+        sharpeRatio: null, profitFactor: null, bySport: [], equityCurve: [],
+        dsrMetrics: { dsr: null, sharpe: null, observations: 5, sharpeBasis: "per-bet" }
+      })
+    };
+    AR.renderBacktestPanel();
+    assert.equal(state.backtestResults.totalGames, 1);
+    assert.equal(getEl("btDsr").textContent, "— (zero variance)");
+  });
+
   it("marks a halted residual cap and stale backtest metrics", () => {
     const { AR, getEl } = loadRenderersHarness({
       scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }],

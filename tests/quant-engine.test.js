@@ -289,6 +289,17 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Array.isArray(bt.clvCi95) && bt.clvCi95.length === 2 && bt.clvCi95[0] <= bt.clvCi95[1]);
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
     assert.equal(bt.executionModel.slippageHaircutPct, 0.005);
+    assert.equal(bt.datasetSource, "custom");
+    const sigBase = bt.datasetSignature;
+    const sigOdds = sandbox.window.QuantEngine.backtestDatasetSignature(
+      games.map(g => ({ ...g, homeMl: Number(g.homeMl) - 100 })),
+      { pregameSnapshots: snaps, bbWeight: state.settings.bbWeight, kellyMult: state.settings.kellyMult, minEdge: -50 }
+    );
+    const sigWeight = sandbox.window.QuantEngine.backtestDatasetSignature(
+      games, { pregameSnapshots: snaps, bbWeight: 0.5, kellyMult: state.settings.kellyMult, minEdge: -50 }
+    );
+    assert.notEqual(sigBase, sigOdds, "Signature must change when moneylines change");
+    assert.notEqual(sigBase, sigWeight, "Signature must change when model blend settings change");
     assert.equal(bt.dsrMetrics.sharpeBasis, "per-bet");
     assert.equal(bt.dsrMetrics.observations, bt.bets);
     assert.ok(bt.bets >= 5, `expected >=5 bets for DSR coverage, got ${bt.bets}`);
