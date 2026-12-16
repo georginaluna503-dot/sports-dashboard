@@ -43,17 +43,30 @@
     const entB = ratingStore.playerStats.get(`${String(b.sport || "other").toLowerCase()}|${pkB}`) || ratingStore.playerStats.get(pkB);
     const kvA = entA?.stats?.[mkA]?.keyedVals;
     const kvB = entB?.stats?.[mkB]?.keyedVals;
-    if (!kvA || !kvB) return { rho: structuralPrior, empirical: false, nShared: 0 };
-
-    const xs = [], ys = [];
-    for (const key of Object.keys(kvA)) {
-      if (Object.prototype.hasOwnProperty.call(kvB, key)) {
-        const va = Number(kvA[key]), vb = Number(kvB[key]);
-        if (Number.isFinite(va) && Number.isFinite(vb)) { xs.push(va); ys.push(vb); }
+    let xs = [], ys = [], source = "keyedVals";
+    if (kvA && kvB) {
+      for (const key of Object.keys(kvA)) {
+        if (Object.prototype.hasOwnProperty.call(kvB, key)) {
+          const va = Number(kvA[key]), vb = Number(kvB[key]);
+          if (Number.isFinite(va) && Number.isFinite(vb)) { xs.push(va); ys.push(vb); }
+        }
+      }
+    }
+    // Fallback: same-player recentVals series when keyed game logs are absent or too short.
+    if (xs.length < minSharedGames) {
+      const rA = Array.isArray(entA?.stats?.[mkA]?.recentVals) ? entA.stats[mkA].recentVals : [];
+      const rB = Array.isArray(entB?.stats?.[mkB]?.recentVals) ? entB.stats[mkB].recentVals : [];
+      const nR = Math.min(rA.length, rB.length);
+      if (nR >= minSharedGames) {
+        xs = []; ys = []; source = "recentVals";
+        for (let i = 0; i < nR; i++) {
+          const va = Number(rA[rA.length - nR + i]), vb = Number(rB[rB.length - nR + i]);
+          if (Number.isFinite(va) && Number.isFinite(vb)) { xs.push(va); ys.push(vb); }
+        }
       }
     }
     const n = xs.length;
-    if (n < minSharedGames) return { rho: structuralPrior, empirical: false, nShared: n };
+    if (n < minSharedGames) return { rho: structuralPrior, empirical: false, nShared: n, source: "prior_fallback" };
 
     const meanX = xs.reduce((s, v) => s + v, 0) / n;
     const meanY = ys.reduce((s, v) => s + v, 0) / n;
@@ -63,7 +76,7 @@
       num += dx * dy; ssX += dx * dx; ssY += dy * dy;
     }
     const denom = Math.sqrt(ssX * ssY);
-    if (denom <= 1e-8) return { rho: structuralPrior, empirical: false, nShared: n };
+    if (denom <= 1e-8) return { rho: structuralPrior, empirical: false, nShared: n, source };
 
     const rEmp = clamp(num / denom, -0.95, 0.95);
     const w = n / (n + shrinkageK);
@@ -71,7 +84,8 @@
       rho: clamp(w * rEmp + (1 - w) * structuralPrior, -0.95, 0.95),
       empirical: true,
       nShared: n,
-      rEmp: Number(rEmp.toFixed(4))
+      rEmp: Number(rEmp.toFixed(4)),
+      source
     };
   }
 

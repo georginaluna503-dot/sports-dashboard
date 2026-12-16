@@ -92,9 +92,20 @@
         if (statusEl) statusEl.textContent = `Fetching ${days} days of ESPN historical scoreboards and Core v2 odds...`;
         try {
           const res = await oddsArchive.fetchEspnArchive(days);
+          let prunedNote = "";
+          if (state.dataSettings?.archiveAutoPrune !== false && typeof oddsArchive.pruneArchive === "function") {
+            try {
+              const pr = await oddsArchive.pruneArchive();
+              if (pr && pr.removed > 0) prunedNote = ` · pruned ${pr.removed} old record(s)`;
+            } catch (_) {}
+          }
+          try {
+            await window.AppUiIntel?.refreshAnalyticsFromArchive?.(false);
+            await window.AppUiIntel?.refreshQuota?.(false);
+          } catch (_) {}
           const msg = res.archivedRecords > 0
-            ? `ESPN archive synced: ${res.archivedRecords} new records from ${res.fetchedGames} games (${res.oddsGames} with Core odds, ${res.errorCount} fetch errors).`
-            : `ESPN archive sync added no new odds (${res.fetchedGames} games found, ${res.errorCount} fetch errors).`;
+            ? `ESPN archive synced: ${res.archivedRecords} new records from ${res.fetchedGames} games (${res.oddsGames} with Core odds, ${res.errorCount} fetch errors)${prunedNote}.`
+            : `ESPN archive sync added no new odds (${res.fetchedGames} games found, ${res.errorCount} fetch errors)${prunedNote}.`;
           if (statusEl) statusEl.textContent = msg;
           if (typeof logTerminal === "function") logTerminal("ARCHIVE", msg, res.archivedRecords > 0 ? undefined : "warn");
           renderAll();

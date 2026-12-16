@@ -239,6 +239,14 @@
       ? `${(dsrVal * 100).toFixed(1)}% · SR/bet ${dsr.sharpe ?? "—"} · ${dsr.observations ?? bt.bets} bets${staleSuffix}`
       : (dsr && dsr.unavailableReason ? "— (DSR unavailable)" : (dsr && dsr.observations >= 5 ? "— (zero variance)" : (dsr && dsr.observations ? `— (${dsr.observations} bets; need ≥5)` : "—"))));
     setTxt("btSlippage", riskText.slippageText);
+    const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
+    if (_U && typeof _U.sampleGate === "function") {
+      const _ci = Array.isArray(bt.roiCi95) ? bt.roiCi95 : null;
+      const _ciOk = _ci && _ci.length === 2 && _ci.every(v => v !== null && v !== undefined && Number.isFinite(Number(v)));
+      const _g = _U.sampleGate(bt.bets || 0, 30);
+      const _ciTxt = _ciOk ? ` · ROI 95% CI ${_ci[0] * 100 >= 0 ? "+" : ""}${(_ci[0] * 100).toFixed(1)}% to ${_ci[1] * 100 >= 0 ? "+" : ""}${(_ci[1] * 100).toFixed(1)}% (±${((_ci[1] - _ci[0]) * 50).toFixed(1)}%)` : "";
+      setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · units are approximate t-based bands${_ciTxt}`);
+    } else setTxt("btRoiUncertainty", "—");
 
     const tbody = document.getElementById("backtestSportBody");
     if (tbody) {
@@ -283,7 +291,10 @@
         const qRoi = r.roiFdrQValue !== null && r.roiFdrQValue !== undefined ? Number(r.roiFdrQValue).toFixed(4) : "—";
         const qBrier = r.brierFdrQValue !== null && r.brierFdrQValue !== undefined ? Number(r.brierFdrQValue).toFixed(4) : "—";
         const gate = Boolean(r.sampleGate && r.sampleGate.passed);
-        return `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 font-semibold text-white">${escapeHtml(r.league || "")} <span class="text-[10px] font-normal uppercase text-slate-500">${escapeHtml(r.sport || "")}</span></td><td class="px-2 py-2 text-right text-slate-300">${Number(r.games) || 0}</td><td class="px-2 py-2 text-right text-slate-300">${Number(r.bets) || 0}</td><td class="px-2 py-2 text-right font-semibold ${roiCls}">${Number.isFinite(roi) ? `${roi >= 0 ? "+" : ""}${roi.toFixed(1)}%` : "—"}</td><td class="px-2 py-2 text-right text-amber-300">${escapeHtml(clvTxt)}</td><td class="px-2 py-2 text-right text-indigo-300">${escapeHtml(brierTxt)}</td><td class="px-2 py-2 text-right text-sky-300">${escapeHtml(bssTxt)}</td><td class="px-3 py-2 text-right text-[10px] text-slate-400">${escapeHtml(qRoi)} / ${escapeHtml(qBrier)}</td><td class="px-3 py-2 text-right"><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ${gate ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}">${gate ? "PASS" : "SMALL"}</span></td></tr>`;
+        const ciRaw = Array.isArray(r.roiCi95) ? r.roiCi95 : null;
+        const ciOk = ciRaw && ciRaw.length === 2 && ciRaw.every(v => v !== null && v !== undefined && Number.isFinite(Number(v)));
+        const ciTxt = ciOk ? `95% CI ${ciRaw[0] * 100 >= 0 ? "+" : ""}${(ciRaw[0] * 100).toFixed(1)}%–${ciRaw[1] * 100 >= 0 ? "+" : ""}${(ciRaw[1] * 100).toFixed(1)}% (±${((ciRaw[1] - ciRaw[0]) * 50).toFixed(1)}%)` : "";
+        return `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 font-semibold text-white">${escapeHtml(r.league || "")} <span class="text-[10px] font-normal uppercase text-slate-500">${escapeHtml(r.sport || "")}</span></td><td class="px-2 py-2 text-right text-slate-300">${Number(r.games) || 0}</td><td class="px-2 py-2 text-right text-slate-300">${Number(r.bets) || 0}</td><td class="px-2 py-2 text-right font-semibold ${roiCls}">${Number.isFinite(roi) ? `${roi >= 0 ? "+" : ""}${roi.toFixed(1)}%` : "—"}${ciTxt ? `<div class="text-[10px] font-normal text-slate-400 tabular-nums">${ciTxt}</div>` : ""}</td><td class="px-2 py-2 text-right text-amber-300">${escapeHtml(clvTxt)}</td><td class="px-2 py-2 text-right text-indigo-300">${escapeHtml(brierTxt)}</td><td class="px-2 py-2 text-right text-sky-300">${escapeHtml(bssTxt)}</td><td class="px-3 py-2 text-right text-[10px] text-slate-400">${escapeHtml(qRoi)} / ${escapeHtml(qBrier)}</td><td class="px-3 py-2 text-right"><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ${gate ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}">${gate ? "PASS" : "SMALL"}</span></td></tr>`;
       }).join("") : '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-500">No per-league walk-forward rows yet. Run the ESPN backtest or fetch a historical dataset.</td></tr>';
     }
 

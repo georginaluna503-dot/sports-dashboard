@@ -219,6 +219,23 @@
       border-right-color: rgba(0, 0, 0, 0.16) !important;
     }
     :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+    /* Navigation & Intelligence polish */
+    .nav-tab { min-height: 32px; letter-spacing: 0.005em; }
+    .nav-tab:hover { background-color: rgba(51, 65, 85, 0.55); }
+    .intel-subtab { min-height: 30px; }
+    #mobileBottomNav { display: none; }
+    .mobile-nav-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; border-radius: 0.5rem; font-size: 10px; font-weight: 600; color: #cbd5e1; }
+    #mobileBottomNav [aria-current="page"] { color: #7dd3fc !important; background-color: rgba(56, 189, 248, 0.12); }
+    body.light-theme #mobileBottomNav [aria-current="page"] { color: #0369a1 !important; background-color: rgba(3, 105, 161, 0.10); }
+    @media (max-width: 767px) {
+      body { padding-bottom: calc(4.25rem + env(safe-area-inset-bottom)); }
+      #mobileBottomNav { display: grid; }
+    }
+    body.mobile-view { padding-bottom: 4.5rem; }
+    body.mobile-view #mobileBottomNav { display: grid !important; }
+    body.light-theme #mobileBottomNav { background-color: rgba(255, 255, 255, 0.97) !important; border-color: rgba(0, 0, 0, 0.16) !important; }
+    body.light-theme .mobile-nav-btn { color: #000000 !important; }
+    body.light-theme .intel-subtab { color: #000000 !important; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
     }
@@ -323,6 +340,7 @@
           <button type="button" data-tab="recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🏆 Recap &amp; Standings</button>
           <button type="button" data-tab="futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
           <button type="button" data-tab="lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
+          <button type="button" data-tab="intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🧠 Intelligence</button>
           <button type="button" data-tab="ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📒 Bet Ledger</button>
           <button type="button" data-tab="sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
         </nav>
@@ -837,6 +855,7 @@
             </div>
             <div id="btSampleWarning" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
             <div id="btWiderFdrSummary" class="text-[11px] leading-relaxed text-slate-400" role="status"></div>
+            <div id="btRoiUncertainty" class="text-[11px] leading-relaxed text-sky-300/90" role="status"></div>
             <div class="grid gap-4 lg:grid-cols-3">
               <div class="relative h-56 lg:col-span-2 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
                 <canvas id="chartBacktestEquity"></canvas>
@@ -1352,6 +1371,11 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Avg CLV</div><div id="ledgerAvgClv" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Net Units</div><div id="ledgerNetUnits" class="mt-0.5 text-sm font-bold text-white">0.00u</div></div>
             </div>
+            <div class="grid gap-3 sm:grid-cols-3 text-xs tabular-nums">
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Realized ROI 95% Band</div><div id="ledgerRoiBand" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Avg CLV 95% Band</div><div id="ledgerClvBand" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Sample Gate</div><div id="ledgerSampleGate" class="mt-0.5 text-sm font-bold text-slate-200">—</div></div>
+            </div>
             <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs tabular-nums">
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Open Exposure</div><div id="ledgerOpenExposure" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Residual Gross Cap</div><div id="ledgerResidualCap" class="mt-0.5 text-sm font-bold text-sky-300">25.00%</div></div>
@@ -1370,6 +1394,7 @@
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Same-Game</div><div id="riskViewMaxGame" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Top Book Exposure</div><div id="riskViewTopBook" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
               </div>
+              <div id="riskViewSampleGate" class="text-[11px] leading-relaxed text-slate-400" role="status"></div>
               <div id="riskViewWarnings" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
               <div class="max-h-56 overflow-x-auto overflow-y-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
                 <table class="w-full text-left text-xs tabular-nums">
@@ -1494,6 +1519,33 @@
           <div id="complianceCreditsSection"></div>
         </section>
 
+        <!-- TAB: INTELLIGENCE -->
+        <section id="tab-intel" class="hidden space-y-4" aria-label="Intelligence">
+          <div class="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Intelligence — Market Microstructure, Model Governance &amp; Data Hygiene</h2>
+              <p class="mt-0.5 text-xs text-slate-400">Leadership-weighted consensus, empirical de-vig, shadow challengers, live win probability, watchlist alerts, pick attribution, prop correlations and archive controls. All computed locally; nothing is promoted automatically.</p>
+            </div>
+            <span id="intelLastRendered" class="font-mono text-[10px] text-slate-500"></span>
+          </div>
+          <nav aria-label="Intelligence sections" class="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800">
+            <button type="button" data-intel-section="market" aria-pressed="true" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 transition">Market</button>
+            <button type="button" data-intel-section="models" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Models</button>
+            <button type="button" data-intel-section="live" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Live Edge</button>
+            <button type="button" data-intel-section="watchlist" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Watchlist</button>
+            <button type="button" data-intel-section="explain" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Explain Pick</button>
+            <button type="button" data-intel-section="props" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Prop Correlations</button>
+            <button type="button" data-intel-section="archive" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Archive &amp; Quota</button>
+          </nav>
+          <div id="intelSectionMarket" class="space-y-4"><div id="intelLeadershipBox"></div><div id="intelDevigBox"></div><div id="intelConflictsBox"></div></div>
+          <div id="intelSectionModels" class="hidden space-y-4"><div id="intelShadowBox"></div><div id="intelReliabilityBox"></div></div>
+          <div id="intelSectionLive" class="hidden space-y-4"><div id="intelLiveBox"></div></div>
+          <div id="intelSectionWatchlist" class="hidden space-y-4"><div id="intelWatchlistBox"></div><p id="intelWatchlistStatus" class="text-[11px] text-slate-400" role="status"></p></div>
+          <div id="intelSectionExplain" class="hidden space-y-4"><div id="intelExplainBox"></div></div>
+          <div id="intelSectionProps" class="hidden space-y-4"><div id="intelPropCorrBox"></div></div>
+          <div id="intelSectionArchive" class="hidden space-y-4"><div id="intelArchiveBox"></div><p id="intelArchiveStatus" class="text-[11px] text-slate-400" role="status"></p><input id="fileIntelArchiveImport" type="file" accept=".json,application/json" class="hidden" /></div>
+        </section>
+
           <!-- Disclaimer Card -->
           <footer id="appDisclaimer" class="rounded-2xl border border-amber-500/25 bg-amber-500/5 px-4 py-3 text-[11px] leading-relaxed text-slate-400">
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
@@ -1537,6 +1589,14 @@
   </div>
 
   <!-- Multi-Sportsbook Odds Modal (Core API v2) -->
+  <nav id="mobileBottomNav" aria-label="Quick sections" class="fixed inset-x-0 bottom-0 z-40 grid-cols-5 gap-1 border-t border-[#2F3139] bg-[#191A20]/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur">
+    <button type="button" data-mobile-tab="live" class="mobile-nav-btn"><span aria-hidden="true">📡</span><span>Live</span></button>
+    <button type="button" data-mobile-tab="markets" class="mobile-nav-btn"><span aria-hidden="true">📈</span><span>Markets</span></button>
+    <button type="button" data-mobile-tab="props" class="mobile-nav-btn"><span aria-hidden="true">🎯</span><span>Props</span></button>
+    <button type="button" data-mobile-tab="intel" class="mobile-nav-btn"><span aria-hidden="true">🧠</span><span>Intel</span></button>
+    <button type="button" data-mobile-tab="ledger" class="mobile-nav-btn"><span aria-hidden="true">📒</span><span>Ledger</span></button>
+  </nav>
+
   <div id="oddsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
     <div role="dialog" aria-modal="true" aria-labelledby="oddsModalTitle" class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
       <div class="flex items-center justify-between border-b border-[#2F3139] pb-3">
@@ -1635,61 +1695,72 @@
 <script src="./import-export.js"></script>
 <script src="./sport-models.js"></script>
 <script src="./calibration.js"></script>
-<script src="./prop-calibration.js"></script>
+<script src="./prop-calibration.js?v=1.24.0"></script>
 <script src="./ml-ratings.js"></script>
 <script src="./engine-math.js"></script>
 <script src="./sim-tennis.js"></script>
 <script src="./engine-soccer.js"></script>
 <script src="./sim-models.js"></script>
 <script src="./betting-math.js"></script>
+<script src="./uncertainty.js?v=1.24.0"></script>
+<script src="./prop-correlations.js?v=1.24.0"></script>
+<script src="./archive-analytics.js?v=1.24.0"></script>
+<script src="./model-governance.js?v=1.24.0"></script>
+<script src="./live-edge.js?v=1.24.0"></script>
+<script src="./pick-attribution.js?v=1.24.0"></script>
+<script src="./watchlist-alerts.js?v=1.24.0"></script>
+<script src="./odds-archive-utils.js?v=1.24.0"></script>
+<script src="./odds-archive-store.js?v=1.24.0"></script>
 <script src="./engine-features.js"></script>
 <script src="./engine-prop-distributions.js"></script>
 <script src="./engine-simulation.js"></script>
 <script src="./engine-golf.js"></script>
-<script src="./engine-props.js?v=1.23.0"></script>
-<script src="./market-integrity.js"></script>
-<script src="./engine-evaluation.js?v=1.23.0"></script>
-<script src="./quant-engine.js?v=1.23.0"></script>
-<script src="./espn-historical-odds.js?v=1.23.0"></script>
-<script src="./data-feeds.js?v=1.23.0"></script>
-<script src="./odds-archive.js?v=1.23.0"></script>
-<script src="./espn-archive-seed.js?v=1.23.0"></script>
+<script src="./engine-props.js?v=1.24.0"></script>
+<script src="./market-integrity.js?v=1.24.0"></script>
+<script src="./engine-evaluation.js?v=1.24.0"></script>
+<script src="./quant-engine.js?v=1.24.0"></script>
+<script src="./espn-historical-odds.js?v=1.24.0"></script>
+<script src="./data-feeds.js?v=1.24.0"></script>
+<script src="./odds-archive.js?v=1.24.0"></script>
+<script src="./espn-archive-seed.js?v=1.24.0"></script>
 <script src="./compliance-credits.js"></script>
-<script src="./backtest-harness.js?v=1.23.0"></script>
-<script src="./research-audit.js?v=1.23.0"></script>
-<script src="./renderer-core.js?v=1.23.0"></script>
-<script src="./app-renderers-markets.js?v=1.23.0"></script>
+<script src="./backtest-harness.js?v=1.24.0"></script>
+<script src="./research-audit.js?v=1.24.0"></script>
+<script src="./renderer-core.js?v=1.24.0"></script>
+<script src="./app-renderers-markets.js?v=1.24.0"></script>
 <script src="./app-renderers-scores.js"></script>
 <script src="./app-renderers-betbetter.js"></script>
-<script src="./app-renderers-lab.js?v=1.23.0"></script>
-<script src="./app-renderers-ledger.js?v=1.23.0"></script>
+<script src="./app-renderers-lab.js?v=1.24.0"></script>
+<script src="./app-renderers-ledger.js?v=1.24.0"></script>
+<script src="./app-renderers-intel.js?v=1.24.0"></script>
 <script src="./app-renderers.js"></script>
 <script src="./prosumer-visuals.js"></script>
 <script src="./dashboard-i18n.js"></script>
 <script src="./ledger-controller.js"></script>
-<script src="./app-ui-state.js"></script>
+<script src="./app-ui-state.js?v=1.24.0"></script>
 <script src="./app-ui-status.js"></script>
-<script src="./app-ui-live.js?v=1.23.0"></script>
+<script src="./app-ui-live.js?v=1.24.0"></script>
 <script src="./app-ui-ledger-tools.js"></script>
-<script src="./app-ui-render.js?v=1.23.0"></script>
+<script src="./app-ui-render.js?v=1.24.0"></script>
 <script src="./app-ui-actions.js"></script>
 <script src="./app-ui-refresh-store.js"></script>
 <script src="./app-ui-scoreboard-sync.js"></script>
 <script src="./app-ui-odds-sync.js"></script>
 <script src="./app-ui-sync-feeds.js"></script>
-<script src="./app-ui-hydrate.js?v=1.23.0"></script>
+<script src="./app-ui-hydrate.js?v=1.24.0"></script>
 <script src="./app-ui-auto-refresh.js"></script>
-<script src="./app-ui-refresh.js?v=1.23.0"></script>
+<script src="./app-ui-refresh.js?v=1.24.0"></script>
 <script src="./app-ui-settings.js"></script>
-<script src="./app-ui-modals.js"></script>
+<script src="./app-ui-modals.js?v=1.24.0"></script>
 <script src="./app-ui-events-core.js"></script>
-<script src="./app-ui-events-controls.js?v=1.23.0"></script>
+<script src="./app-ui-events-controls.js?v=1.24.0"></script>
 <script src="./app-ui-events-io.js"></script>
-<script src="./app-ui-events-data.js"></script>
-<script src="./app-ui.js?v=1.23.0"></script>
+<script src="./app-ui-events-data.js?v=1.24.0"></script>
+<script src="./app-ui-intel.js?v=1.24.0"></script>
+<script src="./app-ui.js?v=1.24.0"></script>
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=1.23.0").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1.24.0").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

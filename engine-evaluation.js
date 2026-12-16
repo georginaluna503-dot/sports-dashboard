@@ -33,6 +33,33 @@
     if (!MI || typeof MI.timestamp !== "function") return null;
     try { return MI.timestamp(value); } catch (_) { return null; }
   }
+  const AA = typeof module === "object" && module.exports
+    ? (() => { try { return require("./archive-analytics.js"); } catch (_) { return null; } })()
+    : (typeof globalThis !== "undefined" && (globalThis.ArchiveAnalytics || (globalThis.window && globalThis.window.ArchiveAnalytics))) || null;
+  function archiveDevig(odds, g, line) {
+    if (!AA || typeof AA.empiricalNoVig !== "function") return null;
+    try {
+      const profile = typeof AA.getActiveProfile === "function" ? AA.getActiveProfile() : null;
+      if (!profile) return null;
+      const book = line?.bookName || line?.book || (Array.isArray(g?.allOdds) && g.allOdds[0] && (g.allOdds[0].providerName || g.allOdds[0].book)) || "";
+      const res = AA.empiricalNoVig(odds, profile, { book, sport: g?.sport, league: g?.league });
+      return res && res.source !== "fallback" && Array.isArray(res.probs) ? res : null;
+    } catch (_) { return null; }
+  }
+  function leadershipWeightsForBooks(books) {
+    if (!AA || typeof AA.getActiveLeadership !== "function") return null;
+    let lead = null;
+    try { lead = AA.getActiveLeadership(); } catch (_) { return null; }
+    if (!lead || !lead.weights) return null;
+    const map = {};
+    for (const bk of (Array.isArray(books) ? books : [])) {
+      if (!bk) continue;
+      const id = String(bk.providerId ?? bk.bookId ?? bk.providerName ?? bk.book ?? "").trim();
+      if (!id) continue;
+      map[id] = AA.bookWeightFor(bk.providerName || bk.book || bk.bookName || id, lead);
+    }
+    return map;
+  }
 
   function createEvaluation(ctx) {
   const {
@@ -245,11 +272,22 @@
     let [nvAway, nvHome] = hasMlLine ? noVigTwoWay(effAwayMl, effHomeMl) : [0.5, 0.5];
     let soccer3Way = null;
     const drawMlVal = parseFloat(line.drawMl ?? g.drawMl);
-    if (g.sport === "soccer" && hasMlLine && Number.isFinite(drawMlVal) && drawMlVal !== 0) {
-      const [pA3, pD3, pH3] = noVigMultiWay([effAwayMl, drawMlVal, effHomeMl]);
+    const hasDraw3 = g.sport === "soccer" && hasMlLine && Number.isFinite(drawMlVal) && drawMlVal !== 0;
+    let devigInfo = { source: "fallback", powerK: null, samples: 0 };
+    const empTwo = hasMlLine && !hasDraw3 ? archiveDevig([effAwayMl, effHomeMl], g, line) : null;
+    if (empTwo) {
+      nvAway = clampProb(empTwo.probs[0]);
+      nvHome = clampProb(empTwo.probs[1]);
+      devigInfo = { source: empTwo.source, powerK: empTwo.powerK ?? null, samples: empTwo.samples ?? 0, group: empTwo.group || null };
+    }
+    if (hasDraw3) {
+      const empThree = archiveDevig([effAwayMl, drawMlVal, effHomeMl], g, line);
+      const three = empThree ? empThree.probs : noVigMultiWay([effAwayMl, drawMlVal, effHomeMl]);
+      const [pA3, pD3, pH3] = three;
       nvHome = clampProb(pH3 + 0.5 * pD3);
       nvAway = clampProb(pA3 + 0.5 * pD3);
       soccer3Way = { pH3, pD3, pA3 };
+      if (empThree) devigInfo = { source: empThree.source, powerK: empThree.powerK ?? null, samples: empThree.samples ?? 0, group: empThree.group || null };
     }
     // Only real, complete, source-timestamped book tuples can form consensus.
     // Aggregate provider metadata remains available for best-line execution,
@@ -277,9 +315,10 @@
         }
         return q;
       });
-    const cons = observedConsensusFromQuotes(mlQuotes, {
-      expectedOutcomes: g.sport === "soccer" ? 3 : 2
-    });
+    const mlWeights = leadershipWeightsForBooks(allBooks);
+    const mlConsOpts = { expectedOutcomes: g.sport === "soccer" ? 3 : 2 };
+    if (mlWeights) mlConsOpts.bookWeights = mlWeights;
+    const cons = observedConsensusFromQuotes(mlQuotes, mlConsOpts);
     if (cons && cons.bookCount >= 2) {
       const homeWinCons = clampProb(cons.consensusProbs[0]);
       const pHomeCons = homeWinCons;
@@ -328,7 +367,7 @@
     const awayMlBook = line.awayMlBook || mlConsensus?.bestAwayBook || (oddsConsensus ? oddsConsensus.bestAwayBook : null) || null;
     return {
       line, effHomeMl, effAwayMl, effHomeSpread, hasMlLine, effHomeSpOdds, effAwaySpOdds,
-      nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks,
+      nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks, devigInfo,
       oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook,
       sourceQuoteAt: line.sourceQuoteAt ?? null
     };
@@ -460,7 +499,7 @@
     const missingModelData = !validName(g.homeFull || g.home) || !validName(g.awayFull || g.away) || canonicalTeamKey(g.homeFull || g.home) === canonicalTeamKey(g.awayFull || g.away);
     const {
       line, effHomeMl, effAwayMl, effHomeSpread, hasMlLine, effHomeSpOdds, effAwaySpOdds,
-      nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks,
+      nvAway, nvHome, soccer3Way, drawMlVal, sharpBaseProbHome, mlConsensus, allBooks, devigInfo,
       oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook,
       sourceQuoteAt
     } = resolveMatchupMarketLines(g);
@@ -533,7 +572,8 @@
           isSynthetic: bk.isSynthetic === true,
           odds: [bk.homeSpreadOdds, bk.awaySpreadOdds]
         }));
-      const spCons = observedConsensusFromQuotes(spreadQuotes);
+      const spWeights = leadershipWeightsForBooks(allBooks);
+      const spCons = observedConsensusFromQuotes(spreadQuotes, spWeights ? { bookWeights: spWeights } : undefined);
       if (spCons && spCons.bookCount >= 2) {
         nvSpHome = clampProb(spCons.consensusProbs[0]);
         nvSpAway = clampProb(spCons.consensusProbs[1]);
@@ -661,8 +701,8 @@
       spreadConsensusMeta: spreadConsensus ? { synthetic: false, verifiedObserved: true, bookCount: spreadConsensus.bookCount, marketDispersionSd: spreadConsensus.marketDispersionSd, sourceQuoteAt: spreadConsensus.sourceQuoteAt ?? null, quoteSkewMs: spreadConsensus.quoteSkewMs ?? null, label: spreadConsensus.label, shortLabel: spreadConsensus.shortLabel } : null,
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
-      sim, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw,
-      effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spEv, spHomeEv, spAwayEv,
+      sim, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
+      effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
       homeOuProb: totals.homeOuProb, awayOuProb: totals.awayOuProb,

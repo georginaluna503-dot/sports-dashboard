@@ -116,6 +116,16 @@
   function createInitialState() {
     return {
       activeTab: "markets",
+      intelSection: "market",
+      intelExplain: null,
+      intelAnalytics: null,
+      intelShadowResult: null,
+      intelQuota: null,
+      intelNotifyEnabled: false,
+      liveEdgeByGame: {},
+      watchlist: [],
+      _lastEvaluatedMarkets: [],
+      _archiveRecords: [],
       sportCat: "all",
       leagueFilter: "ALL",
       terminalVisible: true,
@@ -173,7 +183,9 @@
         strongHitRatePct: 60,
         mcTrials: Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450,
         betBetterBaseUrl: "https://betbetter.world",
-        corsProxyUrl: ""
+        corsProxyUrl: "",
+        archiveRetention: { maxAgeDays: 180, maxRecords: 5000 },
+        archiveAutoPrune: true
       },
       calibrationMode: "ESPN",
       backtestResults: null,

@@ -83,13 +83,15 @@
       btn.className = active
         ? "nav-tab shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition"
         : "nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium text-slate-400 transition hover:text-slate-200";
+      if (btn.setAttribute) btn.setAttribute("aria-current", active ? "page" : "false");
     });
     document.querySelectorAll("#mobileBottomNav [data-mobile-tab]").forEach(btn => {
       const active = btn.dataset.mobileTab === state.activeTab;
       btn.classList.toggle("text-sky-300", active);
       btn.classList.toggle("text-slate-300", !active);
+      if (btn.setAttribute) btn.setAttribute("aria-current", active ? "page" : "false");
     });
-    ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
+    ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources", "intel"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
 
     const emojiEl = document.getElementById("sportEmojiBox");
     if (emojiEl) emojiEl.textContent = getSportEmoji(state.sportCat);
@@ -119,6 +121,10 @@
       evaluatedMarkets = evaluateAllMatchups();
       state.marketsEvaluating = false;
     }
+    state._lastEvaluatedMarkets = evaluatedMarkets;
+    // Evaluate watchlist alerts and dispatch notifications on every dashboard render,
+    // not only when the Intelligence tab is open.
+    try { window.AppUiIntel?.syncWatchlistAlerts?.(); } catch (_) {}
     const filteredMarkets = evaluatedMarkets.filter(m => {
       if (state.sportCat !== "all" && m.sport !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
@@ -258,6 +264,7 @@
     else if (state.activeTab === "lab") { renderLab(); renderCharts(filteredMarkets); }
     else if (state.activeTab === "ledger") renderBetLedger();
     else if (state.activeTab === "sources") { renderDataSourcesTab(); window.ComplianceCredits?.renderComplianceSection(document.getElementById("complianceCreditsSection")); }
+    else if (state.activeTab === "intel") window.AppRenderersIntel?.renderIntelPanel?.();
     updateCacheUi();
     window.ComplianceCredits?.renderFooterBanner(document.getElementById("dashboardComplianceFooter"));
     applyDashboardLanguage(state.lang);

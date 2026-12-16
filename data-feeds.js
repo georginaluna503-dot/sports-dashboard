@@ -1246,6 +1246,10 @@
     }
     if (!(options && options.skipArchive) && _host.oddsArchive && typeof _host.oddsArchive.recordGames === "function") {
       try { _host.oddsArchive.recordGames(list, nowMs, "ESPN Live Poll"); } catch (_) {}
+      try {
+        const _intel = (typeof globalThis !== "undefined" && globalThis.AppUiIntel) || (typeof window !== "undefined" && window.AppUiIntel);
+        if (_intel && typeof _intel.noteArchiveActivity === "function") _intel.noteArchiveActivity();
+      } catch (_) {}
     }
     return recorded;
   }

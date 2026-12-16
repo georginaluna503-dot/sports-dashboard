@@ -123,7 +123,10 @@
           <div class="rounded bg-slate-900 px-2.5 py-1.5"><span class="text-slate-400">Match Win (model):</span> <strong class="text-emerald-300">${escapeHtml(g.away)} ${pctOrDash(isFiniteNum(tennisDetail.pMatchHome) ? 1 - Number(tennisDetail.pMatchHome) : null)} · ${escapeHtml(g.home)} ${pctOrDash(tennisDetail.pMatchHome)}</strong></div>
         </div>
       </div>` : "";
-    document.getElementById("oddsModalBody").innerHTML = `${clvBox}${sitBox}${mcBox}${tennisBox}
+    const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
+    const _gameWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "game", g.id) : false;
+    const watchBox = `<div class="mb-3 flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-game rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-game-id="${escapeHtml(g.id)}">${_gameWatched ? "★ Watching" : "☆ Watch Game"}</button><button type="button" class="btn-explain-market rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-game-id="${escapeHtml(g.id)}">Why This Pick?</button></div>`;
+    document.getElementById("oddsModalBody").innerHTML = `${watchBox}${clvBox}${sitBox}${mcBox}${tennisBox}
       <table class="w-full text-left text-xs">
         <thead id="oddsModalThead" class="border-b border-[#2F3139] text-[11px] uppercase text-slate-400">
           <tr><th data-sort-col="book" class="cursor-pointer select-none py-2 hover:text-white">Sportsbook <span class="sort-ind">${ind("book")}</span></th><th data-sort-col="awayMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.away)} ML <span class="sort-ind">${ind("awayMl")}</span></th><th data-sort-col="homeMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.home)} ML <span class="sort-ind">${ind("homeMl")}</span></th><th data-sort-col="spread" class="cursor-pointer select-none py-2 text-right hover:text-white">Home Spread <span class="sort-ind">${ind("spread")}</span></th><th data-sort-col="total" class="cursor-pointer select-none py-2 text-right hover:text-white">Total O/U <span class="sort-ind">${ind("total")}</span></th></tr>
@@ -147,6 +150,17 @@
     const avgTxt = Number.isFinite(Number(prop.seasonAvg)) ? Number(prop.seasonAvg).toFixed(1) : "—";
     const chosenPct = Number.isFinite(Number(prop.chosenProb)) ? (Number(prop.chosenProb) * 100).toFixed(1) : (Number.isFinite(Number(prop.bbWinProbabilityPct)) ? Number(prop.bbWinProbabilityPct).toFixed(1) : "50.0");
     const bePct = Number.isFinite(Number(prop.breakEvenProb)) ? (Number(prop.breakEvenProb) * 100).toFixed(1) : "52.4";
+    const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : null;
+    const _rv = Array.isArray(prop.recentVals) ? prop.recentVals.map(Number).filter(v => Number.isFinite(v)) : [];
+    const _cp = Number(prop.chosenProb);
+    let uncTxt = "not available";
+    if (_U && typeof _U.proportionBand === "function" && Number.isFinite(_cp) && _cp > 0 && _cp < 1 && _rv.length >= 2) {
+      const band = _U.proportionBand(_cp, _rv.length);
+      if (band) uncTxt = `±${(band.halfWidth * 100).toFixed(1)}% (recent n=${_rv.length})`;
+    }
+    const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
+    const _propWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "prop", prop.id || propId) : false;
+    const propWatchBox = `<div class="flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-prop rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-prop-id="${escapeHtml(prop.id || propId)}">${_propWatched ? "★ Watching" : "☆ Watch Prop"}</button><button type="button" class="btn-explain-prop rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-prop-id="${escapeHtml(prop.id || propId)}">Why This Prop?</button></div>`;
     const mcPct = Number.isFinite(Number(prop.mcOverProb)) ? `${(Number(prop.mcOverProb) * 100).toFixed(1)}%` : "—";
     const mcmcPct = Number.isFinite(Number(prop.mcmcOverProb)) ? `${(Number(prop.mcmcOverProb) * 100).toFixed(1)}%` : "—";
     const ciTxt = Array.isArray(prop.mcmcCi) && prop.mcmcCi.length >= 2 ? `[${prop.mcmcCi[0]}–${prop.mcmcCi[1]} · R̂=${prop.mcmcRhat || 1.0}]` : "";
@@ -155,11 +169,12 @@
     document.getElementById("propModalSub").textContent = `${prop.league || ""} · ${prop.matchup || prop.game || ""} · ${prop.gameDateTime || "Upcoming"} · GP: ${prop.gamesPlayed ?? 0}`;
     const bars = (prop.recentVals || []).map(v => `<span class="rounded px-1.5 py-0.5 text-[10px] font-bold ${v > prop.line ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"}">${v}</span>`).join("");
     document.getElementById("propModalBody").innerHTML = `
+      ${propWatchBox}
       <div class="rounded-lg border border-[#2F3139] bg-slate-950/70 p-3 font-mono text-[11px] text-sky-300">${escapeHtml(eqTxt)}</div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Bayesian Projection</div><div class="text-sm font-bold text-white tabular-nums">${projTxt} (&sigma;=${sdTxt})</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Season / Last Season Avg</div><div class="text-sm font-bold text-slate-100 tabular-nums">${avgTxt} / ${Number.isFinite(Number(prop.lastSeasonAvg)) && prop.lastSeasonAvg !== null && prop.lastSeasonAvg !== "" ? Number(prop.lastSeasonAvg).toFixed(1) : "—"}</div></div>
-        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Win Prob (${escapeHtml(prop.sideLean || "OVER")}) vs Break-Even</div><div class="text-sm font-bold text-sky-300 tabular-nums">${chosenPct}% vs ${bePct}%</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Win Prob (${escapeHtml(prop.sideLean || "OVER")}) vs Break-Even</div><div class="text-sm font-bold text-sky-300 tabular-nums">${chosenPct}% vs ${bePct}%</div><div class="text-[10px] text-slate-400">Recent-form 95% Wilson band ${escapeHtml(uncTxt)} (not a model CI)</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Monte Carlo Over %</div><div class="text-sm font-bold text-indigo-300 tabular-nums">${mcPct}</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">MCMC Posterior Over %</div><div class="text-sm font-bold text-emerald-300 tabular-nums">${mcmcPct} <span class="text-[10px] text-slate-400">${ciTxt}</span></div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Quant Kelly Stake</div><div class="text-sm font-bold text-amber-300 tabular-nums">${(Number.isFinite(Number(prop.propKelly)) ? Number(prop.propKelly) : 0).toFixed(2)}%</div></div>

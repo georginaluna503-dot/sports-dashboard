@@ -1,11 +1,25 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./quant-engine.js"));
+    let archiveAnalytics = null;
+    try { archiveAnalytics = require("./archive-analytics.js"); } catch (_) { archiveAnalytics = null; }
+    module.exports = factory(require("./quant-engine.js"), archiveAnalytics);
   } else {
-    root.EspnHistoricalOdds = factory(root.QuantEngine);
+    root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(QE) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(QE, AA) {
   "use strict";
+
+  function empiricalDeVig(game, oddsArr) {
+    if (!AA || typeof AA.empiricalNoVig !== "function" || typeof AA.getActiveProfile !== "function") return null;
+    try {
+      const profile = AA.getActiveProfile();
+      if (!profile) return null;
+      const books = Array.isArray(game?.allOdds) ? game.allOdds : [];
+      const book = game?.bookName || (books[0] && (books[0].providerName || books[0].book)) || "";
+      const res = AA.empiricalNoVig(oddsArr, profile, { book, sport: game?.sport, league: game?.league });
+      return res && res.source !== "fallback" && Array.isArray(res.probs) ? res : null;
+    } catch (_) { return null; }
+  }
 
   const {
     LruMap, clamp, clampProb, safeLogit, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability,
@@ -1588,6 +1602,7 @@
     const bySport = new Map();
     const byLeague = new Map();
     const pairedBrierDiffs = [];
+    const evaluatedGames = [];
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
     const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
@@ -1627,12 +1642,21 @@
       const modelOnlyH = clampProb(1 / (1 + Math.exp(-(0.42 * safeLogit(eloProbH) + 0.43 * safeLogit(glickoProbH) + 0.15 * safeLogit(pythProbH)))));
       const snap = state.pregameSnapshots?.[g.id];
       const hasValidMl = Boolean((g.hasRealMl || snap) && Number.isFinite(Number(g.homeMl)) && Number.isFinite(Number(g.awayMl)) && g.homeMl !== 0 && g.awayMl !== 0);
-      const [nvAway, nvHome] = hasValidMl ? noVigTwoWay(g.awayMl, g.homeMl) : [0.5, 0.5];
+      let [nvAway, nvHome] = hasValidMl ? noVigTwoWay(g.awayMl, g.homeMl) : [0.5, 0.5];
+      if (hasValidMl) {
+        const emp = empiricalDeVig(g, [g.awayMl, g.homeMl]);
+        if (emp) { nvAway = clampProb(emp.probs[0]); nvHome = clampProb(emp.probs[1]); }
+      }
       const blendedH = hasValidMl ? blendLogitProbability(nvHome, modelOnlyH, state.settings.bbWeight) : modelOnlyH;
       const actualH = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
       const leagueLabel = String(g.league || "Unknown").toUpperCase();
       const leagueKey = `${sport}|${leagueLabel}`;
+      evaluatedGames.push({
+        id: g.id ?? null, sport, league: leagueLabel, startTimestamp: g.startTimestamp || null,
+        homeWon: actualH, modelHomeProb: blendedH,
+        marketHomeProb: hasValidMl ? clampProb(nvHome) : null
+      });
       let leagueAcc = byLeague.get(leagueKey);
       if (!leagueAcc) {
         leagueAcc = {
@@ -1948,6 +1972,7 @@
       brierSkillFdrSignificant: fdrControl.brierSkillSignificant,
       brierSkillFdrQValue: fdrControl.brierSkill ? fdrControl.brierSkill.qValue : null,
       clvRecords,
+      evaluatedGames,
       sharpeRatio,
       sortinoRatio,
       dsrMetrics,

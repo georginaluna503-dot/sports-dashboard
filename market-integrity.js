@@ -161,6 +161,7 @@
       ? Math.min(0.05, minHoldRaw) : 0.005;
     const halfLifeRaw = Number(o.latencyHalfLifeSec);
     const latencyHalfLifeSec = Number.isFinite(halfLifeRaw) && halfLifeRaw > 0 ? halfLifeRaw : 30;
+    const bookWeightsIn = o.bookWeights && typeof o.bookWeights === "object" ? o.bookWeights : null;
     const unique = new Map();
     const rejected = [];
 
@@ -193,7 +194,9 @@
       const latencyHaircut = receivedRaw === null || receivedRaw === undefined || receivedRaw === ""
         ? 1 : calculateLatencyHaircut(q.sourceQuoteAt, receivedRaw, latencyHalfLifeSec);
 
-      const record = { ...q, bookId, marketKey, ts, latencyHaircut,
+      const rawWeight = bookWeightsIn ? Number(bookWeightsIn[bookId]) : NaN;
+      const leadershipWeight = Number.isFinite(rawWeight) && rawWeight > 0 ? Math.min(4, Math.max(0.25, rawWeight)) : 1;
+      const record = { ...q, bookId, marketKey, ts, latencyHaircut, leadershipWeight,
         probs: p.map(x => x / sum), hold: sum - 1 };
       const prior = unique.get(bookId);
       if (!prior || record.ts > prior.ts) unique.set(bookId, record);
@@ -210,11 +213,13 @@
     const times = books.map(q => q.ts);
     if (Math.max(...times) - Math.min(...times) > maxSkewMs) return null;
 
+    const weightSum = books.reduce((s, q) => s + q.leadershipWeight, 0) || books.length;
     const consensusProbs = Array.from({ length: expectedOutcomes },
-      (_, i) => books.reduce((s, q) => s + q.probs[i], 0) / books.length);
+      (_, i) => books.reduce((s, q) => s + q.probs[i] * q.leadershipWeight, 0) / weightSum);
     const dispersion = consensusProbs.map((mean, i) =>
-      Math.sqrt(books.reduce((s, q) => s + (q.probs[i] - mean) ** 2, 0)
-        / books.length));
+      Math.sqrt(books.reduce((s, q) => s + q.leadershipWeight * ((q.probs[i] - mean) ** 2), 0)
+        / weightSum));
+    const leadershipWeighted = books.some(q => q.leadershipWeight !== 1);
 
     return {
       consensusProbs,
@@ -224,12 +229,16 @@
       sourceQuoteAt: Math.min(...times),
       quoteSkewMs: Math.max(...times) - Math.min(...times),
       marketDispersionSd: Math.max(...dispersion),
-      effectiveHold: books.reduce((s, q) => s + q.hold, 0) / books.length,
-      effectiveLatencyHaircut: Number((books.reduce((s, q) => s + q.latencyHaircut, 0) / books.length).toFixed(4)),
+      effectiveHold: books.reduce((s, q) => s + q.hold * q.leadershipWeight, 0) / weightSum,
+      effectiveLatencyHaircut: Number((books.reduce((s, q) => s + q.latencyHaircut * q.leadershipWeight, 0) / weightSum).toFixed(4)),
       isSynthetic: false,
       verifiedObserved: true,
       rejectedBookIds: rejected,
-      label: "Observed multi-book consensus"
+      label: "Observed multi-book consensus",
+      ...(leadershipWeighted ? {
+        leadershipWeighted: true,
+        leadershipWeights: Object.fromEntries(books.map(q => [q.bookId, q.leadershipWeight]))
+      } : {})
     };
   }
 

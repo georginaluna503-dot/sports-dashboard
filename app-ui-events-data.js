@@ -96,6 +96,18 @@
       });
     ["marketsTableBody", "topProbableMoneylinesBody", "topProbableSpreadsBody", "espnOddsTableBody", "calendarGridContainer", "matchRecapContainer"].forEach(cid => {
         document.getElementById(cid)?.addEventListener("click", e => {
+          const whyMarket = e.target.closest(".btn-explain-market");
+          if (whyMarket && whyMarket.dataset.explainGameId) {
+            e.stopPropagation();
+            window.AppUiIntel?.showExplain?.("market", whyMarket.dataset.explainGameId);
+            return;
+          }
+          const whyProp = e.target.closest(".btn-explain-prop");
+          if (whyProp && whyProp.dataset.explainPropId) {
+            e.stopPropagation();
+            window.AppUiIntel?.showExplain?.("prop", whyProp.dataset.explainPropId);
+            return;
+          }
           const infoBtn = e.target.closest(".btn-game-info");
           if (infoBtn && infoBtn.dataset.infoGameId) {
             e.stopPropagation();
@@ -128,6 +140,18 @@
       });
 
       document.getElementById("propsTableBody").addEventListener("click", async e => {
+        const whyProp = e.target.closest(".btn-explain-prop");
+        if (whyProp && whyProp.dataset.explainPropId) {
+          e.stopPropagation();
+          window.AppUiIntel?.showExplain?.("prop", whyProp.dataset.explainPropId);
+          return;
+        }
+        const whyMarket = e.target.closest(".btn-explain-market");
+        if (whyMarket && whyMarket.dataset.explainGameId) {
+          e.stopPropagation();
+          window.AppUiIntel?.showExplain?.("market", whyMarket.dataset.explainGameId);
+          return;
+        }
         if (e.target.closest("#btnResetPropFilters")) {
           state.sportCat = "all"; state.leagueFilter = "ALL";
           state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = "";

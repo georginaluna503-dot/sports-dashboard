@@ -289,5 +289,6 @@
     window.AppUI = window.AppUI || {};
     window.AppUI.renderKpi = renderCalibrationKpis;
   }
+  window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });
   initDashboardData(false);
 })();

@@ -235,6 +235,68 @@ the dashboard already reads:
   changes and cleared only after the durable ledger mirror save succeeds.
   Pending entries replay at startup through `recoverLedgerWal`.
 
+## Intelligence, governance and data-pipeline upgrades (v1.24.0)
+
+- Book leadership scoring (`archive-analytics.js`) uses observed archive
+  snapshot transitions (who moves first, co-moves, moves within the follow
+  window) plus multi-book open→close agreement toward the median move. Scores
+  are shrunk toward neutral 0.5, weight = 2×shrunk clamped to 0.50–2.00, and
+  require ≥8 events, ≥10 quotes and ≥3 observed transitions. A single book’s
+  move is never compared with itself, and the bundled seed (DraftKings
+  snapshots with zero observed transitions) reports all books `UNRATED` at
+  1.00× instead of inventing leaders. Weights feed ML/spread multi-book
+  consensus only; unweighted books stay at 1.00×.
+- Empirical power de-vig (`fitDevigProfile`, `empiricalNoVig`) is fitted by
+  bisection per book+league, league, book and global with a 20-quote reliability
+  gate. Lookup order is book+league → league → book → global → standard
+  multi-way no-vig fallback. The engine records `devigInfo` (source, power k,
+  samples, group) on evaluated markets and attribution.
+- Cross-market conflict detector flags ML↔spread mismatch, implausible/negative
+  totals, team-total impossibility, high/negative hold, multi-book spread/total
+  splits, ML disagreement, prop line splits, duplicate book lines and prop
+  hold anomalies. Findings are heuristic review cues, not proof of error or
+  arbitrage.
+- Champion/challenger shadow testing (`model-governance.js`) uses a
+  chronological 70/30 train/holdout split, Platt calibration fitted on train
+  only, Brier/log-loss/ECE, paired log-loss tests, and Benjamini-Hochberg FDR.
+  Gates default to ≥200 rows, ≥60 holdout rows, q ≤ 0.10 and ECE ≤ 0.06.
+  Promotion is suggestion-only: production blend weights never change
+  automatically.
+- Live win-probability and in-game edge (`live-edge.js`) parse ESPN
+  `winprobability` plays, sort them chronologically, and compare the latest
+  probability with the de-vigged live moneyline. Missing curves or prices stay
+  empty and are reported; stale quotes are labelled `STALE`.
+- Pick attribution (`pick-attribution.js`) explains market and prop picks by
+  listing probability edge, EV, price, consensus/dispersion, quote age, prop
+  projection/recent-form context and data-quality caveats. Missing inputs are
+  reported as missing and never invented.
+- Watchlist and local alerts (`watchlist-alerts.js`) store baseline snapshots
+  in `localStorage` and trigger on line moves (spread/total ≥0.5, prop line
+  ≥0.5), odds moves (≥8), model EV ≥3% (from engine `bestEv`/`mlEv`/`spEv`),
+  stale quotes (>10 min), live games, or entries missing from the feed. Browser
+  notifications are opt-in, warn-only, deduped for 15 minutes, and the enabled
+  preference persists locally; alerts dispatch on refresh while enabled.
+- Empirical same-player prop correlations (`prop-correlations.js`) use
+  `keyedVals` game logs first and `recentVals` fallback, shrunk with
+  n/(n+10) where n is the total number of overlapping game observations (and
+  `samples` reports how many player segments contributed), clamped to ±0.95
+  and PSD-projected for the copula. Pairs need ≥5 overlapping games and are
+  marked `SMALL` when total overlap<10 or mean overlap<5.
+  `prop-calibration.js` also falls back to `recentVals` when shared
+  `keyedVals` are too short.
+- Uncertainty bands (`uncertainty.js`) expose Wilson/normal proportion bands,
+  t-based mean/ROI confidence intervals and sample gates across the Ledger,
+  Lab and Intelligence views. Small samples remain visible and labelled, not
+  hidden.
+- Odds archive storage was split into pure helpers (`odds-archive-utils.js`)
+  and an IndexedDB + memory store (`odds-archive-store.js`); the orchestrator
+  (`odds-archive.js`) adds `pruneArchive`, `getQuota`, `getLastImportResult`
+  and `getMemoryRecords`. Default archive sync cap is 500 odds games. Import
+  validates schema/archive id/timestamps, caps books per record at 16 and
+  reports rejected rows. Retention policy (default 180 days / 5000 records)
+  can auto-prune after sync. Pruning deletes by age first, then oldest above
+  the record cap, and rebuilds the summary from what remains.
+
 ## Hard limits
 
 With public ESPN, BetBetter, and PrizePicks data only, the dashboard cannot
@@ -245,7 +307,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.23.0`.
+- Cache version: `quant-sports-v1.24.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

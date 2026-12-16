@@ -41,7 +41,12 @@
 
   function renderRiskView() {
     const view = getPortfolioRiskView();
+    const _state = getState() || {};
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
+    const _settled = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase())).length;
+    if (_U && typeof _U.sampleGate === "function") set("riskViewSampleGate", _U.sampleGate(_settled, 30).text);
+    else set("riskViewSampleGate", `${_settled} settled`);
     const statusLabel = view.riskStatus === "NORMAL"
       ? "NORMAL"
       : (view.riskStatus === "HALT" ? "HALT · new allocations blocked" : `${view.riskStatus} · throttle ${view.throttleMultiplier}x`);
@@ -85,18 +90,24 @@
     const isNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
     let wins = 0, losses = 0, pushes = 0, settledStake = 0, netUnits = 0, evSum = 0, evCnt = 0, clvSum = 0, clvCnt = 0;
     const eqLabels = ["Start"], eqUnits = [0];
+    const unitReturns = [], clvValues = [];
+    let pnlRows = 0;
     for (let i = 0; i < ledger.length; i++) {
       const b = ledger[i];
       const st = String(b.status || "OPEN").toUpperCase();
       const stake = isNum(b.stakeUnits) ? Number(b.stakeUnits) : 1;
       if (isNum(b.evPct)) { evSum += Number(b.evPct); evCnt++; }
-      if (isNum(b.clvPct)) { clvSum += Number(b.clvPct); clvCnt++; }
+      if (isNum(b.clvPct)) { clvSum += Number(b.clvPct); clvCnt++; clvValues.push(Number(b.clvPct)); }
       if (st === "WIN" || st === "LOSS" || st === "PUSH") {
         if (st === "WIN") wins++;
         else if (st === "LOSS") losses++;
         else pushes++;
         settledStake += stake;
-        netUnits += Number.isFinite(Number(b.pnlUnits)) ? Number(b.pnlUnits) : 0;
+        const hasPnl = b.pnlUnits !== null && b.pnlUnits !== undefined && b.pnlUnits !== "" && Number.isFinite(Number(b.pnlUnits));
+        if (hasPnl) pnlRows++;
+        const pnlU = hasPnl ? Number(b.pnlUnits) : 0;
+        netUnits += pnlU;
+        unitReturns.push(stake > 0 ? pnlU / stake : 0);
         eqLabels.push(`#${eqLabels.length}`);
         eqUnits.push(Number(netUnits.toFixed(2)));
       }
@@ -108,6 +119,24 @@
     if (evEl) evEl.textContent = evCnt ? `${(evSum / evCnt) >= 0 ? "+" : ""}${(evSum / evCnt).toFixed(1)}%` : "—";
     if (clvEl) clvEl.textContent = clvCnt ? `${(clvSum / clvCnt) >= 0 ? "+" : ""}${(clvSum / clvCnt).toFixed(2)}%` : "—";
     if (netEl) netEl.textContent = `${netUnits >= 0 ? "+" : ""}${netUnits.toFixed(2)}u`;
+    const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
+    if (_U) {
+      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 30) : null;
+      const _roiCi = typeof _U.roiCi95 === "function" ? _U.roiCi95(unitReturns) : null;
+      const _clvCi = typeof _U.meanCi95 === "function" ? _U.meanCi95(clvValues) : null;
+      const _roiBandTxt = pnlRows === 0 && (wins + losses + pushes) > 0
+        ? "— (settled rows lack pnlUnits)"
+        : (_roiCi && _roiCi.mean !== null
+          ? (_roiCi.halfWidth !== null ? `${_roiCi.mean >= 0 ? "+" : ""}${_roiCi.mean.toFixed(1)}% ±${_roiCi.halfWidth.toFixed(1)}% (n=${_roiCi.n})` : `${_roiCi.mean >= 0 ? "+" : ""}${_roiCi.mean.toFixed(1)}% (n=1, no CI)`)
+          : "—");
+      const _clvBandTxt = _clvCi && _clvCi.mean !== null
+        ? (_clvCi.halfWidth !== null ? `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% ±${_clvCi.halfWidth.toFixed(2)}% (n=${_clvCi.n})` : `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% (n=1, no CI)`)
+        : "—";
+      const _setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      _setTxt("ledgerRoiBand", _roiBandTxt);
+      _setTxt("ledgerClvBand", _clvBandTxt);
+      _setTxt("ledgerSampleGate", _gate ? `${_gate.text}${_gate.passed ? "" : " · treat ROI/CLV as provisional"}` : "—");
+    }
 
     if (!ledger.length) {
       tbody.innerHTML = '<tr><td colspan="9" class="px-4 py-8 text-center text-slate-500">No picks logged yet. Click + Log on any Market or Player Prop row.</td></tr>';
