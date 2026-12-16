@@ -20,5 +20,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run Quantitative & DOM Regression Suite
         run: npm test
+      - name: Check Calibration Report (Regression Gate)
+        run: npm run report:check
       - name: Run Playwright E2E Suite
         run: npm run test:e2e

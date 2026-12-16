@@ -13,9 +13,9 @@
  *   evaluation engine hooks; callers fall back to standard no-vig when absent.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"));
-  else root.ArchiveAnalytics = factory(root.EngineBettingMath);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"), require("./stats-utils.js"));
+  else root.ArchiveAnalytics = factory(root.EngineBettingMath, root.StatsUtils);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
   "use strict";
 
   const SCHEMA_PROFILE = "sports-devig-profile-v1";
@@ -25,24 +25,18 @@
   let _activeProfile = null;
   let _activeLeadership = null;
 
-  function finite(v) {
+  // Shared helpers live in stats-utils.js; local fallbacks keep standalone loading safe.
+  const finite = _SU ? _SU.finite : function(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
-  }
-  function validOdds(v) {
-    const n = finite(v);
-    return n !== null && Math.abs(n) >= 100 ? n : null;
-  }
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  };
+  const validOdds = (v) => { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; };
+  const clamp = _SU ? _SU.clamp : function(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
   function normKey(v) {
     return String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   }
-  function implied(o) {
-    const n = validOdds(o);
-    if (n === null) return null;
-    return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100);
-  }
+  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU ? _SU.impliedProb(n) : (n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100)); };
   function standardNoVig(oddsArr) {
     if (!Array.isArray(oddsArr) || oddsArr.length < 2) return null;
     if (_BM && typeof _BM.noVigMultiWay === "function") {

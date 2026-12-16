@@ -101,7 +101,10 @@
               if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
               const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
               if (typeof recordSummaryMetrics === "function" && sumJson) {
-                try { await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport); } catch (_) {}
+                try {
+                  const feats = await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport);
+                  if (feats) g.advancedSummary = feats;
+                } catch (_) {}
               }
               if (count > 0 || injCount > 0 || lineupCount > 0) {
                 logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);

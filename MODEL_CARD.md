@@ -307,7 +307,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.24.0`.
+- Cache version: `quant-sports-v1.25.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports
@@ -315,3 +315,29 @@ scope above.
 - Informational-only disclaimer and responsible-gambling resources are shown in
   the footer and compliance panel.
 - This file is the model card for audit reviews.
+
+## Research upgrades (v1.25.0) — defaults and new evidence
+
+- Default model-vs-market weight is 0.25 (was 0.65). A simulated efficient market with a noisy
+  model and no real edge flagged 14-45% of games as positive EV at 0.65 while realized ROI was
+  about -4%. Raise the weight only if a model-only backtest earns it.
+- Default minimum-edge filter is +2% (was -100% / all matchups).
+- Lab runs separate backtests: model-only (no market input) and market-informed (closing no-vig
+  blend at weight 0.25), reporting Brier and log loss against the closing line with paired 95% CIs.
+  Per-league blend weights can be fitted chronologically (70/30 holdout log loss) and are never
+  auto-applied.
+- Soccer uses a walk-forward three-way Dixon-Coles backtest scored with ranked probability score
+  (RPS), against smoothed league base rates.
+- ROI sample gates require 200 games, a 100-bet floor and 80% statistical power for a 2% ROI edge
+  (typically thousands of bets); Brier and CLV are the headline evidence. Post-hoc power is removed.
+- Kelly sizing shrinks probability toward the market by posterior uncertainty and sizes on a
+  half-SD lower-bound probability. The old tail-loss heuristic is replaced by bankroll Monte Carlo
+  drawdown reporting (median/p95 max drawdown, ruin probability, seeded).
+- Forward test: pregame predictions are timestamped before kickoff, frozen to the initial model
+  parameters (SHA-256 params hash) and hash-chained with the research-audit bundle schema.
+- Richer inputs: ESPN boxscore expected goals (xG) blend into soccer Dixon-Coles lambdas;
+  basketball play-by-play / boxscore pace shifts projected totals. Missing inputs are never invented.
+- Committed report: `reports/calibration-report.json` is generated from the real ESPN archive seed
+  by `scripts/generate-calibration-report.js`; `npm run report:check` fails CI on calibration regression.
+- Per-league reliability plots show Wilson 95% intervals and label leagues as THIN when under 5 games.
+- Shared statistical helpers are consolidated in `stats-utils.js`.

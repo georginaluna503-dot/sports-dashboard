@@ -9,16 +9,16 @@
  *   de-vigged live moneyline price.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"));
-  else root.LiveEdge = factory(root.EngineBettingMath);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"), require("./stats-utils.js"));
+  else root.LiveEdge = factory(root.EngineBettingMath, root.StatsUtils);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
   "use strict";
 
-  function finite(v) {
+  const finite = _SU ? _SU.finite : function(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v); return Number.isFinite(n) ? n : null;
-  }
-  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
+  };
+  const clampProb = _SU ? _SU.clampProb : function(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; };
   function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
   function normProb(v) {
     const n = finite(v);
@@ -26,21 +26,13 @@
     const p = n > 1.5 ? n / 100 : n;
     return p >= 0 && p <= 1 ? p : null;
   }
-  function implied(o) {
-    if (_BM && typeof _BM.impliedProb === "function") return _BM.impliedProb(o);
-    const n = finite(o);
-    if (n === null || n === 0) return null;
-    return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100);
-  }
-  function probToAmerican(p) {
-    const c = clampProb(p);
-    return c >= 0.5 ? Math.round((-100 * c) / (1 - c)) : Math.round((100 * (1 - c)) / c);
-  }
+  const implied = (o) => (_SU ? _SU.impliedProb(o) : ((_BM && typeof _BM.impliedProb === "function") ? _BM.impliedProb(o) : (() => { const n = finite(o); if (n === null || n === 0) return null; return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100); })()));
+  const probToAmerican = (p) => (_SU ? _SU.americanFromProb(p) : (() => { const c = clampProb(p); return c >= 0.5 ? Math.round((-100 * c) / (1 - c)) : Math.round((100 * (1 - c)) / c); })());
   function expectedValue(prob, odds) {
     const p = clampProb(prob);
     const o = validOdds(odds);
     if (o === null) return null;
-    const dec = o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+    const dec = _SU ? _SU.decimalFromAmerican(o) : (o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o));
     return (p * (dec - 1) - (1 - p)) * 100;
   }
 

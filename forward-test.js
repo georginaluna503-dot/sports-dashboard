@@ -1,0 +1,400 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * forward-test.js — Pre-Registered Pregame Prediction Log (UMD)
+ *
+ * Developer Notes:
+ * - Freezes model parameters and logs timestamped predictions strictly
+ *   before kickoff. Records are hash-chained with the same SHA-256 chain
+ *   implementation used by research-audit.js.
+ * - Pregame records cannot be edited after append: appending recomputes the
+ *   chain and verifyLog detects tampering.
+ * - Exports to the repository's sports-research-audit-v1 bundle schema.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./stats-utils.js"), require("./research-audit.js"));
+  } else {
+    root.ForwardTest = factory(root.StatsUtils, root.ResearchAudit);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function(SU, RA) {
+  "use strict";
+  if (!SU) throw new Error("forward-test.js requires stats-utils.js");
+  if (!RA || typeof RA.computeHashChain !== "function") throw new Error("forward-test.js requires research-audit.js");
+
+  const SCHEMA = "sports-forward-freeze-v1";
+  const STORAGE_KEY = "sa_forward_predictions_v1";
+  const MARKET = "moneyline-two-way";
+
+  function freezeParams(input = {}) {
+    const s = input && typeof input === "object" ? (input.settings && typeof input.settings === "object" ? input.settings : input) : {};
+    const params = {};
+    const bbWeight = SU.finite(s.bbWeight);
+    const minEdge = SU.finite(s.minEdge);
+    const kellyMult = SU.finite(s.kellyMult);
+    if (bbWeight !== null) params.bbWeight = bbWeight;
+    if (minEdge !== null) params.minEdge = minEdge;
+    if (kellyMult !== null) params.kellyMult = kellyMult;
+    if (s.engineVersion !== undefined) params.engineVersion = String(s.engineVersion);
+    if (s.calibrationTemp !== undefined && SU.finite(s.calibrationTemp) !== null) params.calibrationTemp = Number(s.calibrationTemp);
+    if (s.calibrationBias !== undefined && SU.finite(s.calibrationBias) !== null) params.calibrationBias = Number(s.calibrationBias);
+    return params;
+  }
+
+  function hashParams(params) {
+    return RA.computeHashChain([params && typeof params === "object" ? params : {}]).links[0].recordHash;
+  }
+
+  function refreshChain(log) {
+    if (!log || typeof log !== "object") return null;
+    const records = Array.isArray(log.records) ? log.records : [];
+    const chain = RA.computeHashChain(records);
+    log.hashChain = {
+      algorithm: chain.algorithm,
+      genesisHash: chain.genesisHash,
+      recordCount: chain.recordCount,
+      links: chain.links,
+      headHash: chain.headHash
+    };
+    return log.hashChain;
+  }
+
+  function createLog(opts = {}) {
+    const now = SU.finite(opts.now) ?? Date.now();
+    const params = freezeParams(opts.params || {});
+    const log = {
+      schema: SCHEMA,
+      createdAt: now,
+      paramsFrozen: params,
+      paramsHash: hashParams(params),
+      records: [],
+      hashChain: null
+    };
+    refreshChain(log);
+    return log;
+  }
+
+  function createFreeze(input = {}, opts = {}) {
+    const now = SU.finite(opts.now) ?? SU.finite(input.predictionAt) ?? Date.now();
+    const predictionAt = SU.finite(input.predictionAt) ?? now;
+    const kickoffAt = SU.finite(input.kickoffAt ?? input.startTimestamp);
+    const eventId = input.eventId === null || input.eventId === undefined ? "" : String(input.eventId).trim();
+    const side = String(input.side || "HOME").toUpperCase();
+    const modelProbability = SU.finite(input.modelProbability);
+    const marketProbability = SU.finite(input.marketProbability);
+    const errors = [];
+    if (!eventId) errors.push("missing-event-id");
+    if (kickoffAt === null) errors.push("missing-kickoff");
+    else if (predictionAt >= kickoffAt) errors.push("not-pregame");
+    if (modelProbability === null || modelProbability <= 0 || modelProbability >= 1) errors.push("invalid-model-probability");
+    if (marketProbability === null || marketProbability <= 0 || marketProbability >= 1) errors.push("invalid-market-probability");
+    if (side !== "HOME" && side !== "AWAY") errors.push("invalid-side");
+    if (errors.length) return { ok: false, errors, reason: errors[0] };
+    const params = freezeParams(input.params || opts.params || {});
+    const paramsHash = hashParams(params);
+    const engineVersion = String(input.engineVersion || params.engineVersion || "unknown");
+    const sourceQuoteAt = SU.finite(input.sourceQuoteAt ?? input.providerTimestamp);
+    const quoteBook = input.quoteBook || input.book || null;
+    const homeOdds = SU.finite(input.homeOdds);
+    const awayOdds = SU.finite(input.awayOdds);
+    const validQuote = quoteBook && SU.validAmericanOdds(homeOdds) && SU.validAmericanOdds(awayOdds) && sourceQuoteAt !== null && sourceQuoteAt <= predictionAt;
+    const quote = validQuote ? {
+      eventId,
+      book: String(quoteBook),
+      market: MARKET,
+      synchronizedPair: input.synchronizedPair !== false,
+      homeOdds, awayOdds,
+      capturedAt: predictionAt,
+      providerTimestamp: sourceQuoteAt
+    } : null;
+    const inputs = Array.isArray(input.inputs) && input.inputs.length
+      ? input.inputs.map(x => ({
+        source: String(x && x.source || "ESPN public feed"),
+        availableAt: SU.finite(x && x.availableAt) ?? sourceQuoteAt ?? predictionAt,
+        capturedAt: SU.finite(x && x.capturedAt) ?? predictionAt
+      }))
+      : [{
+        source: String(input.source || (validQuote ? quoteBook : "ESPN public feed")),
+        availableAt: sourceQuoteAt ?? predictionAt,
+        capturedAt: predictionAt
+      }];
+    const record = {
+      id: `${eventId}|${MARKET}|${side}|${predictionAt}`,
+      kind: "forward-prediction",
+      eventId,
+      league: String(input.league || "").toUpperCase(),
+      sport: String(input.sport || "").toLowerCase(),
+      matchup: String(input.matchup || ""),
+      side,
+      market: MARKET,
+      engineVersion,
+      modelProbability: SU.clampProb(modelProbability),
+      marketProbability: SU.clampProb(marketProbability),
+      kickoffAt,
+      predictionAt,
+      paramsHash,
+      params,
+      quote,
+      inputs,
+      outcome: null,
+      outcomeAvailableAt: null
+    };
+    return { ok: true, record };
+  }
+
+  function appendPrediction(log, freeze, opts = {}) {
+    if (!log || log.schema !== SCHEMA || !Array.isArray(log.records)) return { added: false, reason: "invalid-log" };
+    const f = freeze && freeze.ok === true && freeze.record ? freeze.record : freeze;
+    if (!f || typeof f !== "object") return { added: false, reason: "invalid-freeze" };
+    if (f.paramsHash && log.paramsHash && f.paramsHash !== log.paramsHash && opts.allowParamsMismatch !== true) {
+      return { added: false, reason: "frozen-params-mismatch" };
+    }
+    if (f.predictionAt >= f.kickoffAt) return { added: false, reason: "not-pregame" };
+    const key = `${f.eventId}|${f.market}|${f.side}`;
+    if (log.records.some(r => `${r.eventId}|${r.market}|${r.side}` === key)) return { added: false, reason: "duplicate-game-decision" };
+    const record = {
+      ...f,
+      params: { ...(f.params || {}) },
+      quote: f.quote ? { ...f.quote } : null,
+      inputs: Array.isArray(f.inputs) ? f.inputs.map(x => ({ ...x })) : []
+    };
+    log.records.push(record);
+    refreshChain(log);
+    return { added: true, record, recordCount: log.records.length, headHash: log.hashChain.headHash };
+  }
+
+  function appendCandidates(log, candidates, opts = {}) {
+    const out = { added: 0, skipped: [], records: [] };
+    const frozenParams = opts.params || (log && log.paramsFrozen) || {};
+    for (const c of (Array.isArray(candidates) ? candidates : [])) {
+      const freeze = createFreeze(c, { now: opts.now, params: frozenParams });
+      if (!freeze.ok) { out.skipped.push({ eventId: c && c.eventId, reason: freeze.reason }); continue; }
+      const res = appendPrediction(log, freeze, opts);
+      if (res.added) { out.added++; out.records.push(res.record); }
+      else out.skipped.push({ eventId: c && c.eventId, reason: res.reason });
+    }
+    return out;
+  }
+
+  function verifyLog(log) {
+    const errors = [];
+    if (!log || typeof log !== "object" || log.schema !== SCHEMA) {
+      return { valid: false, errors: ["unsupported-forward-log-schema"], recordCount: 0, headHash: null, chainValid: false, paramsMatch: false };
+    }
+    const records = Array.isArray(log.records) ? log.records : [];
+    if (!Array.isArray(log.records)) errors.push("records-missing");
+    const expectedParamsHash = hashParams(log.paramsFrozen || {});
+    const paramsMatch = log.paramsHash === expectedParamsHash;
+    if (!paramsMatch) errors.push("frozen-params-hash-mismatch");
+    const expected = RA.computeHashChain(records);
+    const chain = log.hashChain;
+    let chainValid = Boolean(chain && chain.algorithm === expected.algorithm && chain.genesisHash === expected.genesisHash && chain.recordCount === records.length && chain.headHash === expected.headHash);
+    if (!chainValid) errors.push("hash-chain-invalid");
+    if (chain && Array.isArray(chain.links) && chain.links.length === records.length) {
+      for (let i = 0; i < records.length; i++) {
+        const got = chain.links[i] || {}, want = expected.links[i];
+        if (got.index !== want.index || got.previousHash !== want.previousHash || got.recordHash !== want.recordHash) {
+          chainValid = false; errors.push(`record-${i}-hash-mismatch`); break;
+        }
+      }
+    } else if (records.length) {
+      chainValid = false; errors.push("hash-link-count-mismatch");
+    }
+    let pregameValid = true;
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (!r || !(r.predictionAt < r.kickoffAt)) { pregameValid = false; errors.push(`record-${i}-not-pregame`); }
+      if (r && r.paramsHash && log.paramsHash && r.paramsHash !== log.paramsHash) { pregameValid = false; errors.push(`record-${i}-params-mismatch`); }
+    }
+    return {
+      valid: errors.length === 0, errors: [...new Set(errors)],
+      recordCount: records.length, headHash: chain && chain.headHash || null,
+      chainValid, paramsMatch, pregameValid, paramsHash: log.paramsHash || null
+    };
+  }
+
+  function isFinalGame(g) {
+    if (!g) return false;
+    if (g.completed === true) return true;
+    const st = String(g.statusState || g.status || "").toLowerCase();
+    return st === "post" || st === "final" || st === "completed" || /\b(final|completed)\b/.test(st);
+  }
+
+  function outcomeForRecord(record, game) {
+    if (!record || !game || !isFinalGame(game)) return null;
+    const hs = SU.finite(game.homeScore), as = SU.finite(game.awayScore);
+    if (hs === null || as === null) return null;
+    if (record.side === "HOME") return hs > as ? 1 : (hs < as ? 0 : null);
+    if (record.side === "AWAY") return as > hs ? 1 : (as < hs ? 0 : null);
+    return null;
+  }
+
+  function evaluateLog(log, games, opts = {}) {
+    const list = Array.isArray(games) ? games : [];
+    const byId = new Map();
+    for (const g of list) {
+      if (!g || g.id === undefined || g.id === null) continue;
+      byId.set(String(g.id), g);
+      if (g.espnEventId !== undefined && g.espnEventId !== null) byId.set(String(g.espnEventId), g);
+    }
+    const records = log && Array.isArray(log.records) ? log.records : [];
+    const settled = [];
+    let pending = 0, invalid = 0;
+    for (const r of records) {
+      if (!r || !(r.predictionAt < r.kickoffAt)) { invalid++; continue; }
+      const game = byId.get(String(r.eventId));
+      const outcome = outcomeForRecord(r, game);
+      if (outcome === null) { pending++; continue; }
+      settled.push({ record: r, game, outcome });
+    }
+    const brierDiffs = [], llDiffs = [];
+    let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
+    let homeWins = 0, n = 0;
+    for (const s of settled) {
+      const r = s.record, y = s.outcome;
+      const mp = SU.clampProb(r.modelProbability);
+      const marketP = SU.clampProb(r.marketProbability);
+      modelBrier += SU.brier(y, mp); marketBrier += SU.brier(y, marketP);
+      modelLogLoss += SU.logLoss(y, mp); marketLogLoss += SU.logLoss(y, marketP);
+      brierDiffs.push(SU.brier(y, marketP) - SU.brier(y, mp));
+      llDiffs.push(SU.logLoss(y, marketP) - SU.logLoss(y, mp));
+      homeWins += y === 1 ? 1 : 0; n++;
+    }
+    const brierImprovement = SU.pairedDiffCi(brierDiffs);
+    const logLossImprovement = SU.pairedDiffCi(llDiffs);
+    const brierSd = brierImprovement.n > 1 && brierImprovement.se !== null ? brierImprovement.se * Math.sqrt(brierImprovement.n) : null;
+    return {
+      logged: records.length,
+      settled: n,
+      pending,
+      invalid,
+      homeWins,
+      modelBrier: n ? Number((modelBrier / n).toFixed(6)) : null,
+      marketBrier: n ? Number((marketBrier / n).toFixed(6)) : null,
+      modelLogLoss: n ? Number((modelLogLoss / n).toFixed(6)) : null,
+      marketLogLoss: n ? Number((marketLogLoss / n).toFixed(6)) : null,
+      pairedBrierImprovement: brierImprovement,
+      pairedLogLossImprovement: logLossImprovement,
+      powerGate: SU.powerGate({ n, sd: brierSd, targetEffect: SU.finite(opts.targetBrierEffect) ?? 0.005, minN: 30 }),
+      verification: verifyLog(log)
+    };
+  }
+
+  /**
+   * Convert the forward log into research-audit.js records and build the
+   * repository's hash-chained sports-research-audit-v1 bundle.
+   */
+  function buildAuditBundle(log, games, settings = {}, evidence = {}, options = {}) {
+    if (!log || log.schema !== SCHEMA) throw new TypeError("Invalid forward log");
+    const verify = verifyLog(log);
+    if (!verify.valid) throw new Error(`Forward log chain invalid: ${verify.errors.join(", ")}`);
+    const list = Array.isArray(games) ? games : [];
+    const byId = new Map();
+    for (const g of list) {
+      if (!g || g.id === undefined || g.id === null) continue;
+      byId.set(String(g.id), g);
+      if (g.espnEventId !== undefined && g.espnEventId !== null) byId.set(String(g.espnEventId), g);
+    }
+    const settledAt = SU.finite(options.now) ?? Date.now();
+    const records = [];
+    let unsettledSkipped = 0;
+    for (const r of log.records) {
+      const g = byId.get(String(r.eventId));
+      const outcome = outcomeForRecord(r, g);
+      if (outcome === null) { unsettledSkipped++; continue; }
+      const outAt = SU.finite(g && (g.outcomeAvailableAt ?? g.completedAt ?? g.endTimestamp)) ?? settledAt;
+      records.push({
+        id: r.id,
+        eventId: r.eventId,
+        engineVersion: r.engineVersion || "unknown",
+        predictionAt: r.predictionAt,
+        kickoffAt: r.kickoffAt,
+        outcomeAvailableAt: outAt > r.kickoffAt ? outAt : Math.max(settledAt, r.kickoffAt + 1),
+        market: MARKET,
+        side: r.side,
+        modelProbability: r.modelProbability,
+        marketProbability: r.marketProbability,
+        outcome,
+        missingModelData: false,
+        inputs: r.inputs,
+        quote: r.quote
+      });
+    }
+    if (!records.length) throw new Error("No settled forward predictions yet; cannot build an outcome audit bundle.");
+    return RA.createBundle(records, { forwardFrozenParams: log.paramsFrozen, paramsHash: log.paramsHash, ...(settings || {}) }, {
+      ...(evidence || {}),
+      unsettledSkipped,
+      forwardQuoteTimeNote: "Provider timestamp is used when present; unverified ESPN scoreboard quotes use the observation time at capture."
+    }, options || {});
+  }
+
+  function loadLog(storage, key = STORAGE_KEY) {
+    try {
+      if (!storage || typeof storage.getItem !== "function") return null;
+      const raw = storage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.schema !== SCHEMA || !Array.isArray(parsed.records)) return null;
+      if (!parsed.hashChain) refreshChain(parsed);
+      return parsed;
+    } catch (_) { return null; }
+  }
+
+  function saveLog(storage, log, key = STORAGE_KEY) {
+    try {
+      if (!storage || typeof storage.setItem !== "function" || !log) return false;
+      if (!log.hashChain) refreshChain(log);
+      storage.setItem(key, JSON.stringify(log));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  /** Build forward-test candidates from evaluated matchup rows (pre-game only). */
+  function candidatesFromEvaluated(evaluatedRows, nowMs = Date.now()) {
+    const out = [];
+    for (const row of (Array.isArray(evaluatedRows) ? evaluatedRows : [])) {
+      if (!row || typeof row !== "object") continue;
+      const kickoffAt = SU.finite(row.startTimestamp ?? row.dateMs);
+      if (kickoffAt === null || kickoffAt <= nowMs) continue;
+      if (row.sport === "soccer") continue; // binary audit schema; soccer uses three-way RPS backtest
+      if (row.completed === true || row.statusState === "post" || row.statusState === "in") continue;
+      const eventId = String(row.id ?? row.gameId ?? "").trim();
+      if (!eventId) continue;
+      const homeName = String(row.home || "").trim(), awayName = String(row.away || "").trim();
+      if (!homeName || !awayName) continue;
+      if (/\bTBA\b/i.test(homeName) || /\bTBA\b/i.test(awayName) || /\bTBD\b/i.test(homeName) || /\bTBD\b/i.test(awayName)) continue;
+      const modelProbability = SU.finite(row.mlHomeProb ?? row.mlRecProb);
+      const marketProbability = SU.finite(row.nvHome);
+      if (modelProbability === null || marketProbability === null) continue;
+      const homeMl = SU.finite(row.effHomeMl ?? row.homeMl);
+      const awayMl = SU.finite(row.effAwayMl ?? row.awayMl);
+      if (homeMl === null || awayMl === null || !SU.validAmericanOdds(homeMl) || !SU.validAmericanOdds(awayMl)) continue;
+      const sourceQuoteAt = SU.finite(row.sourceQuoteAt);
+      const now = nowMs;
+      const hasProviderTime = sourceQuoteAt !== null && sourceQuoteAt <= now;
+      out.push({
+        eventId,
+        league: row.league || "",
+        sport: row.sport || "",
+        matchup: `${awayName} @ ${homeName}`,
+        side: "HOME",
+        modelProbability,
+        marketProbability,
+        kickoffAt,
+        predictionAt: now,
+        quoteBook: row.bookName || "ESPN consensus",
+        homeOdds: homeMl, awayOdds: awayMl,
+        sourceQuoteAt: hasProviderTime ? sourceQuoteAt : now,
+        source: hasProviderTime
+          ? "ESPN public feed"
+          : "ESPN scoreboard (odds observed at capture; provider timestamp unavailable)"
+      });
+    }
+    return out;
+  }
+
+  return Object.freeze({
+    SCHEMA, STORAGE_KEY, MARKET,
+    freezeParams, hashParams, createLog, createFreeze, appendPrediction, appendCandidates,
+    verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog,
+    candidatesFromEvaluated, outcomeForRecord, refreshChain
+  });
+});

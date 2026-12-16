@@ -41,8 +41,8 @@
     ? `<div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-400"><tr>${headers.map((h, i) => `<th class="px-2 py-1.5 ${align[i] || ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody class="divide-y divide-slate-800/60 tabular-nums">${rows.map(r => `<tr class="hover:bg-slate-800/30">${r.map((c, i) => `<td class="px-2 py-2 ${align[i] || ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
     : `<div class="rounded-lg border border-dashed border-slate-700 px-3 py-4 text-center text-xs text-slate-400">${esc(emptyText)}</div>`;
 
-  const SECTION_KEYS = ["market", "models", "live", "watchlist", "explain", "props", "archive"];
-  const SECTION_IDS = { market: "intelSectionMarket", models: "intelSectionModels", live: "intelSectionLive", watchlist: "intelSectionWatchlist", explain: "intelSectionExplain", props: "intelSectionProps", archive: "intelSectionArchive" };
+  const SECTION_KEYS = ["market", "models", "live", "watchlist", "explain", "props", "archive", "forward"];
+  const SECTION_IDS = { market: "intelSectionMarket", models: "intelSectionModels", live: "intelSectionLive", watchlist: "intelSectionWatchlist", explain: "intelSectionExplain", props: "intelSectionProps", archive: "intelSectionArchive", forward: "intelSectionForward" };
 
   function renderMarket(state) {
     const AA = g("ArchiveAnalytics");
@@ -474,6 +474,7 @@
     try { renderExplain(state); } catch (err) { setHtml("intelExplainBox", card("Why This Pick? — Attribution", "", `<div class="text-xs text-rose-300">Failed to render attribution: ${esc(err?.message || err)}</div>`)); }
     try { renderProps(state); } catch (err) { setHtml("intelPropCorrBox", card("Empirical Prop Correlations", "", `<div class="text-xs text-rose-300">Failed to render prop correlations: ${esc(err?.message || err)}</div>`)); }
     try { renderArchive(state); } catch (err) { setHtml("intelArchiveBox", card("Archive Retention, Quota & Import Validation", "", `<div class="text-xs text-rose-300">Failed to render archive controls: ${esc(err?.message || err)}</div>`)); }
+    try { const _R = g("AppUiResearch"); if (_R && typeof _R.renderForwardBox === "function") _R.renderForwardBox(); } catch (err) { setHtml("intelForwardBox", card("Forward Test — Frozen Pregame Log", "", `<div class="text-xs text-rose-300">Failed to render forward log: ${esc(err?.message || err)}</div>`)); }
     setText("intelLastRendered", `Updated ${new Date().toLocaleTimeString()}`);
   }
 

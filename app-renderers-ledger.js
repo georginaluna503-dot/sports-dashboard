@@ -45,8 +45,23 @@
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     const _settled = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase())).length;
-    if (_U && typeof _U.sampleGate === "function") set("riskViewSampleGate", _U.sampleGate(_settled, 30).text);
+    if (_U && typeof _U.sampleGate === "function") set("riskViewSampleGate", `${_U.sampleGate(_settled, 100).text} · settled-bet floor is 100; Brier and CLV are less noisy than ROI`);
     else set("riskViewSampleGate", `${_settled} settled`);
+    // Bankroll Monte Carlo drawdown distribution from settled ledger bets.
+    try {
+      const _KO = (typeof window !== "undefined" && window.KellyOptimizer) || (typeof globalThis !== "undefined" ? globalThis.KellyOptimizer : null);
+      if (_KO && typeof _KO.simulateBankrollMonteCarlo === "function") {
+        const bets = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => b && /^(WIN|LOSS|PUSH)$/.test(String(b.status || "").toUpperCase())).map(b => ({
+          prob: b.modelProb ?? b.modelProbability ?? b.mlHomeProb ?? b.calibratedProb,
+          odds: b.odds ?? b.americanOdds ?? b.homeMl,
+          kellyPct: Number.isFinite(Number(b.portfolioKellyPct ?? b.kellyPct)) ? Number(b.portfolioKellyPct ?? b.kellyPct) : (Number.isFinite(Number(b.stakeUnits)) && Number(b.stakeUnits) > 0 ? Number(b.stakeUnits) : 1)
+        }));
+        const mc = _KO.simulateBankrollMonteCarlo(bets, { trials: 2000, seed: 20261216 });
+        set("ledgerMonteCarloSummary", mc.bets > 0
+          ? `Bankroll Monte Carlo (${mc.bets} settled bets, ${mc.trials} paths, seed ${mc.seed}): ending bankroll median ${mc.medianEndingBankroll} (p5 ${mc.p5EndingBankroll} / p95 ${mc.p95EndingBankroll}) · median max drawdown ${mc.medianMaxDrawdownPct}% · p95 max drawdown ${mc.p95MaxDrawdownPct}% · ruin probability ${(mc.ruinProbability * 100).toFixed(1)}%.`
+          : "Bankroll Monte Carlo: no settled bets with model probability and odds yet. Log and settle bets to simulate drawdown paths.");
+      }
+    } catch (_) {}
     const statusLabel = view.riskStatus === "NORMAL"
       ? "NORMAL"
       : (view.riskStatus === "HALT" ? "HALT · new allocations blocked" : `${view.riskStatus} · throttle ${view.throttleMultiplier}x`);
@@ -121,7 +136,7 @@
     if (netEl) netEl.textContent = `${netUnits >= 0 ? "+" : ""}${netUnits.toFixed(2)}u`;
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     if (_U) {
-      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 30) : null;
+      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 100) : null;
       const _roiCi = typeof _U.roiCi95 === "function" ? _U.roiCi95(unitReturns) : null;
       const _clvCi = typeof _U.meanCi95 === "function" ? _U.meanCi95(clvValues) : null;
       const _roiBandTxt = pnlRows === 0 && (wins + losses + pushes) > 0

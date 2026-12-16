@@ -2,12 +2,15 @@
   if (typeof module === "object" && module.exports) {
     let archiveAnalytics = null;
     try { archiveAnalytics = require("./archive-analytics.js"); } catch (_) { archiveAnalytics = null; }
-    module.exports = factory(require("./quant-engine.js"), archiveAnalytics);
+    let backtestReport = null;
+    try { backtestReport = require("./backtest-report.js"); } catch (_) { backtestReport = null; }
+    module.exports = factory(require("./quant-engine.js"), archiveAnalytics, backtestReport);
   } else {
-    root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null);
+    root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null, root.BacktestReport || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(QE, AA) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(QE, AA, BR) {
   "use strict";
+  const SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
 
   function empiricalDeVig(game, oddsArr) {
     if (!AA || typeof AA.empiricalNoVig !== "function" || typeof AA.getActiveProfile !== "function") return null;
@@ -34,7 +37,7 @@
     getState: () => ({
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
       pregameSnapshots: {}, sportCat: "all",
-      settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
       dataSettings: { maxConcurrency: 8, requestTimeoutMs: 6500, corsProxyUrl: "" }
     }),
     SPORT_CONFIG: {},
@@ -1603,6 +1606,7 @@
     const byLeague = new Map();
     const pairedBrierDiffs = [];
     const evaluatedGames = [];
+    const separateRows = [];
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
     const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
@@ -1656,6 +1660,10 @@
         id: g.id ?? null, sport, league: leagueLabel, startTimestamp: g.startTimestamp || null,
         homeWon: actualH, modelHomeProb: blendedH,
         marketHomeProb: hasValidMl ? clampProb(nvHome) : null
+      });
+      separateRows.push({
+        league: leagueLabel, sport, ts: g.startTimestamp || 0, outcome: actualH,
+        modelProb: modelOnlyH, marketProb: hasValidMl ? clampProb(nvHome) : null
       });
       let leagueAcc = byLeague.get(leagueKey);
       if (!leagueAcc) {
@@ -1943,6 +1951,18 @@
         unavailableReason: "BacktestHarness not loaded"
       };
     })();
+    const modelWeightUsed = Number.isFinite(Number(state.settings?.bbWeight)) ? clamp(Number(state.settings.bbWeight), 0, 1) : 0.25;
+    const betMean = unitReturns.length ? unitReturns.reduce((s, v) => s + v, 0) / unitReturns.length : 0;
+    const betSd = unitReturns.length > 1 ? Math.sqrt(unitReturns.reduce((s, v) => s + (v - betMean) ** 2, 0) / (unitReturns.length - 1)) : null;
+    const powerGate = SU && typeof SU.powerGate === "function"
+      ? SU.powerGate({ n: bets, sd: betSd, targetEffect: Number(options?.targetRoiEdge) || 0.02, minN: 0 })
+      : null;
+    const separateBacktests = BR && typeof BR.evaluateSeparateBacktests === "function" ? BR.evaluateSeparateBacktests(separateRows, { weight: modelWeightUsed }) : null;
+    const leagueWeightFit = BR && typeof BR.fitLeagueBlendWeights === "function" ? BR.fitLeagueBlendWeights(separateRows, {}) : null;
+    const leagueReliability = BR && typeof BR.perLeagueReliability === "function"
+      ? BR.perLeagueReliability(separateRows.filter(r => r.marketProb !== null).map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 5 })
+      : { leagues: [] };
+    const soccerBacktest = BR && typeof BR.runSoccerThreeWayBacktest === "function" ? BR.runSoccerThreeWayBacktest(completed, {}) : null;
     return {
       totalGames,
       bets,
@@ -2002,13 +2022,19 @@
         note: "De-vigged ESPN closing odds; no in-sample fit"
       },
       sampleGate: {
-        minGames: 200, minBets: 30, games: totalGames, bets,
-        passed: totalGames >= 200 && bets >= 30
+        minGames: 200, minBets: 100, games: totalGames, bets, powerGate,
+        passed: totalGames >= 200 && bets >= 100 && (!powerGate || powerGate.passed),
+        gateBasis: "statistical-power-2pct-ROI-80pct"
       },
       sampleWarnings: [
         ...(totalGames < 200 ? [`Sample ${totalGames} games is below the 200-game evaluation gate.`] : []),
-        ...(bets < 30 ? [`Sample ${bets} bets is below the 30-bet evaluation gate.`] : [])
+        ...(bets < 100 ? [`Sample ${bets} bets is below the 100-bet evaluation floor.`] : []),
+        ...(powerGate && bets > 0 && !powerGate.passed ? [`ROI is underpowered: ${powerGate.text}. Treat Brier/CLV as headline evidence.`] : [])
       ],
+      separateBacktests,
+      leagueWeightFit,
+      leagueReliability,
+      soccerBacktest,
       equityCurve,
       situationalCalibration: (() => {
         const calcBucket = (b) => {

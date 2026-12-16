@@ -1,0 +1,262 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * stats-utils.js — Shared Statistics, Odds & Inference Helpers (UMD)
+ *
+ * Developer Notes:
+ * - Single source of truth for small pure helpers duplicated across the
+ *   intelligence, backtest, calibration and risk modules.
+ * - No DOM, no network, no engine state.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.StatsUtils = factory();
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+
+  const Z95 = 1.959963984540054;
+  const T95 = [
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+    2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+    2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
+  ];
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  /** Coerce to a finite number. Null, undefined, empty string and booleans become null. */
+  function finite(v) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function clampProb(p, lo = 0.0015, hi = 0.9985) {
+    const n = finite(p);
+    return n === null ? 0.5 : clamp(n, lo, hi);
+  }
+
+  function logit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  function sigmoid(z) {
+    const n = finite(z);
+    if (n === null) return 0.5;
+    return clampProb(1 / (1 + Math.exp(-clamp(n, -30, 30))));
+  }
+
+  function normKey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+
+  function impliedProb(odds) {
+    const n = finite(odds);
+    if (n === null || n === 0) return null;
+    return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100);
+  }
+
+  function validAmericanOdds(odds) {
+    const n = finite(odds);
+    return n !== null && n !== 0 && Math.abs(n) >= 100;
+  }
+
+  function decimalFromAmerican(odds) {
+    const n = finite(odds);
+    if (n === null || n === 0) return null;
+    return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
+  }
+
+  function americanFromProb(p) {
+    const c = clampProb(p);
+    return c >= 0.5 ? Math.round((-100 * c) / (1 - c)) : Math.round((100 * (1 - c)) / c);
+  }
+
+  function blendLogit(marketProb, modelProb, weight = 0.25) {
+    const pM = clampProb(marketProb);
+    const pMod = finite(modelProb);
+    if (pMod === null) return pM;
+    const w = clamp(finite(weight) ?? 0.25, 0, 1);
+    if (w === 0) return pM;
+    if (w === 1) return clampProb(pMod);
+    return clampProb(1 / (1 + Math.exp(-((1 - w) * logit(pM) + w * logit(pMod)))));
+  }
+
+  function brier(y, p) { const c = clampProb(p); return (c - y) * (c - y); }
+  function logLoss(y, p) { const c = clampProb(p); return -(y * Math.log(c) + (1 - y) * Math.log(1 - c)); }
+
+  function ece(predictions, outcomes, bins = 10) {
+    const preds = Array.isArray(predictions) ? predictions : [];
+    const ys = Array.isArray(outcomes) ? outcomes : [];
+    if (!preds.length || preds.length !== ys.length) return null;
+    const nBins = Math.max(1, Math.floor(bins) || 10);
+    const acc = Array.from({ length: nBins }, () => ({ n: 0, p: 0, y: 0 }));
+    for (let i = 0; i < preds.length; i++) {
+      const b = acc[Math.min(nBins - 1, Math.floor(clampProb(preds[i]) * nBins))];
+      b.n++; b.p += clampProb(preds[i]); b.y += ys[i];
+    }
+    let out = 0;
+    for (const b of acc) if (b.n > 0) out += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
+    return Number(out.toFixed(4));
+  }
+
+  function mean(values) {
+    const arr = (Array.isArray(values) ? values : []).map(finite).filter(v => v !== null);
+    return arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
+  }
+
+  function tCritical95(df) {
+    const d = Math.floor(Number(df));
+    if (!Number.isFinite(d) || d < 1) return Z95;
+    return d <= 30 ? T95[d - 1] : Z95;
+  }
+
+  function wilsonInterval(successes, n, z = Z95) {
+    const k = finite(successes), count = finite(n);
+    if (k === null || count === null || count <= 0) return null;
+    const zz = finite(z) ?? Z95;
+    const kc = clamp(k, 0, count), p = kc / count, z2 = zz * zz;
+    const denom = 1 + z2 / count;
+    const center = (p + z2 / (2 * count)) / denom;
+    const half = (zz / denom) * Math.sqrt((p * (1 - p)) / count + z2 / (4 * count * count));
+    const low = clamp(center - half, 0, 1), high = clamp(center + half, 0, 1);
+    return { p, low, high, halfWidth: (high - low) / 2, n: count, z: zz, method: "wilson" };
+  }
+
+  function proportionBand(p, n, z = Z95) {
+    const prob = finite(p), count = finite(n);
+    if (prob === null || count === null || count <= 0) return null;
+    const pc = clamp(prob, 0, 1);
+    const w = wilsonInterval(pc * count, count, z);
+    return w ? { ...w, p: pc } : null;
+  }
+
+  function meanCi95(values, z = Z95) {
+    const arr = (Array.isArray(values) ? values : []).map(finite).filter(v => v !== null);
+    const n = arr.length;
+    if (!n) return { mean: null, sd: null, se: null, low: null, high: null, halfWidth: null, n: 0, critical: null, method: "t" };
+    const m = arr.reduce((s, v) => s + v, 0) / n;
+    if (n < 2) return { mean: m, sd: null, se: null, low: null, high: null, halfWidth: null, n, critical: null, method: "t" };
+    let ss = 0;
+    for (const v of arr) ss += (v - m) * (v - m);
+    const sd = Math.sqrt(ss / (n - 1));
+    const se = sd / Math.sqrt(n);
+    const crit = n <= 31 ? tCritical95(n - 1) : (finite(z) ?? Z95);
+    const half = crit * se;
+    return { mean: m, sd, se, low: m - half, high: m + half, halfWidth: half, n, critical: crit, method: "t" };
+  }
+
+  function normalCdf(z) {
+    const x = finite(z);
+    if (x === null) return 0.5;
+    return 0.5 * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x)));
+  }
+
+  function normalInv(p) {
+    const target = clamp(finite(p) ?? 0.5, 1e-9, 1 - 1e-9);
+    let lo = -8, hi = 8;
+    for (let i = 0; i < 60; i++) {
+      const mid = 0.5 * (lo + hi);
+      if (normalCdf(mid) < target) lo = mid; else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
+
+  function signedPct(v, digits = 1) {
+    const n = finite(v);
+    if (n === null) return "—";
+    return `${n >= 0 ? "+" : ""}${n.toFixed(digits)}%`;
+  }
+
+  /** Paired mean difference CI (t-based) for per-observation paired losses. */
+  function pairedDiffCi(diffs, opts = {}) {
+    const ci = meanCi95(diffs);
+    const alpha = clamp(finite(opts.alpha) ?? 0.05, 0.01, 0.2);
+    const crit = ci.n > 31 ? normalInv(1 - alpha / 2) : (ci.critical || Z95);
+    const low = ci.mean === null || ci.se === null ? null : ci.mean - crit * ci.se;
+    const high = ci.mean === null || ci.se === null ? null : ci.mean + crit * ci.se;
+    const z = ci.se && ci.se > 1e-12 ? ci.mean / ci.se : null;
+    const pValue = z === null ? null : Number(clamp(2 * (1 - normalCdf(Math.abs(z))), 0, 1).toFixed(5));
+    return {
+      n: ci.n, mean: ci.mean === null ? null : Number(ci.mean.toFixed(6)),
+      se: ci.se === null ? null : Number(ci.se.toFixed(6)),
+      low: low === null ? null : Number(low.toFixed(6)),
+      high: high === null ? null : Number(high.toFixed(6)),
+      ci95: ci.halfWidth === null ? [null, null] : [
+        Number((ci.mean - 1.959963984540054 * ci.se).toFixed(6)),
+        Number((ci.mean + 1.959963984540054 * ci.se).toFixed(6))
+      ],
+      tStat: z === null ? null : Number(z.toFixed(4)),
+      pValue,
+      method: "paired-t"
+    };
+  }
+
+  /**
+   * Statistical-power sample gate. `targetEffect` is the smallest effect the
+   * test must detect (same units as `sd`, e.g. ROI fraction or Brier points).
+   * Returns required n for `power` (default 0.8) at two-sided `alpha`.
+   */
+  function powerGate({ n, sd, targetEffect, alpha = 0.05, power = 0.8, minN = 0 } = {}) {
+    const count = Math.max(0, Math.floor(finite(n) ?? 0));
+    const sdVal = finite(sd);
+    const eff = Math.abs(finite(targetEffect) ?? 0);
+    const a = clamp(finite(alpha) ?? 0.05, 0.005, 0.25);
+    const pw = clamp(finite(power) ?? 0.8, 0.5, 0.99);
+    const zA = normalInv(1 - a / 2), zP = normalInv(pw);
+    let requiredN = null;
+    if (sdVal !== null && sdVal > 1e-12 && eff > 0) {
+      requiredN = Math.max(1, Math.ceil(Math.pow(((zA + zP) * sdVal) / eff, 2)));
+    }
+    const floorN = Math.max(0, Math.floor(finite(minN) ?? 0));
+    if (requiredN !== null) requiredN = Math.max(requiredN, floorN);
+    const mde = count > 0 && sdVal !== null ? (zA + zP) * sdVal / Math.sqrt(count) : null;
+    const passed = requiredN === null ? (count >= floorN && floorN > 0) : (count >= requiredN);
+    return {
+      n: count,
+      sd: sdVal,
+      targetEffect: eff || null,
+      alpha: a,
+      power: pw,
+      requiredN,
+      mde: mde === null ? null : Number(mde.toFixed(6)),
+      passed,
+      label: passed ? "POWERED" : "UNDERPOWERED",
+      text: requiredN === null
+        ? `${passed ? "POWERED" : "UNDERPOWERED"} (n=${count}, variance unavailable)`
+        : `${passed ? "POWERED" : "UNDERPOWERED"} (n=${count}/${requiredN} for ${(eff * 100).toFixed(2)}pp at ${Math.round(pw * 100)}% power)`
+    };
+  }
+
+  /** Ranked probability score for ordered 3-way outcomes [home, draw, away]. */
+  function rps3(probs, outcomeIdx) {
+    if (!Array.isArray(probs) || probs.length !== 3) return null;
+    const p = probs.map(v => clamp(finite(v) ?? 0, 0, 1));
+    const sum = p[0] + p[1] + p[2];
+    if (!(sum > 0)) return null;
+    const q = p.map(v => v / sum);
+    const o = [0, 0, 0];
+    if (outcomeIdx === 0 || outcomeIdx === 1 || outcomeIdx === 2) o[outcomeIdx] = 1;
+    else return null;
+    const cumP0 = q[0], cumO0 = o[0];
+    const cumP1 = q[0] + q[1], cumO1 = o[0] + o[1];
+    return 0.5 * ((cumP0 - cumO0) ** 2 + (cumP1 - cumO1) ** 2);
+  }
+
+  function seededRng(seed) {
+    let s = (Number(seed) >>> 0) || 1;
+    return function() {
+      s += 0x6D2B79F5;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function percentile(sortedValues, p) {
+    const arr = Array.isArray(sortedValues) ? sortedValues : [];
+    if (!arr.length) return null;
+    const x = (arr.length - 1) * clamp(finite(p) ?? 0.5, 0, 1);
+    const lo = Math.floor(x), hi = Math.ceil(x);
+    return arr[lo] + (arr[hi] - arr[lo]) * (x - lo);
+  }
+
+  return Object.freeze({
+    Z95, T95, clamp, finite, clampProb, logit, sigmoid, normKey,
+    impliedProb, validAmericanOdds, decimalFromAmerican, americanFromProb, blendLogit,
+    brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,
+    normalCdf, normalInv, signedPct, pairedDiffCi, powerGate, rps3, seededRng, percentile
+  });
+});

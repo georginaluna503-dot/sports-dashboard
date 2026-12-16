@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./quant-engine.js"));
+    module.exports = factory(require("./quant-engine.js"), require("./stats-utils.js"), require("./backtest-report.js"));
   } else {
-    root.BacktestHarness = factory(root.QuantEngine);
+    root.BacktestHarness = factory(root.QuantEngine, root.StatsUtils, root.BacktestReport);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (QE) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (QE, SU, BR) {
   "use strict";
   // observed-market-integrity-v1
   const MI = typeof module === "object" && module.exports
@@ -359,7 +359,8 @@
         clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
         sharpClvAvailable: false,
         marketBaseline: { brier: null, logLoss: null, ece: null, games: 0, note: "De-vigged ESPN closing odds; no in-sample fit" },
-        sampleGate: { minGames: 200, minBets: 30, games: 0, bets: 0, passed: false },
+        sampleGate: { minGames: 200, minBets: 100, games: 0, bets: 0, powerGate: null, passed: false },
+        separateBacktests: null, leagueWeightFit: null, leagueReliability: { leagues: [] },
         warnings: ["No completed games with valid open and close odds."]
       };
     }
@@ -371,8 +372,10 @@
       selectedBook: "pinnacle",
       bankroll: 1000,
       kellyMult: 0.25,
+      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
       pregameSnapshots: {}
     };
+    const modelWeight = SU ? SU.clamp(SU.finite(opts.modelWeight) ?? 0.25, 0, 1) : 0.25;
 
     if (QE && typeof QE.configure === "function") {
       QE.configure({ getState: () => state });
@@ -389,13 +392,14 @@
     const outcomes = [];
     const pairedModelPreds = [];
     const pairedOutcomes = [];
+    const separateRows = [];
     let skippedClose = 0;
     let bets = 0;
     let clvBets = 0;
     let totalStaked = 0;
     let totalProfit = 0;
     let clvSum = 0;
-    const betReturns = [], clvDeltas = [];
+    const betReturns = [], clvDeltas = [], mcBets = [];
 
     for (let i = 0; i < sorted.length; i++) {
       const g = sorted[i];
@@ -448,6 +452,22 @@
       const pModel = clamp(sim && Number.isFinite(sim.probHome) ? sim.probHome : baseProbHome, 0.01, 0.99);
       const hasValidClose = Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds));
       const pClose = hasValidClose ? clamp(Array.isArray(closeNV) && Number.isFinite(closeNV[0]) ? closeNV[0] : baseProbHome, 0.01, 0.99) : null;
+      // Separate backtests: model-only never sees a price; market-informed blends with the opening no-vig price.
+      let pModelOnly = clamp(sim && Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : pModel, 0.01, 0.99);
+      if (QE && typeof QE.runEnsembleSimulationForMatchup === "function") {
+        try {
+          const simOnly = QE.runEnsembleSimulationForMatchup({
+            awayName: g.awayTeam, homeName: g.homeTeam, sportCat: g.sport || "basketball", leagueCode: g.league || "nba",
+            baseProbHome: 0.5, spreadNum: null,
+            gameObj: { id: g.id, startTimestamp: g.dateMs || 0 }
+          });
+          if (simOnly && Number.isFinite(simOnly.probHome)) pModelOnly = clamp(simOnly.modelOnlyProbHome ?? simOnly.probHome, 0.01, 0.99);
+        } catch (_) {}
+      }
+      const pMarketInformed = SU && typeof SU.blendLogit === "function"
+        ? SU.blendLogit(baseProbHome, pModelOnly, modelWeight)
+        : pModelOnly;
+      separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose, marketInformedProb: pMarketInformed });
 
       modelPreds.push(pModel);
       outcomes.push(homeWon);
@@ -474,6 +494,7 @@
         totalStaked += 1;
         totalProfit += unitPnl;
         betReturns.push(unitPnl);
+        mcBets.push({ prob: pModel, americanOdds: openHomeOdds, kellyPct: 2 });
         if (hasValidClose) {
           const clvDelta = pClose - openNoVigHome;
           clvBets++; clvSum += clvDelta; clvDeltas.push(clvDelta);
@@ -486,6 +507,7 @@
         totalStaked += 1;
         totalProfit += unitPnl;
         betReturns.push(unitPnl);
+        mcBets.push({ prob: 1 - pModel, americanOdds: openAwayOdds, kellyPct: 2 });
         if (hasValidClose) {
           const clvDelta = (1 - pClose) - (1 - openNoVigHome);
           clvBets++; clvSum += clvDelta; clvDeltas.push(clvDelta);
@@ -502,13 +524,30 @@
     const marketEce = expectedCalibrationError(marketPreds, pairedOutcomes, 5);
     const pairedBrier = brierScore(pairedModelPreds, pairedOutcomes);
     const minGames = Number.isFinite(Number(opts.minGamesGate)) ? Number(opts.minGamesGate) : 200;
-    const minBets = Number.isFinite(Number(opts.minBetsGate)) ? Number(opts.minBetsGate) : 30;
+    const minBets = Number.isFinite(Number(opts.minBetsGate)) ? Number(opts.minBetsGate) : 100;
     const warnings = [];
     if (n < minGames) warnings.push(`Sample ${n} games is below the ${minGames}-game evaluation gate.`);
     if (bets < minBets) warnings.push(`Sample ${bets} bets is below the ${minBets}-bet evaluation gate.`);
     if (skippedClose > 0) warnings.push(`${skippedClose} game(s) lack valid close odds and are excluded from the market baseline and CLV.`);
     const roiInf = meanInference(betReturns);
     const clvInf = meanInference(clvDeltas);
+    // Honest sample gate: require enough bets to detect a realistic 2% ROI edge at 80% power.
+    const betSd = betReturns.length > 1
+      ? Math.sqrt(betReturns.reduce((s, v) => s + (v - (betReturns.reduce((a, b) => a + b, 0) / betReturns.length)) ** 2, 0) / (betReturns.length - 1))
+      : null;
+    const samplePower = SU && typeof SU.powerGate === "function"
+      ? SU.powerGate({ n: bets, sd: betSd, targetEffect: Number.isFinite(Number(opts.targetRoiEdge)) ? Number(opts.targetRoiEdge) : 0.02, minN: 0 })
+      : null;
+    const samplePassed = Boolean(n >= minGames && bets >= minBets && samplePower && samplePower.passed);
+    if (bets > 0 && samplePower && !samplePower.passed) warnings.push(`ROI sample is underpowered: ${samplePower.text}. Use Brier/CLV as headline evidence.`);
+    const separateRowsWithClose = separateRows.filter(r => r.marketProb !== null);
+    const separateBacktests = BR && typeof BR.evaluateSeparateBacktests === "function"
+      ? BR.evaluateSeparateBacktests(separateRows, { weight: modelWeight })
+      : null;
+    const leagueWeightFit = BR && typeof BR.fitLeagueBlendWeights === "function" ? BR.fitLeagueBlendWeights(separateRows, {}) : null;
+    const leagueReliability = BR && typeof BR.perLeagueReliability === "function"
+      ? BR.perLeagueReliability(separateRowsWithClose.map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 5 })
+      : { leagues: [] };
     const fdrControl = evaluateBacktestFdr(roiInf.pValue, clvInf.pValue, opts.fdrAlpha);
     const dsrMetrics = calculateDeflatedSharpe(betReturns, numTestedHypotheses);
     return {
@@ -548,7 +587,12 @@
       clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
       sharpClvAvailable: false,
       marketBaseline: { brier: marketBrier, logLoss: marketLogLoss, ece: marketEce, games: marketPreds.length, note: "De-vigged ESPN closing odds; no in-sample fit" },
-      sampleGate: { minGames, minBets, games: n, bets, passed: n >= minGames && bets >= minBets },
+      sampleGate: { minGames, minBets, games: n, bets, powerGate: samplePower, passed: samplePassed, gateBasis: "statistical-power-2pct-ROI-80pct" },
+      separateBacktests,
+      leagueWeightFit,
+      leagueReliability,
+      modelWeightUsed: modelWeight,
+      mcBets,
       warnings
     };
   }
@@ -1071,7 +1115,7 @@
         betLedger: customData.betLedger || [], standings,
         teamHistory: {}, leagueStats: {}, betBetterPredictions: [], betBetterRankings: [],
         filters: { sportsbook: "PRIMARY" },
-        settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+        settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
         dataSettings: { mcTrials: 250, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 }
       };
       if (typeof QE.configure === "function") QE.configure({ getState: () => calState });
@@ -1112,6 +1156,9 @@
     computeLedoitWolfShrinkage,
     runMatchupBacktest,
     runPropBacktest,
+    evaluateSeparateBacktests: BR && BR.evaluateSeparateBacktests,
+    fitLeagueBlendWeights: BR && BR.fitLeagueBlendWeights,
+    perLeagueReliability: BR && BR.perLeagueReliability,
     fetchEspnBacktestDataset,
     fetchEspnCoreOddsForGame,
     loadEspnDatasetFromFile,

@@ -742,6 +742,8 @@
 
     let sportModelProbHome, dcLamH = null, dcLamA = null, mcRho = null, dcOverProb = null, dcUnderProb = null, dcDrawProb = null, soccerModels = null, tennisDetail = null;
     let effSimMargin = lockedExpectedMargin, simProjTotal = projTotal, tennisFormat = null;
+    const advSummary = gameObj && gameObj.advancedSummary && typeof gameObj.advancedSummary === "object" ? gameObj.advancedSummary : null;
+    const richInputsUsed = { soccerExpectedGoals: false, basketballPlayByPlay: false, xgSource: null, source: null };
 
     if (sportCat === "tennis") {
       const tennis = resolveTennisModel({ gameObj, leagueCode, effBaseProbHome, glickoProbHome, spforgeLogitAdj });
@@ -762,6 +764,16 @@
           leagueKey: gameObj?.league || leagueCode || ""
         });
         dcLamH = lambs.lamH; dcLamA = lambs.lamA;
+        const xgH = advSummary ? Number(advSummary.homeExpectedGoals) : NaN;
+        const xgA = advSummary ? Number(advSummary.awayExpectedGoals) : NaN;
+        if (Number.isFinite(xgH) && Number.isFinite(xgA) && xgH >= 0 && xgA >= 0 && (xgH + xgA) > 0) {
+          // Blend real ESPN expected-goals data into the Dixon-Coles team lambdas.
+          dcLamH = clamp(0.5 * dcLamH + 0.5 * xgH, 0.2, 4.2);
+          dcLamA = clamp(0.5 * dcLamA + 0.5 * xgA, 0.2, 4.2);
+          richInputsUsed.soccerExpectedGoals = true;
+          richInputsUsed.xgSource = advSummary.xgSource || "ESPN boxscore";
+          richInputsUsed.source = "soccer-xg";
+        }
         const rhoDC = (lambs.rho !== null && lambs.rho !== undefined && Number.isFinite(Number(lambs.rho)))
           ? Number(lambs.rho)
           : (dcFit?.rho ?? spModelCfg.rhoDefault ?? -0.11);
@@ -795,6 +807,15 @@
       sportModelProbHome = bb.sportModelProbHome;
       effSimMargin = bb.effSimMargin;
       simProjTotal = bb.projTotal;
+      const bbPbp = advSummary && advSummary.basketballPlayByPlay && typeof advSummary.basketballPlayByPlay === "object" ? advSummary.basketballPlayByPlay : null;
+      const bbPace = bbPbp && Number.isFinite(Number(bbPbp.pacePossessions)) ? Number(bbPbp.pacePossessions) : (advSummary && Number.isFinite(Number(advSummary.empiricalPacePossessions)) ? Number(advSummary.empiricalPacePossessions) : null);
+      if (bbPace !== null && bbPace > 30 && bbPace < 160) {
+        // Real play-by-play/boxscore pace shifts the projected total modestly.
+        const paceFactor = clamp(bbPace / 100, 0.75, 1.30);
+        simProjTotal = clamp(simProjTotal * (0.75 + 0.25 * paceFactor), Math.max(120, simProjTotal * 0.75), Math.min(320, simProjTotal * 1.25));
+        richInputsUsed.basketballPlayByPlay = true;
+        richInputsUsed.source = bbPbp ? "basketball-play-by-play" : "basketball-boxscore-pace";
+      }
     } else if (sportCat === "football") {
       sportModelProbHome = resolveFootballModel({
         featH, featA, eloH, eloA, leagueCode, projTotal, expectedMargin: lockedExpectedMargin,
@@ -875,7 +896,9 @@
       simAwayScore: scores.simAwayScore, simHomeScore: scores.simHomeScore,
       rawAway: scores.rawAway, rawHome: scores.rawHome,
       expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal,
-      totalSigma: base.totalSigma, probHome: ensembleHome, probAway: ensembleAway,
+      totalSigma: base.totalSigma,       probHome: ensembleHome, probAway: ensembleAway,
+      modelOnlyProbHome: modelCalibrated,
+      richInputsUsed,
       probHomeSemantics: sportCat === "soccer" ? "EXPECTED_POINTS_SHARE" : "WIN_PROBABILITY",
       dcOverProb, dcUnderProb, dcDrawProb, soccerModels, tennis: tennisDetail, tennisFormat,
       bbModelUsed, mcGameSim, situational: sitMod, modelPct, favoredSide,

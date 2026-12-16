@@ -856,16 +856,13 @@
   function hydrateSettingsFromCache(parsed) {
     if (parsed.settings && typeof parsed.settings === "object") {
       Object.assign(state.settings, parsed.settings);
-      const rawBb = Number(state.settings.bbWeight);
-      state.settings.bbWeight = Number.isFinite(rawBb) ? clamp(rawBb, 0, 1) : 0.65;
-      const rawKelly = state.settings.kellyMult;
-      state.settings.kellyMult =
-        rawKelly !== null && rawKelly !== undefined && rawKelly !== "" &&
-        Number.isFinite(Number(rawKelly))
-          ? clamp(Number(rawKelly), 0, 1)
-          : 0.25;
-      const rawMinEdge = Number(state.settings.minEdge);
-      state.settings.minEdge = Number.isFinite(rawMinEdge) ? clamp(rawMinEdge, -100, 25) : -100;
+      const numOrNull = (v) => (v === null || v === undefined || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v))) ? null : Number(v);
+      const rawBb = numOrNull(state.settings.bbWeight);
+      state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 1) : 0.25;
+      const rawKelly = numOrNull(state.settings.kellyMult);
+      state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
+      const rawMinEdge = numOrNull(state.settings.minEdge);
+      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 2;
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
       Object.assign(state.dataSettings, parsed.dataSettings);
@@ -1493,6 +1490,10 @@
       empiricalPacePossessions: null,
       homeShotQualityXgProxy: null,
       awayShotQualityXgProxy: null,
+      homeExpectedGoals: null,
+      awayExpectedGoals: null,
+      xgSource: null,
+      basketballPlayByPlay: null,
       homeSuccessRate: null,
       awaySuccessRate: null,
       espnPreGameHomeWinProb: null,
@@ -1568,6 +1569,22 @@
         };
         out.homeShotQualityXgProxy = calcXgProxy(mHome);
         out.awayShotQualityXgProxy = calcXgProxy(mAway);
+        // Prefer real ESPN expected-goals (xG) when the boxscore supplies it.
+        const findActualXg = (m) => {
+          for (const key of Object.keys(m || {})) {
+            if (/(expectedgoals|expected_goals|xg)/.test(key) && !/against|allowed|prevented/.test(key)) {
+              const v = Number(m[key]);
+              if (Number.isFinite(v) && v >= 0) return v;
+            }
+          }
+          return null;
+        };
+        const xgH = findActualXg(mHome), xgA = findActualXg(mAway);
+        if (xgH !== null && xgA !== null) {
+          out.homeExpectedGoals = Number(xgH.toFixed(2));
+          out.awayExpectedGoals = Number(xgA.toFixed(2));
+          out.xgSource = "ESPN boxscore";
+        }
       }
     }
 
@@ -1591,6 +1608,48 @@
       }
       if (hTot >= 10) out.homeSuccessRate = hSucc / hTot;
       if (aTot >= 10) out.awaySuccessRate = aSucc / aTot;
+    }
+    // Basketball play-by-play: possessions, pace and points per possession from real plays.
+    if ((s.includes("basket") || s.includes("nba") || s.includes("ncaab")) && plays.length >= 3) {
+      let possH = 0, possA = 0, lastSide = null, transitions = 0, scoringPlays = 0, matched = 0;
+      for (const p of plays) {
+        if (!p || typeof p !== "object") continue;
+        const tId = p.team && p.team.id !== null && p.team.id !== undefined ? String(p.team.id) : null;
+        const isHome = Boolean(tId && homeId && tId === homeId);
+        const isAway = Boolean(tId && awayId && tId === awayId);
+        if (!isHome && !isAway) continue;
+        matched++;
+        const sideNow = isHome ? "H" : "A";
+        if (lastSide && lastSide !== sideNow) {
+          if (lastSide === "H") possH++; else possA++;
+          transitions++;
+        }
+        lastSide = sideNow;
+        if (p.scoringPlay) scoringPlays++;
+      }
+      if (lastSide === "H") possH++; else if (lastSide === "A") possA++;
+      const scoreOf = (c) => {
+        const v = Number(c && (c.score?.value ?? c.score?.displayValue ?? c.score));
+        return Number.isFinite(v) ? v : null;
+      };
+      const finalHome = scoreOf(homeComp), finalAway = scoreOf(awayComp);
+      if (matched >= 3 && (possH + possA) > 0) {
+        const pace = (possH + possA) / 2;
+        out.basketballPlayByPlay = {
+          plays: matched,
+          possessionsHome: possH,
+          possessionsAway: possA,
+          pacePossessions: Number(pace.toFixed(1)),
+          transitionChanges: transitions,
+          scoringPlays,
+          pointsHome: finalHome,
+          pointsAway: finalAway,
+          pppHome: finalHome !== null && possH > 0 ? Number((finalHome / possH).toFixed(3)) : null,
+          pppAway: finalAway !== null && possA > 0 ? Number((finalAway / possA).toFixed(3)) : null,
+          source: "ESPN summary plays"
+        };
+        if (out.empiricalPacePossessions === null) out.empiricalPacePossessions = Number(pace.toFixed(1));
+      }
     }
     return out;
   }

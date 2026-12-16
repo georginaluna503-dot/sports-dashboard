@@ -26,9 +26,9 @@ describe("Intelligence UI wiring & navigation", () => {
     assert.ok(html.includes('data-tab="intel"'), "Intelligence nav button required");
     assert.ok(html.includes('data-mobile-tab="intel"'), "mobile nav must include Intelligence");
     assert.ok(html.includes('data-intel-section="archive"'), "intel subnav required");
-    assert.ok(html.includes("./app-renderers-intel.js?v=1.24.0"));
-    assert.ok(html.includes("./app-ui-intel.js?v=1.24.0"));
-    assert.ok(html.includes("./odds-archive-store.js?v=1.24.0"));
+    assert.ok(html.includes("./app-renderers-intel.js?v=1.25.0"));
+    assert.ok(html.includes("./app-ui-intel.js?v=1.25.0"));
+    assert.ok(html.includes("./odds-archive-store.js?v=1.25.0"));
     assert.ok(html.includes("#mobileBottomNav"), "mobile bottom nav CSS required");
     assert.ok(render.includes('"lab", "ledger", "sources", "intel"'), "intel tab must be toggled in renderer");
     assert.ok(render.includes('state.activeTab === "intel"'));
@@ -79,6 +79,7 @@ describe("Intelligence UI wiring & navigation", () => {
     state.scores = [gameFixture()];
     state.props = [propFixture()];
     state.activeTab = "markets";
+    state.settings.minEdge = -100; // show all fixtures regardless of the positive default edge filter
     sandbox.renderAll();
     assert.ok(app.getEl("marketsTableBody").innerHTML.includes("btn-explain-market"), "market rows must expose Why buttons");
     assert.ok(app.getEl("marketsTableBody").innerHTML.includes("data-explain-game-id"), "Why button must carry game id");
@@ -221,7 +222,7 @@ describe("Intelligence UI wiring & navigation", () => {
     sandbox.renderAll();
     assert.match(app.getEl("ledgerRoiBand").textContent, /±.*n=10/);
     assert.match(app.getEl("ledgerClvBand").textContent, /±.*n=10/);
-    assert.match(app.getEl("ledgerSampleGate").textContent, /SMALL \(n=10\/30\)/);
-    assert.match(app.getEl("riskViewSampleGate").textContent, /SMALL \(n=10\/30\)/);
+    assert.match(app.getEl("ledgerSampleGate").textContent, /SMALL \(n=10\/100\)/);
+    assert.match(app.getEl("riskViewSampleGate").textContent, /SMALL \(n=10\/100\)/);
   });
 });

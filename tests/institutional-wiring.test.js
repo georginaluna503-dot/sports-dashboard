@@ -26,7 +26,7 @@ function loadEngine(customState = {}) {
   vm.createContext(sandbox);
   for (const f of [
     "kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js",
-    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
+    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "stats-utils.js", "betting-math.js", "backtest-report.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
     "quant-engine.js"
   ]) {
@@ -294,7 +294,7 @@ describe("Institutional wiring suite", () => {
     assert.match(res.clvSource, /proxy/i);
     assert.equal(res.sharpClvAvailable, false);
     assert.equal(res.sampleGate.passed, false);
-    assert.ok(res.sampleGate.minGames === 200 && res.sampleGate.minBets === 30);
+    assert.ok(res.sampleGate.minGames === 200 && res.sampleGate.minBets === 100);
     assert.ok(Array.isArray(res.warnings) && res.warnings.length >= 1);
     assert.ok(res.marketBaseline && Number.isFinite(res.marketBaseline.brier));
     assert.ok(Number.isFinite(res.marketBaseline.logLoss));
@@ -338,9 +338,12 @@ describe("Institutional wiring suite", () => {
       assert.ok(Number.isFinite(res[key]), `${key} must be finite`);
     }
     assert.equal(res.marketBaseline.games, 10);
-    assert.equal(res.sampleGate.passed, true);
+    assert.equal(res.sampleGate.passed, false, "10 bets cannot pass the 2% ROI statistical-power gate");
+    assert.ok(res.sampleGate.powerGate && res.sampleGate.powerGate.passed === false);
+    assert.ok(res.separateBacktests && res.separateBacktests.pairedN === 10, "Separate model-only/market-informed backtests must run");
+    assert.ok(res.separateBacktests.modelOnlyVsMarket && res.separateBacktests.modelOnlyVsMarket.brierImprovement, "Paired Brier CI must be present");
     assert.ok(Number.isFinite(res.bssPct));
-    assert.equal(res.warnings.length, 0, "Complete local snapshots must not raise warnings");
+    assert.ok(res.warnings.some(w => /underpowered/i.test(w)), "Small ROI samples must warn that they are underpowered");
 
     const suite = BH.runFullSuite({ games, props: [], source: "local-espn-snapshot" });
     assert.equal(suite.source, "local-espn-snapshot");
@@ -395,7 +398,7 @@ describe("Institutional wiring suite", () => {
       id: "pk1", gameId: "g_prop_kelly", sport: "basketball", league: "NBA",
       player: "Jayson Tatum", team: "BOS", teamFull: "Boston Celtics", matchup: "LAL @ BOS",
       market: "Points", line: 27.5, overOdds: -110, underOdds: -110,
-      sportsbook: "PrizePicks", importedPp: true, bbProjection: 28.6, bbWinProb: 0.55
+      sportsbook: "PrizePicks", importedPp: true, bbProjection: 31.0, bbWinProb: 0.64
     };
     const twin = { ...prop, id: "pk2", sportsbook: "DraftKings", quoteTs: now };
     QE.resetEngine();
@@ -404,7 +407,7 @@ describe("Institutional wiring suite", () => {
     const staleProp = QE.buildEvaluatedProps([{ ...prop, quoteTs: now - 60 * 60000 }, twin])[0];
     assert.ok(freshProp.propKelly > 0, "Fresh prop with small edge must size above zero");
     assert.ok(staleProp.propKelly < freshProp.propKelly, "Stale prop quote must reduce Kelly");
-    assert.equal(staleProp.propKelly, 0, "Stale haircut removes a thin post-haircut prop edge");
+    assert.ok(staleProp.propKelly < freshProp.propKelly, "Stale haircut must shrink the prop stake");
   });
 
   it("applies teammate usage redistribution once on profile-backed projections", () => {

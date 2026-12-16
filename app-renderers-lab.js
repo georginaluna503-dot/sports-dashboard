@@ -243,10 +243,15 @@
     if (_U && typeof _U.sampleGate === "function") {
       const _ci = Array.isArray(bt.roiCi95) ? bt.roiCi95 : null;
       const _ciOk = _ci && _ci.length === 2 && _ci.every(v => v !== null && v !== undefined && Number.isFinite(Number(v)));
-      const _g = _U.sampleGate(bt.bets || 0, 30);
+      const _gate = bt.sampleGate && typeof bt.sampleGate === "object" ? bt.sampleGate : null;
+      const _pg = _gate && _gate.powerGate;
+      const _g = _gate
+        ? { text: `${_gate.passed ? "PASS" : "SMALL"} (${_gate.games ?? bt.totalGames ?? 0}/${_gate.minGames ?? 200} games, ${_gate.bets ?? bt.bets ?? 0}/${_gate.minBets ?? 100} bets)${_pg && _pg.text ? `; ROI power ${_pg.passed ? "PASS" : "FAIL"} — ${_pg.text}` : ""}` }
+        : _U.sampleGate(bt.bets || 0, 100);
       const _ciTxt = _ciOk ? ` · ROI 95% CI ${_ci[0] * 100 >= 0 ? "+" : ""}${(_ci[0] * 100).toFixed(1)}% to ${_ci[1] * 100 >= 0 ? "+" : ""}${(_ci[1] * 100).toFixed(1)}% (±${((_ci[1] - _ci[0]) * 50).toFixed(1)}%)` : "";
-      setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · units are approximate t-based bands${_ciTxt}`);
+      setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · Brier and CLV are the headline evidence · units are approximate t-based bands${_ciTxt}`);
     } else setTxt("btRoiUncertainty", "—");
+    try { if (hasBt && typeof window !== "undefined" && window.AppUiResearch?.paintBacktestExtras) window.AppUiResearch.paintBacktestExtras(bt); } catch (_) {}
 
     const tbody = document.getElementById("backtestSportBody");
     if (tbody) {

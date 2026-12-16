@@ -10,9 +10,9 @@
  *   EngineBettingMath.projectCorrelationToPSD when available.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"));
-  else root.PropCorrelations = factory(root.EngineBettingMath);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"), require("./stats-utils.js"));
+  else root.PropCorrelations = factory(root.EngineBettingMath, root.StatsUtils);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
   "use strict";
 
   const DEFAULT_MIN_OVERLAP = 5;
@@ -23,10 +23,10 @@
     const x = normMarket(a), y = normMarket(b);
     return x <= y ? `${x}|${y}` : `${y}|${x}`;
   }
-  function finite(v) {
+  const finite = _SU ? _SU.finite : function(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v); return Number.isFinite(n) ? n : null;
-  }
+  };
   function entriesOf(v) {
     if (!v) return [];
     if (v instanceof Map) return [...v.entries()];

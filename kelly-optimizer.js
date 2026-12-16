@@ -465,8 +465,89 @@
     };
   }
 
+  /**
+   * Bankroll Monte Carlo with max-drawdown distribution. Replaces the old
+   * single-number tail-loss heuristic with an explicit simulated path risk.
+   * bets: [{prob|modelProb, odds|americanOdds|decimalOdds, stakeFraction|kellyPct|stakeUnits}]
+   */
+  function simulateBankrollMonteCarlo(bets = [], options = {}) {
+    const list = (Array.isArray(bets) ? bets : []).map(b => {
+      if (!b || typeof b !== "object") return null;
+      const p = Number(b.prob ?? b.modelProb ?? b.modelProbability);
+      if (!Number.isFinite(p) || p <= 0 || p >= 1) return null;
+      let d = null;
+      for (const key of ["decimalOdds", "decimal", "odds", "americanOdds"]) {
+        if (b[key] === undefined || b[key] === null || b[key] === "") continue;
+        const raw = Number(b[key]);
+        if (!Number.isFinite(raw) || raw === 0) continue;
+        if (key === "americanOdds" || Math.abs(raw) >= 100) d = raw > 0 ? 1 + raw / 100 : 1 + 100 / Math.abs(raw);
+        else if (raw > 1) d = raw;
+        if (d !== null) break;
+      }
+      if (d === null || !(d > 1)) return null;
+      let f = null;
+      for (const key of ["stakeFraction", "portfolioKellyPct", "kellyPct", "stakeUnits"]) {
+        const raw = Number(b[key]);
+        if (!Number.isFinite(raw) || raw <= 0) continue;
+        f = key === "stakeFraction" ? raw : raw / 100;
+        break;
+      }
+      if (f === null) f = 0.01;
+      f = clamp(f, 0, 0.5);
+      return { p, b: d - 1, f };
+    }).filter(Boolean);
+    const startingBankroll = Number.isFinite(Number(options.startingBankroll)) && Number(options.startingBankroll) > 0 ? Number(options.startingBankroll) : 100;
+    const trials = Math.round(clamp(Number.isFinite(Number(options.trials)) ? Number(options.trials) : 2000, 200, 20000));
+    const seed = (Number(options.seed) || 20261216) >>> 0;
+    if (!list.length) {
+      return {
+        method: "bankroll-monte-carlo", bets: 0, trials, startingBankroll, seed,
+        medianEndingBankroll: startingBankroll, p5EndingBankroll: startingBankroll, p95EndingBankroll: startingBankroll,
+        medianReturnPct: 0, p5ReturnPct: 0, p95ReturnPct: 0,
+        medianMaxDrawdownPct: 0, p95MaxDrawdownPct: 0, ruinProbability: 0, available: false
+      };
+    }
+    let s = seed;
+    const rand = () => {
+      s += 0x6D2B79F5;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const endings = [], drawdowns = [];
+    let ruined = 0;
+    for (let trial = 0; trial < trials; trial++) {
+      let bankroll = startingBankroll, peak = startingBankroll, maxDd = 0;
+      for (const bet of list) {
+        if (bankroll <= 0) break;
+        const stake = bankroll * bet.f;
+        bankroll = rand() < bet.p ? bankroll + stake * bet.b : bankroll - stake;
+        if (bankroll > peak) peak = bankroll;
+        const dd = peak > 0 ? (peak - bankroll) / peak : 1;
+        if (dd > maxDd) maxDd = dd;
+      }
+      if (bankroll <= startingBankroll * 0.05) ruined++;
+      endings.push(bankroll); drawdowns.push(maxDd * 100);
+    }
+    endings.sort((a, b) => a - b); drawdowns.sort((a, b) => a - b);
+    const q = (arr, p) => { const x = (arr.length - 1) * p; const lo = Math.floor(x), hi = Math.ceil(x); return arr[lo] + (arr[hi] - arr[lo]) * (x - lo); };
+    const medEnd = q(endings, 0.5), p5End = q(endings, 0.05), p95End = q(endings, 0.95);
+    const pct = (v) => Number((((v - startingBankroll) / startingBankroll) * 100).toFixed(2));
+    return {
+      method: "bankroll-monte-carlo", bets: list.length, trials, startingBankroll, seed,
+      medianEndingBankroll: Number(medEnd.toFixed(2)), p5EndingBankroll: Number(p5End.toFixed(2)), p95EndingBankroll: Number(p95End.toFixed(2)),
+      medianReturnPct: pct(medEnd), p5ReturnPct: pct(p5End), p95ReturnPct: pct(p95End),
+      medianMaxDrawdownPct: Number(q(drawdowns, 0.5).toFixed(2)),
+      p95MaxDrawdownPct: Number(q(drawdowns, 0.95).toFixed(2)),
+      maxSimulatedDrawdownPct: Number(q(drawdowns, 1).toFixed(2)),
+      ruinProbability: Number((ruined / trials).toFixed(4)),
+      available: true
+    };
+  }
+
   const api = {
     createKellyOptimizer,
+    simulateBankrollMonteCarlo,
     DEFAULT_MAX_GROSS_EXPOSURE,
     HALT_RESIDUAL_THRESHOLD,
     DEFAULT_MAX_GAME_EXPOSURE,

@@ -286,7 +286,7 @@
         n, alpha,
         meanDiff: null, seDiff: null, ci95: [null, null], tStat: null,
         pValueOneSided: 1, minDetectableBrierDiff80Power: null,
-        estimatedPowerAtObservedDiff: 0, statisticallySignificant: false
+        statisticallySignificant: false
       };
     }
     const diffs = new Array(n);
@@ -315,8 +315,7 @@
     const tStat = zeroVar ? (meanDiff < 0 ? -999 : (meanDiff > 0 ? 999 : 0)) : meanDiff / seDiff;
     const pValueOneSided = zeroVar ? (meanDiff < 0 ? 0 : (meanDiff > 0 ? 1 : 0.5)) : Number(clampNum(normalCdf(tStat), 0, 1).toFixed(5));
     const mde80 = Number(((zCrit + zBeta80) * seDiff).toFixed(6));
-    const effectZ = zeroVar ? (meanDiff < 0 ? 1e6 : 0) : Math.abs(meanDiff) / seDiff - zAlpha;
-    const powerEst = meanDiff < 0 ? (zeroVar ? 1 : Number(clampNum(normalCdf(effectZ), 0, 1).toFixed(4))) : 0;
+    // Post-hoc power is a rescaled p-value; report prospective MDE instead.
     return {
       n, alpha,
       meanDiff: Number(meanDiff.toFixed(6)),
@@ -325,7 +324,6 @@
       tStat: zeroVar ? tStat : Number(tStat.toFixed(4)),
       pValueOneSided,
       minDetectableBrierDiff80Power: mde80,
-      estimatedPowerAtObservedDiff: powerEst,
       statisticallySignificant: meanDiff < 0 && (zeroVar || pValueOneSided < alpha)
     };
   }

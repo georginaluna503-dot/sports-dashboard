@@ -305,7 +305,7 @@
   function setSection(section) {
     const state = getState();
     if (!state) return;
-    state.intelSection = ["market", "models", "live", "watchlist", "explain", "props", "archive"].includes(section) ? section : "market";
+    state.intelSection = ["market", "models", "live", "watchlist", "explain", "props", "archive", "forward"].includes(section) ? section : "market";
     state.activeTab = "intel";
     render();
   }

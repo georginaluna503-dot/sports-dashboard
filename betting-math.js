@@ -71,10 +71,23 @@
     const tot = raw.reduce((a, b) => a + b, 0);
     return raw.map(p => clampProb(p / tot));
   }
-  function blendLogitProbability(mktProb, modProb, w = 0.65) {
+  function blendLogitProbability(mktProb, modProb, w = 0.25) {
     const pM = clampProb(mktProb); if (!Number.isFinite(Number(modProb))) return pM;
-    const pMod = clampProb(modProb), wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.65));
+    const pMod = clampProb(modProb), wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
+  }
+  // Shrink the model probability toward the market in proportion to model uncertainty.
+  function shrinkProbabilityTowardMarket(prob, marketProb, posteriorSd = 0.04) {
+    const p = clampProb(prob);
+    const sdRaw = Number(posteriorSd);
+    const sd = Number.isFinite(sdRaw) ? clamp(sdRaw, 0, 0.35) : 0.04;
+    const market = Number.isFinite(Number(marketProb)) && Number(marketProb) > 0 && Number(marketProb) < 1 ? clampProb(Number(marketProb)) : p;
+    // Shrink toward the market in proportion to posterior uncertainty, then
+    // size on that shrunk probability (no double penalty).
+    const shrinkWeight = clamp(sd / 0.20, 0, 0.5);
+    const pShrunk = clampProb((1 - shrinkWeight) * p + shrinkWeight * market);
+    const pSizing = pShrunk;
+    return { p, marketProb: market, posteriorSd: sd, shrinkWeight, pShrunk, pSizing };
   }
   // Convert a win probability to an expected-points share (win=1, draw=0.5, loss=0).
   function toPointsShare(winProb, drawProb) {
@@ -93,16 +106,23 @@
     const b = dec - 1; if (b <= 0) return 0;
     const p = clampProb(prob); return Math.max(0, ((p * b - (1 - p)) / b) * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25));
   }
-  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = state.settings.kellyMult) {
+  function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = state.settings.kellyMult, marketProb = null) {
     const dec = decimalFromAmerican(odds);
-    if (!Number.isFinite(dec)) return { kellyPct: 0, tailLossEstimate: 0 };
+    if (!Number.isFinite(dec)) return { kellyPct: 0, tailLossEstimate: 0, pSizing: null, shrinkWeight: 0 };
     const p = clampProb(prob), b = dec - 1;
-    if (!Number.isFinite(b) || b <= 0) return { kellyPct: 0, tailLossEstimate: 0 };
-    const fullKelly = Math.max(0, (p * b - (1 - p)) / b);
-    const penalty = 1 / (1 + 8 * posteriorSd * posteriorSd);
-    const kellyPct = Number(clamp(fullKelly * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25) * penalty * 100, 0, 8.0).toFixed(2));
-    const tailLossEstimate = Number((-(kellyPct * Math.min(1, (1 - p) / 0.05))).toFixed(2));
-    return { kellyPct, tailLossEstimate };
+    if (!Number.isFinite(b) || b <= 0) return { kellyPct: 0, tailLossEstimate: 0, pSizing: null, shrinkWeight: 0 };
+    // Shrink toward the market (or break-even implied price) by uncertainty,
+    // then compute Kelly on the uncertainty-shrunk probability.
+    const mkt = (Number.isFinite(Number(marketProb)) && Number(marketProb) > 0 && Number(marketProb) < 1)
+      ? Number(marketProb) : (impliedProb(odds) ?? p);
+    const shr = shrinkProbabilityTowardMarket(p, mkt, posteriorSd);
+    const pSizing = shr.pSizing;
+    const fullKelly = Math.max(0, (pSizing * b - (1 - pSizing)) / b);
+    const kellyMult = Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25;
+    const kellyPct = Number(clamp(fullKelly * kellyMult * 100, 0, 8.0).toFixed(2));
+    // Worst case on one bet is the stake itself; portfolio drawdown is reported by bankroll MC.
+    const tailLossEstimate = Number((-kellyPct).toFixed(2));
+    return { kellyPct, tailLossEstimate, pSizing: Number(pSizing.toFixed(4)), shrinkWeight: Number(shr.shrinkWeight.toFixed(4)), marketProb: Number(mkt.toFixed(4)) };
   }
 
   function jacobiEigenSymmetric(mat, n, maxSweeps = 24) {
@@ -358,6 +378,7 @@
     noVigTwoWay,
     shinNoVig,
     blendLogitProbability,
+    shrinkProbabilityTowardMarket,
     toPointsShare,
     expectedValue,
     expectedValueAsianQuarterLine,

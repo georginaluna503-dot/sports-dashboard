@@ -19,9 +19,10 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
-  function safeLogit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  const _SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof require === "function" ? (() => { try { return require("./stats-utils.js"); } catch (_) { return null; } })() : null);
+  const clamp = _SU ? _SU.clamp : function(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+  const clampProb = _SU ? _SU.clampProb : function(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; };
+  const safeLogit = _SU ? _SU.logit : function(p) { const c = clampProb(p); return Math.log(c / (1 - c)); };
 
   /**
    * Estimate empirical Pearson correlation between two prop legs using shared

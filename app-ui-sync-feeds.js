@@ -71,7 +71,10 @@
             const count = parseEspnBoxScoreJson(sumJson, g.sport, g.league);
             const teamEffCount = typeof parseEspnTeamBoxStatsJson === "function" ? parseEspnTeamBoxStatsJson(sumJson, g.sport, g.league) : 0;
             if (typeof recordSummaryMetrics === "function" && sumJson) {
-              try { await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport); } catch (_) {}
+              try {
+                const feats = await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport);
+                if (feats) g.advancedSummary = feats;
+              } catch (_) {}
             }
             if (count > 0 || teamEffCount > 0) logTerminal("PARSE", `Completed Box ${g.away}@${g.home}: ${count} player, ${teamEffCount} team stats extracted.`);
           } catch (_) {}

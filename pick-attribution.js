@@ -8,15 +8,15 @@
  * - Pure module with optional use of Uncertainty for bands.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./uncertainty.js"));
-  else root.PickAttribution = factory(root.Uncertainty);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(U) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./uncertainty.js"), require("./stats-utils.js"));
+  else root.PickAttribution = factory(root.Uncertainty, root.StatsUtils);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(U, _SU) {
   "use strict";
 
-  function finite(v) {
+  const finite = _SU ? _SU.finite : function(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v); return Number.isFinite(n) ? n : null;
-  }
+  };
   function firstFinite(...vals) { for (const v of vals) { const n = finite(v); if (n !== null) return n; } return null; }
   function firstProb(...vals) {
     for (const v of vals) {
@@ -26,16 +26,16 @@
     }
     return null;
   }
-  function clampProb(p) { return Math.min(0.9985, Math.max(0.0015, p)); }
-  function logit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  const clampProb = _SU ? _SU.clampProb : (p) => Math.min(0.9985, Math.max(0.0015, p));
+  const logit = _SU ? _SU.logit : (p) => { const c = clampProb(p); return Math.log(c / (1 - c)); };
   function pct(v, digits = 1) { return v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(digits)}%`; }
   function probPct(v, digits = 1) { return v === null ? "—" : `${(v * 100).toFixed(digits)}%`; }
   function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
   function fmtOdds(o) { const n = finite(o); return n === null ? "—" : (n > 0 ? `+${n}` : `${n}`); }
-  function implied(o) { const n = validOdds(o); if (n === null) return null; return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100); }
+  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU ? _SU.impliedProb(n) : (n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100)); };
   function evPct(prob, odds) {
     const o = validOdds(odds); if (prob === null || o === null) return null;
-    const dec = o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o);
+    const dec = _SU ? _SU.decimalFromAmerican(o) : (o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o));
     return (prob * (dec - 1) - (1 - prob)) * 100;
   }
   function factor(label, impact, detail, value = null) { return { label, impact, detail, value }; }

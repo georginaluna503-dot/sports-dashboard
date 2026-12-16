@@ -122,6 +122,8 @@
       state.marketsEvaluating = false;
     }
     state._lastEvaluatedMarkets = evaluatedMarkets;
+    // Freeze and log pregame forward-test predictions before kickoff.
+    try { window.AppUiResearch?.onRender?.(evaluatedMarkets, state); } catch (_) {}
     // Evaluate watchlist alerts and dispatch notifications on every dashboard render,
     // not only when the Intelligence tab is open.
     try { window.AppUiIntel?.syncWatchlistAlerts?.(); } catch (_) {}

@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+"use strict";
+/* Generates the committed, reproducible calibration report from the bundled
+ * real ESPN archive seed. Same seed + same code => same JSON metrics.
+ * Usage: node scripts/generate-calibration-report.js [--out reports/calibration-report.json] */
+const fs = require("fs");
+const path = require("path");
+const ROOT = path.join(__dirname, "..");
+
+function loadModules() {
+  const files = [
+    "kelly-optimizer.js", "import-export.js", "sport-models.js", "calibration.js", "prop-calibration.js",
+    "ml-ratings.js", "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "stats-utils.js",
+    "betting-math.js", "backtest-report.js", "engine-features.js", "engine-prop-distributions.js",
+    "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
+    "quant-engine.js", "backtest-harness.js"
+  ];
+  for (const f of files) require(path.join(ROOT, f));
+  return {
+    SU: require(path.join(ROOT, "stats-utils.js")),
+    BR: require(path.join(ROOT, "backtest-report.js")),
+    BH: require(path.join(ROOT, "backtest-harness.js")),
+    KO: require(path.join(ROOT, "kelly-optimizer.js"))
+  };
+}
+
+function parseMatchup(matchup) {
+  const parts = String(matchup || "").split(" @ ");
+  return { awayTeam: (parts[0] || "").trim(), homeTeam: (parts[1] || "").trim() };
+}
+
+function seededGames(seed) {
+  const records = Array.isArray(seed && seed.records) ? seed.records : [];
+  return records.map((r) => {
+    const teams = parseMatchup(r.matchup);
+    return {
+      id: r.eventId || r.archiveId,
+      sport: r.sport,
+      league: r.league,
+      homeTeam: teams.homeTeam,
+      awayTeam: teams.awayTeam,
+      homeScore: r.homeScore,
+      awayScore: r.awayScore,
+      dateMs: r.startTimestamp,
+      startTimestamp: r.startTimestamp,
+      openHomeOdds: r.open ? r.open.homeMl : null,
+      openAwayOdds: r.open ? r.open.awayMl : null,
+      closeHomeOdds: r.close ? r.close.homeMl : null,
+      closeAwayOdds: r.close ? r.close.awayMl : null
+    };
+  }).filter(g => Number.isFinite(g.dateMs) && Number.isFinite(g.homeScore) && Number.isFinite(g.awayScore));
+}
+
+function roundOrNull(v, d = 6) {
+  return v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(Number(v).toFixed(d));
+}
+
+function buildReport() {
+  const { SU, BR, BH, KO } = loadModules();
+  const seed = require(path.join(ROOT, "espn-archive-seed.js"));
+  const sourceRecs = Array.isArray(seed && seed.records) ? seed.records : [];
+  const games = seededGames(seed);
+  const binaryGames = games.filter(g => g.sport !== "soccer");
+  const soccerGames = games.filter(g => g.sport === "soccer");
+
+  const matchup = BH.runMatchupBacktest(binaryGames, {});
+  const sep = matchup.separateBacktests;
+  const soccer = BR.runSoccerThreeWayBacktest(soccerGames, {});
+  const bankroll = KO.simulateBankrollMonteCarlo(matchup.mcBets || [], { trials: 5000, seed: 20261216 });
+  if (bankroll && typeof bankroll === "object") delete bankroll.mcBets;
+
+  const baseline = {
+    modelInformedBrier: sep && sep.marketInformed ? sep.marketInformed.brier : null,
+    modelInformedLogLoss: sep && sep.marketInformed ? sep.marketInformed.logLoss : null,
+    modelInformedEce: sep && sep.marketInformed ? sep.marketInformed.ece : null,
+    modelOnlyBrier: sep && sep.modelOnly ? sep.modelOnly.brier : null,
+    modelOnlyLogLoss: sep && sep.modelOnly ? sep.modelOnly.logLoss : null,
+    marketOnlyBrier: sep && sep.marketOnly ? sep.marketOnly.brier : null,
+    marketOnlyLogLoss: sep && sep.marketOnly ? sep.marketOnly.logLoss : null,
+    soccerMeanRps: soccer.meanRps,
+    soccerBaselineRps: soccer.baselineMeanRps,
+    soccerRpsSkill: soccer.rpsSkillVsBaseline
+  };
+
+  return {
+    schema: "sports-calibration-report-v1",
+    generatedAt: "2026-12-16",
+    generatedBy: "scripts/generate-calibration-report.js",
+    sources: {
+      seed: "espn-archive-seed.js",
+      seedExportedAt: seed && seed.exportedAt ? seed.exportedAt : null,
+      provenance: "Real completed ESPN games with open/close Core v2 odds; no synthetic odds.",
+      seedRecords: sourceRecs.length
+    },
+    defaults: { modelWeight: BR.DEFAULT_MODEL_WEIGHT, minEdgePct: BR.DEFAULT_MIN_EDGE_PCT, minBets: 100, minGames: 200 },
+    dataset: {
+      games: games.length,
+      binaryGames: binaryGames.length,
+      pairedGames: sep ? sep.pairedN : 0,
+      soccerGames: soccerGames.length,
+      soccerScoredGames: soccer.games,
+      leagues: Array.from(new Set(games.map(g => g.league))).sort()
+    },
+    separateBacktests: sep,
+    leagueWeightFit: matchup.leagueWeightFit,
+    leagueReliability: matchup.leagueReliability,
+    soccerThreeWayRps: soccer,
+    bankrollMonteCarlo: bankroll,
+    sampleGate: matchup.sampleGate,
+    baseline,
+    guards: {
+      schema: "sports-calibration-guards-v1",
+      brierTolerance: 0.005,
+      logLossTolerance: 0.005,
+      eceTolerance: 0.01,
+      rpsTolerance: 0.005,
+      minPairedGames: 50,
+      minSoccerScoredGames: 30,
+      note: "CI fails when a fresh run scores worse than the committed baseline by more than these absolute tolerances."
+    },
+    notes: [
+      "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
+      "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
+      "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
+      "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."
+    ]
+  };
+}
+
+function main() {
+  const outIdx = process.argv.indexOf("--out");
+  const out = outIdx >= 0 && process.argv[outIdx + 1] ? path.resolve(process.argv[outIdx + 1]) : path.join(ROOT, "reports", "calibration-report.json");
+  const report = buildReport();
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, JSON.stringify(report, null, 2) + "\n", "utf8");
+  console.log(`Wrote ${path.relative(ROOT, out)} (binary paired=${report.dataset.pairedGames}, soccer RPS n=${report.soccerThreeWayRps.games}, model-informed Brier=${report.baseline.modelInformedBrier}, logLoss=${report.baseline.modelInformedLogLoss}).`);
+}
+
+module.exports = { buildReport, seededGames, loadModules };
+
+if (require.main === module) main();

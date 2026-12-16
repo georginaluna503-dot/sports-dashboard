@@ -9,18 +9,20 @@
  * - Pure module: no DOM, no network, no global state.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.ModelGovernance = factory();
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./stats-utils.js"));
+  else root.ModelGovernance = factory(root.StatsUtils);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
   "use strict";
 
-  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
-  function logit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
-  function sigmoid(z) { return clampProb(1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))))); }
-  function finite(v) {
-    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
-    const n = Number(v); return Number.isFinite(n) ? n : null;
-  }
+  const SU = _SU || {
+    clampProb: p => (Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5),
+    logit: p => { const c = Math.min(0.9985, Math.max(0.0015, Number.isFinite(p) ? p : 0.5)); return Math.log(c / (1 - c)); },
+    sigmoid: z => Math.min(0.9985, Math.max(0.0015, 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z)))))),
+    finite: v => { if (v === null || v === undefined || v === "" || typeof v === "boolean") return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
+  };
+  const { clampProb, logit, sigmoid, finite } = SU;
+  const brier = (y, p) => (clampProb(p) - y) * (clampProb(p) - y);
+  const logLoss = (y, p) => { const c = clampProb(p); return -(y * Math.log(c) + (1 - y) * Math.log(1 - c)); };
   function nf(v) { const n = finite(v); return n !== null && n > 0 && n < 1 ? n : null; }
 
   const DEFAULT_CANDIDATES = Object.freeze([
@@ -31,18 +33,19 @@
   ]);
   const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (65% model)", blendWeight: 0.65, shrinkToMarket: 0, calibration: "none" });
 
-  function brier(y, p) { return (p - y) * (p - y); }
-  function logLoss(y, p) { const c = clampProb(p); return -(y * Math.log(c) + (1 - y) * Math.log(1 - c)); }
   function ece(preds, ys, bins = 10) {
-    if (!preds.length || preds.length !== ys.length) return null;
-    const acc = Array.from({ length: bins }, () => ({ n: 0, p: 0, y: 0 }));
-    for (let i = 0; i < preds.length; i++) {
-      const b = acc[Math.min(bins - 1, Math.floor(clampProb(preds[i]) * bins))];
-      b.n++; b.p += clampProb(preds[i]); b.y += ys[i];
+    if (!SU.ece) {
+      if (!preds.length || preds.length !== ys.length) return null;
+      const acc = Array.from({ length: bins }, () => ({ n: 0, p: 0, y: 0 }));
+      for (let i = 0; i < preds.length; i++) {
+        const b = acc[Math.min(bins - 1, Math.floor(clampProb(preds[i]) * bins))];
+        b.n++; b.p += clampProb(preds[i]); b.y += ys[i];
+      }
+      let out = 0;
+      for (const b of acc) if (b.n > 0) out += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
+      return Number(out.toFixed(4));
     }
-    let out = 0;
-    for (const b of acc) if (b.n > 0) out += (b.n / preds.length) * Math.abs(b.p / b.n - b.y / b.n);
-    return Number(out.toFixed(4));
+    return SU.ece(preds, ys, bins);
   }
 
   function normalizeRows(input) {

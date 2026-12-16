@@ -393,15 +393,19 @@
     const zProb = (row.projection - row.line) / Math.max(0.35, row.sd);
     const phiZ = Math.exp(-0.5 * zProb * zProb) / Math.sqrt(2 * Math.PI);
     const postSd = clamp(((model.mcmcCi[1] - model.mcmcCi[0]) / (3.29 * Math.max(0.35, row.sd))) * phiZ, 0.01, 0.25) + injSdPenalty;
+    // Stale quotes shrink the effective probability before sizing (same haircut as portfolio solver).
+    const staleProbHaircut = row.quoteAgeMin !== null && row.quoteAgeMin !== undefined && Number(row.quoteAgeMin) > 0
+      ? Math.min(0.025, Number(row.quoteAgeMin) * 0.0004) : 0;
+    const pForSizing = clampProb(chosenProb - staleProbHaircut);
     let { kellyPct: propKelly, tailLossEstimate } = hasBothOdds
-      ? quantKellySizing(chosenProb, chosenOdds, Number.isFinite(postSd) ? postSd : 0.04, state.settings.kellyMult)
+      ? quantKellySizing(pForSizing, chosenOdds, Number.isFinite(postSd) ? postSd : 0.04, state.settings.kellyMult, nvOver)
       : { kellyPct: 0, tailLossEstimate: 0 };
     const ledgerAdj = lookupLedgerAdjustment(ledgerFeedback, p.sport, [p.market, "prop"]);
     if (propKelly > 0 && (Number(ledgerAdj.edgeHaircutProb) > 0 || Number(ledgerAdj.kellyMultiplierDampener) < 1)) {
       const adjustedKelly = adjustKellyWithLedger(propKelly, chosenProb, chosenOdds, ledgerAdj, Number.isFinite(postSd) ? postSd : 0.04);
       if (adjustedKelly < propKelly) {
         propKelly = adjustedKelly;
-        tailLossEstimate = Number((-(propKelly * Math.min(1, (1 - chosenProb) / 0.05))).toFixed(2));
+        tailLossEstimate = Number((-propKelly).toFixed(2));
       }
     }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; tailLossEstimate = 0; }
@@ -456,7 +460,8 @@
     }));
     const portOut = new Map(solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult, { ledgerFeedback }).map(b => [b.id, b.portfolioKellyPct]));
     for (const p of evaluated) {
-      if (portOut.has(p.id)) p.propKelly = portOut.get(p.id);
+      // Keep the smaller of uncertainty-shrunk single-bet Kelly and portfolio Kelly.
+      if (portOut.has(p.id)) p.propKelly = Number(Math.min(p.propKelly, portOut.get(p.id)).toFixed(2));
     }
     // Cross-book line shopping deltas (same player + market + line across books)
     const bookGroups = new Map();

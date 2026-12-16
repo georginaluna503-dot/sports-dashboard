@@ -205,7 +205,7 @@ test("live Kelly paths apply ledger execution feedback haircuts", () => {
     player: "Jayson Tatum", team: "BOS", teamFull: "Boston Celtics", matchup: "LAL @ BOS",
     market: "Points", line: 27.5, overOdds: -110, underOdds: -110,
     sportsbook: "BetBetter", source: "BetBetter", importedBb: true,
-    bbProjection: 29.6, bbWinProb: 0.61, quoteTs: Date.now()
+    bbProjection: 30.8, bbWinProb: 0.64, quoteTs: Date.now()
   };
   const twin = {
     ...prop, id: "pp-ledger-2", sportsbook: "DraftKings", source: "ESPN", importedBb: false,
@@ -716,6 +716,7 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   const sandbox = harness.sandbox;
   const state = sandbox.window.__QUANT_STATE__;
   state.sportCat = "basketball";
+  state.settings.minEdge = -100; // render all synced fixtures regardless of the positive default edge filter
   state.dataSettings = {
     ...state.dataSettings,
     enableEspnSite: true, enableEspnCore: true, enableEspnStats: false,

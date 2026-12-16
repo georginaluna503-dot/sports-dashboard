@@ -240,6 +240,28 @@
       *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
     }
   </style>
+<style id="ux-patch">
+/* Mobile layout, touch targets, readable text, contrast and focus (patch_dashboard.py) */
+:focus-visible{outline:2px solid #A8C7FA;outline-offset:2px}
+button,select,[role="tab"],summary{min-height:24px}
+.text-\[9px\],.text-\[10px\],.text-\[11px\]{font-size:12px !important}
+html.dark .text-slate-500{color:#8a98ae}
+html.dark .bg-indigo-500{background-color:#4f46e5}
+#mobileTabDock{display:none}
+@media (min-width:640px){#btnHeaderMenu{display:none}}
+@media (pointer:coarse){
+  button,select,[role="tab"],summary{min-height:44px}
+  button,[role="tab"]{min-width:44px}
+  input:not([type="checkbox"]):not([type="radio"]){min-height:44px}
+}
+@media (max-width:639px){
+  header.sticky{position:static}
+  #mobileTabDock{display:block;position:sticky;top:0;z-index:30;background:rgba(25,26,32,.97);padding:6px 16px;border-bottom:1px solid #2F3139}
+  #headerActions:not(.open) > :not(#btnRefreshData){display:none}
+  #leaguePills{flex-wrap:nowrap}
+  #leaguePills > *{flex:0 0 auto;white-space:nowrap}
+}
+</style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
   <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
@@ -257,11 +279,12 @@
                 <span id="syncStatusText">Sync: Idle</span>
               </span>
             </div>
-            <p class="hidden text-xs text-slate-400 sm:block">ESPN Live API · Elo / Glicko-2 / XGBoost / GBDT / Dixon-Coles / Poisson-Binomial / MC / MCMC / Bayesian</p>
+            <p class="hidden text-xs text-slate-400 sm:block">Live ESPN scores and odds with model win probabilities, edges and bankroll tracking</p>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <button id="btnHeaderMenu" type="button" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">&#9776; Menu</button>
+        <div id="headerActions" class="flex flex-wrap items-center gap-2">
           <button id="btnToggleTheme" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white" aria-label="Toggle light or dark theme">
             <span id="themeToggleIcon">☀️</span>
             <span id="themeToggleLabel">Light Mode</span>
@@ -331,18 +354,18 @@
           <button type="button" data-sport="esports" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">🎮 Esports</button>
         </div>
 
-        <nav aria-label="Dashboard sections" class="flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
-          <button type="button" data-tab="live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
-          <button type="button" data-tab="markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
-          <button type="button" data-tab="props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
-          <button type="button" data-tab="betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
-          <button type="button" data-tab="calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📅 Calendar</button>
-          <button type="button" data-tab="recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🏆 Recap &amp; Standings</button>
-          <button type="button" data-tab="futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
-          <button type="button" data-tab="lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
-          <button type="button" data-tab="intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🧠 Intelligence</button>
-          <button type="button" data-tab="ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📒 Bet Ledger</button>
-          <button type="button" data-tab="sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
+        <nav role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
+          <button type="button" role="tab" aria-selected="false" data-tab="live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
+          <button type="button" role="tab" aria-selected="false" data-tab="markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📅 Calendar</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🏆 Recap &amp; Standings</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">🧠 Intelligence</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">📒 Bet Ledger</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
         </nav>
       </div>
 
@@ -355,7 +378,7 @@
   </header>
 
   <!-- Status Banner -->
-  <div id="statusBanner" class="mx-auto max-w-[1600px] px-4 pt-3 sm:px-6">
+  <div id="statusBanner" role="region" aria-label="Data sync status" class="mx-auto max-w-[1600px] px-4 pt-3 sm:px-6">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 text-xs text-slate-300">
       <div class="flex flex-wrap items-center gap-2">
         <span id="dataSourceBadge" class="rounded bg-sky-500/15 px-2 py-0.5 font-semibold text-sky-400">Initializing...</span>
@@ -485,8 +508,8 @@
           <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center gap-4">
               <div>
-                <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight (<span id="lblModelWeight" class="text-sky-400">65%</span>)</label>
-                <input id="inputModelWeight" type="range" min="0" max="100" value="65" class="mt-1 h-1.5 w-36 cursor-pointer accent-sky-500" />
+                <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight (<span id="lblModelWeight" class="text-sky-400">25%</span>)</label>
+                <input id="inputModelWeight" type="range" min="0" max="100" value="25" class="mt-1 h-1.5 w-36 cursor-pointer accent-sky-500" />
               </div>
               <div>
                 <label for="inputKellyMult" class="block text-[11px] font-medium text-slate-400">Kelly Multiplier (<span id="lblKellyMult" class="text-sky-400">0.25x</span>)</label>
@@ -497,7 +520,7 @@
                 <select id="selectMinEdge" class="mt-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
                   <option value="-100">All Matchups</option>
                   <option value="0">+EV Only (&ge; 0%)</option>
-                  <option value="2">Strong Edge (&ge; 2%)</option>
+                  <option value="2" selected>Strong Edge (&ge; 2%)</option>
                   <option value="5">High Conviction (&ge; 5%)</option>
                 </select>
               </div>
@@ -816,7 +839,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
                 <h3 class="text-sm font-semibold text-white">ESPN Walk-Forward Historical Backtest &amp; CLV</h3>
-                <p class="text-xs text-slate-400">Zero-leakage chronological backtest using historical ESPN scoreboards &amp; embedded closing odds. Samples below 200 games or 30 bets are flagged. CLV is an ESPN closing-price proxy, not sharp-book CLV.</p>
+                <p class="text-xs text-slate-400">Zero-leakage chronological backtest using historical ESPN scoreboards &amp; embedded closing odds. Samples below 200 games or 100 bets are flagged, and ROI needs statistical power to detect a realistic edge; Brier and CLV are the headline evidence. CLV is an ESPN closing-price proxy, not sharp-book CLV.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <select id="selectBacktestDays" aria-label="Backtest lookback days" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
@@ -920,6 +943,35 @@
                 </table>
               </div>
             </div>
+          </div>
+
+          <!-- Research: Separate Backtests, Soccer RPS, Reliability & Committed Report -->
+          <div class="grid gap-4 lg:grid-cols-2">
+            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <h3 class="text-sm font-semibold text-white">Separate Backtests — Model-Only vs Market-Informed</h3>
+              <p class="mb-2 text-xs text-slate-400">Model-only never sees the market. Market-informed blends with the closing no-vig price. Both report Brier and log loss with paired 95% confidence intervals.</p>
+              <div id="separateBacktestBox" class="text-xs"></div>
+            </div>
+            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <h3 class="text-sm font-semibold text-white">Soccer Three-Way Dixon-Coles RPS</h3>
+              <p class="mb-2 text-xs text-slate-400">Walk-forward three-way backtest scored with ranked probability score (home, draw, away) against smoothed league base rates.</p>
+              <div id="soccerBacktestBox" class="text-xs"></div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+            <h3 class="text-sm font-semibold text-white">Per-League Reliability Plots with Intervals</h3>
+            <p class="mb-2 text-xs text-slate-400">Predicted vs observed probabilities by league with 95% Wilson intervals. Thin leagues are marked so users see when probabilities are too noisy to trust.</p>
+            <div id="leagueReliabilityBox" class="text-xs"></div>
+          </div>
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold text-white">Committed Reproducible Calibration Report</h3>
+                <p class="text-xs text-slate-400">Reads <code>reports/calibration-report.json</code> (committed with the repository). CI fails if calibration regresses.</p>
+              </div>
+              <button id="btnReloadCalibrationReport" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25">Reload Report</button>
+            </div>
+            <div id="calibrationReportBox" class="mt-2 text-xs"></div>
           </div>
 
           <!-- Local Odds Archive & Data Health -->
@@ -1395,6 +1447,7 @@
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Top Book Exposure</div><div id="riskViewTopBook" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
               </div>
               <div id="riskViewSampleGate" class="text-[11px] leading-relaxed text-slate-400" role="status"></div>
+              <div id="ledgerMonteCarloSummary" class="text-[11px] leading-relaxed text-sky-300/90" role="status"></div>
               <div id="riskViewWarnings" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
               <div class="max-h-56 overflow-x-auto overflow-y-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
                 <table class="w-full text-left text-xs tabular-nums">
@@ -1536,6 +1589,7 @@
             <button type="button" data-intel-section="explain" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Explain Pick</button>
             <button type="button" data-intel-section="props" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Prop Correlations</button>
             <button type="button" data-intel-section="archive" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Archive &amp; Quota</button>
+            <button type="button" data-intel-section="forward" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Forward Test</button>
           </nav>
           <div id="intelSectionMarket" class="space-y-4"><div id="intelLeadershipBox"></div><div id="intelDevigBox"></div><div id="intelConflictsBox"></div></div>
           <div id="intelSectionModels" class="hidden space-y-4"><div id="intelShadowBox"></div><div id="intelReliabilityBox"></div></div>
@@ -1544,6 +1598,7 @@
           <div id="intelSectionExplain" class="hidden space-y-4"><div id="intelExplainBox"></div></div>
           <div id="intelSectionProps" class="hidden space-y-4"><div id="intelPropCorrBox"></div></div>
           <div id="intelSectionArchive" class="hidden space-y-4"><div id="intelArchiveBox"></div><p id="intelArchiveStatus" class="text-[11px] text-slate-400" role="status"></p><input id="fileIntelArchiveImport" type="file" accept=".json,application/json" class="hidden" /></div>
+          <div id="intelSectionForward" class="hidden space-y-4"><div id="intelForwardBox"></div><div class="flex flex-wrap gap-2"><button id="btnForwardCapture" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300">Capture pregame now</button><button id="btnForwardVerify" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300">Verify chain</button><button id="btnForwardExport" type="button" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">Export audit bundle</button></div><p id="intelForwardStatus" class="text-[11px] text-slate-400" role="status"></p></div>
         </section>
 
           <!-- Disclaimer Card -->
@@ -1579,7 +1634,7 @@
             <div id="terminalProgressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-all duration-150"></div>
           </div>
         </div>
-        <div id="terminalOutput" role="log" aria-label="Data retrieval terminal" class="h-[440px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
+        <div id="terminalOutput" tabindex="0" role="log" aria-label="Data retrieval terminal" class="h-[440px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
         <div id="terminalCacheFooter" class="border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 rounded-b-xl text-[10px] font-mono text-slate-400 flex items-center justify-between tabular-nums">
           <span id="termCacheSummary">Cache: 0.0 KB / 5,120 KB</span>
           <span id="termCacheCounts">0G · 0P · 0B · 0F</span>
@@ -1695,72 +1750,77 @@
 <script src="./import-export.js"></script>
 <script src="./sport-models.js"></script>
 <script src="./calibration.js"></script>
-<script src="./prop-calibration.js?v=1.24.0"></script>
+<script src="./prop-calibration.js?v=1.25.0"></script>
 <script src="./ml-ratings.js"></script>
 <script src="./engine-math.js"></script>
 <script src="./sim-tennis.js"></script>
 <script src="./engine-soccer.js"></script>
 <script src="./sim-models.js"></script>
+<script src="./stats-utils.js?v=1.25.0"></script>
 <script src="./betting-math.js"></script>
-<script src="./uncertainty.js?v=1.24.0"></script>
-<script src="./prop-correlations.js?v=1.24.0"></script>
-<script src="./archive-analytics.js?v=1.24.0"></script>
-<script src="./model-governance.js?v=1.24.0"></script>
-<script src="./live-edge.js?v=1.24.0"></script>
-<script src="./pick-attribution.js?v=1.24.0"></script>
-<script src="./watchlist-alerts.js?v=1.24.0"></script>
-<script src="./odds-archive-utils.js?v=1.24.0"></script>
-<script src="./odds-archive-store.js?v=1.24.0"></script>
+<script src="./backtest-report.js?v=1.25.0"></script>
+<script src="./uncertainty.js?v=1.25.0"></script>
+<script src="./prop-correlations.js?v=1.25.0"></script>
+<script src="./archive-analytics.js?v=1.25.0"></script>
+<script src="./model-governance.js?v=1.25.0"></script>
+<script src="./live-edge.js?v=1.25.0"></script>
+<script src="./pick-attribution.js?v=1.25.0"></script>
+<script src="./watchlist-alerts.js?v=1.25.0"></script>
+<script src="./odds-archive-utils.js?v=1.25.0"></script>
+<script src="./odds-archive-store.js?v=1.25.0"></script>
 <script src="./engine-features.js"></script>
 <script src="./engine-prop-distributions.js"></script>
 <script src="./engine-simulation.js"></script>
 <script src="./engine-golf.js"></script>
-<script src="./engine-props.js?v=1.24.0"></script>
-<script src="./market-integrity.js?v=1.24.0"></script>
-<script src="./engine-evaluation.js?v=1.24.0"></script>
-<script src="./quant-engine.js?v=1.24.0"></script>
-<script src="./espn-historical-odds.js?v=1.24.0"></script>
-<script src="./data-feeds.js?v=1.24.0"></script>
-<script src="./odds-archive.js?v=1.24.0"></script>
-<script src="./espn-archive-seed.js?v=1.24.0"></script>
+<script src="./engine-props.js?v=1.25.0"></script>
+<script src="./market-integrity.js?v=1.25.0"></script>
+<script src="./engine-evaluation.js?v=1.25.0"></script>
+<script src="./quant-engine.js?v=1.25.0"></script>
+<script src="./espn-historical-odds.js?v=1.25.0"></script>
+<script src="./data-feeds.js?v=1.25.0"></script>
+<script src="./odds-archive.js?v=1.25.0"></script>
+<script src="./espn-archive-seed.js?v=1.25.0"></script>
 <script src="./compliance-credits.js"></script>
-<script src="./backtest-harness.js?v=1.24.0"></script>
-<script src="./research-audit.js?v=1.24.0"></script>
-<script src="./renderer-core.js?v=1.24.0"></script>
-<script src="./app-renderers-markets.js?v=1.24.0"></script>
+<script src="./backtest-harness.js?v=1.25.0"></script>
+<script src="./research-audit.js?v=1.25.0"></script>
+<script src="./forward-test.js?v=1.25.0"></script>
+<script src="./renderer-core.js?v=1.25.0"></script>
+<script src="./app-renderers-markets.js?v=1.25.0"></script>
 <script src="./app-renderers-scores.js"></script>
 <script src="./app-renderers-betbetter.js"></script>
-<script src="./app-renderers-lab.js?v=1.24.0"></script>
-<script src="./app-renderers-ledger.js?v=1.24.0"></script>
-<script src="./app-renderers-intel.js?v=1.24.0"></script>
+<script src="./app-renderers-lab.js?v=1.25.0"></script>
+<script src="./app-renderers-ledger.js?v=1.25.0"></script>
+<script src="./app-renderers-intel.js?v=1.25.0"></script>
 <script src="./app-renderers.js"></script>
 <script src="./prosumer-visuals.js"></script>
 <script src="./dashboard-i18n.js"></script>
 <script src="./ledger-controller.js"></script>
-<script src="./app-ui-state.js?v=1.24.0"></script>
+<script src="./app-ui-state.js?v=1.25.0"></script>
 <script src="./app-ui-status.js"></script>
-<script src="./app-ui-live.js?v=1.24.0"></script>
+<script src="./app-ui-live.js?v=1.25.0"></script>
 <script src="./app-ui-ledger-tools.js"></script>
-<script src="./app-ui-render.js?v=1.24.0"></script>
+<script src="./app-ui-render.js?v=1.25.0"></script>
 <script src="./app-ui-actions.js"></script>
 <script src="./app-ui-refresh-store.js"></script>
 <script src="./app-ui-scoreboard-sync.js"></script>
 <script src="./app-ui-odds-sync.js"></script>
 <script src="./app-ui-sync-feeds.js"></script>
-<script src="./app-ui-hydrate.js?v=1.24.0"></script>
+<script src="./app-ui-hydrate.js?v=1.25.0"></script>
 <script src="./app-ui-auto-refresh.js"></script>
-<script src="./app-ui-refresh.js?v=1.24.0"></script>
+<script src="./app-ui-refresh.js?v=1.25.0"></script>
 <script src="./app-ui-settings.js"></script>
-<script src="./app-ui-modals.js?v=1.24.0"></script>
+<script src="./app-ui-modals.js?v=1.25.0"></script>
 <script src="./app-ui-events-core.js"></script>
-<script src="./app-ui-events-controls.js?v=1.24.0"></script>
+<script src="./app-ui-events-controls.js?v=1.25.0"></script>
 <script src="./app-ui-events-io.js"></script>
-<script src="./app-ui-events-data.js?v=1.24.0"></script>
-<script src="./app-ui-intel.js?v=1.24.0"></script>
-<script src="./app-ui.js?v=1.24.0"></script>
+<script src="./app-ui-events-data.js?v=1.25.0"></script>
+<script src="./app-ui-intel.js?v=1.25.0"></script>
+<script src="./app-ui-research.js?v=1.25.0"></script>
+<script src="./app-ui.js?v=1.25.0"></script>
+<script src="./app-ui-mobile.js?v=1.25.0"></script>
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=1.24.0").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1.25.0").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

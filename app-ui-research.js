@@ -1,0 +1,245 @@
+/* app-ui-research.js — Research Panel Controller (Committed Report, Separate Backtests,
+ * Soccer RPS, Per-League Reliability, Frozen Pregame Forward Log) (UMD)
+ * Loads before app-ui.js; initialised from app-ui.js with a small host object. */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./forward-test.js"), require("./research-audit.js"));
+  else root.AppUiResearch = factory(root.ForwardTest, root.ResearchAudit);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(FT, RA) {
+  "use strict";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d));
+  const pct = (v, d = 1, signed = false) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : `${signed && Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(d)}%`);
+  const el = (id) => (typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null);
+  const setHtml = (id, html) => { const e = el(id); if (e && "innerHTML" in e) e.innerHTML = html; };
+  const setTxt = (id, t) => { const e = el(id); if (e) e.textContent = t; };
+  let deps = { renderAll: () => {}, logTerminal: () => {}, downloadJsonFile: null, saveDataCache: () => {} };
+  let _report = null, _lastCapture = 0;
+  const getState = () => (typeof window !== "undefined" && window.__QUANT_STATE__) || {};
+
+  function ciText(ci) {
+    if (!ci || typeof ci !== "object" || ci.low === null || ci.high === null || ci.low === undefined) return "95% CI —";
+    return `95% CI ${num(ci.low)} to ${num(ci.high)}${ci.mean !== null && ci.mean !== undefined ? ` (mean ${num(ci.mean)})` : ""}`;
+  }
+
+  function reliabilitySvg(reliability) {
+    const leagues = Array.isArray(reliability && reliability.leagues) ? reliability.leagues.slice(0, 8) : [];
+    if (!leagues.length) return '<div class="rounded-lg border border-dashed border-slate-700 px-3 py-4 text-center text-xs text-slate-400">No per-league binary reliability data yet. Run the ESPN backtest or view the committed report.</div>';
+    const cards = leagues.map(lg => {
+      const W = 150, H = 92, pad = 10;
+      const bins = (Array.isArray(lg.bins) ? lg.bins : []).filter(b => b && b.n > 0 && b.predicted !== null && b.observed !== null);
+      const x = (p) => pad + p * (W - 2 * pad), y = (p) => H - pad - p * (H - 2 * pad);
+      let marks = "";
+      for (const b of bins) {
+        const cx = x(Number(b.predicted)), cy = y(Number(b.observed));
+        const lo = b.ciLow !== null && b.ciLow !== undefined ? y(Number(b.ciLow)) : cy;
+        const hi = b.ciHigh !== null && b.ciHigh !== undefined ? y(Number(b.ciHigh)) : cy;
+        marks += `<line x1="${cx.toFixed(1)}" y1="${lo.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${hi.toFixed(1)}" stroke="#38bdf8" stroke-width="1.5" opacity="0.8"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${Math.min(5, 2 + Math.sqrt(b.n)).toFixed(1)}" fill="${lg.reliable ? "#34d399" : "#fbbf24"}" stroke="#0f172a" stroke-width="1"><title>${esc(b.bin)} n=${b.n} pred ${num(b.predicted, 3)} obs ${num(b.observed, 3)} Wilson ${num(b.ciLow, 3)}–${num(b.ciHigh, 3)}</title></circle>`;
+      }
+      const badge = lg.reliable ? '<span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">OK</span>' : '<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">THIN</span>';
+      return `<div class="rounded-xl border border-[#2F3139] bg-slate-950/50 p-2">
+        <div class="flex items-center justify-between gap-1 text-[11px]"><span class="truncate font-semibold text-white">${esc(lg.league)} <span class="text-[10px] font-normal uppercase text-slate-500">${esc(lg.sport || "")}</span></span>${badge}</div>
+        <svg viewBox="0 0 ${W} ${H}" class="mt-1 h-24 w-full" role="img" aria-label="Reliability plot for ${esc(lg.league)}">
+          <line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="#475569" stroke-dasharray="3 3" stroke-width="1"/>
+          <rect x="${x(0)}" y="${y(1)}" width="${x(1) - x(0)}" height="${y(0) - y(1)}" fill="none" stroke="#334155" stroke-width="1"/>
+          ${marks}
+        </svg>
+        <div class="mt-0.5 flex justify-between text-[10px] text-slate-400 tabular-nums"><span>n=${lg.n}${lg.ece !== null && lg.ece !== undefined ? ` · ECE ${(Number(lg.ece) * 100).toFixed(1)}%` : ""}</span><span>${lg.powerGate ? esc(lg.powerGate.text || "") : ""}</span></div>
+      </div>`;
+    }).join("");
+    return `<div class="mb-1.5 text-[11px] text-slate-400">Bins show predicted vs observed (diagonal = perfect). Bars are 95% Wilson intervals. THIN = fewer than ${reliability.minGames || 5} games; do not trust thin-league probabilities.</div><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">${cards}</div>`;
+  }
+
+  function renderSeparate(sep, fit) {
+    if (!sep || typeof sep !== "object") return '<div class="text-xs text-slate-400">Run a backtest to see separate no-market and market-informed scores against the closing line.</div>';
+    const row = (label, s, ci) => `<tr class="hover:bg-slate-800/30"><td class="px-2 py-1.5 font-semibold text-white">${esc(label)}</td><td class="px-2 py-1.5 text-right text-slate-300">${s && s.n ? s.n : 0}</td><td class="px-2 py-1.5 text-right text-sky-300">${s ? num(s.brier) : "—"}</td><td class="px-2 py-1.5 text-right text-indigo-300">${s ? num(s.logLoss) : "—"}</td><td class="px-2 py-1.5 text-right text-[10px] text-slate-400">${esc(ci || "")}</td></tr>`;
+    const mo = sep.modelOnly || {}, mi = sep.marketInformed || {}, mk = sep.marketOnly || {}, vm = sep.modelOnlyVsMarket || {}, im = sep.informedVsMarket || {};
+    const fitRows = fit && fit.byLeague ? Object.values(fit.byLeague).filter(r => r.reliable).slice(0, 8).map(r => `<tr><td class="px-2 py-1 text-slate-300">${esc(r.league || "")}</td><td class="px-2 py-1 text-right text-slate-400">${r.holdoutSamples || 0}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.holdoutLogLoss)}</td><td class="px-2 py-1 text-right text-emerald-300">${r.recommendedWeight === 0 ? "0 (market only)" : num(r.recommendedWeight, 2)}</td></tr>`).join("") : "";
+    return `<div class="overflow-x-auto"><table class="w-full text-left text-xs tabular-nums"><thead class="text-[10px] uppercase text-slate-400"><tr><th class="px-2 py-1">Test</th><th class="px-2 py-1 text-right">N</th><th class="px-2 py-1 text-right">Brier</th><th class="px-2 py-1 text-right">LogLoss</th><th class="px-2 py-1 text-right">Paired vs closing</th></tr></thead><tbody>
+      ${row("Model only (no market)", mo, `Δ Brier ${ciText(vm.brierImprovement)} · Δ LL ${ciText(vm.logLossImprovement)}`)}
+      ${row(`Market-informed (w=${num(sep.blendWeight, 2)})`, mi, `Δ Brier ${ciText(im.brierImprovement)} · Δ LL ${ciText(im.logLossImprovement)}`)}
+      ${row("Closing line baseline", mk, "")}
+      </tbody></table></div>
+      <div class="mt-2 text-[11px] text-slate-400">Head-to-head (market-informed minus model-only) Brier: ${esc(ciText((sep.informedVsModelOnly || {}).brierImprovement))} · LogLoss: ${esc(ciText((sep.informedVsModelOnly || {}).logLossImprovement))}. Paired CIs below zero mean the market-informed blend scores worse than the pure model; positive mean improvement means the model beats the closing line. ${sep.powerGate ? esc(sep.powerGate.text || "") : ""}</div>
+      ${fitRows ? `<details class="mt-2 text-[11px] text-slate-400"><summary class="cursor-pointer text-sky-300">Per-league fitted weights (70/30 out-of-sample log loss; never auto-applied)</summary><table class="mt-1.5 w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">League</th><th class="px-2 py-1 text-right">Holdout</th><th class="px-2 py-1 text-right">LL</th><th class="px-2 py-1 text-right">Recommended w</th></tr></thead><tbody>${fitRows}</tbody></table></details>` : ""}`;
+  }
+
+  function renderSoccer(sb) {
+    if (!sb || typeof sb !== "object") return '<div class="text-xs text-slate-400">No soccer three-way RPS backtest yet.</div>';
+    const byLg = (Array.isArray(sb.byLeague) ? sb.byLeague : []).slice(0, 6).map(r => `<tr><td class="px-2 py-1 text-slate-300">${esc(r.league)}</td><td class="px-2 py-1 text-right text-slate-400">${r.games}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.meanRps)}</td><td class="px-2 py-1 text-right text-emerald-300">${num(r.rpsSkill)}</td></tr>`).join("");
+    return `<div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
+      <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Games scored</div><div class="font-bold text-white">${sb.games ?? 0}</div></div>
+      <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Mean RPS (lower is better)</div><div class="font-bold text-sky-300">${num(sb.meanRps)}</div></div>
+      <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Baseline RPS</div><div class="font-bold text-slate-300">${num(sb.baselineMeanRps)}</div></div>
+      <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Skill vs league base</div><div class="font-bold text-emerald-300">${num(sb.rpsSkillVsBaseline)} (${pct(sb.rpsSkillPct, 1, true)})</div></div>
+    </div><div class="mt-2 text-[11px] text-slate-400">95% CI ${num((sb.meanRpsCi95 || [])[0])} to ${num((sb.meanRpsCi95 || [])[1])} · Paired skill ${esc(ciText(sb.pairedSkillCi))}${sb.sampleGate ? ` · ${esc(sb.sampleGate.text || "")}` : ""}</div>
+    ${byLg ? `<table class="mt-2 w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">League</th><th class="px-2 py-1 text-right">Games</th><th class="px-2 py-1 text-right">RPS</th><th class="px-2 py-1 text-right">Skill</th></tr></thead><tbody>${byLg}</tbody></table>` : ""}`;
+  }
+
+  function paintBacktestExtras(bt) {
+    bt = bt && typeof bt === "object" ? bt : {};
+    const rep = _report && typeof _report === "object" ? _report : {};
+    const hasBinary = Boolean(bt.separateBacktests && Number(bt.separateBacktests.pairedN) > 0);
+    const useReport = !hasBinary && Boolean(rep.separateBacktests && Number(rep.separateBacktests.pairedN) > 0);
+    const sep = useReport ? rep.separateBacktests : (bt.separateBacktests || rep.separateBacktests);
+    const fit = useReport ? rep.leagueWeightFit : (bt.leagueWeightFit || rep.leagueWeightFit);
+    const hasSoccer = Boolean(bt.soccerBacktest && Number(bt.soccerBacktest.games) > 0);
+    const soccer = useReport ? rep.soccerThreeWayRps : (hasSoccer ? bt.soccerBacktest : rep.soccerThreeWayRps);
+    const hasRel = Boolean(bt.leagueReliability && Array.isArray(bt.leagueReliability.leagues) && bt.leagueReliability.leagues.length);
+    const rel = useReport ? rep.leagueReliability : (hasRel ? bt.leagueReliability : rep.leagueReliability);
+    setHtml("separateBacktestBox", renderSeparate(sep, fit));
+    setHtml("soccerBacktestBox", renderSoccer(soccer));
+    setHtml("leagueReliabilityBox", reliabilitySvg(rel));
+  }
+
+  function renderReport(report) {
+    _report = report || _report;
+    const host = el("calibrationReportBox");
+    if (!host) return;
+    if (!_report || typeof _report !== "object") {
+      host.innerHTML = '<div class="text-xs text-amber-300">Committed calibration report could not be loaded. Serve the folder over HTTP (python3 -m http.server) so ./reports/calibration-report.json is reachable.</div>';
+      return;
+    }
+    const r = _report, d = r.defaults || {}, b = r.baseline || {}, sep = r.separateBacktests || {}, sb = r.soccerThreeWayRps || {}, mc = r.bankrollMonteCarlo || {};
+    host.innerHTML = `<div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Report date</div><div class="font-bold text-white">${esc(r.generatedAt || "—")}</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Defaults</div><div class="font-bold text-sky-300">w=${num(d.modelWeight, 2)} · edge ≥ ${num(d.minEdgePct, 1)}% · bets ≥ ${d.minBets ?? 100}</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Brier / LogLoss (model-informed)</div><div class="font-bold text-indigo-300">${num(b.modelInformedBrier)} / ${num(b.modelInformedLogLoss)}</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Soccer 3-way RPS</div><div class="font-bold text-emerald-300">${num(sb.meanRps)} <span class="font-normal text-slate-400">vs base ${num(sb.baselineMeanRps)}</span></div></div>
+      </div>
+      <div class="mt-2 text-[11px] text-slate-400">Reproducible from committed ESPN archive seed (${esc((r.dataset || {}).games ?? "—")} games, ${esc((r.dataset || {}).pairedGames ?? "—")} paired with closing odds, ${esc((r.dataset || {}).soccerGames ?? "—")} soccer). CI check fails if calibration regresses past tolerance.${mc.medianMaxDrawdownPct !== undefined ? ` Bankroll MC median max drawdown ${num(mc.medianMaxDrawdownPct, 1)}% / p95 ${num(mc.p95MaxDrawdownPct, 1)}%.` : ""}</div>
+      <div class="mt-2 space-y-1">
+        <details class="text-[11px] text-slate-300"><summary class="cursor-pointer text-sky-300">Separate backtests (model-only vs market-informed)</summary><div class="mt-1.5">${renderSeparate(sep, r.leagueWeightFit)}</div></details>
+        <details class="text-[11px] text-slate-300"><summary class="cursor-pointer text-emerald-300">Soccer three-way Dixon-Coles RPS</summary><div class="mt-1.5">${renderSoccer(sb)}</div></details>
+      </div>`;
+  }
+
+  async function loadReport() {
+    if (typeof fetch !== "function") { renderReport(null); return; }
+    try {
+      const res = await fetch("./reports/calibration-report.json", { cache: "no-store" });
+      if (!res || !res.ok) throw new Error("report fetch failed");
+      const report = await res.json();
+      renderReport(report);
+      if (report && report.separateBacktests) {
+        paintBacktestExtras({
+          separateBacktests: report.separateBacktests,
+          leagueWeightFit: report.leagueWeightFit,
+          soccerBacktest: report.soccerThreeWayRps,
+          leagueReliability: report.leagueReliability
+        });
+      }
+    } catch (_) { renderReport(_report); }
+  }
+
+  function renderForwardBox() {
+    const state = getState();
+    const log = state.forwardLog || null;
+    const host = el("intelForwardBox");
+    const setStatus = (t) => setTxt("intelForwardStatus", t);
+    const footer = `<div class="mt-2 flex flex-wrap gap-2"><button id="btnForwardCaptureInline" type="button" onclick="window.AppUiResearch.capture()" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300">Capture pregame now</button><button type="button" onclick="window.AppUiResearch.exportBundle()" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">Export audit bundle</button></div>`;
+    if (!host) return;
+    if (!log || !Array.isArray(log.records) || !log.records.length) {
+      host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><p class="mt-1 text-xs text-slate-400">Model parameters are frozen on first capture. Every prediction is timestamped before kickoff and hash-chained with SHA-256. No forward predictions captured yet; keep the dashboard open before games start or tap capture.</p>${footer}</div>`;
+      return;
+    }
+    const verify = FT && FT.verifyLog ? FT.verifyLog(log) : { valid: false, errors: ["forward-test.js not loaded"] };
+    const ev = FT && FT.evaluateLog ? FT.evaluateLog(log, state.scores || []) : null;
+    const params = log.paramsFrozen || {};
+    const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(new Date(r.predictionAt).toISOString().replace("T", " ").slice(0, 16))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(new Date(r.kickoffAt).toISOString().slice(0, 16).replace("T", " "))}</td></tr>`).join("");
+    host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div>
+      <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>
+      ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p>`}
+      <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="mt-1 text-[10px] text-slate-500">${verify.valid ? "Every record timestamp is before kickoff and the hash chain matches." : esc((verify.errors || []).slice(0, 3).join("; "))}</div>
+      ${footer}</div>`;
+    if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"}`);
+  }
+
+  function capture(nowMs = Date.now()) {
+    const state = getState();
+    const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
+    if (!FTmod) return 0;
+    const candidates = FTmod.candidatesFromEvaluated(state._lastEvaluatedMarkets || [], nowMs);
+    const avail = candidates.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
+    if (!avail.length) { renderForwardBox(); return 0; }
+    const currentParams = FTmod.freezeParams({ ...(state.settings || {}), engineVersion: (typeof window !== "undefined" && window.QuantEngine?.version) || "1.0" });
+    let log = state.forwardLog;
+    if (!log) {
+      log = FTmod.createLog({ params: currentParams, now: nowMs });
+    }
+    let added = 0;
+    try {
+      const out = FTmod.appendCandidates ? FTmod.appendCandidates(log, avail, { now: nowMs, params: currentParams }) : null;
+      added = out && typeof out.added === "number" ? out.added : (out && Array.isArray(out) ? out.length : 0);
+      if (out && Array.isArray(out.skipped) && out.skipped.length && deps.logTerminal) {
+        const reasons = Array.from(new Set(out.skipped.map(s => s.reason))).join(", ");
+        deps.logTerminal("ForwardTest", `Skipped ${out.skipped.length} forward capture(s): ${reasons}`, "warn");
+      }
+    } catch (err) {
+      deps.logTerminal && deps.logTerminal("ForwardTest", `Capture rejected: ${err && err.message ? err.message : err}`, "warn");
+      renderForwardBox(); return 0;
+    }
+    state.forwardLog = log;
+    try {
+      const store = typeof window !== "undefined" ? window.localStorage : (typeof localStorage !== "undefined" ? localStorage : null);
+      FTmod.saveLog && FTmod.saveLog(store, log);
+    } catch (_) {}
+    renderForwardBox();
+    return added;
+  }
+
+  function exportBundle() {
+    const state = getState();
+    const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
+    if (!FTmod || !state.forwardLog) { deps.logTerminal && deps.logTerminal("ForwardTest", "No forward log to export.", "warn"); return; }
+    try {
+      const ev = FTmod.evaluateLog(state.forwardLog, state.scores || []);
+      const bundle = FTmod.buildAuditBundle(state.forwardLog, state.scores || [], { engineVersion: (typeof window !== "undefined" && window.QuantEngine?.version) || "1.0" }, { forwardSummary: ev });
+      if (typeof deps.downloadJsonFile === "function") deps.downloadJsonFile("forward-test-audit-bundle.json", bundle);
+      deps.logTerminal && deps.logTerminal("ForwardTest", "Exported hash-chained forward-test audit bundle.", "ok");
+    } catch (err) {
+      deps.logTerminal && deps.logTerminal("ForwardTest", `Export failed: ${err && err.message ? err.message : err}`, "error");
+    }
+  }
+
+  function onRender(evaluatedMarkets, stateArg) {
+    const now = Date.now();
+    if (now - _lastCapture < 3000) return;
+    _lastCapture = now;
+    const state = stateArg || getState();
+    if (state && !state.forwardLog) {
+      try {
+        const store = typeof window !== "undefined" ? window.localStorage : null;
+        state.forwardLog = FT && FT.loadLog ? FT.loadLog(store) : null;
+      } catch (_) {}
+    }
+    try { capture(now); } catch (_) {}
+  }
+
+  function init(host = {}) {
+    deps = Object.assign({}, deps, host || {});
+    try {
+      const store = typeof window !== "undefined" ? window.localStorage : null;
+      const state = getState();
+      if (state && !state.forwardLog && FT && FT.loadLog) state.forwardLog = FT.loadLog(store);
+    } catch (_) {}
+    try {
+      const rBtn = el("btnReloadCalibrationReport");
+      if (rBtn && rBtn.addEventListener) rBtn.addEventListener("click", () => { loadReport(); });
+      const capBtn = el("btnForwardCapture");
+      if (capBtn && capBtn.addEventListener) capBtn.addEventListener("click", () => { capture(Date.now()); });
+      const expBtn = el("btnForwardExport");
+      if (expBtn && expBtn.addEventListener) expBtn.addEventListener("click", exportBundle);
+      const verBtn = el("btnForwardVerify");
+      if (verBtn && verBtn.addEventListener) verBtn.addEventListener("click", renderForwardBox);
+    } catch (_) {}
+    loadReport();
+    renderForwardBox();
+    return api;
+  }
+
+  const api = { init, onRender, capture, exportBundle, renderForwardBox, renderReport, loadReport, paintBacktestExtras, reliabilitySvg, renderSeparate, renderSoccer };
+  if (typeof window !== "undefined") window.AppUiResearch = api;
+  return api;
+});

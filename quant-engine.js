@@ -70,7 +70,7 @@
     getState: () => ({
       scores: [], props: [], betBetterProps: [], betBetterPredictions: [],
       betBetterRankings: [], pregameSnapshots: {},
-      settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
       dataSettings: { mcTrials: DEFAULT_MC_TRIALS, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 },
       filters: { sportsbook: "PRIMARY" },
       lastUpdated: 0

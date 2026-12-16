@@ -28,7 +28,7 @@ function loadEngine(customState = {}) {
   vm.createContext(sandbox);
   for (const f of [
     "kelly-optimizer.js", "sport-models.js", "calibration.js", "prop-calibration.js", "ml-ratings.js",
-    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
+    "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "stats-utils.js", "betting-math.js", "backtest-report.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
     "quant-engine.js"
   ]) {
