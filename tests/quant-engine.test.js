@@ -288,6 +288,17 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(bt.clvStdErr), `expected finite clvStdErr, got ${bt.clvStdErr}`);
     assert.ok(Array.isArray(bt.clvCi95) && bt.clvCi95.length === 2 && bt.clvCi95[0] <= bt.clvCi95[1]);
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
+    assert.equal(bt.fdrControl.method, "benjamini-hochberg");
+    assert.equal(bt.fdrControl.tests, 2);
+    const expectedFdr = sandbox.window.BacktestHarness.evaluateBacktestFdr(bt.roiPValue, bt.clvPValue, 0.05);
+    assert.equal(bt.fdrControl.roi.isSignificant, expectedFdr.roiSignificant);
+    assert.equal(bt.fdrControl.clv.isSignificant, expectedFdr.clvSignificant);
+    assert.equal(bt.roiFdrSignificant, expectedFdr.roiSignificant);
+    assert.equal(bt.clvFdrSignificant, expectedFdr.clvSignificant);
+    assert.equal(bt.roiFdrQValue, expectedFdr.roi.qValue);
+    assert.equal(bt.clvFdrQValue, expectedFdr.clv.qValue);
+    const customAlpha = sandbox.window.EspnHistoricalOdds.runEspnWalkForwardBacktest(games, -50, { fdrAlpha: 0.01 });
+    assert.equal(customAlpha.fdrControl.alpha, 0.01);
     assert.equal(bt.executionModel.slippageHaircutPct, 0.005);
     assert.equal(bt.datasetSource, "custom");
     const sigBase = bt.datasetSignature;
@@ -353,6 +364,8 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(bt.situationalCalibration);
     assert.ok(typeof bt.situationalCalibration.weather.recommendedScale === "number");
     assert.ok(typeof bt.situationalCalibration.altitude.recommendedScale === "number");
+    assert.equal(bt.fdrControl.method, "benjamini-hochberg", "FDR must work without BacktestHarness loaded");
+    assert.equal(bt.fdrControl.tests, 2);
   });
 
   it("extracts player stats from boxscore.players and team efficiency from boxscore.teams", () => {

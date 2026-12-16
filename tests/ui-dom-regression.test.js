@@ -251,8 +251,18 @@ describe("UI & HTML Regression Suite", () => {
         clvCount: 18,
         clvTStat: 2.41,
         clvPValue: 0.0159,
+        clvFdrSignificant: true,
+        clvFdrQValue: 0.0318,
         roiTStat: 1.98,
-        roiPValue: 0.0477,
+        roiPValue: 0.0677,
+        roiFdrSignificant: false,
+        roiFdrQValue: 0.0677,
+        fdrControl: {
+          method: "benjamini-hochberg", alpha: 0.05, tests: 2,
+          roi: { pValue: 0.0677, qValue: 0.0677, rank: 2, criticalThreshold: 0.05, isSignificant: false },
+          clv: { pValue: 0.0159, qValue: 0.0318, rank: 1, criticalThreshold: 0.025, isSignificant: true },
+          roiSignificant: false, clvSignificant: true
+        },
         sharpeRatio: 2.1,
         dsrMetrics: { dsr: 0.42, sharpe: 0.18, observations: 18, sharpeBasis: "per-bet" },
         executionModel: { slippageHaircutPct: 0.005 },
@@ -286,7 +296,9 @@ describe("UI & HTML Regression Suite", () => {
     AR.renderBacktestPanel();
     assert.ok(getEl("btAvgClv").textContent.includes("+2.35%"));
     assert.ok(getEl("btAvgClv").textContent.includes("t=+2.41"));
+    assert.ok(getEl("btAvgClv").textContent.includes("p=0.0159, FDR PASS q=0.0318, alpha=0.05"), getEl("btAvgClv").textContent);
     assert.ok(getEl("btBrierLogLoss").textContent.includes("ROI t=+1.98"));
+    assert.ok(getEl("btBrierLogLoss").textContent.includes("p=0.0677, FDR FAIL q=0.0677, alpha=0.05"), getEl("btBrierLogLoss").textContent);
     assert.ok(getEl("btDsr").textContent.includes("42.0%"));
     assert.ok(getEl("btDsr").textContent.includes("SR/bet 0.18"));
     assert.equal(getEl("btSlippage").textContent, "0.50%");
@@ -445,6 +457,33 @@ describe("UI & HTML Regression Suite", () => {
     AR.renderBacktestPanel();
     assert.equal(state.backtestResults.totalGames, 1);
     assert.equal(getEl("btDsr").textContent, "— (zero variance)");
+  });
+
+  it("refreshes cached state and legacy backtest results that lack FDR decisions", () => {
+    const legacyShapes = [
+      { datasetSource: "state.scores", datasetSignature: "legacy-signature", totalGames: 1, bets: 1, bySport: [], equityCurve: [] },
+      { totalGames: 8, bets: 5, bySport: [], equityCurve: [] }
+    ];
+    for (const legacy of legacyShapes) {
+      const { AR, sandbox, state } = loadRenderersHarness({
+        scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }],
+        backtestResults: legacy
+      });
+      let calls = 0;
+      sandbox.window.EspnHistoricalOdds = {
+        runEspnWalkForwardBacktest: () => {
+          calls++;
+          return {
+            datasetSource: "state.scores", datasetSignature: "new-signature",
+            totalGames: 1, bets: 1, bySport: [], equityCurve: [],
+            fdrControl: { method: "benjamini-hochberg", alpha: 0.05, tests: 2, roi: { isSignificant: false, qValue: 1 }, clv: { isSignificant: false, qValue: 1 } }
+          };
+        }
+      };
+      AR.renderBacktestPanel();
+      assert.equal(calls, 1, "Cached backtest without FDR must recompute");
+      assert.ok(state.backtestResults.fdrControl);
+    }
   });
 
   it("marks a halted residual cap and stale backtest metrics", () => {

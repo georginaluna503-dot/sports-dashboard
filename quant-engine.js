@@ -294,7 +294,7 @@
         return `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.hasRealMl ? 1 : 0}|${snapPart}`;
       })
       .sort();
-    const meta = `bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|minEdge=${ctx.minEdge ?? ""}`;
+    const meta = `schema=2|bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|minEdge=${ctx.minEdge ?? ""}`;
     let h = 2166136261 >>> 0;
     const s = `${meta};${rows.join(";")}`;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }

@@ -270,6 +270,20 @@ describe("Institutional Hardening Regression Tests", () => {
     assert.ok(withSlip.dsrMetrics.dsr <= noSlip.dsrMetrics.dsr,
       "Deflated Sharpe must not rise when more trials are tested");
 
+    for (const result of [noSlip, withSlip]) {
+      const expectedFdr = BH.controlFalseDiscoveryRate([result.roiPValue, result.clvPValue], 0.05);
+      assert.equal(result.fdrControl.method, "benjamini-hochberg");
+      assert.equal(result.fdrControl.tests, 2);
+      assert.equal(result.roiFdrSignificant, expectedFdr[0].isSignificant);
+      assert.equal(result.clvFdrSignificant, expectedFdr[1].isSignificant);
+      assert.equal(result.fdrControl.roi.qValue, expectedFdr[0].qValue);
+      assert.equal(result.fdrControl.clv.qValue, expectedFdr[1].qValue);
+    }
+    const emptyBt = BH.runMatchupBacktest([], {});
+    assert.equal(emptyBt.fdrControl.method, "benjamini-hochberg");
+    assert.equal(emptyBt.roiFdrSignificant, false);
+    assert.equal(emptyBt.clvFdrSignificant, false);
+
     const synthetic = [0.1, 0.2, -0.1, 0.15, 0.05, 0.12, 0.18, -0.05];
     const one = BH.calculateDeflatedSharpe(synthetic, 1);
     const many = BH.calculateDeflatedSharpe(synthetic, 100);

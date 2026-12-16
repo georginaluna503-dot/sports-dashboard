@@ -1479,8 +1479,65 @@
 
 
 
+  function normalizeLocalFdrAlpha(alpha) {
+    const raw = Number(alpha);
+    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.05;
+  }
+
+  function localControlFalseDiscoveryRate(pValues, alpha = 0.05) {
+    if (!Array.isArray(pValues) || pValues.length === 0) return [];
+    const a = normalizeLocalFdrAlpha(alpha);
+    const n = pValues.length;
+    const indexed = pValues.map((p, idx) => {
+      const missing = p === null || p === undefined || p === "";
+      const num = missing ? NaN : Number(p);
+      const safe = Number.isFinite(num) ? Math.min(1, Math.max(0, num)) : 1;
+      return { p: safe, idx };
+    }).sort((left, right) => left.p - right.p || left.idx - right.idx);
+    let maxRank = -1;
+    if (a > 0) {
+      for (let i = 0; i < n; i++) {
+        if (indexed[i].p <= ((i + 1) / n) * a) maxRank = i;
+      }
+    }
+    const qValues = new Array(n);
+    let runningQ = 1;
+    for (let i = n - 1; i >= 0; i--) {
+      runningQ = Math.min(runningQ, (indexed[i].p * n) / (i + 1));
+      qValues[i] = Math.min(1, Math.max(0, runningQ));
+    }
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[indexed[i].idx] = {
+        pValue: indexed[i].p,
+        qValue: qValues[i],
+        rank: i + 1,
+        criticalThreshold: ((i + 1) / n) * a,
+        isSignificant: i <= maxRank
+      };
+    }
+    return out;
+  }
+
+  function localEvaluateBacktestFdr(roiPValue, clvPValue, alpha = 0.05) {
+    const resolvedAlpha = normalizeLocalFdrAlpha(alpha);
+    const results = localControlFalseDiscoveryRate([roiPValue, clvPValue], resolvedAlpha);
+    const roi = results[0] || null;
+    const clv = results[1] || null;
+    return {
+      method: "benjamini-hochberg",
+      alpha: resolvedAlpha,
+      tests: 2,
+      roi,
+      clv,
+      roiSignificant: Boolean(roi && roi.isSignificant),
+      clvSignificant: Boolean(clv && clv.isSignificant)
+    };
+  }
+
   function runEspnWalkForwardBacktest(gamesList = state.scores, minEdgePct = 2.0, options = {}) {
     const slipRaw = options && options.slippageHaircutPct;
+    const fdrAlpha = normalizeLocalFdrAlpha(options && options.fdrAlpha);
     const slippageHaircutPct = slipRaw !== null && slipRaw !== undefined && slipRaw !== "" && Number.isFinite(Number(slipRaw))
       ? clamp(Number(slipRaw), 0, 1) : 0.005;
     const trialsRaw = Number(options && options.numTestedHypotheses);
@@ -1672,6 +1729,13 @@
     };
     const roiSig = computeTwoSidedTTest(unitReturns);
     const clvSig = computeTwoSidedTTest(clvValues);
+    const fdrControl = (() => {
+      const bh = typeof globalThis !== "undefined" ? globalThis.BacktestHarness : null;
+      if (bh && typeof bh.evaluateBacktestFdr === "function") {
+        return bh.evaluateBacktestFdr(roiSig.pValue, clvSig.pValue, fdrAlpha);
+      }
+      return localEvaluateBacktestFdr(roiSig.pValue, clvSig.pValue, fdrAlpha);
+    })();
     const calcEce = (preds, outs, numBins = 10) => {
       if (!Array.isArray(preds) || !preds.length || !Array.isArray(outs) || preds.length !== outs.length) return null;
       const bins = Array.from({ length: numBins }, () => ({ n: 0, p: 0, y: 0 }));
@@ -1712,16 +1776,21 @@
       clvCount,
       roiTStat: roiSig.tStat,
       roiPValue: roiSig.pValue,
+      roiFdrSignificant: fdrControl.roiSignificant,
+      roiFdrQValue: fdrControl.roi ? fdrControl.roi.qValue : null,
       roiStdErr: roiSig.stdErr,
       roiCi95: roiSig.ci95,
       clvTStat: clvSig.tStat,
       clvPValue: clvSig.pValue,
+      clvFdrSignificant: fdrControl.clvSignificant,
+      clvFdrQValue: fdrControl.clv ? fdrControl.clv.qValue : null,
       clvStdErr: clvSig.stdErr,
       clvCi95: clvSig.ci95,
       clvRecords,
       sharpeRatio,
       sortinoRatio,
       dsrMetrics,
+      fdrControl,
       datasetSignature,
       datasetSource,
       generatedAt: Date.now(),

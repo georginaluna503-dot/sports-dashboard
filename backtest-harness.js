@@ -153,14 +153,19 @@
     };
   }
 
+  function normalizeFdrAlpha(alpha) {
+    const alphaRaw = Number(alpha);
+    return Number.isFinite(alphaRaw) && alphaRaw >= 0 && alphaRaw <= 1 ? alphaRaw : 0.05;
+  }
+
   // Benjamini-Hochberg step-up FDR control. Returns results in input order.
   function controlFalseDiscoveryRate(pValues, alpha = 0.05) {
     if (!Array.isArray(pValues) || pValues.length === 0) return [];
-    const alphaRaw = Number(alpha);
-    const a = Number.isFinite(alphaRaw) && alphaRaw >= 0 && alphaRaw <= 1 ? alphaRaw : 0.05;
+    const a = normalizeFdrAlpha(alpha);
     const n = pValues.length;
     const indexed = pValues.map((p, idx) => {
-      const num = Number(p);
+      const missing = p === null || p === undefined || p === "";
+      const num = missing ? NaN : Number(p);
       const safe = Number.isFinite(num) ? Math.min(1, Math.max(0, num)) : 1;
       return { p: safe, idx };
     }).sort((left, right) => left.p - right.p || left.idx - right.idx);
@@ -170,16 +175,40 @@
         if (indexed[i].p <= ((i + 1) / n) * a) maxRank = i;
       }
     }
+    const qValues = new Array(n);
+    let runningQ = 1;
+    for (let i = n - 1; i >= 0; i--) {
+      const raw = (indexed[i].p * n) / (i + 1);
+      runningQ = Math.min(runningQ, raw);
+      qValues[i] = Math.min(1, Math.max(0, runningQ));
+    }
     const out = new Array(n);
     for (let i = 0; i < n; i++) {
       out[indexed[i].idx] = {
         pValue: indexed[i].p,
+        qValue: qValues[i],
         rank: i + 1,
         criticalThreshold: ((i + 1) / n) * a,
         isSignificant: i <= maxRank
       };
     }
     return out;
+  }
+
+  function evaluateBacktestFdr(roiPValue, clvPValue, alpha = 0.05) {
+    const resolvedAlpha = normalizeFdrAlpha(alpha);
+    const results = controlFalseDiscoveryRate([roiPValue, clvPValue], resolvedAlpha);
+    const roi = results[0] || null;
+    const clv = results[1] || null;
+    return {
+      method: "benjamini-hochberg",
+      alpha: resolvedAlpha,
+      tests: 2,
+      roi,
+      clv,
+      roiSignificant: Boolean(roi && roi.isSignificant),
+      clvSignificant: Boolean(clv && clv.isSignificant)
+    };
   }
 
   // Ledoit-Wolf analytical shrinkage toward a scaled identity target.
@@ -293,6 +322,8 @@
         dsrMetrics: null, executionModel: null,
         roiStdErr: null, roiTStat: null, roiPValue: null, roiCi95: [null, null],
         clvStdErr: null, clvTStat: null, clvPValue: null, clvCi95: [null, null],
+        roiFdrSignificant: false, clvFdrSignificant: false, roiFdrQValue: null, clvFdrQValue: null,
+        fdrControl: evaluateBacktestFdr(null, null, opts.fdrAlpha),
         evaluationScope: "walk-forward-chronological",
         clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
         sharpClvAvailable: false,
@@ -447,9 +478,11 @@
     if (skippedClose > 0) warnings.push(`${skippedClose} game(s) lack valid close odds and are excluded from the market baseline and CLV.`);
     const roiInf = meanInference(betReturns);
     const clvInf = meanInference(clvDeltas);
+    const fdrControl = evaluateBacktestFdr(roiInf.pValue, clvInf.pValue, opts.fdrAlpha);
     const dsrMetrics = calculateDeflatedSharpe(betReturns, numTestedHypotheses);
     return {
       dsrMetrics,
+      fdrControl,
       executionModel: {
         slippageHaircutPct: slipHaircut,
         appliedTo: "betReturns+totalProfit",
@@ -469,10 +502,14 @@
       roiStdErr: roiInf.stdErr,
       roiTStat: roiInf.tStat,
       roiPValue: roiInf.pValue,
+      roiFdrSignificant: fdrControl.roiSignificant,
+      roiFdrQValue: fdrControl.roi ? fdrControl.roi.qValue : null,
       roiCi95: roiInf.ci95,
       clvStdErr: clvInf.stdErr,
       clvTStat: clvInf.tStat,
       clvPValue: clvInf.pValue,
+      clvFdrSignificant: fdrControl.clvSignificant,
+      clvFdrQValue: fdrControl.clv ? fdrControl.clv.qValue : null,
       clvCi95: clvInf.ci95,
       bssPct: (pairedBrier !== null && marketBrier > 0) ? Number(((1 - pairedBrier / marketBrier) * 100).toFixed(1)) : null,
       evaluationScope: "walk-forward-chronological",
@@ -1039,6 +1076,7 @@
     expectedCalibrationError,
     calculateDeflatedSharpe,
     controlFalseDiscoveryRate,
+    evaluateBacktestFdr,
     computeLedoitWolfShrinkage,
     runMatchupBacktest,
     runPropBacktest,

@@ -89,7 +89,8 @@
     const currentSignature = getCurrentBacktestSignature();
     const btStale = Boolean(bt && bt.datasetSource === "state.scores" && bt.datasetSignature && currentSignature && bt.datasetSignature !== currentSignature);
     const emptyCached = Boolean(bt && bt.totalGames === 0 && hasScores);
-    return { state, bt, hasScores, needsRecompute: !bt || emptyCached || btStale };
+    const missingFdr = Boolean(bt && bt.datasetSource !== "custom" && Number(bt.bets) > 0 && !bt.fdrControl);
+    return { state, bt, hasScores, needsRecompute: !bt || emptyCached || btStale || missingFdr };
   }
 
   function cancelScheduledBacktest() {
@@ -189,9 +190,24 @@
     setTxt("btFlatRoi", bt.bets ? `${bt.flatRoiPct >= 0 ? "+" : ""}${bt.flatRoiPct}%` : "—");
     setTxt("btKellyRoi", bt.bets ? `${bt.kellyRoiPct >= 0 ? "+" : ""}${bt.kellyRoiPct}%` : "—");
     setTxt("btMaxDd", bt.bets ? (Number(bt.maxDdPct) > 0 ? `-${bt.maxDdPct}%` : "0.0%") : "—");
-    const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${bt.clvPValue})` : "";
+    const fdr = bt.fdrControl && typeof bt.fdrControl === "object" ? bt.fdrControl : null;
+    const fdrAlpha = fdr && Number.isFinite(Number(fdr.alpha)) ? Number(fdr.alpha) : 0.05;
+    const fmtP = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v))) ? Number(v).toFixed(4) : "—";
+    const fdrDecisionTxt = (key, fallbackFlag, fallbackQ) => {
+      const entry = fdr && fdr[key] && typeof fdr[key] === "object" ? fdr[key] : null;
+      const sig = entry && typeof entry.isSignificant === "boolean" ? entry.isSignificant : fallbackFlag;
+      if (typeof sig !== "boolean") return "";
+      const qRaw = entry && entry.qValue !== null && entry.qValue !== undefined && Number.isFinite(Number(entry.qValue))
+        ? Number(entry.qValue)
+        : (fallbackQ !== null && fallbackQ !== undefined && Number.isFinite(Number(fallbackQ)) ? Number(fallbackQ) : null);
+      const qTxt = qRaw !== null ? ` q=${qRaw.toFixed(4)}` : "";
+      return `, FDR ${sig ? "PASS" : "FAIL"}${qTxt}, alpha=${fdrAlpha}`;
+    };
+    const clvFdrTxt = fdrDecisionTxt("clv", bt.clvFdrSignificant, bt.clvFdrQValue);
+    const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${fmtP(bt.clvPValue)}${clvFdrTxt})` : "";
     setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : (hasBt ? "N/A (No Open)" : "—"));
-    const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${bt.roiPValue})` : "";
+    const roiFdrTxt = fdrDecisionTxt("roi", bt.roiFdrSignificant, bt.roiFdrQValue);
+    const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${fmtP(bt.roiPValue)}${roiFdrTxt})` : "";
     const mb = bt.marketBaseline || null;
     const eceTxt = (bt.ece !== null && bt.ece !== undefined && Number.isFinite(Number(bt.ece))) ? ` · ECE ${(Number(bt.ece) * 100).toFixed(1)}%` : "";
     const mktTxt = mb && mb.brier !== null && mb.brier !== undefined

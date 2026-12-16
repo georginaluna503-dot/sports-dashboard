@@ -493,8 +493,24 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     const bad = BH.controlFalseDiscoveryRate([NaN, 0.01, -2, 2], 0.05);
     assert.equal(bad[0].isSignificant, false);
     assert.equal(bad[1].isSignificant, true);
+    assert.ok(Math.abs(fdr[0].qValue - 0.048) < 1e-12, `Expected q=0.048, got ${fdr[0].qValue}`);
+    assert.ok(Math.abs(fdr[3].qValue - 0.2) < 1e-12, `Expected q=0.2, got ${fdr[3].qValue}`);
+    assert.ok(fdr.every(r => r.qValue >= 0 && r.qValue <= 1));
+    const nullFdr = BH.controlFalseDiscoveryRate([null, 0.01], 0.05);
+    assert.equal(nullFdr[0].pValue, 1, "Missing p-values must not become zero");
+    assert.equal(nullFdr[0].isSignificant, false);
+    assert.equal(nullFdr[0].qValue, 1);
+    assert.equal(nullFdr[1].isSignificant, true);
+    assert.ok(Math.abs(nullFdr[1].qValue - 0.02) < 1e-12);
     assert.deepEqual(BH.controlFalseDiscoveryRate([]), []);
     assert.equal(BH.controlFalseDiscoveryRate([0.01], 0)[0].isSignificant, false);
+    const decision = BH.evaluateBacktestFdr(0.0677, 0.0159, 0.05);
+    assert.equal(decision.method, "benjamini-hochberg");
+    assert.equal(decision.tests, 2);
+    assert.equal(decision.clvSignificant, true);
+    assert.equal(decision.roiSignificant, false);
+    assert.equal(decision.clv.qValue, 0.0318);
+    assert.equal(decision.roi.qValue, 0.0677);
   });
 
   it("shrinks covariance toward scaled identity with Ledoit-Wolf", () => {
@@ -508,6 +524,11 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.ok(Math.abs(lw.regularizedMatrix[0][0] - 2.5) < 1e-9);
     assert.equal(lw.regularizedMatrix[0][1], lw.regularizedMatrix[1][0]);
     assert.ok(lw.optimalDelta >= 0 && lw.optimalDelta <= 1);
+    const nullFdr = BH.evaluateBacktestFdr(null, null, 0.05);
+    assert.equal(nullFdr.roiSignificant, false);
+    assert.equal(nullFdr.clvSignificant, false);
+    assert.equal(nullFdr.roi.qValue, 1);
+    assert.equal(nullFdr.clv.qValue, 1);
     const noData = BH.computeLedoitWolfShrinkage([[2, 1], [1, 2]], []);
     assert.equal(noData.optimalDelta, 0);
     assert.equal(noData.regularizedMatrix[0][1], 1);
