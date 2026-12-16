@@ -96,7 +96,9 @@
   const api = {
     downloadTextFile,
     downloadJsonFile,
+    sanitizeCsvValue: escapeCsvCell,
     formatLedgerCsv,
+    exportLedgerToCsv: formatLedgerCsv,
     parseLedgerCsv
   };
 

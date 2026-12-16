@@ -153,6 +153,105 @@
     };
   }
 
+  // Benjamini-Hochberg step-up FDR control. Returns results in input order.
+  function controlFalseDiscoveryRate(pValues, alpha = 0.05) {
+    if (!Array.isArray(pValues) || pValues.length === 0) return [];
+    const alphaRaw = Number(alpha);
+    const a = Number.isFinite(alphaRaw) && alphaRaw >= 0 && alphaRaw <= 1 ? alphaRaw : 0.05;
+    const n = pValues.length;
+    const indexed = pValues.map((p, idx) => {
+      const num = Number(p);
+      const safe = Number.isFinite(num) ? Math.min(1, Math.max(0, num)) : 1;
+      return { p: safe, idx };
+    }).sort((left, right) => left.p - right.p || left.idx - right.idx);
+    let maxRank = -1;
+    if (a > 0) {
+      for (let i = 0; i < n; i++) {
+        if (indexed[i].p <= ((i + 1) / n) * a) maxRank = i;
+      }
+    }
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[indexed[i].idx] = {
+        pValue: indexed[i].p,
+        rank: i + 1,
+        criticalThreshold: ((i + 1) / n) * a,
+        isSignificant: i <= maxRank
+      };
+    }
+    return out;
+  }
+
+  // Ledoit-Wolf analytical shrinkage toward a scaled identity target.
+  // formula: Sigma* = (1 - delta) S + delta * (trace(S)/p) I
+  function computeLedoitWolfShrinkage(sampleCov, sampleData) {
+    const p = Array.isArray(sampleCov) ? sampleCov.length : 0;
+    if (!p || !Array.isArray(sampleCov) ||
+        !sampleCov.every(row => Array.isArray(row) && row.length === p)) {
+      return { regularizedMatrix: [], optimalDelta: 0 };
+    }
+    const S = sampleCov.map(row => row.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0)));
+    for (let i = 0; i < p; i++) {
+      for (let j = i + 1; j < p; j++) {
+        const avg = (S[i][j] + S[j][i]) / 2;
+        S[i][j] = avg;
+        S[j][i] = avg;
+      }
+    }
+    let trace = 0;
+    for (let i = 0; i < p; i++) trace += Math.max(0, S[i][i]);
+    const mu = trace / p;
+    let gamma = 0;
+    for (let i = 0; i < p; i++) {
+      for (let j = 0; j < p; j++) {
+        const target = i === j ? mu : 0;
+        const d = S[i][j] - target;
+        gamma += d * d;
+      }
+    }
+    const rows = (Array.isArray(sampleData) ? sampleData : [])
+      .filter(row => Array.isArray(row) && row.length >= p)
+      .map(row => row.slice(0, p).map(v => (Number.isFinite(Number(v)) ? Number(v) : 0)));
+    const n = rows.length;
+    let delta = 0;
+    if (n < 2) {
+      delta = n === 1 ? 1 : 0;
+    } else if (gamma > 1e-18) {
+      const means = new Array(p).fill(0);
+      for (const row of rows) for (let j = 0; j < p; j++) means[j] += row[j] / n;
+      let piHat = 0;
+      for (const row of rows) {
+        for (let i = 0; i < p; i++) {
+          const xi = row[i] - means[i];
+          for (let j = 0; j < p; j++) {
+            const xj = row[j] - means[j];
+            const dev = xi * xj - S[i][j];
+            piHat += dev * dev;
+          }
+        }
+      }
+      piHat /= n;
+      const phi = piHat / n;
+      delta = Math.max(0, Math.min(1, phi / gamma));
+    }
+    const regularized = [];
+    for (let i = 0; i < p; i++) {
+      regularized[i] = [];
+      for (let j = 0; j < p; j++) {
+        const target = i === j ? mu : 0;
+        regularized[i][j] = ((1 - delta) * S[i][j]) + (delta * target);
+      }
+    }
+    for (let i = 0; i < p; i++) {
+      for (let j = i + 1; j < p; j++) {
+        const avg = (regularized[i][j] + regularized[j][i]) / 2;
+        regularized[i][j] = avg;
+        regularized[j][i] = avg;
+      }
+    }
+    return { regularizedMatrix: regularized, optimalDelta: delta };
+  }
+
   function meanInference(values) {
     const arr = (Array.isArray(values) ? values : []).filter(Number.isFinite);
     const n = arr.length;
@@ -939,6 +1038,8 @@
     logLoss,
     expectedCalibrationError,
     calculateDeflatedSharpe,
+    controlFalseDiscoveryRate,
+    computeLedoitWolfShrinkage,
     runMatchupBacktest,
     runPropBacktest,
     fetchEspnBacktestDataset,

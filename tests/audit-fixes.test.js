@@ -472,5 +472,53 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.ok(empty.includes("No settled ledger history"));
     const cal = PV.renderCalibrationSVG([{ avgCal: 0, actualWinRate: 0.5, count: 2 }]);
     assert.ok(cal.includes("<circle"), "zero predicted probability must still render a calibration point");
+    const dd = PV.renderDrawdownSVG([{ equity: 100 }, { equity: 110 }, { equity: 99 }, { equity: 105 }], { width: 420, height: 200 });
+    assert.ok(dd.includes("<svg") && dd.includes("Max: 110") && dd.includes("Min: 99"));
+    assert.ok(dd.includes("rgba(239,68,68,0.2)"), "drawdown SVG must draw the drawdown area");
+    assert.ok(PV.renderDrawdownSVG([{ equity: 100 }]).includes("Insufficient"));
+    const patchCal = PV.renderCalibrationSVG([{ predicted: 0.2, empirical: 0.3 }], { width: 420, height: 260 });
+    assert.ok(patchCal.includes("Pred: 20.0%, Obs: 30.0%"));
+  });
+
+  it("controls false discovery rate with Benjamini-Hochberg step-up logic", () => {
+    const BH = require(path.join(root, "backtest-harness.js"));
+    const fdr = BH.controlFalseDiscoveryRate([0.013, 0.024, 0.049, 0.2], 0.05);
+    assert.deepEqual(fdr.map(r => r.isSignificant), [true, true, false, false]);
+    assert.equal(fdr[0].criticalThreshold, 0.0125);
+    const reordered = BH.controlFalseDiscoveryRate([0.2, 0.013, 0.049, 0.024], 0.05);
+    assert.equal(reordered[0].isSignificant, false);
+    assert.equal(reordered[1].isSignificant, true);
+    assert.equal(reordered[2].isSignificant, false);
+    assert.equal(reordered[3].isSignificant, true);
+    const bad = BH.controlFalseDiscoveryRate([NaN, 0.01, -2, 2], 0.05);
+    assert.equal(bad[0].isSignificant, false);
+    assert.equal(bad[1].isSignificant, true);
+    assert.deepEqual(BH.controlFalseDiscoveryRate([]), []);
+    assert.equal(BH.controlFalseDiscoveryRate([0.01], 0)[0].isSignificant, false);
+  });
+
+  it("shrinks covariance toward scaled identity with Ledoit-Wolf", () => {
+    const BH = require(path.join(root, "backtest-harness.js"));
+    const lw = BH.computeLedoitWolfShrinkage(
+      [[2.5, 2.5], [2.5, 2.5]],
+      [[1, 1], [2, 2], [-1, -1], [-2, -2]]
+    );
+    assert.ok(Math.abs(lw.optimalDelta - 0.18) < 1e-9, `Expected delta 0.18, got ${lw.optimalDelta}`);
+    assert.ok(Math.abs(lw.regularizedMatrix[0][1] - 2.05) < 1e-9);
+    assert.ok(Math.abs(lw.regularizedMatrix[0][0] - 2.5) < 1e-9);
+    assert.equal(lw.regularizedMatrix[0][1], lw.regularizedMatrix[1][0]);
+    assert.ok(lw.optimalDelta >= 0 && lw.optimalDelta <= 1);
+    const noData = BH.computeLedoitWolfShrinkage([[2, 1], [1, 2]], []);
+    assert.equal(noData.optimalDelta, 0);
+    assert.equal(noData.regularizedMatrix[0][1], 1);
+    assert.deepEqual(BH.computeLedoitWolfShrinkage(null, null), { regularizedMatrix: [], optimalDelta: 0 });
+  });
+
+  it("keeps backward-compatible CSV helper names and the full schema", () => {
+    const IE = require(path.join(root, "import-export.js"));
+    const csv = IE.exportLedgerToCsv([{ id: "a", createdAt: "2026-01-01", selection: "X", odds: -110, status: "OPEN", stakeUnits: 1 }]);
+    const header = csv.split("\n")[0];
+    assert.ok(header.includes("selection") && header.includes("stakeUnits") && header.includes("fairClosingProb"));
+    assert.equal(IE.sanitizeCsvValue("=SUM(A1)"), "'=SUM(A1)");
   });
 });
