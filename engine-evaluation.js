@@ -269,7 +269,7 @@
     const effHomeMl = line.homeMl, effAwayMl = line.awayMl, effHomeSpread = line.spread;
     const hasMlLine = Number.isFinite(Number(effHomeMl)) && Number(effHomeMl) !== 0 && Number.isFinite(Number(effAwayMl)) && Number(effAwayMl) !== 0;
     const effHomeSpOdds = line.homeSpreadOdds, effAwaySpOdds = line.awaySpreadOdds;
-    let [nvAway, nvHome] = hasMlLine ? noVigTwoWay(effAwayMl, effHomeMl) : [0.5, 0.5];
+    let [nvAway, nvHome] = hasMlLine ? noVigTwoWay(effAwayMl, effHomeMl) : [null, null];
     let soccer3Way = null;
     const drawMlVal = parseFloat(line.drawMl ?? g.drawMl);
     const hasDraw3 = g.sport === "soccer" && hasMlLine && Number.isFinite(drawMlVal) && drawMlVal !== 0;
@@ -292,7 +292,7 @@
     // Only real, complete, source-timestamped book tuples can form consensus.
     // Aggregate provider metadata remains available for best-line execution,
     // but it never supplies model or market probabilities.
-    let sharpBaseProbHome = nvHome;
+    let sharpBaseProbHome = Number.isFinite(nvHome) ? nvHome : null;
     let mlConsensus = null;
     const allBooks = Array.isArray(g.allOdds) ? g.allOdds : [];
     const oddsConsensus = line.oddsConsensus || resolveGameOddsConsensus(g, allBooks);
@@ -410,7 +410,7 @@
     // Team Over/Under Recommendations (score-correlation adjusted + integer push exclusion)
     const scoreRho = /^(basketball|football)$/.test(sim.sport || "") ? 0.15 : 0.05;
     const teamSigma = sim.totalSigma / Math.sqrt(2 * (1 + scoreRho));
-    const effSpreadForTot = hasSpreadLine ? Number(effHomeSpread) : 0;
+    const effSpreadForTot = (effHomeSpread !== null && effHomeSpread !== undefined && effHomeSpread !== "" && Number.isFinite(Number(effHomeSpread))) ? Number(effHomeSpread) : 0;
     const impliedHomeTot = Number(Math.max(0.1, (sim.mktTotal - effSpreadForTot) * 0.5).toFixed(1));
     const impliedAwayTot = Number(Math.max(0.1, (sim.mktTotal + effSpreadForTot) * 0.5).toFixed(1));
     const calcTeamOver = (tot, mu) => {
@@ -430,15 +430,15 @@
     const projGameTotal = Number((sim.rawAway + sim.rawHome).toFixed(1));
     const hasGameOu = sim.hasLivePointTotal === true && Number.isFinite(sim.mktTotal) && sim.mktTotal > 0;
     const isIntGameTot = hasGameOu && Math.abs(sim.mktTotal - Math.round(sim.mktTotal)) < 1e-6;
-    const normGameOverProb = !hasGameOu ? 0.5 : (isIntGameTot
+    const normGameOverProb = hasGameOu ? (isIntGameTot
       ? clampProb((1 - normalCDF(sim.mktTotal + 0.5, projGameTotal, sim.totalSigma)) / Math.max(1e-6, 1 - Math.max(0, normalCDF(sim.mktTotal + 0.5, projGameTotal, sim.totalSigma) - normalCDF(sim.mktTotal - 0.5, projGameTotal, sim.totalSigma))))
-      : clampProb(1 - normalCDF(sim.mktTotal, projGameTotal, sim.totalSigma)));
-    const gameOverProb = (hasGameOu && Number.isFinite(sim.dcOverProb))
-      ? clampProb(0.65 * sim.dcOverProb + 0.35 * normGameOverProb)
-      : normGameOverProb;
-    const gameUnderProb = clampProb(1 - gameOverProb);
-    const gameOuSide = gameOverProb >= 0.5 ? "OVER" : "UNDER";
-    const gameOuProb = gameOuSide === "OVER" ? gameOverProb : gameUnderProb;
+      : clampProb(1 - normalCDF(sim.mktTotal, projGameTotal, sim.totalSigma))) : null;
+    const gameOverProb = hasGameOu
+      ? (Number.isFinite(sim.dcOverProb) ? clampProb(0.65 * sim.dcOverProb + 0.35 * normGameOverProb) : normGameOverProb)
+      : null;
+    const gameUnderProb = gameOverProb !== null ? clampProb(1 - gameOverProb) : null;
+    const gameOuSide = gameOverProb !== null ? (gameOverProb >= 0.5 ? "OVER" : "UNDER") : null;
+    const gameOuProb = gameOverProb !== null ? (gameOuSide === "OVER" ? gameOverProb : gameUnderProb) : null;
     return {
       impliedHomeTot, impliedAwayTot, homeOuSide, awayOuSide, homeOuProb, awayOuProb,
       projGameTotal, hasGameOu, gameOverProb, gameUnderProb, gameOuSide, gameOuProb
@@ -519,10 +519,11 @@
       : 0;
     // A two-way soccer price is conditional on no draw. Convert it with the
     // model draw estimate before blending it with the points-share model.
-    const nvHomeShare = isSoccer ? (soccer3Way ? nvHome : toPointsShare(nvHome, mlDrawProb)) : nvHome;
-    const nvAwayShare = isSoccer ? (soccer3Way ? nvAway : toPointsShare(nvAway, mlDrawProb)) : nvAway;
-    const mlHomeShare = blendLogitProbability(nvHomeShare, sim.probHome, state.settings.bbWeight);
-    const mlAwayShare = clampProb(1 - mlHomeShare);
+    const hasMlMarket = hasMlLine && Number.isFinite(nvHome) && Number.isFinite(nvAway);
+    const nvHomeShare = hasMlMarket ? (isSoccer ? (soccer3Way ? nvHome : toPointsShare(nvHome, mlDrawProb)) : nvHome) : null;
+    const nvAwayShare = hasMlMarket ? (isSoccer ? (soccer3Way ? nvAway : toPointsShare(nvAway, mlDrawProb)) : nvAway) : null;
+    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, sim.probHome, state.settings.bbWeight) : sim.probHome;
+    const mlAwayShare = hasMlMarket ? clampProb(1 - mlHomeShare) : sim.probAway;
     let mlHomeProb = mlHomeShare, mlAwayProb = mlAwayShare;
     if (isSoccer) {
       const ratio = clamp((mlHomeShare - 0.5 * mlDrawProb) / Math.max(1e-6, 1 - mlDrawProb), 1e-4, 1 - 1e-4);
@@ -532,27 +533,32 @@
     if (isSoccer) {
       [mlHomeProb, mlAwayProb, mlDrawProb] = _CAL.normalizeBoundedThreeWay(mlHomeProb, mlAwayProb, mlDrawProb);
     }
-    const effNvHome = soccer3Way ? soccer3Way.pH3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvHome) : nvHome);
-    const effNvAway = soccer3Way ? soccer3Way.pA3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvAway) : nvAway);
-    const effNvDraw = soccer3Way ? soccer3Way.pD3 : mlDrawProb;
-    const mlHomeEv = hasMlLine ? expectedValue(mlHomeProb, effHomeMl) * 100 : -99;
-    const mlAwayEv = hasMlLine ? expectedValue(mlAwayProb, effAwayMl) * 100 : -99;
+    const effNvHome = hasMlMarket ? (soccer3Way ? soccer3Way.pH3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvHome) : nvHome)) : null;
+    const effNvAway = hasMlMarket ? (soccer3Way ? soccer3Way.pA3 : (isSoccer ? clampProb((1 - mlDrawProb) * nvAway) : nvAway)) : null;
+    const effNvDraw = (hasMlMarket && isSoccer) ? (soccer3Way ? soccer3Way.pD3 : mlDrawProb) : null;
+    const mlHomeEv = (hasMlLine && Number.isFinite(mlHomeProb)) ? expectedValue(mlHomeProb, effHomeMl) * 100 : -99;
+    const mlAwayEv = (hasMlLine && Number.isFinite(mlAwayProb)) ? expectedValue(mlAwayProb, effAwayMl) * 100 : -99;
     const mlDrawEv = (soccer3Way && Number.isFinite(drawMlVal) && drawMlVal !== 0) ? expectedValue(mlDrawProb, drawMlVal) * 100 : -99;
-    let mlRecSide = Math.abs(mlHomeEv - mlAwayEv) > 1e-6 ? (mlHomeEv >= mlAwayEv ? "HOME" : "AWAY") : ((mlHomeProb - effNvHome) >= (mlAwayProb - effNvAway) ? "HOME" : "AWAY");
+    let mlRecSide;
+    if (Math.abs(mlHomeEv - mlAwayEv) > 1e-6) mlRecSide = mlHomeEv >= mlAwayEv ? "HOME" : "AWAY";
+    else if (hasMlMarket && Number.isFinite(mlHomeProb) && Number.isFinite(mlAwayProb) && Number.isFinite(effNvHome) && Number.isFinite(effNvAway)) {
+      mlRecSide = (mlHomeProb - effNvHome) >= (mlAwayProb - effNvAway) ? "HOME" : "AWAY";
+    } else if (Number.isFinite(mlHomeProb) && Number.isFinite(mlAwayProb)) mlRecSide = mlHomeProb >= mlAwayProb ? "HOME" : "AWAY";
+    else mlRecSide = "HOME";
     if (soccer3Way && mlDrawEv > Math.max(mlHomeEv, mlAwayEv) && mlDrawEv > 0) mlRecSide = "DRAW";
     const mlRecTeam = mlRecSide === "DRAW" ? "DRAW" : (mlRecSide === "HOME" ? g.home : g.away);
     const mlRecOdds = mlRecSide === "DRAW" ? drawMlVal : (mlRecSide === "HOME" ? effHomeMl : effAwayMl);
     const mlRecProb = mlRecSide === "DRAW" ? mlDrawProb : (mlRecSide === "HOME" ? mlHomeProb : mlAwayProb);
     const mlNoVig = mlRecSide === "DRAW" ? effNvDraw : (mlRecSide === "HOME" ? effNvHome : effNvAway);
     const mlEv = mlRecSide === "DRAW" ? mlDrawEv : (mlRecSide === "HOME" ? mlHomeEv : mlAwayEv);
-    const mlEdgePct = (mlRecProb - mlNoVig) * 100;
+    const mlEdgePct = (mlRecProb !== null && Number.isFinite(mlRecProb) && mlNoVig !== null && Number.isFinite(mlNoVig)) ? (mlRecProb - mlNoVig) * 100 : null;
     const minMlEvTh = Number.isFinite(Number(state.dataSettings?.minEvPct)) ? Number(state.dataSettings.minEvPct) : 1.5;
     const minMlProbTh = (Number.isFinite(Number(state.dataSettings?.minWinProbPct)) ? Number(state.dataSettings.minWinProbPct) : 52.5) / 100;
     const isUnderdogOrDraw = mlRecSide === "DRAW" || Number(mlRecOdds) > 0;
     const mlIsUnderdog = hasMlLine && mlRecSide !== "DRAW" && Number(mlRecOdds) > 0;
     const reqMlEv = (mlRecSide === "DRAW" || mlRecProb < 0.25) ? minMlEvTh * 1.5 : minMlEvTh;
-    const passesProbFloor = isUnderdogOrDraw ? (mlEdgePct >= 1.0) : (mlRecProb >= minMlProbTh || mlEdgePct >= 1.5);
-    const isMlPlay = hasMlLine && mlRecOdds !== null && mlRecOdds !== undefined && mlEv >= reqMlEv && mlEdgePct >= 0.5 && passesProbFloor;
+    const passesProbFloor = isUnderdogOrDraw ? (mlEdgePct !== null && mlEdgePct >= 1.0) : (mlRecProb >= minMlProbTh || (mlEdgePct !== null && mlEdgePct >= 1.5));
+    const isMlPlay = hasMlLine && mlRecOdds !== null && mlRecOdds !== undefined && mlEdgePct !== null && mlEv >= reqMlEv && mlEdgePct >= 0.5 && passesProbFloor;
     const mlSignal = isMlPlay ? ((mlEv >= reqMlEv + 2.5 && mlEdgePct >= 3.0) ? "STRONG PLAY" : "PLAY") : "PASS";
 
     const hSpOdds = parseAmericanOdds(effHomeSpOdds, null), aSpOdds = parseAmericanOdds(effAwaySpOdds, null);
@@ -587,14 +593,27 @@
         };
       }
     }
-    const analyticSpHomeCov = hasSpreadLine ? (spreadCoverProb(Number(effHomeSpread), g.sport, sim.expectedMargin, sim.mktTotal) ?? 0.5) : 0.5;
-    const rawSpHomeCov = (hasSpreadLine && Number.isFinite(sim.mcGameSim?.mcSpreadCoverHome))
-      ? clampProb(0.65 * analyticSpHomeCov + 0.35 * sim.mcGameSim.mcSpreadCoverHome)
-      : analyticSpHomeCov;
-    const spHomeCov = hasSpreadLine ? blendLogitProbability(nvSpHome, rawSpHomeCov, state.settings.bbWeight) : 0.5;
-    const spAwayCov = hasSpreadLine ? clampProb(1 - spHomeCov) : 0.5;
-    let spHomeEv = hasSpreadLine ? expectedValue(spHomeCov, hSpOdds) * 100 : -99;
-    let spAwayEv = hasSpreadLine ? expectedValue(spAwayCov, aSpOdds) * 100 : -99;
+    const hasSpreadData = effHomeSpread !== null && effHomeSpread !== undefined && effHomeSpread !== "" && Number.isFinite(Number(effHomeSpread));
+    const analyticSpHomeCov = (hasSpreadData && !missingModelData)
+      ? (spreadCoverProb(Number(effHomeSpread), g.sport, sim.expectedMargin, sim.mktTotal) ?? null)
+      : null;
+    const mcSpHomeCov = (hasSpreadData && !missingModelData && Number.isFinite(sim.mcGameSim?.mcSpreadCoverHome)) ? clampProb(sim.mcGameSim.mcSpreadCoverHome) : null;
+    const rawSpHomeCov = analyticSpHomeCov !== null
+      ? (mcSpHomeCov !== null ? clampProb(0.65 * analyticSpHomeCov + 0.35 * mcSpHomeCov) : analyticSpHomeCov)
+      : mcSpHomeCov;
+    const spModelHomeCov = rawSpHomeCov;
+    const spModelAwayCov = rawSpHomeCov !== null ? clampProb(1 - rawSpHomeCov) : null;
+    const spMarketHomeCov = hasSpreadLine && Number.isFinite(nvSpHome) ? clampProb(nvSpHome) : null;
+    const spMarketAwayCov = hasSpreadLine && Number.isFinite(nvSpAway) ? clampProb(nvSpAway) : null;
+    const spBothAvailable = spModelHomeCov !== null && spMarketHomeCov !== null;
+    const spHomeCov = spBothAvailable
+      ? blendLogitProbability(spMarketHomeCov, spModelHomeCov, state.settings.bbWeight)
+      : (spModelHomeCov !== null ? spModelHomeCov : spMarketHomeCov);
+    const spAwayCov = spBothAvailable
+      ? clampProb(1 - spHomeCov)
+      : (spModelAwayCov !== null ? spModelAwayCov : spMarketAwayCov);
+    let spHomeEv = (hasSpreadLine && spHomeCov !== null) ? expectedValue(spHomeCov, hSpOdds) * 100 : -99;
+    let spAwayEv = (hasSpreadLine && spAwayCov !== null) ? expectedValue(spAwayCov, aSpOdds) * 100 : -99;
     let spQuarterEv = null;
     if (hasSpreadLine && (g.sport === "basketball" || g.sport === "football") && typeof expectedValueAsianQuarterLine === "function") {
       const lineNum = Number(effHomeSpread);
@@ -607,10 +626,14 @@
         spQuarterEv = qEv.meta;
       }
     }
-    const spRecHome = spHomeEv >= spAwayEv;
-    const spRecTeam = spRecHome ? g.home : g.away, spRecLine = hasSpreadLine ? (spRecHome ? Number(effHomeSpread) : -Number(effHomeSpread)) : null;
-    const spRecOdds = spRecHome ? hSpOdds : aSpOdds, spRecNoVig = spRecHome ? nvSpHome : nvSpAway;
-    const spRecProb = spRecHome ? spHomeCov : spAwayCov;
+    const spRecHome = hasSpreadLine
+      ? (spHomeEv >= spAwayEv)
+      : ((spModelHomeCov !== null && spModelAwayCov !== null) ? (spModelHomeCov >= spModelAwayCov) : null);
+    const spRecTeam = spRecHome === null ? "" : (spRecHome ? g.home : g.away);
+    const spRecLine = (hasSpreadLine && spRecHome !== null) ? (spRecHome ? Number(effHomeSpread) : -Number(effHomeSpread)) : null;
+    const spRecOdds = (hasSpreadLine && spRecHome !== null) ? (spRecHome ? hSpOdds : aSpOdds) : null;
+    const spRecNoVig = (hasSpreadLine && spRecHome !== null) ? (spRecHome ? spMarketHomeCov : spMarketAwayCov) : null;
+    const spRecProb = spRecHome === null ? null : (spRecHome ? spHomeCov : spAwayCov);
     const spEv = hasSpreadLine ? Math.max(spHomeEv, spAwayEv) : -99;
 
     const totals = computeTeamAndGameTotals({ sim: { ...sim, sport: g.sport }, hasSpreadLine, effHomeSpread });
@@ -619,15 +642,19 @@
     const mlLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["moneyline", "ml", "market"]);
     const spreadLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["spread", "market"]);
     const simPosteriorSd = Number.isFinite(Number(sim.posteriorSd)) ? clamp(Number(sim.posteriorSd), 0.02, 0.20) : 0.035;
-    const mlKellyRaw = (hasMlLine && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0;
+    const hasMlModel = mlRecProb !== null && Number.isFinite(mlRecProb);
+    const mlKellyRaw = (hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0;
     const mlKelly = adjustKellyWithLedger(mlKellyRaw, mlRecProb, mlRecOdds, mlLedgerAdj, simPosteriorSd, mlNoVig);
     const bestIsSpread = hasSpreadLine && (!hasMlLine || spEv > mlEv);
-    const bestEdgePct = bestIsSpread ? (spRecProb - spRecNoVig) * 100 : (hasMlLine ? (mlRecProb - mlNoVig) * 100 : -99);
+    const bestEdgePct = bestIsSpread
+      ? ((spRecProb !== null && spRecNoVig !== null) ? (spRecProb - spRecNoVig) * 100 : -99)
+      : ((hasMlLine && hasMlModel && mlNoVig !== null && Number.isFinite(mlNoVig)) ? (mlRecProb - mlNoVig) * 100 : -99);
     const bestEv = hasSpreadLine ? (hasMlLine ? Math.max(mlEv, spEv) : spEv) : (hasMlLine ? mlEv : -99);
     const bestLedgerAdj = bestIsSpread ? spreadLedgerAdj : mlLedgerAdj;
+    const spreadKellyRaw = (bestIsSpread && spRecProb !== null && spRecOdds !== null && Number.isFinite(Number(spRecOdds))) ? quantKellySizing(spRecProb, spRecOdds, simPosteriorSd, state.settings.kellyMult, spRecNoVig).kellyPct : 0;
     const bestKellyRaw = bestIsSpread
-      ? quantKellySizing(spRecProb, spRecOdds, simPosteriorSd, state.settings.kellyMult, spRecNoVig).kellyPct
-      : (hasMlLine ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0);
+      ? spreadKellyRaw
+      : ((hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0);
     const bestKelly = adjustKellyWithLedger(bestKellyRaw, bestIsSpread ? spRecProb : mlRecProb, bestIsSpread ? spRecOdds : mlRecOdds, bestLedgerAdj, simPosteriorSd, bestIsSpread ? spRecNoVig : mlNoVig);
 
     const mlOverroundPct = hasMlLine ? Number(((impliedProb(effAwayMl) + impliedProb(effHomeMl) + (soccer3Way ? impliedProb(drawMlVal) : 0) - 1) * 100).toFixed(1)) : 0;
@@ -703,7 +730,7 @@
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
       sim, posteriorSd: simPosteriorSd, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
-      effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
+      effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spModelHomeCov, spModelAwayCov, spMarketHomeCov, spMarketAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
       homeOuProb: totals.homeOuProb, awayOuProb: totals.awayOuProb,

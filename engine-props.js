@@ -155,7 +155,7 @@
     const periodScale = getPropPeriodScale(p.market);
     const profile = scaleProfileForPeriod(getPlayerStatProfile(p.player, p.market, p.sport), periodScale), line = Number(p.line);
     const hasProfile = Boolean(profile && profile.count >= 2);
-    let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = 50.0, hitRateUnderPct = 50.0;
+    let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = null, hitRateUnderPct = null;
     const cv = getStatDispersionCV(p.market, p.sport);
 
     const pk = canonicalPlayerKey(p.player);

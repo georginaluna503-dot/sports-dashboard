@@ -323,7 +323,7 @@
       const evaluated = Array.isArray(state._lastEvaluatedMarkets) ? state._lastEvaluatedMarkets : [];
       const m = evaluated.find(x => String(x.id) === String(target.id) || String(x.gameId) === String(target.id));
       if (m) {
-        const hasSpread = m.spRecLine !== null && m.spRecLine !== undefined && Number.isFinite(Number(m.spRecOdds));
+        const hasSpread = m.spRecLine !== null && m.spRecLine !== undefined && m.spRecOdds !== null && m.spRecOdds !== undefined && Number.isFinite(Number(m.spRecOdds));
         const useSpread = typeof m.bestIsSpread === "boolean"
           ? (hasSpread && m.bestIsSpread)
           : (hasSpread && (!m.hasMlLine || (Number.isFinite(Number(m.spEv)) && Number.isFinite(Number(m.mlEv)) && Number(m.spEv) > Number(m.mlEv))));

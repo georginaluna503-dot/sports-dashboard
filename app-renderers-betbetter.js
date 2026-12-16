@@ -14,6 +14,9 @@
   const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge } = core;
 
   let chartBbProbOutcome = null;
+  const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  const numOrNull = (v) => hasNum(v) ? Number(v) : null;
+  const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
 
   function buildBetBetterGamesView(evaluatedMarkets) {
     const state = getState(), ratingStore = getQE().ratingStore;
@@ -71,8 +74,11 @@
         if (Number.isFinite(hSc)) hSc = Number(clamp(hSc, 0.2, 4.2).toFixed(1));
       }
       const parsedBbProb = parseFloat(p.win_prob ?? p.prob);
-      let rawMlProb = (Number.isFinite(parsedBbProb) && parsedBbProb > 0) ? (parsedBbProb > 1 ? parsedBbProb / 100 : parsedBbProb) : (linked ? linked.mlRecProb : 0.5);
-      if (linked && Number.isFinite(parsedBbProb) && parsedBbProb > 0) {
+      const linkedMlProb = (linked && !linked.missingModelData) ? numOrNull(linked.mlRecProb) : null;
+      let rawMlProb = (Number.isFinite(parsedBbProb) && parsedBbProb > 0)
+        ? (parsedBbProb > 1 ? parsedBbProb / 100 : parsedBbProb)
+        : linkedMlProb;
+      if (linked && rawMlProb !== null && Number.isFinite(parsedBbProb) && parsedBbProb > 0) {
         const pPick = p.team || p.pick || "";
         if (pPick && linked.mlRecTeam && !teamsMatchFuzzy(pPick, linked.mlRecTeam)) {
           if (teamsMatchFuzzy(pPick, displayAway) || teamsMatchFuzzy(pPick, displayHome)) {
@@ -80,15 +86,62 @@
           }
         }
       }
-      const bbCalProb = calibrateProbability(clampProb(rawMlProb), p.sportCat);
-      const normProb = linked ? blendLogitProbability(linked.mlRecProb, bbCalProb, 0.40) : bbCalProb;
+      const bbCalProb = rawMlProb !== null ? calibrateProbability(clampProb(rawMlProb), p.sportCat) : null;
+      const normProb = (linkedMlProb !== null && bbCalProb !== null)
+        ? blendLogitProbability(linkedMlProb, bbCalProb, 0.40)
+        : (bbCalProb !== null ? bbCalProb : linkedMlProb);
       const edgeNum = parseFloat(p.edge ?? p.ev);
-      const effEdge = linked ? Number((((normProb - linked.mlNoVig) * 100) * 0.6 + (Number.isFinite(edgeNum) ? edgeNum * 0.4 : linked.bestEdgePct * 0.4)).toFixed(1)) : (Number.isFinite(edgeNum) ? edgeNum : 0);
-      const hitRate = getEmpiricalBinConfidence(normProb);
+      const linkedEdge = (linked && hasNum(linked.bestEdgePct) && Number(linked.bestEdgePct) > -90) ? Number(linked.bestEdgePct) : null;
+      let effEdge = null;
+      if (normProb !== null) {
+        if (linked && hasNum(linked.mlNoVig)) {
+          const fallbackEdge = linkedEdge ?? 0;
+          effEdge = Number((((normProb - Number(linked.mlNoVig)) * 100) * 0.6 + (Number.isFinite(edgeNum) ? edgeNum * 0.4 : fallbackEdge * 0.4)).toFixed(1));
+        } else if (Number.isFinite(edgeNum)) {
+          effEdge = Number(edgeNum.toFixed(1));
+        }
+      }
+      const hitRate = normProb !== null ? getEmpiricalBinConfidence(normProb) : null;
       const hNorm = canonicalTeamKey(displayHome), aNorm = canonicalTeamKey(displayAway);
       const srsH = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${hNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${hNorm}`))?.rating;
       const srsA = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${aNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${aNorm}`))?.rating;
       const srsDiff = (Number.isFinite(srsH) && Number.isFinite(srsA)) ? Number((srsH - srsA).toFixed(2)) : null;
+      const linkedHomeMl = (linked && !linked.missingModelData) ? numOrNull(linked.mlHomeProb) : null;
+      const linkedAwayMl = (linked && !linked.missingModelData) ? numOrNull(linked.mlAwayProb) : null;
+      const pickIsAway = Boolean(p.team && teamsMatchFuzzy(p.team, displayAway));
+      const mlHomeProb = linkedHomeMl !== null ? linkedHomeMl : (normProb !== null ? (p.team ? (pickIsAway ? 1 - normProb : normProb) : normProb) : null);
+      const mlAwayProb = linkedAwayMl !== null ? linkedAwayMl : (mlHomeProb !== null ? 1 - mlHomeProb : null);
+      const mlIsDraw = Boolean(linked && linked.mlRecSide === "DRAW");
+      const mlTeam = (mlHomeProb !== null && mlAwayProb !== null)
+        ? (mlIsDraw ? "DRAW" : (mlHomeProb >= mlAwayProb ? displayHome : displayAway))
+        : (linked?.mlRecTeam || p.team || displayHome || "Pick");
+      const mlProb = (mlHomeProb !== null && mlAwayProb !== null) ? Math.max(mlHomeProb, mlAwayProb) : (mlHomeProb ?? mlAwayProb);
+      const linkedMlMarket = Boolean(linked && hasNum(linked.effHomeMl) && hasNum(linked.effAwayMl));
+      const mlMarketHome = linkedMlMarket ? numOrNull(linked.effNvHome) : null;
+      const mlMarketAway = linkedMlMarket ? numOrNull(linked.effNvAway) : null;
+      const spLineVal = linked ? numOrNull(linked.effHomeSpread) : null;
+      const spModelHome = (linked && !linked.missingModelData) ? (numOrNull(linked.spModelHomeCov) ?? numOrNull(linked.spHomeCov)) : null;
+      const spModelAway = (linked && !linked.missingModelData) ? (numOrNull(linked.spModelAwayCov) ?? numOrNull(linked.spAwayCov)) : null;
+      const spMarketHome = linked ? numOrNull(linked.spMarketHomeCov) : null;
+      const spMarketAway = linked ? numOrNull(linked.spMarketAwayCov) : null;
+      const spFinalHome = (linked && !linked.missingModelData) ? (numOrNull(linked.spHomeCov) ?? spModelHome ?? spMarketHome) : null;
+      const spFinalAway = (linked && !linked.missingModelData) ? (numOrNull(linked.spAwayCov) ?? spModelAway ?? spMarketAway) : null;
+      const spHasProb = spLineVal !== null && (spFinalHome !== null || spFinalAway !== null);
+      const spHomeFav = spFinalHome !== null && (spFinalAway === null || spFinalHome >= spFinalAway);
+      const spLine = spHasProb ? (spHomeFav ? spLineVal : -spLineVal) : null;
+      const spProb = spHasProb ? (spHomeFav ? spFinalHome : spFinalAway) : null;
+      const spModelProb = spHasProb ? (spHomeFav ? spModelHome : spModelAway) : null;
+      const spMktProb = spHasProb ? (spHomeFav ? spMarketHome : spMarketAway) : null;
+      const spTeam = spHasProb ? (spHomeFav ? displayHome : displayAway) : "";
+      const spreadTxt = spHasProb ? `${spTeam} ${fmtSpread(spLine)} · Model ${pctText(spModelProb)} · Mkt ${pctText(spMktProb)}` : (p.spread || "—");
+      const totalTxt = linked
+        ? (linked.sim?.mktTotal
+          ? (linked.totalIsEstimate ? `No O/U (EST ${linked.sim.mktTotal})` : (hasNum(linked.gameOuProb) && linked.gameOuSide ? `O/U ${linked.sim.mktTotal}: ${linked.gameOuSide} ${pctText(linked.gameOuProb)}` : `O/U ${linked.sim.mktTotal}`))
+          : "—")
+        : (p.total ? `O/U ${p.total}` : "—");
+      const pickTxt = (mlHomeProb !== null && mlAwayProb !== null)
+        ? `Win: ${mlIsDraw ? "DRAW" : (mlHomeProb >= mlAwayProb ? displayHome : displayAway)} (${pctText(Math.max(mlHomeProb, mlAwayProb))})${linked && linked.sport === "soccer" && hasNum(linked.mlDrawProb) ? ` · Draw ${pctText(linked.mlDrawProb)}` : ""}`
+        : `Win: ${p.team || displayHome || "—"} (—)`;
 
       rows.push({
         gameId: linked?.id || "",
@@ -103,21 +156,25 @@
         awayMl: linked?.awayMl ?? p.away_ml ?? null,
         homeMl: linked?.homeMl ?? p.home_ml ?? null,
         sport: p.sportCat || linked?.sport || "",
-        mlAwayProb: linked?.mlAwayProb ?? ((p.team && teamsMatchFuzzy(p.team, displayAway)) ? normProb : (1 - normProb)),
-        mlHomeProb: linked?.mlHomeProb ?? ((p.team && teamsMatchFuzzy(p.team, displayAway)) ? (1 - normProb) : normProb),
+        mlAwayProb,
+        mlHomeProb,
         mlDrawProb: linked?.mlDrawProb ?? null,
-        mlTeam: linked ? ((linked.mlHomeProb ?? 0.5) >= (linked.mlAwayProb ?? 0.5) ? linked.home : linked.away) : (p.team || displayHome || "Pick"),
+        mlTeam,
         mlIsUnderdogPlay: false,
-        mlProb: linked ? Math.max(linked.mlHomeProb ?? 0.5, linked.mlAwayProb ?? 0.5) : Math.max(normProb, 1 - normProb),
-        spRecTeam: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? (linked.spHomeCov >= linked.spAwayCov ? linked.home : linked.away) : "",
-        spRecLine: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? (linked.spHomeCov >= linked.spAwayCov ? Number(linked.effHomeSpread) : -Number(linked.effHomeSpread)) : null,
-        spProb: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? Math.max(linked.spHomeCov, linked.spAwayCov) : null,
-        spreadTxt: linked && linked.effHomeSpread !== null && Number.isFinite(Number(linked.effHomeSpread)) ? `${linked.spHomeCov >= linked.spAwayCov ? linked.home : linked.away} ${fmtSpread(linked.spHomeCov >= linked.spAwayCov ? Number(linked.effHomeSpread) : -Number(linked.effHomeSpread))} (${(Math.max(linked.spHomeCov, linked.spAwayCov) * 100).toFixed(1)}%)` : (p.spread || "—"),
+        mlProb,
+        mlMarketHome,
+        mlMarketAway,
+        spRecTeam: spTeam,
+        spRecLine: spLine,
+        spProb,
+        spModelProb,
+        spMktProb,
+        spreadTxt,
         totalVal: linked?.sim?.mktTotal ?? (parseFloat(p.total) || null),
-        ouSide: linked?.gameOuSide || null,
+        ouSide: linked?.gameOuSide ?? null,
         ouProb: linked?.gameOuProb ?? null,
-        totalTxt: linked?.sim?.mktTotal ? (linked.totalIsEstimate ? `No O/U (EST ${linked.sim.mktTotal})` : `O/U ${linked.sim.mktTotal}: ${linked.gameOuSide} ${(linked.gameOuProb * 100).toFixed(1)}%`) : (p.total ? `O/U ${p.total}` : "—"),
-        pickTxt: linked ? `Win: ${(linked.mlHomeProb ?? 0.5) >= (linked.mlAwayProb ?? 0.5) ? linked.home : linked.away} (${(Math.max(linked.mlHomeProb ?? 0.5, linked.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${linked.sport === "soccer" && Number.isFinite(linked.mlDrawProb) ? ` · Draw ${(linked.mlDrawProb * 100).toFixed(1)}%` : ""}` : `Win: ${home} (${(normProb * 100).toFixed(1)}%)`,
+        totalTxt,
+        pickTxt,
         hitRate,
         edgePct: effEdge,
         srsDiff,
@@ -132,6 +189,35 @@
         const srsH = (ratingStore.betBetterSrs?.get(`${m.sport}:${String(m.league || "").toUpperCase()}:${hNorm}`) ?? ratingStore.betBetterSrs?.get(`${m.sport}:${hNorm}`))?.rating;
         const srsA = (ratingStore.betBetterSrs?.get(`${m.sport}:${String(m.league || "").toUpperCase()}:${aNorm}`) ?? ratingStore.betBetterSrs?.get(`${m.sport}:${aNorm}`))?.rating;
         const srsDiff = (Number.isFinite(srsH) && Number.isFinite(srsA)) ? Number((srsH - srsA).toFixed(2)) : null;
+        const mlRec = m.missingModelData ? null : numOrNull(m.mlRecProb);
+        const mlHomeProb = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? mlRec);
+        const mlAwayProb = m.missingModelData ? null : (numOrNull(m.mlAwayProb) ?? (mlRec !== null ? 1 - mlRec : null));
+        const mlProb = (mlHomeProb !== null || mlAwayProb !== null) ? Math.max(mlHomeProb ?? -1, mlAwayProb ?? -1) : null;
+        const mlTeam = (mlHomeProb !== null && mlAwayProb !== null) ? (mlHomeProb >= mlAwayProb ? m.home : m.away) : (m.mlRecTeam || "—");
+        const hasMlPrices = hasNum(m.effAwayMl) && hasNum(m.effHomeMl);
+        const mlMarketHome = hasMlPrices ? numOrNull(m.effNvHome) : null;
+        const mlMarketAway = hasMlPrices ? numOrNull(m.effNvAway) : null;
+        const spLineVal = numOrNull(m.effHomeSpread);
+        const spModelHome = m.missingModelData ? null : (numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov));
+        const spModelAway = m.missingModelData ? null : (numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov));
+        const spMarketHome = numOrNull(m.spMarketHomeCov);
+        const spMarketAway = numOrNull(m.spMarketAwayCov);
+        const spFinalHome = m.missingModelData ? null : (numOrNull(m.spHomeCov) ?? spModelHome ?? spMarketHome);
+        const spFinalAway = m.missingModelData ? null : (numOrNull(m.spAwayCov) ?? spModelAway ?? spMarketAway);
+        const spHasProb = spLineVal !== null && (spFinalHome !== null || spFinalAway !== null);
+        const spHomeFav = spFinalHome !== null && (spFinalAway === null || spFinalHome >= spFinalAway);
+        const spLine = spHasProb ? (spHomeFav ? spLineVal : -spLineVal) : null;
+        const spProb = spHasProb ? (spHomeFav ? spFinalHome : spFinalAway) : null;
+        const spModelProb = spHasProb ? (spHomeFav ? spModelHome : spModelAway) : null;
+        const spMktProb = spHasProb ? (spHomeFav ? spMarketHome : spMarketAway) : null;
+        const spTeam = spHasProb ? (spHomeFav ? m.home : m.away) : "";
+        const spreadTxt = spHasProb ? `${spTeam} ${fmtSpread(spLine)} · Model ${pctText(spModelProb)} · Mkt ${pctText(spMktProb)}` : "—";
+        const totalTxt = m.sim?.mktTotal
+          ? (m.totalIsEstimate ? `No O/U (EST ${m.sim.mktTotal})` : (hasNum(m.gameOuProb) && m.gameOuSide ? `O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${pctText(m.gameOuProb)}` : `O/U ${m.sim.mktTotal}`))
+          : "—";
+        const pickTxt = (mlHomeProb !== null && mlAwayProb !== null)
+          ? `Win: ${mlHomeProb >= mlAwayProb ? m.home : m.away} (${pctText(Math.max(mlHomeProb, mlAwayProb))})${m.sport === "soccer" && hasNum(m.mlDrawProb) ? ` · Draw ${pctText(m.mlDrawProb)}` : ""}`
+          : "Win: —";
         rows.push({
           gameId: m.id,
           league: m.league,
@@ -145,23 +231,27 @@
           awayMl: m.awayMl,
           homeMl: m.homeMl,
           sport: m.sport,
-          mlAwayProb: m.mlAwayProb,
-          mlHomeProb: m.mlHomeProb,
-          mlDrawProb: m.mlDrawProb,
-          mlTeam: m.mlRecTeam,
+          mlAwayProb,
+          mlHomeProb,
+          mlDrawProb: m.mlDrawProb ?? null,
+          mlTeam,
           mlIsUnderdogPlay: false,
-          mlProb: Math.max(m.mlHomeProb ?? m.mlRecProb, m.mlAwayProb ?? (1 - m.mlRecProb)),
-          spRecTeam: m.spHomeCov >= m.spAwayCov ? m.home : m.away,
-          spRecLine: m.effHomeSpread !== null && Number.isFinite(Number(m.effHomeSpread)) ? (m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread)) : null,
-          spProb: Math.max(m.spHomeCov, m.spAwayCov),
-          spreadTxt: m.effHomeSpread !== null && Number.isFinite(Number(m.effHomeSpread)) ? `${m.spHomeCov >= m.spAwayCov ? m.home : m.away} ${fmtSpread(m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread))} (${(Math.max(m.spHomeCov, m.spAwayCov) * 100).toFixed(1)}%)` : "—",
-          totalVal: m.sim.mktTotal,
-          ouSide: m.gameOuSide,
-          ouProb: m.gameOuProb,
-          totalTxt: m.sim.mktTotal ? (m.totalIsEstimate ? `No O/U (EST ${m.sim.mktTotal})` : `O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%`) : "—",
-          pickTxt: `Win: ${(m.mlHomeProb ?? 0.5) >= (m.mlAwayProb ?? 0.5) ? m.home : m.away} (${(Math.max(m.mlHomeProb ?? 0.5, m.mlAwayProb ?? 0.5) * 100).toFixed(1)}%)${m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? ` · Draw ${(m.mlDrawProb * 100).toFixed(1)}%` : ""}`,
-          hitRate: m.sim.modelPct,
-          edgePct: m.bestEdgePct,
+          mlProb,
+          mlMarketHome,
+          mlMarketAway,
+          spRecTeam: spTeam,
+          spRecLine: spLine,
+          spProb,
+          spModelProb,
+          spMktProb,
+          spreadTxt,
+          totalVal: m.sim?.mktTotal ?? null,
+          ouSide: m.gameOuSide ?? null,
+          ouProb: m.gameOuProb ?? null,
+          totalTxt,
+          pickTxt,
+          hitRate: numOrNull(m.sim?.modelPct),
+          edgePct: numOrNull(m.bestEdgePct),
           srsDiff,
           isLiveBb: false
         });
@@ -220,14 +310,14 @@
         if (/lean/i.test(c)) return 55;
         if (/low|weak/i.test(c)) return 45;
       }
-      return Number(p.hitRate) || 0;
+      return hasNum(p.hitRate) ? Number(p.hitRate) : null;
     };
     const propRows = liveBbProps.filter(p => {
       if (state.sportCat !== "all" && p.sport !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
       const isBbActionable = p.bbVerdict ? !/^(PASS|SKIP|AVOID|NO|FOLD)/i.test(String(p.bbVerdict).trim()) : false;
       if (sigF === "ACTIONABLE" && p.signal === "PASS" && !isBbActionable) return false;
-      if (sigF === "HIGH_HIT" && getBbConfScore(p) < 58) return false;
+      if (sigF === "HIGH_HIT" && (getBbConfScore(p) ?? -1) < 58) return false;
       if (q && !`${p.player} ${p.selection || ""} ${p.game || ""} ${p.team} ${p.matchup} ${p.market} ${p.league}`.toLowerCase().includes(q)) return false;
       return true;
     }).map(p => {
@@ -245,7 +335,7 @@
       if (ps.col === "line") return dir * ((a.line || 0) - (b.line || 0));
       if (ps.col === "projection") return dir * ((a.projection || 0) - (b.projection || 0));
       if (ps.col === "prob") return dir * ((a.chosenProb || 0) - (b.chosenProb || 0));
-      if (ps.col === "hit") return dir * (getBbConfScore(a) - getBbConfScore(b));
+      if (ps.col === "hit") return dir * ((getBbConfScore(a) ?? -1) - (getBbConfScore(b) ?? -1));
       if (ps.col === "signal") return dir * String(a.bbVerdict || a.playRec || a.signal).localeCompare(String(b.bbVerdict || b.playRec || b.signal));
       if (ps.col === "ev") return dir * ((a.evPct || 0) - (b.evPct || 0));
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0));
@@ -279,8 +369,10 @@
     const srcBadge = document.getElementById("betBetterSourceBadge");
     if (srcBadge) srcBadge.textContent = hasLiveBb ? "BetBetter: Live Feed" : "BetBetter: Model-Derived Fallback";
 
-    const avgHit = propRows.length ? (propRows.reduce((s, p) => s + getBbConfScore(p), 0) / propRows.length).toFixed(1) + "%" : (gameRows.length ? (gameRows.reduce((s, g) => s + g.hitRate, 0) / gameRows.length).toFixed(1) + "%" : "—");
-    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, g.mlHomeProb ?? g.mlProb ?? 0, g.mlAwayProb ?? 0), 0);
+    const hitVals = gameRows.map(g => numOrNull(g.hitRate)).filter(v => v !== null);
+    const propHitVals = propRows.map(p => getBbConfScore(p)).filter(v => v !== null);
+    const avgHit = propHitVals.length ? (propHitVals.reduce((s, v) => s + v, 0) / propHitVals.length).toFixed(1) + "%" : (hitVals.length ? (hitVals.reduce((s, v) => s + v, 0) / hitVals.length).toFixed(1) + "%" : "—");
+    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0), 0);
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)`;
     document.getElementById("bbKpiProps").textContent = String(propRows.length);
@@ -291,17 +383,17 @@
     const bbSpTopEl = document.getElementById("bbTopProbableSpreadsBody");
     if (bbMlTopEl) {
       const topBbMl = gameRows.map(g => {
-        const baseP = Number.isFinite(g.mlProb) ? g.mlProb : 0.5;
-        const pA = Number.isFinite(g.mlAwayProb) ? g.mlAwayProb : (1 - baseP);
-        const pH = Number.isFinite(g.mlHomeProb) ? g.mlHomeProb : baseP;
-        const homeFav = pH >= pA;
+        const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb);
+        if (pH === null && pA === null) return null;
+        const homeFav = pH !== null && (pA === null || pH >= pA);
         return {
           gameId: g.gameId, league: g.league, matchup: g.matchup,
           team: homeFav ? g.homeName : g.awayName,
-          prob: Math.max(pA, pH),
+          prob: homeFav ? (pH ?? pA) : (pA ?? pH),
+          marketProb: homeFav ? g.mlMarketHome : g.mlMarketAway,
           drawProb: (g.sport === "soccer" && Number.isFinite(g.mlDrawProb)) ? g.mlDrawProb : null
         };
-      }).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
       bbMlTopEl.innerHTML = topBbMl.length ? topBbMl.map((x, idx) => `
         <div data-game-id="${escapeHtml(x.gameId || "")}" class="bb-game-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 ${x.gameId ? "cursor-pointer hover:border-sky-500/40" : ""} transition tabular-nums">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -309,7 +401,7 @@
             <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">${escapeHtml(x.league)}</span>
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)}</div>
-              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""} · Model ${pctText(x.prob)} · Mkt ${pctText(x.marketProb)}</div>
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.gameId)}</div>
@@ -317,10 +409,11 @@
       `).join("") : `<div class="text-slate-400 py-3 text-center">No BetBetter matchups available.</div>`;
     }
     if (bbSpTopEl) {
-      const topBbSp = gameRows.filter(g => g.spRecLine !== null && g.spRecLine !== undefined && Number.isFinite(g.spProb))
+      const topBbSp = gameRows.filter(g => g.spRecLine !== null && g.spRecLine !== undefined && hasNum(g.spProb))
         .map(g => ({
           gameId: g.gameId, league: g.league, matchup: g.matchup,
-          team: g.spRecTeam, line: g.spRecLine, prob: g.spProb
+          team: g.spRecTeam, line: g.spRecLine, prob: Number(g.spProb),
+          modelProb: g.spModelProb, marketProb: g.spMktProb
         })).sort((a, b) => b.prob - a.prob).slice(0, 6);
       bbSpTopEl.innerHTML = topBbSp.length ? topBbSp.map((x, idx) => `
         <div data-game-id="${escapeHtml(x.gameId || "")}" class="bb-game-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 ${x.gameId ? "cursor-pointer hover:border-indigo-500/40" : ""} transition tabular-nums">
@@ -330,6 +423,7 @@
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)} <span class="text-indigo-300">${fmtSpread(x.line)}</span></div>
               <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}</div>
+              <div class="text-[10px] text-slate-400">Model ${pctText(x.modelProb)} · Mkt ${pctText(x.marketProb)}</div>
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.gameId)}</div>
@@ -342,21 +436,22 @@
         const bbSlice = gameRows.slice(0, 10);
         const bbLabels = bbSlice.map(g => g.matchup.length > 26 ? g.matchup.slice(0, 26) + "…" : g.matchup);
         const bbWinData = bbSlice.map(g => {
-          const pA = g.mlAwayProb ?? (1 - (g.mlProb ?? 0.5));
-          const pH = g.mlHomeProb ?? (g.mlProb ?? 0.5);
-          return Number((Math.max(pA, pH) * 100).toFixed(1));
+          const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb);
+          const vals = [pH, pA].filter(v => v !== null);
+          return vals.length ? Number((Math.max(...vals) * 100).toFixed(1)) : null;
         });
-        const bbDrawData = bbSlice.map(g => g.sport === "soccer" && Number.isFinite(g.mlDrawProb) ? Number((g.mlDrawProb * 100).toFixed(1)) : 0);
-        const bbSpData = bbSlice.map(g => Number.isFinite(g.spProb) ? Number((g.spProb * 100).toFixed(1)) : null);
+        const bbDrawData = bbSlice.map(g => (!g.missingModelData && g.sport === "soccer" && hasNum(g.mlDrawProb)) ? Number((Number(g.mlDrawProb) * 100).toFixed(1)) : null);
+        const bbSpData = bbSlice.map(g => hasNum(g.spProb) ? Number((Number(g.spProb) * 100).toFixed(1)) : null);
         const bbMeta = bbSlice.map(g => {
-          const pA = g.mlAwayProb ?? (1 - (g.mlProb ?? 0.5));
-          const pH = g.mlHomeProb ?? (g.mlProb ?? 0.5);
-          const favTeam = pH >= pA ? g.homeName : g.awayName;
+          const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb);
+          const favTeam = (pH === null && pA === null) ? "—" : ((pH !== null && (pA === null || pH >= pA)) ? g.homeName : g.awayName);
+          const hasSp = g.spRecLine !== null && g.spRecLine !== undefined;
           return {
             favTeam, away: g.awayName, home: g.homeName,
-            pA: (pA * 100).toFixed(1), pH: (pH * 100).toFixed(1),
+            pA: pA !== null ? (pA * 100).toFixed(1) : "—", pH: pH !== null ? (pH * 100).toFixed(1) : "—",
             hasDraw: g.sport === "soccer",
-            spLabel: g.spRecLine !== null && g.spRecLine !== undefined ? `${g.spRecTeam} ${fmtSpread(g.spRecLine)}` : "No Spread"
+            spLabel: hasSp ? `${g.spRecTeam} ${fmtSpread(g.spRecLine)}` : "No Spread",
+            spDetail: hasSp ? `Model ${pctText(g.spModelProb)} · Mkt ${pctText(g.spMktProb)}` : ""
           };
         });
         if (chartBbProbOutcome) {
@@ -389,7 +484,7 @@
                       if (!meta) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
                       if (ctx.datasetIndex === 0) return `More Probable Winner: ${meta.favTeam} (${ctx.parsed.y}%) [${meta.away} ${meta.pA}% vs ${meta.home} ${meta.pH}%]`;
                       if (ctx.datasetIndex === 1) return meta.hasDraw ? `Draw Probability: ${ctx.parsed.y}%` : "Draw Probability: N/A (Non-draw sport)";
-                      return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)`;
+                      return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)${meta.spDetail ? ` · ${meta.spDetail}` : ""}`;
                     }
                   }
                 }
@@ -423,18 +518,18 @@
           </td>
           <td class="px-3 py-3 text-[11px] text-slate-300 whitespace-nowrap">${escapeHtml(g.gameDateTime)}</td>
           <td class="px-3 py-3">
-            <div class="font-semibold text-sky-300">${escapeHtml(g.mlTeam)} (${(g.mlProb * 100).toFixed(1)}%)</div>
+            <div class="font-semibold text-sky-300">${escapeHtml(g.mlTeam)} (${hasNum(g.mlProb) ? pctText(g.mlProb) : "—"})</div>
             <div class="text-[11px] text-slate-400">${g.awayMl ? `${fmtOdds(g.awayMl)} / ${fmtOdds(g.homeMl)}` : "—"}</div>
-            ${Number.isFinite(g.mlAwayProb) && Number.isFinite(g.mlHomeProb) ? `<div class="text-[10px] text-slate-400">${escapeHtml(g.awayName)} ${(g.mlAwayProb * 100).toFixed(1)}% · ${escapeHtml(g.homeName)} ${(g.mlHomeProb * 100).toFixed(1)}%</div>` : ""}
+            ${(numOrNull(g.mlAwayProb) !== null || numOrNull(g.mlHomeProb) !== null) ? `<div class="text-[10px] text-slate-400">${escapeHtml(g.awayName)} Model ${pctText(g.mlAwayProb)} · ${escapeHtml(g.homeName)} Model ${pctText(g.mlHomeProb)}</div><div class="text-[10px] text-slate-400">Mkt ${escapeHtml(g.awayName)} ${pctText(g.mlMarketAway)} · ${escapeHtml(g.homeName)} ${pctText(g.mlMarketHome)}</div>` : ""}
           </td>
           <td class="px-3 py-3 text-[11px]">
             <div class="text-indigo-300">${escapeHtml(g.spreadTxt)}</div>
             <div class="text-slate-400">${escapeHtml(g.totalTxt)}</div>
           </td>
           <td class="px-3 py-3"><span class="rounded-md bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200">${escapeHtml(g.pickTxt)}</span>${g.mlIsUnderdogPlay ? ` <span class="inline-flex items-center rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-300 ring-1 ring-fuchsia-400/40">UNDERDOG</span>` : ""}</td>
-          <td class="px-3 py-3 text-right font-semibold text-emerald-400">${(Number.isFinite(Number(g.hitRate)) ? Number(g.hitRate) : 50).toFixed(1)}%</td>
+          <td class="px-3 py-3 text-right font-semibold text-emerald-400">${hasNum(g.hitRate) ? `${Number(g.hitRate).toFixed(1)}%` : "—"}</td>
           <td class="px-4 py-3 text-right">
-            <div class="font-semibold ${g.edgePct >= 0 ? "text-emerald-400" : "text-slate-400"}">${g.edgePct >= 0 ? "+" : ""}${g.edgePct.toFixed(1)}%</div>
+            <div class="font-semibold ${hasNum(g.edgePct) && Number(g.edgePct) >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasNum(g.edgePct) && Number(g.edgePct) > -90 ? `${Number(g.edgePct) >= 0 ? "+" : ""}${Number(g.edgePct).toFixed(1)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${g.srsDiff !== null ? `SRS ${g.srsDiff >= 0 ? "+" : ""}${g.srsDiff}` : "—"}</div>
           </td>
         </tr>`).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">No matchups match the current BetBetter filter.</td></tr>`;
@@ -446,13 +541,13 @@
       propsBody.innerHTML = propRows.length ? propRows.map(p => {
         const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
         const hasChosenProb = hasNum(p.chosenProb);
-        const safeChosenProb = hasChosenProb ? Number(p.chosenProb) : 0.5;
+        const safeChosenProb = hasChosenProb ? Number(p.chosenProb) : null;
         const hasBbWin = hasNum(p.bbWinProbabilityPct) && !p.espnCalibrated;
         const hasBbEv = hasNum(p.evPct);
         const safeEvPct = hasBbEv ? Number(p.evPct) : null;
         const safeProjTxt = hasNum(p.projection) ? Number(p.projection).toFixed(2) : "—";
         const displayProbPct = hasBbWin ? Number(p.bbWinProbabilityPct).toFixed(1) : (hasChosenProb ? (safeChosenProb * 100).toFixed(1) : null);
-        const displayFairOdds = hasNum(p.bbFairOdds) ? fmtOdds(p.bbFairOdds) : (hasNum(p.fairOdds) ? fmtOdds(p.fairOdds) : (hasChosenProb ? fmtOdds(probToAmerican(safeChosenProb)) : "—"));
+        const displayFairOdds = hasNum(p.bbFairOdds) ? fmtOdds(p.bbFairOdds) : (hasNum(p.fairOdds) ? fmtOdds(p.fairOdds) : (hasChosenProb && safeChosenProb !== null ? fmtOdds(probToAmerican(safeChosenProb)) : "—"));
         const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : (hasNum(p.line) ? String(Number(p.line)) : "—");
         const kellyTxt = hasNum(p.propKelly) ? Number(p.propKelly).toFixed(2) : "0.00";
         const confTxt = p.bbConfidence ? escapeHtml(p.bbConfidence) : (hasNum(p.hitRate) ? `${Number(p.hitRate).toFixed(0)}%` : "—");

@@ -822,7 +822,8 @@
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
     const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
     const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
-    const effBaseProbHome = Number.isFinite(parsedBaseProb) ? clampProb(parsedBaseProb) : 0.53;
+    const hasBaseProb = Number.isFinite(parsedBaseProb);
+    const effBaseProbHome = hasBaseProb ? clampProb(parsedBaseProb) : 0.53;
     const aNorm = normalizeTeamKey(awayName), hNorm = normalizeTeamKey(homeName);
     const aKey = `${sportCat}:${aNorm}`, hKey = `${sportCat}:${hNorm}`;
     const isNeutral = Boolean(gameObj?.neutralSite);
@@ -987,8 +988,12 @@
     const modelWeightSum = Math.max(1e-6, outerW.wRating + outerW.wSport);
     const modelOnlyRaw = clampProb(1 / (1 + Math.exp(-((outerW.wRating / modelWeightSum) * safeLogit(ratingComposite) + (outerW.wSport / modelWeightSum) * safeLogit(sportModelProbHome) + 0.15 * srsLogitAdj + bbPredLogitAdj + sitMod.logitAdj))));
     const modelCalibrated = calibrateProbability(modelOnlyRaw, sportCat);
-    const baseForEnsemble = sportCat === "soccer" && baseProbIsWinProb ? soccerPointsFromTwoWay(effBaseProbHome, dcDrawProb) : effBaseProbHome;
-    const ensembleHome = clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))));
+    const baseForEnsemble = hasBaseProb
+      ? (sportCat === "soccer" && baseProbIsWinProb ? soccerPointsFromTwoWay(effBaseProbHome, dcDrawProb) : effBaseProbHome)
+      : null;
+    const ensembleHome = baseForEnsemble !== null
+      ? clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))))
+      : modelCalibrated;
     const ensembleAway = clampProb(1 - ensembleHome);
 
     // Lock expectedMargin & projected scores to final calibrated ensemble probability + spread anchor.
@@ -1000,7 +1005,7 @@
       rawOu, dcLamH, dcLamA, gameObj, tennisFormat
     });
 
-    const subModels = [effBaseProbHome, eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
+    const subModels = hasBaseProb ? [effBaseProbHome, eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome] : [eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
     const modelComponents = [eloProbHome, glickoProbHome, lgbProbHome, sportModelProbHome];
     const modelDispersion = Math.sqrt(modelComponents.reduce((acc, p) => acc + Math.pow(p - ensembleHome, 2), 0) / modelComponents.length);
     const posteriorSd = Number(clamp(Math.max(0.02, modelDispersion), 0.02, 0.20).toFixed(4));

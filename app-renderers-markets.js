@@ -38,46 +38,79 @@
       if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
       return;
     }
+    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const numOrNull = (v) => hasNum(v) ? Number(v) : null;
+    const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
+    const mlView = (m) => {
+      const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
+      const home = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? rec);
+      const away = m.missingModelData ? null : (numOrNull(m.mlAwayProb) ?? (rec !== null ? 1 - rec : null));
+      const hasMlPrices = hasNum(m.effAwayMl) && hasNum(m.effHomeMl);
+      const mktHome = hasMlPrices ? numOrNull(m.effNvHome) : null;
+      const mktAway = hasMlPrices ? numOrNull(m.effNvAway) : null;
+      const draw = (!m.missingModelData && m.sport === "soccer" && hasNum(m.mlDrawProb)) ? Number(m.mlDrawProb) : null;
+      const mktDraw = (draw !== null && hasMlPrices) ? numOrNull(m.effNvDraw) : null;
+      return { rec, home, away, draw, mktHome, mktAway, mktDraw };
+    };
+    const spreadView = (m) => {
+      const line = numOrNull(m.effHomeSpread);
+      const modelHome = m.missingModelData ? null : (numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov));
+      const modelAway = m.missingModelData ? null : (numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov));
+      const marketHome = numOrNull(m.spMarketHomeCov);
+      const marketAway = numOrNull(m.spMarketAwayCov);
+      const finalHome = m.missingModelData ? null : numOrNull(m.spHomeCov);
+      const finalAway = m.missingModelData ? null : numOrNull(m.spAwayCov);
+      return { line, modelHome, modelAway, marketHome, marketAway, finalHome, finalAway };
+    };
     if (mlTopEl) {
       const topMls = rows.map(m => {
-        const pA = Number.isFinite(m.mlAwayProb) ? m.mlAwayProb : (Number.isFinite(m.mlRecProb) ? 1 - m.mlRecProb : 0.5);
-        const pH = Number.isFinite(m.mlHomeProb) ? m.mlHomeProb : (Number.isFinite(m.mlRecProb) ? m.mlRecProb : 0.5);
-        const homeFav = pH >= pA;
+        const ml = mlView(m);
+        if (ml.home === null && ml.away === null) return null;
+        const homeFav = ml.home !== null && (ml.away === null || ml.home >= ml.away);
+        const prob = homeFav ? (ml.home ?? ml.away) : (ml.away ?? ml.home);
+        if (!hasNum(prob)) return null;
         return {
           id: m.id, league: m.league, matchup: `${m.away} @ ${m.home}`,
           team: homeFav ? (m.homeFull || m.home) : (m.awayFull || m.away),
           shortTeam: homeFav ? m.home : m.away,
-          prob: Math.max(pA, pH),
+          prob,
+          marketProb: homeFav ? ml.mktHome : ml.mktAway,
           odds: homeFav ? m.effHomeMl : m.effAwayMl,
           drawProb: (m.sport === "soccer" && Number.isFinite(m.mlDrawProb)) ? m.mlDrawProb : null
         };
-      }).sort((a, b) => b.prob - a.prob).slice(0, 6);
-      mlTopEl.innerHTML = topMls.map((x, idx) => `
+      }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      mlTopEl.innerHTML = topMls.length ? topMls.map((x, idx) => `
         <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-sky-500/40 transition tabular-nums">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
             <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(x.league)}</span>
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)} ${x.odds ? `<span class="text-sky-300">(${fmtOdds(x.odds)})</span>` : ""}</div>
-              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""} · Model ${pctText(x.prob)} · Mkt ${pctText(x.marketProb)}</div>
             </div>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.id)}</div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${pctText(x.prob)}</span>${infoBtnGame(x.id)}</div>
         </div>
-      `).join("");
+      `).join("") : `<div class="text-slate-400 py-3 text-center">No active matchups available.</div>`;
     }
     if (spTopEl) {
-      const topSpreads = rows.filter(m => m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) && Number.isFinite(m.spHomeCov) && Number.isFinite(m.spAwayCov))
-        .map(m => {
-          const homeFav = m.spHomeCov >= m.spAwayCov;
-          const line = homeFav ? Number(m.effHomeSpread) : -Number(m.effHomeSpread);
-          return {
-            id: m.id, league: m.league, matchup: `${m.away} @ ${m.home}`,
-            team: homeFav ? m.home : m.away,
-            line,
-            prob: Math.max(m.spHomeCov, m.spAwayCov)
-          };
-        }).sort((a, b) => b.prob - a.prob).slice(0, 6);
+      const topSpreads = rows.map(m => {
+        const sp = spreadView(m);
+        if (sp.line === null) return null;
+        const homeRank = sp.finalHome ?? sp.modelHome ?? sp.marketHome;
+        const awayRank = sp.finalAway ?? sp.modelAway ?? sp.marketAway;
+        if (!hasNum(homeRank) || !hasNum(awayRank)) return null;
+        const homeFav = Number(homeRank) >= Number(awayRank);
+        const line = homeFav ? sp.line : -sp.line;
+        return {
+          id: m.id, league: m.league, matchup: `${m.away} @ ${m.home}`,
+          team: homeFav ? m.home : m.away,
+          line,
+          prob: Math.max(Number(homeRank), Number(awayRank)),
+          modelProb: homeFav ? sp.modelHome : sp.modelAway,
+          marketProb: homeFav ? sp.marketHome : sp.marketAway
+        };
+      }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
       spTopEl.innerHTML = topSpreads.length ? topSpreads.map((x, idx) => `
         <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-indigo-500/40 transition tabular-nums">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -86,14 +119,15 @@
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)} <span class="text-indigo-300">${fmtSpread(x.line)}</span></div>
               <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}</div>
+              <div class="text-[10px] text-slate-400">Model ${pctText(x.modelProb)} · Mkt ${pctText(x.marketProb)}</div>
             </div>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.id)}</div>
+          <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${pctText(x.prob)}</span>${infoBtnGame(x.id)}</div>
         </div>
       `).join("") : `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
     }
     const buildRowHtml = (m) => {
-      const edgeCls = m.bestEdgePct >= 2 ? "text-emerald-400" : (m.bestEdgePct >= 0 ? "text-sky-400" : "text-slate-400");
+      const edgeCls = !hasNum(m.bestEdgePct) ? "text-slate-500" : (m.bestEdgePct >= 2 ? "text-emerald-400" : (m.bestEdgePct >= 0 ? "text-sky-400" : "text-slate-400"));
       const awayBadgeCls = m.awayOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
       const homeBadgeCls = m.homeOuSide === "OVER" ? "text-emerald-400" : "text-rose-400";
       const consensusBpsRaw = Number.isFinite(Number(m.consensusMeta?.dispersionBps))
@@ -112,48 +146,82 @@
           </td>
           <td class="px-3 py-3 tabular-nums">
             ${(() => {
-              const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
-              const pH = m.mlHomeProb ?? m.mlRecProb;
-              const favTeam = pH >= pA ? m.home : m.away;
-              const favProb = Math.max(pA, pH);
-              const hasDraw = m.sport === "soccer" && Number.isFinite(m.mlDrawProb);
+              const ml = mlView(m);
+              if (ml.home === null && ml.away === null) {
+                return `<span class="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-semibold text-slate-400">Model —</span>
+                <div class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(m.away)} Model — · Mkt ${pctText(ml.mktAway)} · ${escapeHtml(m.home)} Model — · Mkt ${pctText(ml.mktHome)}</div>`;
+              }
+              const pH = ml.home, pA = ml.away;
+              const favHome = pH !== null && (pA === null || pH >= pA);
+              const favTeam = favHome ? m.home : m.away;
+              const favProb = favHome ? (pH ?? pA) : (pA ?? pH);
+              const hasDraw = ml.draw !== null;
               return `
-                <span class="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/40">${escapeHtml(favTeam)} ${(favProb * 100).toFixed(1)}% Most Probable</span>
-                <div class="mt-0.5 text-[10px] text-slate-300">${escapeHtml(m.away)} ${(pA * 100).toFixed(1)}%${m.effAwayMl ? ` (${fmtOdds(m.effAwayMl)})` : ""} · ${escapeHtml(m.home)} ${(pH * 100).toFixed(1)}%${m.effHomeMl ? ` (${fmtOdds(m.effHomeMl)})` : ""}</div>
-                ${hasDraw ? `<div class="text-[10px] text-amber-300">Draw Prob: ${(m.mlDrawProb * 100).toFixed(1)}%${m.drawMl ? ` (${fmtOdds(m.drawMl)})` : ""}</div>` : ""}
+                <span class="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/40">${escapeHtml(favTeam)} ${pctText(favProb)} Most Probable</span>
+                <div class="mt-0.5 text-[10px] text-slate-300">${escapeHtml(m.away)} ${pctText(pA)}${m.effAwayMl ? ` (${fmtOdds(m.effAwayMl)})` : ""} · ${escapeHtml(m.home)} ${pctText(pH)}${m.effHomeMl ? ` (${fmtOdds(m.effHomeMl)})` : ""}</div>
+                ${hasDraw ? `<div class="text-[10px] text-amber-300">Draw Prob: ${pctText(ml.draw)}${m.drawMl ? ` (${fmtOdds(m.drawMl)})` : ""}</div>` : ""}
               `;
             })()}
           </td>
           <td class="px-3 py-3 text-right tabular-nums text-[11px]">
-            <div class="${(m.mlAwayProb ?? 0) > (m.mlHomeProb ?? 0) ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.away)} ${((m.mlAwayProb ?? (1 - m.mlRecProb)) * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvAway ?? m.nvAway ?? 0.5) * 100).toFixed(1)}%)</span></div>
-            <div class="${(m.mlHomeProb ?? 0) >= (m.mlAwayProb ?? 0) ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.home)} ${((m.mlHomeProb ?? m.mlRecProb) * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvHome ?? m.nvHome ?? 0.5) * 100).toFixed(1)}%)</span></div>
-            ${m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? `<div class="text-[10px] text-amber-300">Draw ${(m.mlDrawProb * 100).toFixed(1)}% <span class="text-slate-500">(${((m.effNvDraw ?? m.mlDrawProb) * 100).toFixed(1)}%)</span></div>` : ""}
+            ${(() => {
+              const ml = mlView(m);
+              const awayStrong = ml.away !== null && (ml.home === null || ml.away > ml.home);
+              const homeStrong = ml.home !== null && (ml.away === null || ml.home >= ml.away);
+              return `
+                <div class="${awayStrong ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.away)} <span class="text-slate-300">Model ${pctText(ml.away)}</span> <span class="text-slate-500">· Mkt ${pctText(ml.mktAway)}</span></div>
+                <div class="${homeStrong ? "font-semibold text-white" : "text-slate-300"}">${escapeHtml(m.home)} <span class="text-slate-300">Model ${pctText(ml.home)}</span> <span class="text-slate-500">· Mkt ${pctText(ml.mktHome)}</span></div>
+                ${ml.draw !== null ? `<div class="text-[10px] text-amber-300">Draw <span class="text-slate-300">Model ${pctText(ml.draw)}</span> <span class="text-slate-500">· Mkt ${pctText(ml.mktDraw)}</span></div>` : ""}
+              `;
+            })()}
           </td>
           <td class="px-3 py-3 tabular-nums text-[11px]">
-            ${m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) ? `
-            <div class="${m.spAwayCov >= m.spHomeCov ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.away)} ${fmtSpread(-m.effHomeSpread)} <span class="text-slate-300">(${(m.spAwayCov * 100).toFixed(1)}%)</span></div>
-            <div class="${m.spHomeCov > m.spAwayCov ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.home)} ${fmtSpread(m.effHomeSpread)} <span class="text-slate-300">(${(m.spHomeCov * 100).toFixed(1)}%)</span></div>` : '<span class="text-slate-500">—</span>'}
+            ${(() => {
+              const sp = spreadView(m);
+              if (sp.line === null) return '<span class="text-slate-500">—</span>';
+              const awayRank = sp.finalAway ?? sp.modelAway ?? sp.marketAway;
+              const homeRank = sp.finalHome ?? sp.modelHome ?? sp.marketHome;
+              const awayStrong = hasNum(awayRank) && (!hasNum(homeRank) || Number(awayRank) > Number(homeRank));
+              const homeStrong = hasNum(homeRank) && (!hasNum(awayRank) || Number(homeRank) >= Number(awayRank));
+              return `
+                <div class="${awayStrong ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.away)} ${fmtSpread(-sp.line)} <span class="text-slate-300">Model ${pctText(sp.modelAway)}</span> <span class="text-slate-500">· Mkt ${pctText(sp.marketAway)}</span></div>
+                <div class="${homeStrong ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.home)} ${fmtSpread(sp.line)} <span class="text-slate-300">Model ${pctText(sp.modelHome)}</span> <span class="text-slate-500">· Mkt ${pctText(sp.marketHome)}</span></div>`;
+            })()}
           </td>
           <td class="px-3 py-3 tabular-nums">
-            ${m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread)) ? (() => {
-              const homeMostProb = m.spHomeCov >= m.spAwayCov;
+            ${(() => {
+              const sp = spreadView(m);
+              if (sp.line === null) return '<span class="text-xs text-slate-500">No Spread</span>';
+              const homeRank = sp.finalHome ?? sp.modelHome ?? sp.marketHome;
+              const awayRank = sp.finalAway ?? sp.modelAway ?? sp.marketAway;
+              const homeMostProb = hasNum(homeRank) && (!hasNum(awayRank) || Number(homeRank) >= Number(awayRank));
               const mpTeam = homeMostProb ? m.home : m.away;
-              const mpLine = homeMostProb ? Number(m.effHomeSpread) : -Number(m.effHomeSpread);
-              const mpProb = Math.max(m.spHomeCov, m.spAwayCov);
+              const mpLine = homeMostProb ? sp.line : -sp.line;
+              const mpProb = homeMostProb ? homeRank : awayRank;
+              const mpModel = homeMostProb ? sp.modelHome : sp.modelAway;
+              const mpMarket = homeMostProb ? sp.marketHome : sp.marketAway;
               return `
                 <span class="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-300">${escapeHtml(mpTeam)} ${fmtSpread(mpLine)}</span>${m.spEvMethod === "asian_quarter" ? ` <span class="rounded bg-indigo-500/15 px-1 py-0.5 text-[9px] font-bold text-indigo-300" title="Asian quarter-line EV split (half win / half loss settlement)">¼ EV</span>` : ""}
-                <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${(mpProb * 100).toFixed(1)}% Most Probable</div>
+                <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${hasNum(mpProb) ? `${pctText(mpProb)} Most Probable` : "—"}</div>
+                <div class="text-[10px] text-slate-400">Model ${pctText(mpModel)} · Mkt ${pctText(mpMarket)}</div>
               `;
-            })() : '<span class="text-xs text-slate-500">No Spread</span>'}
+            })()}
           </td>
           <td class="px-3 py-3 tabular-nums">
-            ${/^(basketball|football|baseball|hockey|soccer)$/.test(m.sport) ? `
-            ${m.totalIsEstimate
-              ? `<div class="text-[11px] font-semibold text-slate-400">No O/U (${m.sim.mktTotal}) <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30" title="Estimated team/game total (no sportsbook O/U line)">EST</span></div>`
-              : `<div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${m.sim.mktTotal}: ${m.gameOuSide} ${(m.gameOuProb * 100).toFixed(1)}%</div>`}
-            <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide} ${m.impliedAwayTot} (${(m.awayOuProb * 100).toFixed(0)}%) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide} ${m.impliedHomeTot} (${(m.homeOuProb * 100).toFixed(0)}%)</span></div>` : '<span class="text-xs text-slate-500">—</span>'}
+            ${(() => {
+              if (!/^(basketball|football|baseball|hockey|soccer)$/.test(m.sport)) return '<span class="text-xs text-slate-500">—</span>';
+              const totalVal = m.sim?.mktTotal ?? "—";
+              if (m.missingModelData) return `<div class="text-[11px] text-slate-500">No model data</div><div class="text-[10px] text-slate-500">Total O/U ${escapeHtml(String(totalVal))}</div>`;
+              if (m.totalIsEstimate) return `<div class="text-[11px] font-semibold text-slate-400">No O/U (${escapeHtml(String(totalVal))}) <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30" title="Estimated team/game total (no sportsbook O/U line)">EST</span></div>
+                <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide ?? "—"} ${m.impliedAwayTot ?? "—"} (${pctText(m.awayOuProb, 0)}) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide ?? "—"} ${m.impliedHomeTot ?? "—"} (${pctText(m.homeOuProb, 0)})</span></div>`;
+              const gameOuTxt = (hasNum(m.gameOuProb) && m.gameOuSide)
+                ? `<div class="text-[11px] font-bold ${m.gameOuSide === "OVER" ? "text-emerald-300" : "text-rose-300"}">Game O/U ${escapeHtml(String(totalVal))}: ${escapeHtml(String(m.gameOuSide))} ${pctText(m.gameOuProb)}</div>`
+                : `<div class="text-[11px] font-semibold text-slate-400">Game O/U ${escapeHtml(String(totalVal))}: —</div>`;
+              return `${gameOuTxt}
+                <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide ?? "—"} ${m.impliedAwayTot ?? "—"} (${pctText(m.awayOuProb, 0)}) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide ?? "—"} ${m.impliedHomeTot ?? "—"} (${pctText(m.homeOuProb, 0)})</span></div>`;
+            })()}
           </td>
-          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${m.bestEdgePct.toFixed(1)}% <span class="text-[10px] text-slate-400">(${m.bestEv >= 0 ? "+" : ""}${m.bestEv.toFixed(1)}% EV)</span>${m.weakEv ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(m.evQualityLabel || "")}">WEAK EV</span>` : ""}`}</td>
+          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${!hasNum(m.bestEdgePct) || m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${Number(m.bestEdgePct).toFixed(1)}% <span class="text-[10px] text-slate-400">(${hasNum(m.bestEv) ? `${m.bestEv >= 0 ? "+" : ""}${Number(m.bestEv).toFixed(1)}% EV` : "—"})</span>${m.weakEv ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(m.evQualityLabel || "")}">WEAK EV</span>` : ""}`}</td>
           <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-game-id="${escapeHtml(m.id)}" class="btn-explain-market mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this pick? Factor attribution">Why</button></td>
         </tr>
       `;

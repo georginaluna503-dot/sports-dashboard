@@ -566,23 +566,50 @@
     if (state.activeTab !== "markets" && state.activeTab !== "lab") return;
     try {
     if (state.activeTab === "markets") {
+    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const numOrNull = (v) => hasNum(v) ? Number(v) : null;
     const probSlice = markets.slice(0, 10);
     const probLabels = probSlice.map(m => `${m.away}@${m.home}`);
+    const mlProbsFor = (m) => {
+      const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
+      const pH = (m.missingModelData ? null : numOrNull(m.mlHomeProb)) ?? rec;
+      const pA = (m.missingModelData ? null : numOrNull(m.mlAwayProb)) ?? (rec !== null ? 1 - rec : null);
+      return { pH, pA };
+    };
+    const spreadProbsFor = (m) => {
+      const line = numOrNull(m.effHomeSpread);
+      if (line === null || m.missingModelData) return { line: null, pHome: null, pAway: null, modelHome: null, modelAway: null, marketHome: null, marketAway: null };
+      const modelHome = numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov);
+      const modelAway = numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov);
+      const finalHome = numOrNull(m.spHomeCov) ?? modelHome;
+      const finalAway = numOrNull(m.spAwayCov) ?? modelAway;
+      return { line, pHome: finalHome, pAway: finalAway, modelHome, modelAway, marketHome: numOrNull(m.spMarketHomeCov), marketAway: numOrNull(m.spMarketAwayCov) };
+    };
     const winWinnerProbs = probSlice.map(m => {
-      const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
-      const pH = m.mlHomeProb ?? m.mlRecProb;
-      return Number((Math.max(pA, pH) * 100).toFixed(1));
+      const { pH, pA } = mlProbsFor(m);
+      const vals = [pH, pA].filter(v => v !== null && Number.isFinite(v));
+      return vals.length ? Number((Math.max(...vals) * 100).toFixed(1)) : null;
     });
-    const drawProbs = probSlice.map(m => m.sport === "soccer" && Number.isFinite(m.mlDrawProb) ? Number((m.mlDrawProb * 100).toFixed(1)) : 0);
-    const spreadCoverProbs = probSlice.map(m => (m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread))) ? Number((Math.max(m.spHomeCov, m.spAwayCov) * 100).toFixed(1)) : null);
+    const drawProbs = probSlice.map(m => (!m.missingModelData && m.sport === "soccer" && hasNum(m.mlDrawProb)) ? Number((Number(m.mlDrawProb) * 100).toFixed(1)) : null);
+    const spreadCoverProbs = probSlice.map(m => {
+      const sp = spreadProbsFor(m);
+      const vals = [sp.pHome, sp.pAway].filter(v => v !== null && Number.isFinite(v));
+      return vals.length ? Number((Math.max(...vals) * 100).toFixed(1)) : null;
+    });
     const probMeta = probSlice.map(m => {
-      const pA = m.mlAwayProb ?? (1 - m.mlRecProb);
-      const pH = m.mlHomeProb ?? m.mlRecProb;
-      const favTeam = pH >= pA ? m.home : m.away;
-      const hasSp = m.effHomeSpread !== null && m.effHomeSpread !== undefined && Number.isFinite(Number(m.effHomeSpread));
-      const spTeam = hasSp ? (m.spHomeCov >= m.spAwayCov ? m.home : m.away) : "";
-      const spLine = hasSp ? fmtSpread(m.spHomeCov >= m.spAwayCov ? Number(m.effHomeSpread) : -Number(m.effHomeSpread)) : "";
-      return { favTeam, away: m.away, home: m.home, pA: (pA * 100).toFixed(1), pH: (pH * 100).toFixed(1), hasDraw: m.sport === "soccer", spLabel: hasSp ? `${spTeam} ${spLine}` : "No Spread" };
+      const { pH, pA } = mlProbsFor(m);
+      const favHome = pH !== null && (pA === null || pH >= pA);
+      const favTeam = (pH === null && pA === null) ? "—" : (favHome ? m.home : m.away);
+      const sp = spreadProbsFor(m);
+      const spVals = [sp.pHome, sp.pAway].filter(v => v !== null && Number.isFinite(v));
+      const hasSp = sp.line !== null && spVals.length > 0;
+      const spHomeFav = sp.pHome !== null && (sp.pAway === null || sp.pHome >= sp.pAway);
+      const spTeam = hasSp ? (spHomeFav ? m.home : m.away) : "";
+      const spLine = hasSp ? fmtSpread(spHomeFav ? Number(sp.line) : -Number(sp.line)) : "";
+      const spModel = hasSp ? (spHomeFav ? sp.modelHome : sp.modelAway) : null;
+      const spMkt = hasSp ? (spHomeFav ? sp.marketHome : sp.marketAway) : null;
+      const spDetail = hasSp ? `${spModel !== null ? `Model ${(spModel * 100).toFixed(1)}%` : "Model —"} · ${spMkt !== null ? `Mkt ${(spMkt * 100).toFixed(1)}%` : "Mkt —"}` : "";
+      return { favTeam, away: m.away, home: m.home, pA: pA !== null ? (pA * 100).toFixed(1) : "—", pH: pH !== null ? (pH * 100).toFixed(1) : "—", hasDraw: m.sport === "soccer", spLabel: hasSp ? `${spTeam} ${spLine}` : "No Spread", spDetail };
     });
 
     const probCanvas = document.getElementById("chartProbOutcome");
@@ -617,7 +644,7 @@
                     if (!meta) return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
                     if (ctx.datasetIndex === 0) return `More Probable Winner: ${meta.favTeam} (${ctx.parsed.y}%) [${meta.away} ${meta.pA}% vs ${meta.home} ${meta.pH}%]`;
                     if (ctx.datasetIndex === 1) return meta.hasDraw ? `Draw Probability: ${ctx.parsed.y}%` : "Draw Probability: N/A (Non-draw sport)";
-                    return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)`;
+                    return `Most Probable Spread: ${meta.spLabel} (${ctx.parsed.y ?? "—"}%)${meta.spDetail ? ` · ${meta.spDetail}` : ""}`;
                   }
                 }
               }
@@ -630,8 +657,16 @@
     }
 
     const labels = markets.slice(0, 8).map(m => `${m.away}@${m.home}`);
-    const modelProbs = markets.slice(0, 8).map(m => Number((m.mlRecProb * 100).toFixed(1)));
-    const mktProbs = markets.slice(0, 8).map(m => Number((m.mlNoVig * 100).toFixed(1)));
+    const modelProbs = markets.slice(0, 8).map(m => {
+      if (m.missingModelData) return null;
+      const p = numOrNull(m.mlRecProb);
+      return p !== null ? Number((p * 100).toFixed(1)) : null;
+    });
+    const mktProbs = markets.slice(0, 8).map(m => {
+      const hasMlPrices = hasNum(m.effAwayMl) && hasNum(m.effHomeMl);
+      const p = hasMlPrices ? numOrNull(m.mlNoVig) : null;
+      return p !== null ? Number((p * 100).toFixed(1)) : null;
+    });
 
     if (chartModelVsMarket) {
       chartModelVsMarket.data.labels = labels;

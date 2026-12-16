@@ -1849,4 +1849,93 @@ describe("Prop lines and market audit", () => {
     assert.equal(espn.lineShopDeltaCents, 5);
     assert.equal(dk.lineShopDeltaCents, 0);
   });
+
+  it("uses model spread cover probability instead of 50% when spread odds are missing", () => {
+    const { QE } = loadQuantEngine();
+    const marketGame = (overrides = {}) => ({
+      id: "g_spread_no_odds", sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600000, status: "Scheduled", completed: false,
+      homeMl: -190, awayMl: 160, homeSpread: -4.5, overUnder: 225.5,
+      homeSpreadOdds: -110, awaySpreadOdds: -110, ...overrides
+    });
+    const [row] = QE.evaluateAllMatchups([marketGame({ homeSpreadOdds: null, awaySpreadOdds: null })]);
+    assert.equal(row.hasSpreadLine, false);
+    assert.equal(row.effHomeSpread, -4.5);
+    assert.ok(Number.isFinite(row.spModelHomeCov) && Number.isFinite(row.spModelAwayCov), "model spread cover probabilities must be finite without spread odds");
+    assert.ok(Math.abs(row.spModelHomeCov - 0.5) > 1e-6 && Math.abs(row.spModelAwayCov - 0.5) > 1e-6, "missing spread odds must not yield a 50/50 placeholder");
+    assert.ok(Math.abs(row.spModelHomeCov + row.spModelAwayCov - 1) < 1e-6);
+    assert.equal(row.spMarketHomeCov, null);
+    assert.equal(row.spMarketAwayCov, null);
+    assert.equal(row.spHomeCov, row.spModelHomeCov);
+    assert.equal(row.spAwayCov, row.spModelAwayCov);
+    assert.equal(row.spRecNoVig, null);
+    assert.equal(row.spRecLine, null);
+    assert.equal(row.spEv, -99);
+    assert.ok(Math.abs(row.spRecProb - Math.max(row.spModelHomeCov, row.spModelAwayCov)) < 1e-9);
+  });
+
+  it("keeps market distinct from model and avoids a 0.5/0.53 prior when moneyline odds are missing", () => {
+    const { QE } = loadQuantEngine();
+    const g = {
+      id: "g_ml_no_odds", sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600000, status: "Scheduled", completed: false,
+      homeMl: null, awayMl: null, homeSpread: -4.5, overUnder: 225.5,
+      homeSpreadOdds: -110, awaySpreadOdds: -110
+    };
+    const [row] = QE.evaluateAllMatchups([g]);
+    assert.equal(row.hasMlLine, false);
+    assert.equal(row.hasSpreadLine, true);
+    assert.equal(row.effNvHome, null);
+    assert.equal(row.effNvAway, null);
+    assert.equal(row.mlNoVig, null);
+    assert.equal(row.mlEdgePct, null);
+    assert.equal(row.mlEv, -99);
+    assert.ok(Number.isFinite(row.mlHomeProb) && Number.isFinite(row.mlAwayProb));
+    assert.ok(Math.abs(row.mlHomeProb + row.mlAwayProb - 1) < 1e-6);
+    assert.ok(Math.abs(row.mlHomeProb - 0.5) > 1e-6, "missing ML odds must not produce a 50/50 model probability");
+    assert.ok(Math.abs(row.mlHomeProb - row.sim.modelOnlyProbHome) < 1e-9, "missing ML odds must keep the pure model probability");
+    assert.ok(Number.isFinite(row.spMarketHomeCov) && Number.isFinite(row.spMarketAwayCov), "available spread odds must still provide market probabilities");
+    assert.ok(Number.isFinite(row.spModelHomeCov) && Number.isFinite(row.spModelAwayCov), "spread model probabilities must stay separate from market values");
+  });
+
+  it("returns null game total probabilities when O/U is missing and keeps spread-implied team totals", () => {
+    const { QE } = loadQuantEngine();
+    const g = {
+      id: "g_ou_missing", sport: "basketball", league: "NBA",
+      away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
+      startTimestamp: Date.now() + 3600000, status: "Scheduled", completed: false,
+      homeMl: -190, awayMl: 160, homeSpread: -4.5, overUnder: null,
+      homeSpreadOdds: null, awaySpreadOdds: null
+    };
+    const [row] = QE.evaluateAllMatchups([g]);
+    assert.equal(row.hasGameOu, false);
+    assert.equal(row.totalIsEstimate, true);
+    assert.equal(row.gameOuProb, null);
+    assert.equal(row.gameOverProb, null);
+    assert.equal(row.gameUnderProb, null);
+    assert.equal(row.gameOuSide, null);
+    assert.ok(row.impliedHomeTot > row.impliedAwayTot, "team totals must still use the spread line when spread odds are missing");
+    assert.ok(Math.abs((row.impliedHomeTot - row.impliedAwayTot) - 4.5) < 0.2);
+  });
+
+  it("does not carry model spread probabilities when matchup data is missing", () => {
+    const { QE } = loadQuantEngine();
+    const g = {
+      id: "g_missing_model", sport: "basketball", league: "NBA",
+      away: "TBD", awayFull: "TBD", home: "TBD", homeFull: "TBD",
+      startTimestamp: Date.now() + 3600000, status: "Scheduled", completed: false,
+      homeMl: null, awayMl: null, homeSpread: -4.5, overUnder: null,
+      homeSpreadOdds: null, awaySpreadOdds: null
+    };
+    const [row] = QE.evaluateAllMatchups([g]);
+    assert.equal(row.missingModelData, true);
+    assert.equal(row.spModelHomeCov, null);
+    assert.equal(row.spModelAwayCov, null);
+    assert.equal(row.spHomeCov, null);
+    assert.equal(row.spAwayCov, null);
+    assert.equal(row.spRecLine, null);
+    assert.equal(row.bestEdgePct, -99);
+  });
 });

@@ -468,7 +468,7 @@
       ? evalRes
       : (Array.isArray(evalRes?.evaluatedPlayers) && evalRes.evaluatedPlayers.length
         ? evalRes.evaluatedPlayers
-        : (activeTour.players || []).map((pl, idx) => ({ ...pl, winProbPct: 0, top5ProbPct: 0, top10ProbPct: 0, makeCutProbPct: 50, projToParDisplay: pl.toParDisplay || "E", projSgRound: 0, fairWinOdds: null, pos: pl.pos || String(idx + 1) })));
+        : (activeTour.players || []).map((pl, idx) => ({ ...pl, winProbPct: null, top5ProbPct: null, top10ProbPct: null, makeCutProbPct: null, projToParDisplay: pl.toParDisplay || "E", projSgRound: null, fairWinOdds: null, pos: pl.pos || String(idx + 1) })));
 
     const gq = (state.golfSearch || "").trim().toLowerCase();
     const sortBy = state.golfSort || "winProb";
@@ -499,11 +499,11 @@
           <td class="px-2.5 py-2 text-right tabular-nums text-slate-300">${rds[2] ?? "—"}</td>
           <td class="px-2.5 py-2 text-right tabular-nums text-slate-300">${rds[3] ?? "—"}</td>
           <td class="px-2.5 py-2 text-right font-semibold tabular-nums text-sky-300">${escapeHtml(r.projToParDisplay || "E")}</td>
-          <td class="px-2.5 py-2 text-right tabular-nums ${(r.projSgRound || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}">${(r.projSgRound || 0) >= 0 ? "+" : ""}${(r.projSgRound || 0).toFixed(2)}</td>
-          <td class="px-2.5 py-2 text-right tabular-nums text-slate-200">${(r.makeCutProbPct || 0).toFixed(1)}%</td>
-          <td class="px-2.5 py-2 text-right tabular-nums text-slate-200">${(r.top10ProbPct || 0).toFixed(1)}%</td>
-          <td class="px-2.5 py-2 text-right tabular-nums text-sky-300">${(r.top5ProbPct || 0).toFixed(1)}%</td>
-          <td class="px-2.5 py-2 text-right font-bold tabular-nums text-emerald-400">${(r.winProbPct || 0).toFixed(1)}%</td>
+          <td class="px-2.5 py-2 text-right tabular-nums ${(Number(r.projSgRound) || 0) >= 0 ? "text-emerald-400" : "text-rose-400"}">${r.projSgRound !== null && r.projSgRound !== undefined && r.projSgRound !== "" && Number.isFinite(Number(r.projSgRound)) ? `${Number(r.projSgRound) >= 0 ? "+" : ""}${Number(r.projSgRound).toFixed(2)}` : "—"}</td>
+          <td class="px-2.5 py-2 text-right tabular-nums text-slate-200">${r.makeCutProbPct !== null && r.makeCutProbPct !== undefined && Number.isFinite(Number(r.makeCutProbPct)) ? `${Number(r.makeCutProbPct).toFixed(1)}%` : "—"}</td>
+          <td class="px-2.5 py-2 text-right tabular-nums text-slate-200">${r.top10ProbPct !== null && r.top10ProbPct !== undefined && Number.isFinite(Number(r.top10ProbPct)) ? `${Number(r.top10ProbPct).toFixed(1)}%` : "—"}</td>
+          <td class="px-2.5 py-2 text-right tabular-nums text-sky-300">${r.top5ProbPct !== null && r.top5ProbPct !== undefined && Number.isFinite(Number(r.top5ProbPct)) ? `${Number(r.top5ProbPct).toFixed(1)}%` : "—"}</td>
+          <td class="px-2.5 py-2 text-right font-bold tabular-nums text-emerald-400">${r.winProbPct !== null && r.winProbPct !== undefined && Number.isFinite(Number(r.winProbPct)) ? `${Number(r.winProbPct).toFixed(1)}%` : "—"}</td>
           <td class="px-3 py-2 text-right tabular-nums text-slate-300">${fmtOdds(r.fairWinOdds)}</td>
         </tr>`;
     }).join("");

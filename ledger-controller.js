@@ -552,7 +552,7 @@
         odds,
         sourceQuoteAt: Number(p.sourceQuoteAt),
         fairOdds: p.fairOdds ?? null,
-        modelProb: Number((p.chosenProb ?? 0.5).toFixed(4)),
+        modelProb: (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? Number(Number(p.chosenProb).toFixed(4)) : null,
         evPct: (p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct))) ? Number(Number(p.evPct).toFixed(2)) : null,
         stakeUnits: Number(stake.toFixed(2)),
         sportsbook: p.sportsbook || "ESPN BET",

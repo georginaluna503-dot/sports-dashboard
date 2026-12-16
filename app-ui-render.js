@@ -127,6 +127,12 @@
     // Evaluate watchlist alerts and dispatch notifications on every dashboard render,
     // not only when the Intelligence tab is open.
     try { window.AppUiIntel?.syncWatchlistAlerts?.(); } catch (_) {}
+    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const mlProbVal = (m) => {
+      const pH = hasNum(m.mlHomeProb) ? Number(m.mlHomeProb) : (hasNum(m.mlRecProb) ? Number(m.mlRecProb) : null);
+      const pA = hasNum(m.mlAwayProb) ? Number(m.mlAwayProb) : (hasNum(m.mlRecProb) ? 1 - Number(m.mlRecProb) : null);
+      return Math.max(pH ?? -1, pA ?? -1);
+    };
     const filteredMarkets = evaluatedMarkets.filter(m => {
       if (state.sportCat !== "all" && m.sport !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
@@ -136,7 +142,7 @@
       if (ouF === "TEAM_REC" && Math.max(m.homeOuProb, m.awayOuProb) < 0.55) return false;
       if (ouF === "TEAM_OVER" && m.homeOuSide !== "OVER" && m.awayOuSide !== "OVER") return false;
       if (ouF === "TEAM_UNDER" && m.homeOuSide !== "UNDER" && m.awayOuSide !== "UNDER") return false;
-      if (ouF === "GAME_REC" && m.gameOuProb < 0.55) return false;
+      if (ouF === "GAME_REC" && !(hasNum(m.gameOuProb) && Number(m.gameOuProb) >= 0.55)) return false;
       if (state.filters.marketSearch && state.filters.marketSearch.trim()) {
         const tokens = state.filters.marketSearch.trim().toLowerCase().split(/\s+/);
         const hay = `${m.away} ${m.awayFull} ${m.home} ${m.homeFull} ${m.league} ${m.espnLeague || ""} ${m.sport} ${SPORT_CONFIG[m.sport]?.label || ""} ${m.bookName || ""} ${m.mlRecTeam || ""} ${m.spRecTeam || ""}`.toLowerCase();
@@ -149,17 +155,17 @@
       const dir = mSort.dir === "asc" ? 1 : -1;
       if (mSort.col === "matchup") return dir * `${a.awayFull || a.away}@${a.homeFull || a.home}`.localeCompare(`${b.awayFull || b.away}@${b.homeFull || b.home}`);
       if (mSort.col === "projTotal") return dir * ((a.sim.simAwayScore + a.sim.simHomeScore) - (b.sim.simAwayScore + b.sim.simHomeScore));
-      if (mSort.col === "mlOdds") return dir * (Math.max(a.mlHomeProb ?? a.mlRecProb, a.mlAwayProb ?? (1 - a.mlRecProb)) - Math.max(b.mlHomeProb ?? b.mlRecProb, b.mlAwayProb ?? (1 - b.mlRecProb)));
-      if (mSort.col === "mlProb") return dir * (Math.max(a.mlHomeProb ?? a.mlRecProb, a.mlAwayProb ?? (1 - a.mlRecProb)) - Math.max(b.mlHomeProb ?? b.mlRecProb, b.mlAwayProb ?? (1 - b.mlRecProb)));
+      if (mSort.col === "mlOdds") return dir * (mlProbVal(a) - mlProbVal(b));
+      if (mSort.col === "mlProb") return dir * (mlProbVal(a) - mlProbVal(b));
       if (mSort.col === "spread") return cmpNullableNum(a.effHomeSpread, b.effHomeSpread, dir);
       if (mSort.col === "spProb") return dir * (Math.max(a.spHomeCov ?? 0, a.spAwayCov ?? 0) - Math.max(b.spHomeCov ?? 0, b.spAwayCov ?? 0));
-      if (mSort.col === "ouProb") return dir * (Math.max(a.awayOuProb, a.homeOuProb) - Math.max(b.awayOuProb, b.homeOuProb));
+      if (mSort.col === "ouProb") return dir * (Math.max(a.awayOuProb ?? 0, a.homeOuProb ?? 0) - Math.max(b.awayOuProb ?? 0, b.homeOuProb ?? 0));
       if (mSort.col === "kelly") return dir * (a.bestKelly - b.bestKelly);
       if (mSort.col === "edge") return dir * (a.bestEdgePct - b.bestEdgePct);
       const mode = state.filters.sortMarkets;
       if (mode === "EDGE_DESC") return b.bestEdgePct - a.bestEdgePct;
       if (mode === "KELLY_DESC") return b.bestKelly - a.bestKelly;
-      if (mode === "OU_PROB_DESC") return Math.max(b.gameOuProb, b.homeOuProb, b.awayOuProb) - Math.max(a.gameOuProb, a.homeOuProb, a.awayOuProb);
+      if (mode === "OU_PROB_DESC") return Math.max(b.gameOuProb ?? 0, b.homeOuProb ?? 0, b.awayOuProb ?? 0) - Math.max(a.gameOuProb ?? 0, a.homeOuProb ?? 0, a.awayOuProb ?? 0);
       if (mode === "TIME_ASC") return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
       if (mode === "TIME_DESC") return (getGameTimeMs(b, 0) - getGameTimeMs(a, 0)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
       if (mode === "ML_ODDS_ASC") return cmpNullableOdds(a.mlRecOdds, b.mlRecOdds, 1);

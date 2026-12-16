@@ -1042,4 +1042,63 @@ describe("UI & HTML Regression Suite", () => {
     const core = fs.readFileSync(path.join(__dirname, "..", "app-ui-events-core.js"), "utf8");
     assert.ok(core.includes("addEventListener(\"keydown\""), "Expected keyboard sort handling");
   });
+
+  it("shows model and market spread probabilities and dashes instead of 50% placeholders", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    const baseRow = {
+      sport: "basketball", league: "NBA", away: "LAL", home: "BOS", awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics",
+      gameDateTime: "Sat, Dec 12 · 7:00 PM", bookName: "ESPN BET", allOdds: [{}], sim: { mktTotal: 224.5 },
+      totalIsEstimate: true, missingModelData: false,
+      mlHomeProb: 0.61, mlAwayProb: 0.39, mlRecProb: 0.61, effHomeMl: -180, effAwayMl: 155, effNvHome: 0.62, effNvAway: 0.38,
+      effHomeSpread: -4.5, spModelHomeCov: 0.436, spModelAwayCov: 0.564, spMarketHomeCov: null, spMarketAwayCov: null, spHomeCov: 0.436, spAwayCov: 0.564,
+      gameOuSide: null, gameOuProb: null, awayOuSide: "OVER", homeOuSide: "OVER", impliedAwayTot: 110.5, impliedHomeTot: 115.0, awayOuProb: 0.52, homeOuProb: 0.55,
+      bestEdgePct: 4.2, bestEv: 6.1, bestKelly: 1.2
+    };
+    AR.renderMarketsTable([
+      { ...baseRow, id: "g_sp_model" },
+      {
+        id: "g_no_prob", sport: "basketball", league: "NBA", away: "TBD", home: "TBD", awayFull: "TBD", homeFull: "TBD",
+        gameDateTime: "Sat, Dec 12 · 9:00 PM", bookName: "ESPN BET", allOdds: [{}], sim: { mktTotal: 220.0 },
+        totalIsEstimate: false, missingModelData: true,
+        mlHomeProb: 0.5, mlAwayProb: 0.5, mlRecProb: 0.5, effHomeMl: null, effAwayMl: null, effNvHome: 0.5, effNvAway: 0.5,
+        effHomeSpread: null, spHomeCov: 0.5, spAwayCov: 0.5, gameOuSide: "OVER", gameOuProb: 0.5,
+        awayOuSide: "OVER", homeOuSide: "OVER", impliedAwayTot: 110.0, impliedHomeTot: 110.0, awayOuProb: 0.5, homeOuProb: 0.5,
+        bestEdgePct: -99, bestEv: -99, bestKelly: 0
+      }
+    ]);
+    const html = getEl("marketsTableBody").innerHTML;
+    const topSp = getEl("topProbableSpreadsBody").innerHTML;
+    assert.ok(html.includes("Model 43.6%") && html.includes("Model 56.4%"), "Spread cells must show model cover probabilities without spread odds");
+    assert.ok(html.includes("Mkt —"), "Missing market spread probability must show a dash");
+    assert.ok(topSp.includes("Model 56.4%") && topSp.includes("Mkt —"), "Top spread card must show model and missing market values");
+    assert.ok(!html.includes("50.0%"), "Missing odds/data must not render placeholder 50.0%");
+    assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+
+    AR.renderMarketsTable([{ ...baseRow, id: "g_ml_model_only", effHomeMl: null, effAwayMl: null, effNvHome: null, effNvAway: null, mlHomeProb: 0.57, mlAwayProb: 0.43, mlRecProb: 0.57, spModelHomeCov: 0.58, spModelAwayCov: 0.42, spMarketHomeCov: null, spMarketAwayCov: null, spHomeCov: 0.58, spAwayCov: 0.42, gameOuProb: 0.54, awayOuProb: 0.53, homeOuProb: 0.56 }]);
+    const mlHtml = getEl("marketsTableBody").innerHTML;
+    assert.ok(mlHtml.includes("Model 57.0%") && mlHtml.includes("Model 43.0%"));
+    assert.ok(mlHtml.includes("Mkt —"), "Missing ML market probability must show a dash");
+    assert.ok(!mlHtml.includes("50.0%"), "Missing ML odds must not fall back to 50.0%");
+    assert.ok(!mlHtml.includes("NaN") && !mlHtml.includes("undefined"));
+  });
+
+  it("renders BetBetter spreads with model and market values and no 50% missing hit-rate fallback", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderBetBetterPage([{
+      id: "g_bb_sp", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics",
+      gameDateTime: "Sat, Dec 12 · 7:00 PM", bookName: "ESPN BET", allOdds: [{}],
+      sim: { simAwayScore: 110, simHomeScore: 115, mktTotal: 225.5 }, totalIsEstimate: true, missingModelData: false,
+      awayMl: null, homeMl: null, mlHomeProb: 0.61, mlAwayProb: 0.39, mlRecProb: 0.61, mlRecTeam: "BOS", mlRecSide: "HOME", mlRecOdds: -180,
+      effNvHome: null, effNvAway: null, mlNoVig: null, mlEdgePct: null, mlEv: -99, mlKelly: 0,
+      effHomeSpread: -4.5, spModelHomeCov: 0.436, spModelAwayCov: 0.564, spMarketHomeCov: null, spMarketAwayCov: null, spHomeCov: 0.436, spAwayCov: 0.564,
+      spRecTeam: "LAL", spRecLine: null, spRecProb: 0.564, spRecNoVig: null, spEv: -99,
+      gameOuSide: null, gameOuProb: null, awayOuSide: "OVER", homeOuSide: "OVER", impliedAwayTot: 110.5, impliedHomeTot: 115.0, awayOuProb: 0.52, homeOuProb: 0.55,
+      bestEdgePct: -99, bestEv: -99, bestKelly: 0
+    }]);
+    const html = getEl("betBetterPredBody").innerHTML;
+    assert.ok(html.includes("Model 56.4%") && html.includes("Mkt —"), "BetBetter spread must show model and dash for missing market");
+    assert.ok(!html.includes("50.0%"), "Missing hit rate or odds must not show 50.0%");
+    assert.equal(getEl("bbKpiHitRate").textContent, "—", "Missing hit rate must be neutral, not 0% or 50%");
+    assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+  });
 });
