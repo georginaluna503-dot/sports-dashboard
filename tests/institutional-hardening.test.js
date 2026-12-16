@@ -149,6 +149,47 @@ describe("Institutional Hardening Regression Tests", () => {
     assert.equal(ignored[0].portfolioKellyPct, full[0].portfolioKellyPct);
   });
 
+  it("shares gross-exposure policy and open-position normalization with displays", () => {
+    const optimizer = makeOptimizer();
+    assert.equal(optimizer.DEFAULT_MAX_GROSS_EXPOSURE, 0.25);
+    assert.equal(optimizer.HALT_RESIDUAL_THRESHOLD, 0.001);
+    assert.deepEqual(optimizer.normalizeOpenPosition({ stakeUnits: 2.5 }), { stakeFraction: 0.025 });
+    assert.deepEqual(optimizer.normalizeOpenPosition({ portfolioKellyPct: 2.5 }), { stakeFraction: 0.025 });
+    assert.deepEqual(optimizer.normalizeOpenPosition({ stakeFraction: 0.025 }), { stakeFraction: 0.025 });
+    assert.deepEqual(optimizer.normalizeOpenPosition({}), { stakeFraction: 0.01 });
+    assert.equal(optimizer.normalizeOpenPosition({ stakeUnits: 0 }), null);
+    assert.ok(Math.abs(optimizer.sumOpenExposure([
+      { stakeUnits: 2.5 }, { stakeFraction: 0.025 }, null, { stakeUnits: -1 }
+    ]) - 0.05) < 1e-12);
+
+    const { QE } = loadEngine({
+      betLedger: [{ id: "open-unit", status: "OPEN", stakeUnits: 2.5 }]
+    });
+    const policy = QE.getPortfolioRiskPolicy();
+    assert.equal(policy.maxGrossExposure, 0.25);
+    assert.equal(policy.haltResidualThreshold, 0.001);
+    assert.equal(QE.normalizeOpenPosition({ stakeUnits: 2.5 }).stakeFraction, 0.025);
+    assert.equal(QE.openPositionsFromLedger([
+      { id: "open-unit", status: "OPEN", stakeUnits: 2.5 }
+    ])[0].stakeFraction, 0.025);
+  });
+
+  it("caps a game cluster after the global projection without double scaling", () => {
+    const optimizer = makeOptimizer();
+    const bets = [
+      { ...baseBet, id: "g1-a", player: "Player A", market: "PTS", side: "OVER" },
+      { ...baseBet, id: "g1-b", player: "Player B", market: "REB", side: "OVER" },
+      { ...baseBet, id: "g2-a", gameId: "g2", player: "Player C", market: "PTS", side: "OVER" }
+    ];
+    const res = optimizer.solvePortfolioKelly(bets, 0.25, 0.25);
+    assert.equal(res.length, 3);
+    const gameOnePct = res.slice(0, 2).reduce((sum, b) => sum + b.portfolioKellyPct, 0);
+    assert.ok(gameOnePct > 0 && gameOnePct <= 12.0001, `Game cap must hold, got ${gameOnePct}%`);
+    assert.ok(res.qpMeta.maxGameExposurePct <= 12);
+    const totalPct = res.reduce((sum, b) => sum + b.portfolioKellyPct, 0);
+    assert.ok(totalPct <= 25.0001, `Gross cap must hold, got ${totalPct}%`);
+  });
+
   it("derives open portfolio exposure from OPEN ledger rows and ignores settled rows", () => {
     const halted = loadEngine({
       betLedger: Array.from({ length: 10 }, (_, i) => ({

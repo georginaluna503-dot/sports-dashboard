@@ -220,12 +220,14 @@
   }
   const { jacobiEigenSymmetric, projectCorrelationToPSD, projectCappedSimplex } = _BET;
   let _kellyOpt = null;
+  let _kellyOptModule = null;
   function getKellyOptimizer() {
     if (_kellyOpt) return _kellyOpt;
     let mod = (typeof window !== "undefined" && window.KellyOptimizer) ? window.KellyOptimizer : ((typeof globalThis !== "undefined" && globalThis.KellyOptimizer) ? globalThis.KellyOptimizer : null);
     if (!mod && typeof require === "function") {
       try { mod = require("./kelly-optimizer.js"); } catch (_) {}
     }
+    if (mod) _kellyOptModule = mod;
     if (mod && typeof mod.createKellyOptimizer === "function") {
       _kellyOpt = mod.createKellyOptimizer({
         canonicalPlayerKey,
@@ -235,6 +237,22 @@
       });
     }
     return _kellyOpt;
+  }
+  function getPortfolioRiskPolicy() {
+    const opt = getKellyOptimizer();
+    const mod = _kellyOptModule;
+    const capRaw = Number(opt?.DEFAULT_MAX_GROSS_EXPOSURE ?? mod?.DEFAULT_MAX_GROSS_EXPOSURE);
+    const haltRaw = Number(opt?.HALT_RESIDUAL_THRESHOLD ?? mod?.HALT_RESIDUAL_THRESHOLD);
+    return {
+      maxGrossExposure: Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0.25,
+      haltResidualThreshold: Number.isFinite(haltRaw) && haltRaw >= 0 ? haltRaw : 0.001
+    };
+  }
+  function normalizeOpenPosition(entry) {
+    const opt = getKellyOptimizer();
+    if (opt && typeof opt.normalizeOpenPosition === "function") return opt.normalizeOpenPosition(entry);
+    if (_kellyOptModule && typeof _kellyOptModule.normalizeOpenPosition === "function") return _kellyOptModule.normalizeOpenPosition(entry);
+    return null;
   }
   function estimateBetCorrelation(a, b) {
     const opt = getKellyOptimizer();
@@ -286,32 +304,17 @@
     return (Array.isArray(ledgerEntries) ? ledgerEntries : [])
       .filter(b => b && typeof b === "object" && String(b.status || "OPEN").toUpperCase() === "OPEN")
       .map(b => {
-        const frac = Number(b.stakeFraction);
-        const pct = Number(b.portfolioKellyPct);
-        const units = Number(b.stakeUnits);
-        if (b.stakeFraction !== null && b.stakeFraction !== undefined && b.stakeFraction !== "" &&
-            Number.isFinite(frac) && frac > 0) {
-          return { id: b.id, gameId: b.gameId, stakeFraction: frac };
-        }
-        if (b.portfolioKellyPct !== null && b.portfolioKellyPct !== undefined && b.portfolioKellyPct !== "" &&
-            Number.isFinite(pct) && pct > 0) {
-          return { id: b.id, gameId: b.gameId, stakeFraction: pct / 100 };
-        }
-        if (b.stakeUnits !== null && b.stakeUnits !== undefined && b.stakeUnits !== "" &&
-            Number.isFinite(units) && units > 0) {
-          // Dashboard ledger units are percentage points of bankroll (1u = 1%).
-          return { id: b.id, gameId: b.gameId, stakeFraction: units / 100 };
-        }
-        const hasAnyStake = [b.stakeFraction, b.portfolioKellyPct, b.stakeUnits]
-          .some(v => v !== null && v !== undefined && v !== "");
-        // The Ledger renders a missing stake as 1.00u; keep sizing consistent.
-        return hasAnyStake ? null : { id: b.id, gameId: b.gameId, stakeFraction: 0.01 };
+        const normalized = normalizeOpenPosition(b);
+        return normalized ? { id: b.id, gameId: b.gameId, stakeFraction: normalized.stakeFraction } : null;
       })
       .filter(Boolean);
   }
-  function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = state.settings.kellyMult, optionsOrLedger = null) {
+  function solvePortfolioKelly(bets = [], maxGrossExposure = null, mult = state.settings.kellyMult, optionsOrLedger = null) {
     const opt = getKellyOptimizer();
     if (!opt) return [];
+    if (maxGrossExposure === null || maxGrossExposure === undefined || maxGrossExposure === "") {
+      maxGrossExposure = getPortfolioRiskPolicy().maxGrossExposure;
+    }
     let ledgerFeedback = null;
     let openPositions = null;
     let ledgerRows = state.betLedger;
@@ -834,6 +837,8 @@
     version: "1.7.0-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
+    getPortfolioRiskPolicy,
+    normalizeOpenPosition,
     configure,
     InDashboardUpgrades: InDashboardUpgradesBridge,
     evalExactDiscretePropLine,

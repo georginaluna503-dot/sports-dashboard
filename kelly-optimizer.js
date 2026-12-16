@@ -4,7 +4,37 @@
 
   const LW_SHRINK = 0.85;
   const MACRO_SP_CORR = Number((0.04 * LW_SHRINK).toFixed(4));
+  const DEFAULT_MAX_GROSS_EXPOSURE = 0.25;
+  const HALT_RESIDUAL_THRESHOLD = 0.001;
+  const DEFAULT_MAX_GAME_EXPOSURE = 0.12;
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function normalizeOpenPosition(op) {
+    if (!op || typeof op !== "object") return null;
+    let stake = 0;
+    const fracRaw = op.stakeFraction;
+    const pctRaw = op.portfolioKellyPct;
+    const unitsRaw = op.stakeUnits;
+    if (fracRaw !== null && fracRaw !== undefined && fracRaw !== "" && Number.isFinite(Number(fracRaw)) && Number(fracRaw) > 0) {
+      stake = Number(fracRaw);
+    } else if (pctRaw !== null && pctRaw !== undefined && pctRaw !== "" && Number.isFinite(Number(pctRaw)) && Number(pctRaw) > 0) {
+      stake = Number(pctRaw) / 100;
+    } else if (unitsRaw !== null && unitsRaw !== undefined && unitsRaw !== "" && Number.isFinite(Number(unitsRaw)) && Number(unitsRaw) > 0) {
+      // Dashboard ledger units are percentage points of bankroll (1u = 1%).
+      stake = Number(unitsRaw) / 100;
+    }
+    const hasAnyStake = [fracRaw, pctRaw, unitsRaw].some(v => v !== null && v !== undefined && v !== "");
+    // The Ledger renders a missing stake as 1.00u; keep sizing consistent.
+    if (!hasAnyStake) stake = 0.01;
+    return Number.isFinite(stake) && stake > 0 ? { stakeFraction: stake } : null;
+  }
+  function sumOpenExposure(openPositions) {
+    let total = 0;
+    for (const op of (Array.isArray(openPositions) ? openPositions : [])) {
+      const normalized = normalizeOpenPosition(op);
+      if (normalized) total += normalized.stakeFraction;
+    }
+    return total;
+  }
   function clampProb(p) { return clamp(p, 0.01, 0.99); }
   function decimalFromAmerican(odds) {
     if (odds === null || odds === undefined || odds === "") return null;
@@ -96,7 +126,7 @@
       return null;
     }
 
-    function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = 0.25, options = {}) {
+    function solvePortfolioKelly(bets = [], maxGrossExposure = DEFAULT_MAX_GROSS_EXPOSURE, mult = 0.25, options = {}) {
       // DEVELOPER: reject malformed controls before constructing covariance.
       if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(maxGrossExposure) || maxGrossExposure <= 0) return [];
       mult = Math.min(1, mult); maxGrossExposure = Math.min(1, maxGrossExposure);
@@ -115,27 +145,9 @@
       // INSTITUTIONAL: Open-position-aware gross exposure adjustment.
       // Existing open positions consume the gross cap before new bets are sized.
       const openPositions = Array.isArray(options?.openPositions) ? options.openPositions : [];
-      let openExposure = 0;
-      for (const op of openPositions) {
-        if (!op || typeof op !== "object") continue;
-        let stake = 0;
-        const fracRaw = op.stakeFraction;
-        const pctRaw = op.portfolioKellyPct;
-        const unitsRaw = op.stakeUnits;
-        if (fracRaw !== null && fracRaw !== undefined && fracRaw !== "" && Number.isFinite(Number(fracRaw)) && Number(fracRaw) > 0) {
-          stake = Number(fracRaw);
-        } else if (pctRaw !== null && pctRaw !== undefined && pctRaw !== "" && Number.isFinite(Number(pctRaw)) && Number(pctRaw) > 0) {
-          stake = Number(pctRaw) / 100;
-        } else if (unitsRaw !== null && unitsRaw !== undefined && unitsRaw !== "" && Number.isFinite(Number(unitsRaw)) && Number(unitsRaw) > 0) {
-          // Dashboard ledger units are percentage points of bankroll (1u = 1%).
-          stake = Number(unitsRaw) / 100;
-        }
-        const hasAnyStake = [fracRaw, pctRaw, unitsRaw].some(v => v !== null && v !== undefined && v !== "");
-        if (!hasAnyStake) stake = 0.01;
-        if (Number.isFinite(stake) && stake > 0) openExposure += stake;
-      }
+      const openExposure = sumOpenExposure(openPositions);
       const effectiveMaxGrossExposure = Math.max(0, maxGrossExposure - openExposure);
-      if (effectiveMaxGrossExposure <= 0.001) {
+      if (effectiveMaxGrossExposure <= HALT_RESIDUAL_THRESHOLD) {
         const halted = active.map(b => ({
           ...b,
           portfolioKellyPct: 0,
@@ -203,7 +215,7 @@
       const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
 
       const riskScale = 1 / Math.max(0.05, Number(mult) || 0.25);
-      const maxGameExposure = Math.min(effectiveMaxGrossExposure, 0.12);
+      const maxGameExposure = Math.min(effectiveMaxGrossExposure, DEFAULT_MAX_GAME_EXPOSURE);
       const sportKey = (b) => String(b.sport || "other").toLowerCase();
       const gameKey = (b) => JSON.stringify([sportKey(b), String(b.gameId)]);
       const gameBuckets = new Map();
@@ -211,8 +223,9 @@
       for (let i = 0; i < n; i++) {
         const gid = active[i].gameId;
         if (!gid) { singletonIndices.push(i); continue; }
-        if (!gameBuckets.has(gid)) gameBuckets.set(gid, []);
-        gameBuckets.get(gid).push(i);
+        const gk = gameKey(active[i]);
+        if (!gameBuckets.has(gk)) gameBuckets.set(gk, []);
+        gameBuckets.get(gk).push(i);
       }
 
       const psdBlocks = [];
@@ -361,6 +374,19 @@
         }
       }
 
+      // Final invariant: never let a game cluster exceed its cap after the
+      // global capped-simplex projection. Scaling down preserves the gross cap.
+      let gameCapScaled = 0;
+      for (const bucket of gameBuckets.values()) {
+        let gameTotal = 0;
+        for (const i of bucket) gameTotal += f[i];
+        if (gameTotal > maxGameExposure && gameTotal > 0) {
+          const scale = maxGameExposure / gameTotal;
+          for (const i of bucket) f[i] *= scale;
+          gameCapScaled++;
+        }
+      }
+
       let portExpRet = 0, portVar = 0;
       for (let i = 0; i < n; i++) portExpRet += f[i] * mu[i];
       for (let k = 0; k < singletonIndices.length; k++) {
@@ -416,6 +442,8 @@
           crossGameVariance,
           openExposurePct: Number((openExposure * 100).toFixed(4)),
           effectiveMaxGrossExposurePct: Number((effectiveMaxGrossExposure * 100).toFixed(4)),
+          maxGameExposurePct: Number((maxGameExposure * 100).toFixed(4)),
+          gameCapScaled,
           allocationHalted: false,
           unknownQuoteAgePolicy: "maximum-existing-haircut",
           ledgerFeedbackApplied: Boolean(ledgerFeedback),
@@ -426,10 +454,25 @@
       return out;
     }
 
-    return { estimateBetCorrelation, solvePortfolioKelly };
+    return {
+      estimateBetCorrelation,
+      solvePortfolioKelly,
+      normalizeOpenPosition,
+      sumOpenExposure,
+      DEFAULT_MAX_GROSS_EXPOSURE,
+      HALT_RESIDUAL_THRESHOLD,
+      DEFAULT_MAX_GAME_EXPOSURE
+    };
   }
 
-  const api = { createKellyOptimizer };
+  const api = {
+    createKellyOptimizer,
+    DEFAULT_MAX_GROSS_EXPOSURE,
+    HALT_RESIDUAL_THRESHOLD,
+    DEFAULT_MAX_GAME_EXPOSURE,
+    normalizeOpenPosition,
+    sumOpenExposure
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.KellyOptimizer = api;
 })(typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));

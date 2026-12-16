@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, renderPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
   const _CAL = calibration;
   let _nodeAuditApi = null;
   try {
@@ -88,9 +88,11 @@
       bt = runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
       if (bt.totalGames > 0) state.backtestResults = bt;
     }
-    const risk = renderPortfolioRiskSummary(bt);
+    const risk = getPortfolioRiskSummary(bt);
+    const riskText = formatPortfolioRiskSummary(risk);
     const staleSuffix = risk.stale ? " · STALE" : "";
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setTxt("btOpenExposure", riskText.openText);
     setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}${bt.sampleGate && !bt.sampleGate.passed ? " · SMALL SAMPLE" : ""}`);
     const btWarnEl = document.getElementById("btSampleWarning");
     if (btWarnEl) {
@@ -116,8 +118,7 @@
     setTxt("btDsr", dsrVal !== null
       ? `${(dsrVal * 100).toFixed(1)}% · SR/bet ${dsr.sharpe ?? "—"} · ${dsr.observations ?? bt.bets} bets${staleSuffix}`
       : (dsr && dsr.unavailableReason ? "— (DSR unavailable)" : (dsr && dsr.observations >= 5 ? "— (zero variance)" : (dsr && dsr.observations ? `— (${dsr.observations} bets; need ≥5)` : "—"))));
-    const slip = bt.executionModel && bt.executionModel.slippageHaircutPct;
-    setTxt("btSlippage", slip !== null && slip !== undefined && Number.isFinite(Number(slip)) ? `${(Number(slip) * 100).toFixed(2)}%${staleSuffix}` : "—");
+    setTxt("btSlippage", riskText.slippageText);
 
     const tbody = document.getElementById("backtestSportBody");
     if (tbody) {

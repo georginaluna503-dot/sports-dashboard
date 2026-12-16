@@ -11,11 +11,20 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, renderPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+
+  function renderPortfolioRiskStrip() {
+    const text = formatPortfolioRiskSummary(getPortfolioRiskSummary());
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set("portfolioOpenExposure", text.openText);
+    set("portfolioResidualCap", text.residualText);
+    set("portfolioBacktestDsr", text.dsrText);
+    set("portfolioSlippage", text.slippageText);
+  }
 
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
-    renderPortfolioRiskSummary();
+    renderPortfolioRiskStrip();
     document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
     const tbody = document.getElementById("marketsTableBody");
     const mlTopEl = document.getElementById("topProbableMoneylinesBody");

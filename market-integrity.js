@@ -28,6 +28,38 @@
     return (now - ts) / 60000;
   }
 
+  function sanitizeMarketLines(quotes, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const minHoldRaw = Number(o.minHold);
+    const minHold = Number.isFinite(minHoldRaw) && minHoldRaw >= 0
+      ? Math.min(0.05, minHoldRaw) : 0.005;
+    const expectedRaw = Number(o.expectedOutcomes);
+    const expected = Number.isInteger(expectedRaw) && expectedRaw >= 2 ? expectedRaw : null;
+    const clean = [];
+    for (const q of (Array.isArray(quotes) ? quotes : [])) {
+      if (!q || typeof q !== "object" || q.isSynthetic === true) continue;
+      const raw = Array.isArray(q.odds) ? q.odds : [];
+      if (raw.length < 2 || (expected !== null && raw.length !== expected)) continue;
+      const probs = raw.map(probability);
+      if (probs.some(p => p === null || !(p > 0))) continue;
+      const impliedSum = probs.reduce((a, b) => a + b, 0);
+      // Reject corrupted or un-synchronized negative-hold lines.
+      if (impliedSum < 1 - minHold) continue;
+      clean.push(q);
+    }
+    return clean;
+  }
+
+  function calculateLatencyHaircut(providerTs, quoteReceivedTs, halfLifeSec = 30) {
+    const provider = timestamp(providerTs);
+    const received = timestamp(quoteReceivedTs);
+    const halfLife = Number(halfLifeSec);
+    if (provider === null || received === null || !Number.isFinite(halfLife) || halfLife <= 0) return 1;
+    if (received < provider) return 1;
+    const ageSec = (received - provider) / 1000;
+    return Math.pow(0.5, ageSec / halfLife);
+  }
+
   function selectBestExecutableLine(quotes, side = "HOME", maxAgeMs = 120000, now = Date.now()) {
     const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
     const ageRaw = Number(maxAgeMs);
@@ -124,6 +156,11 @@
       ? o.minBooks : 2;
     const expectedOutcomes = Number.isInteger(o.expectedOutcomes) &&
       o.expectedOutcomes >= 2 ? o.expectedOutcomes : 2;
+    const minHoldRaw = Number(o.minHold);
+    const minHold = Number.isFinite(minHoldRaw) && minHoldRaw >= 0
+      ? Math.min(0.05, minHoldRaw) : 0.005;
+    const halfLifeRaw = Number(o.latencyHalfLifeSec);
+    const latencyHalfLifeSec = Number.isFinite(halfLifeRaw) && halfLifeRaw > 0 ? halfLifeRaw : 30;
     const unique = new Map();
     const rejected = [];
 
@@ -146,13 +183,17 @@
       }
 
       const sum = p.reduce((a, b) => a + b, 0);
-      // Exclude obviously malformed tuples; retain valid underrounds.
-      if (!(sum > 0.5 && sum < 1.5)) {
+      // Exclude malformed tuples and negative-hold lines. Small valid
+      // underrounds inside minHold tolerance are retained.
+      if (!(sum > 0.5 && sum < 1.5) || sum < 1 - minHold) {
         rejected.push(bookId);
         continue;
       }
+      const receivedRaw = q.receivedAt ?? q.quoteReceivedAt ?? null;
+      const latencyHaircut = receivedRaw === null || receivedRaw === undefined || receivedRaw === ""
+        ? 1 : calculateLatencyHaircut(q.sourceQuoteAt, receivedRaw, latencyHalfLifeSec);
 
-      const record = { ...q, bookId, marketKey, ts,
+      const record = { ...q, bookId, marketKey, ts, latencyHaircut,
         probs: p.map(x => x / sum), hold: sum - 1 };
       const prior = unique.get(bookId);
       if (!prior || record.ts > prior.ts) unique.set(bookId, record);
@@ -184,6 +225,7 @@
       quoteSkewMs: Math.max(...times) - Math.min(...times),
       marketDispersionSd: Math.max(...dispersion),
       effectiveHold: books.reduce((s, q) => s + q.hold, 0) / books.length,
+      effectiveLatencyHaircut: Number((books.reduce((s, q) => s + q.latencyHaircut, 0) / books.length).toFixed(4)),
       isSynthetic: false,
       verifiedObserved: true,
       rejectedBookIds: rejected,
@@ -206,7 +248,8 @@
   }
 
   return Object.freeze({
-    timestamp, probability, sourceAgeMinutes, observedConsensus, priorHistory,
+    timestamp, probability, sourceAgeMinutes, sanitizeMarketLines,
+    calculateLatencyHaircut, observedConsensus, priorHistory,
     selectBestExecutableLine, validateMarketCoherence
   });
 });

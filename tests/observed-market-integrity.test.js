@@ -86,6 +86,19 @@ test("unknown age is unknown, never zero", () => {
   assert.equal(MI.sourceAgeMinutes(now - 60000, now), 1);
 });
 
+test("rejects negative-hold lines and decays latency by half-life", () => {
+  const contaminated = q("bad", [110, 110]);
+  const clean = q("good", [-110, -110]);
+  assert.equal(MI.sanitizeMarketLines([contaminated, clean]).length, 1);
+  assert.equal(MI.sanitizeMarketLines([contaminated, clean])[0].bookId, "good");
+  assert.equal(MI.observedConsensus([contaminated, { ...contaminated, bookId: "bad2" }], { now }), null);
+  assert.equal(MI.observedConsensus([contaminated, clean], { now }), null);
+  assert.equal(MI.calculateLatencyHaircut(now - 30000, now, 30), 0.5);
+  assert.equal(MI.calculateLatencyHaircut(now, now, 30), 1);
+  assert.equal(MI.calculateLatencyHaircut(null, now, 30), 1);
+  assert.equal(MI.calculateLatencyHaircut(now + 1000, now, 30), 1);
+});
+
 test("prop history requires strictly prior observation and availability", () => {
   const records = [
     { value: 10, eventId: "prior", observedAt: now - 10000, availableAt: now - 5000 },

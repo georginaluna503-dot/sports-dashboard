@@ -152,10 +152,17 @@
         ? qe.openPositionsFromLedger(ledger)
         : [];
     } catch (_) { openPositions = []; }
-    const openExposurePct = openPositions.reduce((sum, p) => sum + (Number(p?.stakeFraction) || 0), 0) * 100;
-    const maxGrossPct = 25;
-    const residualPct = Math.max(0, maxGrossPct - openExposurePct);
-    const halted = residualPct <= 0.1;
+    const policy = typeof qe.getPortfolioRiskPolicy === "function" ? qe.getPortfolioRiskPolicy() : null;
+    const capRaw = Number(policy?.maxGrossExposure);
+    const maxGrossExposure = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0.25;
+    const haltRaw = Number(policy?.haltResidualThreshold);
+    const haltResidualThreshold = Number.isFinite(haltRaw) && haltRaw >= 0 ? haltRaw : 0.001;
+    const openExposure = openPositions.reduce((sum, p) => sum + (Number(p?.stakeFraction) || 0), 0);
+    const residualExposure = Math.max(0, maxGrossExposure - openExposure);
+    const openExposurePct = openExposure * 100;
+    const maxGrossPct = maxGrossExposure * 100;
+    const residualPct = residualExposure * 100;
+    const halted = residualExposure <= haltResidualThreshold;
     const bt = btOverride || state.backtestResults || {};
     const dsrRaw = bt.dsrMetrics && bt.dsrMetrics.dsr;
     const dsr = dsrRaw !== null && dsrRaw !== undefined && Number.isFinite(Number(dsrRaw)) ? Number(dsrRaw) : null;
@@ -166,19 +173,23 @@
     return { openCount: openPositions.length, openExposurePct, maxGrossPct, residualPct, halted, dsr, slippagePct, stale };
   }
 
-  function renderPortfolioRiskSummary(btOverride = null) {
-    const r = getPortfolioRiskSummary(btOverride);
-    const set = (id, txt) => { const el = typeof document !== "undefined" ? document.getElementById(id) : null; if (el) el.textContent = txt; };
-    const openTxt = `${r.openExposurePct.toFixed(2)}%${r.openCount ? ` · ${r.openCount} open` : ""}${r.halted ? " · HALTED" : ""}`;
-    const residualTxt = `${r.residualPct.toFixed(2)}%${r.halted ? " · HALTED" : ""}`;
+  function formatPortfolioRiskSummary(r = {}) {
+    const openExposurePct = Number.isFinite(Number(r.openExposurePct)) ? Number(r.openExposurePct) : 0;
+    const residualPct = Number.isFinite(Number(r.residualPct)) ? Number(r.residualPct) : 0;
+    const openCount = Number(r.openCount) || 0;
+    const halted = Boolean(r.halted);
     const staleTxt = r.stale ? " · STALE" : "";
-    const dsrTxt = r.dsr !== null ? `${(r.dsr * 100).toFixed(1)}%${staleTxt}` : "—";
-    const slipTxt = r.slippagePct !== null ? `${(r.slippagePct * 100).toFixed(2)}%${staleTxt}` : "—";
-    for (const id of ["portfolioOpenExposure", "ledgerOpenExposure", "btOpenExposure"]) set(id, openTxt);
-    for (const id of ["portfolioResidualCap", "ledgerResidualCap"]) set(id, residualTxt);
-    for (const id of ["portfolioBacktestDsr", "ledgerBacktestDsr"]) set(id, dsrTxt);
-    for (const id of ["portfolioSlippage", "ledgerSlippage", "btSlippage"]) set(id, slipTxt);
-    return r;
+    const dsrRaw = r.dsr;
+    const dsr = dsrRaw !== null && dsrRaw !== undefined && Number.isFinite(Number(dsrRaw)) ? Number(dsrRaw) : null;
+    const slipRaw = r.slippagePct;
+    const slip = slipRaw !== null && slipRaw !== undefined && Number.isFinite(Number(slipRaw)) ? Number(slipRaw) : null;
+    return {
+      openText: `${openExposurePct.toFixed(2)}%${openCount ? ` · ${openCount} open` : ""}${halted ? " · HALTED" : ""}`,
+      residualText: `${residualPct.toFixed(2)}%${halted ? " · HALTED" : ""}`,
+      dsrText: dsr !== null ? `${(dsr * 100).toFixed(1)}%${staleTxt}` : "—",
+      slippageText: slip !== null ? `${(slip * 100).toFixed(2)}%${staleTxt}` : "—",
+      staleText: staleTxt
+    };
   }
 
   return Object.freeze({
@@ -230,7 +241,7 @@
     applyChartTheme,
     getCurrentBacktestSignature,
     getPortfolioRiskSummary,
-    renderPortfolioRiskSummary,
+    formatPortfolioRiskSummary,
     safeHref
   });
 });

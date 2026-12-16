@@ -68,6 +68,7 @@ function loadRenderersHarness(stateOverrides = {}) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "kelly-optimizer.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sport-models.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "calibration.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "prop-calibration.js"), "utf8"), sandbox);
@@ -357,9 +358,12 @@ describe("UI & HTML Regression Suite", () => {
     };
     AR.renderBacktestPanel();
     assert.equal(getEl("btDsr").textContent, "55.0% · SR/bet 0.22 · 8 bets");
+    assert.equal(getEl("btOpenExposure").textContent, "1.50% · 1 open");
+    AR.renderMarketsTable([]);
     assert.equal(getEl("portfolioBacktestDsr").textContent, "55.0%");
     assert.equal(getEl("portfolioSlippage").textContent, "0.50%");
-    assert.equal(getEl("btOpenExposure").textContent, "1.50% · 1 open");
+    assert.equal(typeof sandbox.window.RendererCore.renderPortfolioRiskSummary, "undefined");
+    assert.equal(typeof sandbox.window.RendererCore.formatPortfolioRiskSummary, "function");
   });
 
   it("recomputes an empty cached backtest and labels zero-variance DSR", () => {
