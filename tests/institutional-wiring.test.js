@@ -103,8 +103,8 @@ describe("Institutional wiring suite", () => {
     const b = QE.evaluateAllMatchups([game({
       id: "g_cons_b", homeMl: -260, awayMl: 220,
       allOdds: [
-        { providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 },
-        { providerName: "ESPN BET", homeMl: -260, awayMl: 220, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 }
+        { providerName: "DraftKings", homeMl: -260, awayMl: 220, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 },
+        { providerName: "ESPN BET", homeMl: -230, awayMl: 190, spread: -3, homeSpreadOdds: -110, awaySpreadOdds: -110 }
       ]
     })])[0];
     assert.ok(b.mlHomeProb > a.mlHomeProb + 0.01, "A sharper home price must raise the model home probability");

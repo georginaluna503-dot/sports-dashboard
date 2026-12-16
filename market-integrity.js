@@ -28,6 +28,87 @@
     return (now - ts) / 60000;
   }
 
+  function selectBestExecutableLine(quotes, side = "HOME", maxAgeMs = 120000, now = Date.now()) {
+    const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const ageRaw = Number(maxAgeMs);
+    const maxAge = maxAgeMs !== null && maxAgeMs !== undefined && maxAgeMs !== "" &&
+      Number.isFinite(ageRaw) && ageRaw >= 0 ? ageRaw : 120000;
+    const sideKey = String(side ?? "").trim().toUpperCase();
+    if (sideKey !== "HOME" && sideKey !== "AWAY" && sideKey !== "DRAW") return null;
+    // Quote tuples are [HOME, AWAY] for 2-way markets and [HOME, DRAW, AWAY]
+    // for 3-way markets.
+    let best = null;
+    for (const q of (Array.isArray(quotes) ? quotes : [])) {
+      if (!q || typeof q !== "object" || q.isSynthetic === true) continue;
+      const bookId = String(q.bookId ?? "").trim();
+      if (!bookId) continue;
+      const ts = timestamp(q.sourceQuoteAt);
+      if (ts === null || ts > nowMs || nowMs - ts > maxAge) continue;
+      const raw = Array.isArray(q.odds) ? q.odds : [];
+      let targetIdx;
+      if (sideKey === "HOME") targetIdx = 0;
+      else if (sideKey === "DRAW") { if (raw.length < 3) continue; targetIdx = 1; }
+      else targetIdx = raw.length >= 3 ? 2 : 1;
+      if (raw.length <= targetIdx) continue;
+      const prob = probability(raw[targetIdx]);
+      if (prob === null || !(prob > 0)) continue;
+      const decimalOdds = 1 / prob;
+      if (!Number.isFinite(decimalOdds)) continue;
+      if (!best || decimalOdds > best.decimalOdds) {
+        best = {
+          bookId,
+          odds: Number(raw[targetIdx]),
+          decimalOdds,
+          sourceQuoteAt: ts,
+          quoteAgeMs: nowMs - ts,
+          side: sideKey,
+          marketKey: q.marketKey != null ? String(q.marketKey) : ""
+        };
+      }
+    }
+    return best;
+  }
+
+  function validateMarketCoherence(books) {
+    const list = Array.isArray(books) ? books.filter(b => b && typeof b === "object") : [];
+    if (list.length < 2) return { isCoherent: true };
+    const outcomeCount = list.reduce((max, b) => {
+      const len = Array.isArray(b.odds) ? b.odds.length : 0;
+      return len > max ? len : max;
+    }, 0);
+    if (outcomeCount < 2) return { isCoherent: true };
+    const bestDec = new Array(outcomeCount).fill(0);
+    let validBooks = 0;
+    for (const b of list) {
+      const rawOdds = Array.isArray(b.odds) ? b.odds : [];
+      if (rawOdds.length !== outcomeCount) continue;
+      const decs = [];
+      let complete = true;
+      for (let i = 0; i < outcomeCount; i++) {
+        const p = probability(rawOdds[i]);
+        if (p === null || !(p > 0)) { complete = false; break; }
+        decs.push(1 / p);
+      }
+      if (!complete) continue;
+      validBooks++;
+      for (let i = 0; i < outcomeCount; i++) {
+        if (decs[i] > bestDec[i]) bestDec[i] = decs[i];
+      }
+    }
+    if (validBooks < 2 || bestDec.some(d => !Number.isFinite(d) || d <= 1)) {
+      return { isCoherent: true };
+    }
+    const syntheticOverround = bestDec.reduce((sum, d) => sum + 1 / d, 0);
+    if (syntheticOverround < 0.985) {
+      return {
+        isCoherent: false,
+        reason: "Cross-market negative overround (synthetic arbitrage detected - quotes un-synchronized)",
+        syntheticOverround
+      };
+    }
+    return { isCoherent: true, syntheticOverround };
+  }
+
   function observedConsensus(quotes, opts = {}) {
     const o = opts && typeof opts === "object" ? opts : {};
     const now = o.now ?? Date.now();
@@ -81,6 +162,9 @@
     const keys = new Set(books.map(q => q.marketKey));
     if (keys.size !== 1 || books.length < minBooks) return null;
 
+    const coherence = validateMarketCoherence(books);
+    if (!coherence.isCoherent) return null;
+
     // Do not select a convenient subset of mutually stale quotes.
     const times = books.map(q => q.ts);
     if (Math.max(...times) - Math.min(...times) > maxSkewMs) return null;
@@ -122,6 +206,7 @@
   }
 
   return Object.freeze({
-    timestamp, probability, sourceAgeMinutes, observedConsensus, priorHistory
+    timestamp, probability, sourceAgeMinutes, observedConsensus, priorHistory,
+    selectBestExecutableLine, validateMarketCoherence
   });
 });

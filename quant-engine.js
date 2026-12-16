@@ -263,20 +263,54 @@
     }
     return typeof fn === "function" ? fn(providers) : null;
   }
+  function openPositionsFromLedger(ledgerEntries) {
+    return (Array.isArray(ledgerEntries) ? ledgerEntries : [])
+      .filter(b => b && typeof b === "object" && String(b.status || "OPEN").toUpperCase() === "OPEN")
+      .map(b => {
+        const frac = Number(b.stakeFraction);
+        const pct = Number(b.portfolioKellyPct);
+        const units = Number(b.stakeUnits);
+        if (b.stakeFraction !== null && b.stakeFraction !== undefined && b.stakeFraction !== "" &&
+            Number.isFinite(frac) && frac > 0) {
+          return { id: b.id, gameId: b.gameId, stakeFraction: frac };
+        }
+        if (b.portfolioKellyPct !== null && b.portfolioKellyPct !== undefined && b.portfolioKellyPct !== "" &&
+            Number.isFinite(pct) && pct > 0) {
+          return { id: b.id, gameId: b.gameId, stakeFraction: pct / 100 };
+        }
+        if (b.stakeUnits !== null && b.stakeUnits !== undefined && b.stakeUnits !== "" &&
+            Number.isFinite(units) && units > 0) {
+          // Dashboard ledger units are percentage points of bankroll (1u = 1%).
+          return { id: b.id, gameId: b.gameId, stakeFraction: units / 100 };
+        }
+        return null;
+      })
+      .filter(Boolean);
+  }
   function solvePortfolioKelly(bets = [], maxGrossExposure = 0.25, mult = state.settings.kellyMult, optionsOrLedger = null) {
     const opt = getKellyOptimizer();
     if (!opt) return [];
     let ledgerFeedback = null;
+    let openPositions = null;
+    let ledgerRows = state.betLedger;
+    let bankroll;
     if (Array.isArray(optionsOrLedger)) {
+      ledgerRows = optionsOrLedger;
       ledgerFeedback = getLedgerExecutionFeedback(optionsOrLedger);
     } else if (optionsOrLedger && typeof optionsOrLedger === "object") {
+      if (Array.isArray(optionsOrLedger.openPositions)) openPositions = optionsOrLedger.openPositions;
+      const bankrollRaw = Number(optionsOrLedger.bankroll);
+      if (Number.isFinite(bankrollRaw) && bankrollRaw > 0) bankroll = bankrollRaw;
       if (optionsOrLedger.ledgerFeedback) ledgerFeedback = optionsOrLedger.ledgerFeedback;
       else if (optionsOrLedger.useLedgerFeedback === false) ledgerFeedback = null;
       else ledgerFeedback = getLedgerExecutionFeedback(state.betLedger);
     } else {
       ledgerFeedback = getLedgerExecutionFeedback(state.betLedger);
     }
-    return opt.solvePortfolioKelly(bets, maxGrossExposure, mult, { ledgerFeedback });
+    if (!openPositions) openPositions = openPositionsFromLedger(ledgerRows);
+    const options = { ledgerFeedback, openPositions };
+    if (bankroll !== undefined) options.bankroll = bankroll;
+    return opt.solvePortfolioKelly(bets, maxGrossExposure, mult, options);
   }
 
   /* Calibration math is owned by calibration.js; these wrappers bind ratingStore. */
@@ -776,6 +810,7 @@
 
   return Object.freeze({
     version: "1.7.0-quant",
+    openPositionsFromLedger,
     configure,
     InDashboardUpgrades: InDashboardUpgradesBridge,
     evalExactDiscretePropLine,

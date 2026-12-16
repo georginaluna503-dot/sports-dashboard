@@ -119,7 +119,7 @@
     normalizePlayerStatKey, evaluateAllMatchups, findPropByIdAnyStore, saveDataCache, renderAll,
     renderBetLedger, downloadJsonFile, logTerminal, getEngineVersion
   }));
-  const { autoGradeBetLedger } = ledgerTools;
+  const { autoGradeBetLedger, recoverLedgerWal } = ledgerTools;
 
   const scoreboardSyncTools = window.AppUiScoreboardSync.createScoreboardSyncTools(wire({
     ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, dedupeGamesList, fetchEspnCoreCalendar,
@@ -147,8 +147,8 @@
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps,
     cacheStore, feedsStore, hydrateSettingsFromCache, idbReadPayload, loadDataCache, logTerminal,
-    propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, renderAll,
-    runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
+    propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
+    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
   }));
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({

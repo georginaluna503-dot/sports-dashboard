@@ -162,6 +162,24 @@ the dashboard already reads:
   and export a replayable `sports-research-audit-v1` bundle. Export does not
   imply research release readiness; release gates stay fail-closed.
 
+## Institutional sizing and durability
+
+- Portfolio Kelly deducts gross exposure from OPEN `state.betLedger` rows
+  before sizing new bets. Ledger `stakeUnits` are percentage points of bankroll
+  (1u = 1%). Residual gross capacity at or below 0.1% halts new allocations
+  with `allocationHaltedReason`; `qpMeta` reports `openExposurePct` and
+  `effectiveMaxGrossExposurePct`.
+- Cross-book consensus rejects dislocated quotes when the best executable line
+  per outcome implies a synthetic overround below 0.985. The check covers
+  2-way and 3-way markets. `selectBestExecutableLine` returns the best fresh,
+  non-synthetic line for HOME, AWAY, or DRAW.
+- Matchup backtests apply `slippageHaircutPct` (default 0.5%) to decimal
+  payouts on both sides and report `dsrMetrics`: per-bet Sharpe, PSR, DSR,
+  skewness, kurtosis, and the trial-adjusted benchmark SR.
+- Ledger mutations are journaled to `sports_ledger_wal_v1` before memory
+  changes and cleared only after the durable ledger mirror save succeeds.
+  Pending entries replay at startup through `recoverLedgerWal`.
+
 ## Hard limits
 
 With public ESPN, BetBetter, and PrizePicks data only, the dashboard cannot
@@ -172,7 +190,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.15.0`.
+- Cache version: `quant-sports-v1.16.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

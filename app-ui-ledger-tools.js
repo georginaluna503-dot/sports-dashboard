@@ -62,7 +62,12 @@
       return controller ? controller.autoGradeBetLedger() : 0;
     }
 
-    return Object.freeze({ init, autoGradeBetLedger });
+    function recoverLedgerWal(options) {
+      return controller && typeof controller.recoverLedgerWal === "function"
+        ? controller.recoverLedgerWal(options) : 0;
+    }
+
+    return Object.freeze({ init, autoGradeBetLedger, recoverLedgerWal });
   }
 
   return Object.freeze({ createLedgerTools });

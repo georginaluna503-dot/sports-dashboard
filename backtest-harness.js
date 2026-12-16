@@ -66,6 +66,93 @@
     return ece;
   }
 
+  function normalCdf(z) {
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
+    const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return z >= 0 ? 1 - p : p;
+  }
+  function normalInv(p) {
+    if (!(p > 0 && p < 1)) return NaN;
+    const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
+    const b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01];
+    const c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00];
+    const d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00];
+    const plow = 0.02425, phigh = 1 - plow;
+    let q, r;
+    if (p < plow) {
+      q = Math.sqrt(-2 * Math.log(p));
+      return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    }
+    if (p <= phigh) {
+      q = p - 0.5; r = q * q;
+      return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    }
+    q = Math.sqrt(-2 * Math.log(1 - p));
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+
+  // Deflated Sharpe Ratio (Bailey & Lopez de Prado). Inputs are per-bet returns;
+  // no daily annualization is implied because bet frequency is not 1/day.
+  function calculateDeflatedSharpe(returns, numTrials = 10) {
+    const arr = (Array.isArray(returns) ? returns : []).filter(Number.isFinite);
+    const n = arr.length;
+    const empty = {
+      sharpe: null, psr: null, dsr: null, skewness: 0, kurtosis: 3,
+      adjustedBenchmarkSr: null, observations: n, trials: 0, sharpeBasis: "per-bet"
+    };
+    if (n < 5) return empty;
+    const mean = arr.reduce((a, b) => a + b, 0) / n;
+    let varSum = 0, m3 = 0, m4 = 0;
+    for (const x of arr) {
+      const d = x - mean;
+      varSum += d * d;
+      m3 += d * d * d;
+      m4 += d * d * d * d;
+    }
+    const variance = varSum / (n - 1);
+    if (!(variance > 1e-18)) return empty;
+    const sd = Math.sqrt(variance);
+    const sr = mean / sd;
+    const skew = (m3 / n) / Math.pow(sd, 3);
+    const kurt = (m4 / n) / Math.pow(sd, 4);
+    const trialRaw = Number(numTrials);
+    const trials = Number.isFinite(trialRaw) && trialRaw >= 1 ? Math.floor(trialRaw) : 1;
+    const srVariance = (1 - skew * sr + ((kurt - 1) / 4) * sr * sr) / (n - 1);
+    if (!Number.isFinite(srVariance) || srVariance <= 1e-18) {
+      return {
+        ...empty,
+        sharpe: Number(sr.toFixed(3)),
+        skewness: Number(skew.toFixed(3)),
+        kurtosis: Number(kurt.toFixed(3)),
+        trials
+      };
+    }
+    const srSd = Math.sqrt(srVariance);
+    const emc = 0.5772156649; // Euler-Mascheroni constant
+    let expectedMaxSr = 0;
+    if (trials > 1) {
+      const useQe = QE && typeof QE.acklamNormalQuantile === "function";
+      const inv = useQe ? (x) => Number(QE.acklamNormalQuantile(x)) : normalInv;
+      const z1 = inv(1 - 1 / trials);
+      const z2 = inv(1 - 1 / (trials * Math.E));
+      if (Number.isFinite(z1) && Number.isFinite(z2)) {
+        expectedMaxSr = srSd * ((1 - emc) * z1 + emc * z2);
+      }
+    }
+    return {
+      sharpe: Number(sr.toFixed(3)),
+      psr: Number(normalCdf(sr / srSd).toFixed(4)),
+      dsr: Number(normalCdf((sr - expectedMaxSr) / srSd).toFixed(4)),
+      skewness: Number(skew.toFixed(3)),
+      kurtosis: Number(kurt.toFixed(3)),
+      adjustedBenchmarkSr: Number(expectedMaxSr.toFixed(3)),
+      observations: n,
+      trials,
+      sharpeBasis: "per-bet"
+    };
+  }
+
   function meanInference(values) {
     const arr = (Array.isArray(values) ? values : []).filter(Number.isFinite);
     const n = arr.length;
@@ -104,6 +191,7 @@
     if (!sorted.length) {
       return {
         count: 0, brier: null, logLoss: null, marketBrier: null, marketLogLoss: null, ece: null, marketEce: null, bets: 0, roi: 0, avgClv: 0, bssPct: null,
+        dsrMetrics: null, executionModel: null,
         roiStdErr: null, roiTStat: null, roiPValue: null, roiCi95: [null, null],
         clvStdErr: null, clvTStat: null, clvPValue: null, clvCi95: [null, null],
         evaluationScope: "walk-forward-chronological",
@@ -130,6 +218,11 @@
     }
     if (QE && typeof QE.resetEngine === "function") QE.resetEngine();
 
+    const slipRaw = opts.slippageHaircutPct;
+    const slipHaircut = slipRaw !== null && slipRaw !== undefined && slipRaw !== "" && Number.isFinite(Number(slipRaw))
+      ? clamp(Number(slipRaw), 0, 1) : 0.005;
+    const numTestedRaw = Number(opts.numTestedHypotheses);
+    const numTestedHypotheses = Number.isFinite(numTestedRaw) && numTestedRaw >= 1 ? Math.floor(numTestedRaw) : 12;
     const modelPreds = [];
     const marketPreds = [];
     const outcomes = [];
@@ -214,7 +307,8 @@
       const openNoVigHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : toImpliedProb(openHomeOdds);
       if (evHome >= evThreshold && evHome >= evAway) {
         bets++;
-        const dec = toDecimal(openHomeOdds);
+        const decRaw = toDecimal(openHomeOdds);
+        const dec = Math.max(1.01, decRaw * (1 - slipHaircut));
         const unitPnl = homeWon ? dec - 1 : -1;
         totalStaked += 1;
         totalProfit += unitPnl;
@@ -225,7 +319,8 @@
         }
       } else if (evAway >= evThreshold) {
         bets++;
-        const dec = toDecimal(openAwayOdds);
+        const decRaw = toDecimal(openAwayOdds);
+        const dec = Math.max(1.01, decRaw * (1 - slipHaircut));
         const unitPnl = !homeWon ? dec - 1 : -1;
         totalStaked += 1;
         totalProfit += unitPnl;
@@ -253,7 +348,14 @@
     if (skippedClose > 0) warnings.push(`${skippedClose} game(s) lack valid close odds and are excluded from the market baseline and CLV.`);
     const roiInf = meanInference(betReturns);
     const clvInf = meanInference(clvDeltas);
+    const dsrMetrics = calculateDeflatedSharpe(betReturns, numTestedHypotheses);
     return {
+      dsrMetrics,
+      executionModel: {
+        slippageHaircutPct: slipHaircut,
+        appliedTo: "betReturns+totalProfit",
+        note: "Decimal payout is reduced by (1 - slippageHaircutPct) before unit PnL."
+      },
       count: n,
       brier,
       marketBrier,
@@ -836,6 +938,7 @@
     brierScore,
     logLoss,
     expectedCalibrationError,
+    calculateDeflatedSharpe,
     runMatchupBacktest,
     runPropBacktest,
     fetchEspnBacktestDataset,

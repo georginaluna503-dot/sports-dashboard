@@ -678,10 +678,14 @@
   function buildMatchupCacheKey(gamesList, cal) {
     const isDefaultList = gamesList === state.scores;
     const ledgerSig = seededHash(JSON.stringify((state.betLedger || []).slice(-100).map(b => [
-      b?.sport, b?.market, b?.betType, b?.type, b?.modelProb, b?.takenImpliedProb, b?.impliedProb,
-      b?.odds, b?.closingOdds, b?.closingImpliedProb, b?.clvPct, b?.status, b?.outcome
+      b?.id, b?.sport, b?.market, b?.betType, b?.type, b?.modelProb, b?.takenImpliedProb, b?.impliedProb,
+      b?.odds, b?.closingOdds, b?.closingImpliedProb, b?.clvPct, b?.status, b?.outcome,
+      b?.stakeFraction, b?.portfolioKellyPct, b?.stakeUnits
     ])));
-    const cacheKey = isDefaultList ? `${Math.floor(Date.now() / 15000)}|${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${_cacheContentSignature()}` : "";
+    const openLedgerSig = seededHash(JSON.stringify((state.betLedger || [])
+      .filter(b => b && String(b.status || "OPEN").toUpperCase() === "OPEN")
+      .map(b => [b?.id, b?.stakeFraction, b?.portfolioKellyPct, b?.stakeUnits])));
+    const cacheKey = isDefaultList ? `${Math.floor(Date.now() / 15000)}|${getEngineVersion()}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${openLedgerSig}|${_cacheContentSignature()}` : "";
     return { isDefaultList, cacheKey };
   }
 

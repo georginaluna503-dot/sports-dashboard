@@ -18,6 +18,168 @@
 
   let _host = null;
 
+  // INSTITUTIONAL: Write-ahead log for ledger mutations. Each mutation is
+  // journaled before it changes memory and cleared only after the primary
+  // durable ledger write reports success.
+  const WAL_STORAGE_KEY = "sports_ledger_wal_v1";
+  const WAL_MAX_ENTRIES = 500;
+
+  function getWalStorage() {
+    try {
+      if (typeof localStorage !== "undefined" && localStorage &&
+          typeof localStorage.getItem === "function" &&
+          typeof localStorage.setItem === "function") return localStorage;
+    } catch (_) {}
+    return null;
+  }
+  function readWalEntries() {
+    const storage = getWalStorage();
+    if (!storage) return [];
+    try {
+      const raw = storage.getItem(WAL_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter(e => e && typeof e === "object" && typeof e.id === "string" && typeof e.type === "string")
+        : [];
+    } catch (_) { return []; }
+  }
+  function writeWalEntries(entries) {
+    const storage = getWalStorage();
+    if (!storage) return false;
+    try {
+      storage.setItem(WAL_STORAGE_KEY, JSON.stringify(entries.slice(-WAL_MAX_ENTRIES)));
+      return true;
+    } catch (_) { return false; }
+  }
+  function appendWalEntry(type, payload) {
+    const entryType = typeof type === "string" ? type.trim() : "";
+    if (!entryType) return null;
+    const wal = readWalEntries();
+    const entry = {
+      id: `wal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      ts: Date.now(),
+      type: entryType,
+      payload: payload && typeof payload === "object" ? payload : {}
+    };
+    wal.push(entry);
+    if (wal.length > WAL_MAX_ENTRIES) wal.splice(0, wal.length - WAL_MAX_ENTRIES);
+    return writeWalEntries(wal) ? entry.id : null;
+  }
+  function clearWalEntry(entryId) {
+    if (entryId === null || entryId === undefined || entryId === "") return false;
+    const wal = readWalEntries();
+    const next = wal.filter(e => e.id !== entryId);
+    if (next.length === wal.length) return false;
+    return writeWalEntries(next);
+  }
+  function listWalEntries() { return readWalEntries(); }
+
+  function applyWalEntryToLedger(ledger, entry) {
+    if (!Array.isArray(ledger) || !entry || typeof entry !== "object") return false;
+    const p = entry.payload && typeof entry.payload === "object" ? entry.payload : {};
+    if (entry.type === "bet:append" && p.entry && typeof p.entry === "object" && p.entry.id !== undefined) {
+      const id = String(p.entry.id);
+      const idx = ledger.findIndex(b => b && b.id !== undefined && String(b.id) === id);
+      // A stale append must never overwrite a newer durable version of the bet.
+      if (idx >= 0) return false;
+      ledger.push(p.entry);
+      return true;
+    }
+    if (entry.type === "bet:upsert" && Array.isArray(p.entries)) {
+      const previous = p.previous && typeof p.previous === "object" ? p.previous : {};
+      let changed = false;
+      for (const item of p.entries) {
+        if (!item || typeof item !== "object" || item.id === undefined || item.id === null) continue;
+        const id = String(item.id);
+        const idx = ledger.findIndex(b => b && b.id !== undefined && String(b.id) === id);
+        if (idx < 0) { ledger.push(item); changed = true; continue; }
+        const currentJson = JSON.stringify(ledger[idx]);
+        if (currentJson === JSON.stringify(item)) continue;
+        // Only replace a row that still matches the pre-import snapshot.
+        if (Object.prototype.hasOwnProperty.call(previous, id) &&
+            currentJson === JSON.stringify(previous[id])) {
+          ledger[idx] = item;
+          changed = true;
+        }
+      }
+      return changed;
+    }
+    if (entry.type === "bet:patch" && p.id !== undefined && p.id !== null && p.patch && typeof p.patch === "object") {
+      const target = ledger.find(b => b && b.id !== undefined && String(b.id) === String(p.id));
+      if (!target) return false;
+      if (p.fromStatus !== undefined && p.fromStatus !== null) {
+        const currentStatus = String(target.status || "OPEN").toUpperCase();
+        const fromStatus = String(p.fromStatus).toUpperCase();
+        const patchStatus = p.patch.status !== undefined ? String(p.patch.status).toUpperCase() : null;
+        if (patchStatus !== null && currentStatus === patchStatus) return false;
+        if (currentStatus !== fromStatus) return false;
+      }
+      Object.assign(target, p.patch);
+      return true;
+    }
+    if (entry.type === "bet:delete" && p.id !== undefined && p.id !== null) {
+      const idx = ledger.findIndex(b => b && b.id !== undefined && String(b.id) === String(p.id));
+      if (idx < 0) return false;
+      // Only delete the exact row that was journaled.
+      if (p.previous && typeof p.previous === "object" &&
+          JSON.stringify(ledger[idx]) !== JSON.stringify(p.previous)) return false;
+      ledger.splice(idx, 1);
+      return true;
+    }
+    if (entry.type === "ledger:clear") {
+      if (!Array.isArray(p.ids)) return false;
+      const ids = new Set(p.ids.map(id => String(id)));
+      const before = ledger.length;
+      for (let i = ledger.length - 1; i >= 0; i--) {
+        if (ledger[i] && ledger[i].id !== undefined && ids.has(String(ledger[i].id))) ledger.splice(i, 1);
+      }
+      return ledger.length !== before;
+    }
+    return false;
+  }
+
+  function recoverLedgerWal(ledgerOrOptions) {
+    const explicitLedger = Array.isArray(ledgerOrOptions) ? ledgerOrOptions : null;
+    const opts = explicitLedger ? {} : (ledgerOrOptions && typeof ledgerOrOptions === "object" ? ledgerOrOptions : {});
+    let ledger = explicitLedger;
+    if (!ledger) {
+      const state = _host && typeof _host.getState === "function" ? _host.getState() : null;
+      if (!state) return 0;
+      if (!Array.isArray(state.betLedger)) state.betLedger = [];
+      ledger = state.betLedger;
+    }
+    const wal = readWalEntries();
+    if (!wal.length) return 0;
+    let applied = 0;
+    for (const entry of wal) {
+      if (applyWalEntryToLedger(ledger, entry)) applied++;
+    }
+    if (opts.persist === true && !explicitLedger && _host && typeof _host.saveDataCache === "function") {
+      let saved;
+      try { saved = _host.saveDataCache(); } catch (_) { saved = false; }
+      if (saved !== false) {
+        const appliedIds = new Set(wal.map(e => e.id));
+        writeWalEntries(readWalEntries().filter(e => !appliedIds.has(e.id)));
+      }
+    }
+    return applied;
+  }
+
+  function persistLedgerCache() {
+    if (!_host || typeof _host.saveDataCache !== "function") return false;
+    let saved;
+    try { saved = _host.saveDataCache(); } catch (_) { saved = false; }
+    return saved !== false;
+  }
+  function runLedgerTransaction(type, payload, mutate) {
+    const walId = appendWalEntry(type, payload);
+    mutate();
+    const saved = persistLedgerCache();
+    if (saved) clearWalEntry(walId);
+    return saved;
+  }
+
   function impliedProbFromOddsForFeedback(odds) {
     if (odds === null || odds === undefined || odds === "" || typeof odds === "boolean") return null;
     const o = Number(odds);
@@ -106,12 +268,13 @@
     if (!_host) return 0;
     const {
       getState, ratingStore, isGameConcluded, impliedProb,
-      canonicalPlayerKey, canonicalPropMarketKey, saveDataCache, renderAll, logTerminal
+      canonicalPlayerKey, canonicalPropMarketKey, renderAll, logTerminal
     } = _host;
+    recoverLedgerWal();
     const state = getState();
     if (!Array.isArray(state.betLedger) || !state.betLedger.length) return 0;
     const scoreById = new Map((state.scores || []).map(g => [String(g.id), g]));
-    let graded = 0;
+    const plans = [];
     for (const b of state.betLedger) {
       if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
       if (b.odds === null || b.odds === undefined || b.odds === "" ||
@@ -132,22 +295,24 @@
         if (outcome) {
           const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
-          b.status = outcome;
-          b.outcome = outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null);
-          b.outcomeAvailableAt = Date.now();
-          b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
+          const patch = {
+            status: outcome,
+            outcome: outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null),
+            outcomeAvailableAt: Date.now(),
+            pnlUnits: outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0)
+          };
           const snap = state.pregameSnapshots?.[g.id];
           if (snap && (side === "HOME" || side === "AWAY") && typeof impliedProb === "function") {
             const cOdds = side === "HOME" ? snap.closeHomeMl : snap.closeAwayMl;
             const betP = impliedProb(Number(b.odds));
             const closeP = impliedProb(cOdds);
             if (Number.isFinite(betP) && Number.isFinite(closeP)) {
-              b.closingOdds = Number(cOdds);
+              patch.closingOdds = Number(cOdds);
               // Positive CLV = the closing price is better than the price taken.
-              b.clvPct = Number(((closeP - betP) * 100).toFixed(2));
+              patch.clvPct = Number(((closeP - betP) * 100).toFixed(2));
             }
           }
-          graded++;
+          plans.push({ bet: b, patch });
         }
       } else if (b.type === "PROP" && b.player && b.market && Number.isFinite(Number(b.line))) {
         const g = b.gameId ? scoreById.get(String(b.gameId)) : null;
@@ -168,21 +333,33 @@
           const outcome = actual === line ? "PUSH" : (side === "OVER" ? (actual > line ? "WIN" : "LOSS") : (actual < line ? "WIN" : "LOSS"));
           const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
-          b.status = outcome;
-          b.outcome = outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null);
-          b.outcomeAvailableAt = Date.now();
-          b.actualValue = actual;
-          b.pnlUnits = outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
-          graded++;
+          plans.push({
+            bet: b,
+            patch: {
+              status: outcome,
+              outcome: outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null),
+              outcomeAvailableAt: Date.now(),
+              actualValue: actual,
+              pnlUnits: outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0)
+            }
+          });
         }
       }
     }
-    if (graded > 0) {
-      saveDataCache();
-      renderAll();
-      logTerminal("LEDGER", `Auto-graded ${graded} completed picks against ESPN final scores.`);
+    if (!plans.length) return 0;
+    const walIds = [];
+    for (const { bet, patch } of plans) {
+      if (bet.id !== undefined && bet.id !== null) {
+        const walId = appendWalEntry("bet:patch", { id: bet.id, patch, fromStatus: "OPEN" });
+        if (walId) walIds.push(walId);
+      }
+      Object.assign(bet, patch);
     }
-    return graded;
+    const saved = persistLedgerCache();
+    if (saved) for (const id of walIds) clearWalEntry(id);
+    renderAll();
+    logTerminal("LEDGER", `Auto-graded ${plans.length} completed picks against ESPN final scores.`);
+    return plans.length;
   }
 
   function init() {
@@ -286,7 +463,7 @@
         ? String(_host.getEngineVersion())
         : String(m.engineVersion ?? "unknown");
       state.betLedger = state.betLedger || [];
-      state.betLedger.push({
+      const ledgerEntry = {
         id: `led-mkt-${gid}-${Date.now()}`,
         createdAt: new Date().toISOString(),
         type: "MARKET",
@@ -319,8 +496,10 @@
           availableAt: providerTimestamp,
           capturedAt: quoteCapturedAt
         }]
+      };
+      runLedgerTransaction("bet:append", { entry: ledgerEntry }, () => {
+        state.betLedger.push(ledgerEntry);
       });
-      saveDataCache();
       renderAll();
       logTerminal("LEDGER", `Logged ${teamName} ML (${odds}) · ${stake.toFixed(2)}u.`);
     });
@@ -355,7 +534,7 @@
         return;
       }
       state.betLedger = state.betLedger || [];
-      state.betLedger.push({
+      const ledgerEntry = {
         id: `led-prop-${pid}-${Date.now()}`,
         createdAt: new Date().toISOString(),
         type: "PROP",
@@ -379,8 +558,10 @@
         pnlUnits: null,
         closingOdds: null,
         clvPct: null
+      };
+      runLedgerTransaction("bet:append", { entry: ledgerEntry }, () => {
+        state.betLedger.push(ledgerEntry);
       });
-      saveDataCache();
       renderAll();
       logTerminal("LEDGER", `Logged ${p.player} ${side} ${p.line} ${p.market} (${odds}) · ${stake.toFixed(2)}u.`);
     });
@@ -390,8 +571,10 @@
       if (!delBtn) return;
       const state = getState();
       const id = delBtn.dataset.delLedgerId;
-      state.betLedger = (state.betLedger || []).filter(b => String(b.id) !== String(id));
-      saveDataCache();
+      const previous = (state.betLedger || []).find(b => String(b.id) === String(id)) || null;
+      runLedgerTransaction("bet:delete", { id, previous }, () => {
+        state.betLedger = (state.betLedger || []).filter(b => String(b.id) !== String(id));
+      });
       renderBetLedger();
     });
 
@@ -438,10 +621,20 @@
           logTerminal("WARN", `${file.name}: no ledger entries found.`, "warn");
           return;
         }
-        const byId = new Map((state.betLedger || []).map(b => [String(b.id), b]));
-        for (const item of imported) if (item?.id) byId.set(String(item.id), item);
-        state.betLedger = Array.from(byId.values());
-        saveDataCache();
+        const existingById = new Map((state.betLedger || [])
+          .filter(b => b && b.id !== undefined && b.id !== null)
+          .map(b => [String(b.id), b]));
+        const previous = {};
+        for (const item of imported) {
+          if (item && item.id !== undefined && item.id !== null && existingById.has(String(item.id))) {
+            previous[String(item.id)] = existingById.get(String(item.id));
+          }
+        }
+        runLedgerTransaction("bet:upsert", { entries: imported, previous }, () => {
+          const byId = new Map((state.betLedger || []).map(b => [String(b.id), b]));
+          for (const item of imported) if (item?.id) byId.set(String(item.id), item);
+          state.betLedger = Array.from(byId.values());
+        });
         renderBetLedger();
         logTerminal("IMPORT", `Imported ${imported.length} bet ledger entries from ${file.name}.`);
       } catch (err) {
@@ -453,8 +646,10 @@
 
     document.getElementById("btnClearLedger")?.addEventListener("click", () => {
       const state = getState();
-      state.betLedger = [];
-      saveDataCache();
+      const ids = (state.betLedger || []).map(b => b?.id).filter(id => id !== undefined && id !== null);
+      runLedgerTransaction("ledger:clear", { ids }, () => {
+        state.betLedger = [];
+      });
       renderBetLedger();
       logTerminal("LEDGER", "Cleared local bet ledger.");
     });
@@ -463,5 +658,8 @@
   if (typeof globalThis !== "undefined") {
     globalThis.LedgerExecutionFeedback = { computeLedgerExecutionFeedback };
   }
-  return { configure, autoGradeBetLedger, init, computeLedgerExecutionFeedback };
+  return {
+    configure, autoGradeBetLedger, init, computeLedgerExecutionFeedback,
+    appendWalEntry, clearWalEntry, listWalEntries, recoverLedgerWal
+  };
 });

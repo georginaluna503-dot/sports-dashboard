@@ -883,11 +883,13 @@
   }
 
   function saveDataCache() {
+    let durableLedgerSaved = false;
     try {
       // Keep a separate durable ledger mirror before cache writes.
       try {
         localStorage.setItem("sports-dashboard-ledger-v1",
           JSON.stringify(Array.isArray(state.betLedger) ? state.betLedger : []));
+        durableLedgerSaved = true;
       } catch (_) {}
       state.scores = dedupeGamesList(state.scores);
       state.props = dedupePropsList(state.props);
@@ -950,7 +952,11 @@
           }
         });
       }, 450);
-    } catch (e) { logTerminal("WARN", `Cache write skipped: ${e.message}`, "warn"); }
+      return durableLedgerSaved;
+    } catch (e) {
+      logTerminal("WARN", `Cache write skipped: ${e.message}`, "warn");
+      return false;
+    }
   }
 
   function loadDataCache() {

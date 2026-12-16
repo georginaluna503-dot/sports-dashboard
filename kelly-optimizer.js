@@ -111,6 +111,49 @@
            Number.isFinite(b.posteriorSd) && b.posteriorSd >= 0))
       );
       if (!active.length) return [];
+
+      // INSTITUTIONAL: Open-position-aware bankroll and gross exposure adjustment.
+      // Existing open positions consume the gross cap before new bets are sized.
+      const openPositions = Array.isArray(options?.openPositions) ? options.openPositions : [];
+      const bankrollRaw = Number(options?.bankroll);
+      const bankroll = Number.isFinite(bankrollRaw) && bankrollRaw > 0 ? bankrollRaw : 1000;
+      let openExposure = 0;
+      for (const op of openPositions) {
+        if (!op || typeof op !== "object") continue;
+        let stake = 0;
+        const fracRaw = op.stakeFraction;
+        const pctRaw = op.portfolioKellyPct;
+        const unitsRaw = op.stakeUnits;
+        if (fracRaw !== null && fracRaw !== undefined && fracRaw !== "" && Number.isFinite(Number(fracRaw)) && Number(fracRaw) > 0) {
+          stake = Number(fracRaw);
+        } else if (pctRaw !== null && pctRaw !== undefined && pctRaw !== "" && Number.isFinite(Number(pctRaw)) && Number(pctRaw) > 0) {
+          stake = Number(pctRaw) / 100;
+        } else if (unitsRaw !== null && unitsRaw !== undefined && unitsRaw !== "" && Number.isFinite(Number(unitsRaw)) && Number(unitsRaw) > 0) {
+          stake = Number(unitsRaw) / bankroll;
+        }
+        if (Number.isFinite(stake) && stake > 0) openExposure += stake;
+      }
+      const effectiveMaxGrossExposure = Math.max(0, maxGrossExposure - openExposure);
+      if (effectiveMaxGrossExposure <= 0.001) {
+        const halted = active.map(b => ({
+          ...b,
+          portfolioKellyPct: 0,
+          allocationHaltedReason: "Global portfolio gross exposure limit reached by open positions",
+          ledgerEdgeHaircutProb: 0,
+          ledgerKellyDampener: 0,
+          ledgerFeedbackStatus: "capped-open-exposure"
+        }));
+        Object.defineProperty(halted, "qpMeta", {
+          enumerable: false,
+          value: {
+            solver: "FISTA-ConvexQP-PSD",
+            allocationHalted: true,
+            openExposurePct: Number((openExposure * 100).toFixed(4)),
+            effectiveMaxGrossExposurePct: 0
+          }
+        });
+        return halted;
+      }
       const n = active.length;
       const ledgerFeedback = options && options.ledgerFeedback && typeof options.ledgerFeedback.getHaircutFor === "function"
         ? options.ledgerFeedback : null;
@@ -159,7 +202,7 @@
       const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
 
       const riskScale = 1 / Math.max(0.05, Number(mult) || 0.25);
-      const maxGameExposure = Math.min(maxGrossExposure, 0.12);
+      const maxGameExposure = Math.min(effectiveMaxGrossExposure, 0.12);
       const sportKey = (b) => String(b.sport || "other").toLowerCase();
       const gameKey = (b) => JSON.stringify([sportKey(b), String(b.gameId)]);
       const gameBuckets = new Map();
@@ -293,7 +336,7 @@
           projectCappedSimplex(z, psdBlocks[b].bucket, fMax, maxGameExposure, f);
         }
         const clamped = new Array(n).fill(0);
-        projectCappedSimplex(f, allIndices, fMax, maxGrossExposure, clamped);
+        projectCappedSimplex(f, allIndices, fMax, effectiveMaxGrossExposure, clamped);
         for (let i = 0; i < n; i++) f[i] = clamped[i];
 
         let restartDot = 0, maxDelta = 0;
@@ -370,6 +413,9 @@
           portfolioSharpe: portSharpe,
           riskMetricScope: "model-implied; not realized historical Sharpe",
           crossGameVariance,
+          openExposurePct: Number((openExposure * 100).toFixed(4)),
+          effectiveMaxGrossExposurePct: Number((effectiveMaxGrossExposure * 100).toFixed(4)),
+          allocationHalted: false,
           unknownQuoteAgePolicy: "maximum-existing-haircut",
           ledgerFeedbackApplied: Boolean(ledgerFeedback),
           ledgerHaircutCount,

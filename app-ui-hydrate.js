@@ -29,6 +29,7 @@
       ratingStore,
       rebuildSpforgeAgg,
       rebuildTeamInjuriesFromStore,
+      recoverLedgerWal,
       cacheStore,
       feedsStore,
       propsStore,
@@ -123,8 +124,10 @@
         scoresStore.setLastUpdated(Date.now());
         renderAll();
         await refreshFromEspn();
+        if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
         return;
       }
+      if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
       evaluateAllProps();
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
