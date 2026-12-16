@@ -624,6 +624,7 @@
   function isGameConcluded(g) {
     if (!g) return false;
     if (g.completed) return true;
+    if (/^(post|final|completed)$/i.test(String(g.statusState || "").trim())) return true;
     return /\b(FINAL|COMPLETED|FT|FULL TIME|ENDED|POST)\b/i.test(String(g.status || ""));
   }
   function isPropGameConcluded(p, scoreIdx = null) {

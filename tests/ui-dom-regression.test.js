@@ -398,6 +398,21 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(!bucketHtml.includes("NaN"));
   });
 
+  it("risk view groups same-game exposure by matchup when gameId is empty", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+      betLedger: [
+        { id: "e1", status: "OPEN", sport: "football", league: "NFL", gameId: "", matchup: "BUF @ MIA", type: "MARKET", market: "ML", sportsbook: "ESPN BET", stakeUnits: 3 },
+        { id: "e2", status: "OPEN", sport: "football", league: "NFL", gameId: "", matchup: "KC @ DEN", type: "MARKET", market: "ML", sportsbook: "DraftKings", stakeUnits: 3 }
+      ]
+    });
+    AR.renderBetLedger();
+    assert.equal(getEl("riskViewMaxGame").textContent, "3.00%");
+    assert.ok(!getEl("riskViewWarnings").textContent.includes("Same-game exposure"), getEl("riskViewWarnings").textContent);
+    assert.ok(getEl("riskBucketBody").innerHTML.includes("KC @ DEN"));
+    assert.ok(getEl("riskBucketBody").innerHTML.includes("BUF @ MIA"));
+  });
+
   it("shows FDR FAIL decisions in the Lab for a zero-bet backtest", () => {
     const BH = require(path.join(__dirname, "..", "backtest-harness.js"));
     const fdr = BH.evaluateBacktestFdr(null, null, 0.05);

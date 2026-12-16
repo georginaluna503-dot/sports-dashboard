@@ -241,7 +241,7 @@
       if (stake > maxSingle) maxSingle = stake;
       const sport = String(b.sport || "unknown").toLowerCase();
       const league = String(b.league || "Unknown").toUpperCase();
-      const gameKey = String(b.gameId ?? b.eventId ?? b.matchup ?? b.selection ?? "unknown");
+      const gameKey = String(b.gameId || b.eventId || b.matchup || b.selection || "unknown");
       const gameLabel = String(b.matchup || b.selection || gameKey);
       const book = String(b.sportsbook || "Unknown book");
       const type = String(b.type || "MARKET").toUpperCase();

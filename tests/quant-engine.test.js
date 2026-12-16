@@ -290,7 +290,9 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
     assert.equal(bt.fdrControl.method, "benjamini-hochberg");
     assert.ok(bt.fdrControl.tests >= 3, "wider FDR must include overall + per-league hypotheses");
-    assert.equal(bt.fdrControl.baseTests, 2);
+    assert.equal(bt.fdrControl.baseTests, 3);
+    assert.equal(bt.widerFdr.baseTests, 3);
+    assert.equal(bt.widerFdr.baseTests + bt.widerFdr.leagueHypotheses, bt.fdrControl.tests, "wider FDR counts must add up to the full hypothesis family");
     assert.ok(Array.isArray(bt.byLeague) && bt.byLeague.length >= 1, "per-league walk-forward rows are required");
     assert.equal(bt.byLeague[0].evaluationScope, "walk-forward-chronological");
     assert.ok(bt.byLeague[0].leakageGuard);

@@ -4,7 +4,9 @@
 
 This dashboard is a **client-side analytics and paper-trading tool**. It is not a
 production betting signal service, a licensed sportsbook, or investment advice.
-All grading and claims must stay inside that scope.
+All grading and claims must stay inside that scope. No backend server is
+required: the dashboard calls public ESPN endpoints directly from the browser,
+and the seed refresh script runs locally in Node.
 
 ## Resources (data inputs only)
 
@@ -174,9 +176,20 @@ the dashboard already reads:
   `ESPN Scoreboard Archive` (`espn-scoreboard-snapshot`) with no fabricated
   closing price. Missing prices and timestamps stay null. The bundled
   `espn-archive-seed.js` contains real completed-game Core v2 records fetched
-  on 2026-12-16 for NBA, NCAAB, NFL, NHL, EPL, La Liga, Serie A, and Bundesliga;
+  on 2026-12-16 across 16 ESPN leagues (NBA, NCAAB, NCAAW, NFL, NCAAF, NHL,
+  UFC, EPL, UEL, UECL, Ligue 1, La Liga, Serie A, Bundesliga, MLS, and Liga MX);
   it loads only when the local archive is empty. Missing games are never
-  invented.
+  invented, and missing open spread/total stay null (the closing line is never
+  copied into the opener). The seed is stored in compact one-record-per-line
+  format. Refresh it with `npm run seed:espn` (or
+  `node scripts/fetch-espn-archive-seed.js --days=7`); the script uses Node 18+
+  built-in `fetch`, rewrites the blocked `site.api.espn.com` host to
+  `site.web.api.espn.com`, keeps only validated Core v2 records, and writes the
+  file atomically. It needs no backend, API key, or browser. Dates use UTC.
+  The script fails closed when fetch errors, the odds lookup cap, or zero Core
+  records make the snapshot incomplete; `--allow-partial` overrides that check.
+  ESPN has no scoreboard feed for esports (HTTP 400), so archive sync skips that
+  league to keep sync error counts truthful.
 - `computeDataHealth()` grades current odds coverage (ML/spread/total), multi-book
   depth, quote freshness, provider errors, and archive coverage (0-100, grades
   A-F) and lists concrete flags. The Lab panel shows the grade, counts, last
@@ -232,7 +245,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.22.0`.
+- Cache version: `quant-sports-v1.23.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

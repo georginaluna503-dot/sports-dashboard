@@ -2,6 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const OA = require("../odds-archive.js");
 const { loadAppUi, waitReady, dispatch, waitFor } = require("./app-ui-harness.js");
 
@@ -257,6 +259,9 @@ test("bundled ESPN archive seed contains real historical records and imports ide
   assert.equal(seed.schema, "sports-odds-archive-v1");
   assert.ok(seed.records.length >= 100, `expected a meaningful seed, got ${seed.records.length}`);
   assert.ok(seed.provenance && /ESPN/.test(seed.provenance.source));
+  const seedSource = fs.readFileSync(path.join(__dirname, "..", "espn-archive-seed.js"), "utf8");
+  assert.ok(seedSource.split("\n").length < 500, "seed must stay compact (one JSON record per line)");
+  assert.equal((seedSource.match(/^\s+\{"archiveId":/gm) || []).length, seed.records.length, "each seed record must serialize on one compact line");
   for (const r of seed.records) {
     assert.equal(r.archiveKind, "espn-core-open-close");
     assert.equal(r.source, "ESPN Core v2 Archive");
@@ -266,6 +271,12 @@ test("bundled ESPN archive seed contains real historical records and imports ide
     if (r.hasOpenClose) {
       assert.ok(r.open && r.open.homeMl !== null && r.open.awayMl !== null);
       assert.ok(r.close && r.close.homeMl !== null && r.close.awayMl !== null);
+    }
+    if (r.open && r.open.spread !== null) {
+      assert.ok(r.books.some(b => b && b.openSpread !== null), `open spread must come from a book open line, not the closing line: ${r.archiveId}`);
+    }
+    if (r.open && r.open.total !== null) {
+      assert.ok(r.books.some(b => b && b.openTotal !== null), `open total must come from a book open line, not the closing line: ${r.archiveId}`);
     }
     for (const b of r.books) {
       assert.ok(b && b.book && b.book !== "ESPN Consensus", "seed records must carry real book labels or ESPN Scoreboard");
@@ -290,6 +301,157 @@ test("bundled ESPN archive seed contains real historical records and imports ide
   assert.equal(OA.getSummary().recordCount, seed.records.length);
   const exported = await OA.exportArchive();
   assert.equal(exported.records.length, seed.records.length);
+});
+
+test("ESPN archive leaves missing open spread/total null and keeps ids stable without a start time", async () => {
+  const storage = createStorage();
+  const t0 = Date.UTC(2026, 11, 15, 0, 0, 0);
+  const state = { scores: [], dataSettings: {}, pregameSnapshots: {} };
+  const fetchedUrls = [];
+  OA.configure({
+    storage,
+    getState: () => state,
+    ALL_ESPN_LEAGUES: [
+      { sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" },
+      { sportCat: "esports", sport: "esports", league: "lol", label: "Esports" }
+    ],
+    SPORT_CONFIG: { basketball: { sport: "basketball", league: "nba" } },
+    ESPN_SCOREBOARD_LIMIT: 50,
+    yyyymmddOffset: () => "day0",
+    fetchJsonWithTimeout: async (url) => { fetchedUrls.push(url); return { events: [] }; },
+    mapWithConcurrency: async (items, _limit, fn) => { for (const item of items) await fn(item); },
+    parseEspnScoreboard: () => [{
+      id: "no-start-event", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+      startTimestamp: 0, completed: true, status: "Final", homeScore: 110, awayScore: 100,
+      homeMl: -130, awayMl: 110, homeSpread: -2.5, overUnder: 215.5, source: "ESPN", hasRealMl: false
+    }],
+    fetchEspnEventOdds: async () => [{
+      providerId: "58", providerName: "ESPN BET",
+      homeMl: -150, awayMl: 130, spread: -3.5, overUnder: 220.5,
+      openHomeMl: -140, openAwayMl: 120, openSpread: null, openTotal: null,
+      closeHomeMl: -150, closeAwayMl: 130, closeSpread: -3.5, closeTotal: 220.5,
+      sourceQuoteAt: null
+    }],
+    aggregateMultiBookProviders: () => null,
+    isGameConcluded: (g) => g.completed === true,
+    setProgress: () => {},
+    log: () => {},
+    ingestArchiveGames: null
+  });
+  await OA.clearArchive();
+  const first = await OA.fetchEspnArchive(1, { category: "basketball", nowMs: t0 });
+  assert.equal(first.archivedRecords, 1);
+  const second = await OA.fetchEspnArchive(1, { category: "basketball", nowMs: t0 + 5000 });
+  assert.equal(second.archivedRecords, 0, "Core records must keep a stable archive id even without a start time");
+  const exported = await OA.exportArchive();
+  assert.equal(exported.records.length, 1);
+  const rec = exported.records[0];
+  assert.equal(rec.source, "ESPN Core v2 Archive");
+  assert.equal(rec.open.homeMl, -140);
+  assert.equal(rec.open.spread, null, "missing open spread must stay null, not copy the closing spread");
+  assert.equal(rec.open.total, null, "missing open total must stay null, not copy the closing total");
+  assert.equal(rec.close.spread, -3.5);
+  assert.equal(rec.close.total, 220.5);
+  assert.ok(fetchedUrls.length > 0, "archive sync must request supported scoreboards");
+  assert.ok(fetchedUrls.every(u => !u.includes("/esports/")), "unsupported esports scoreboards must be skipped instead of inflating error counts");
+});
+
+test("ESPN archive surfaces Core v2 lookup errors and reports odds lookup caps", async () => {
+  const storage = createStorage();
+  const state = { scores: [], dataSettings: {} };
+  OA.configure({
+    storage,
+    getState: () => state,
+    ALL_ESPN_LEAGUES: [{ sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" }],
+    SPORT_CONFIG: { basketball: { sport: "basketball", league: "nba" } },
+    ESPN_SCOREBOARD_LIMIT: 50,
+    yyyymmddOffset: () => "day0",
+    fetchJsonWithTimeout: async () => ({ events: [] }),
+    mapWithConcurrency: async (items, _limit, fn) => { for (const item of items) await fn(item); },
+    parseEspnScoreboard: () => [
+      { id: "err-1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", startTimestamp: 1000, completed: true, status: "Final", homeMl: -130, awayMl: 110, homeSpread: -2.5, overUnder: 215.5, source: "ESPN", hasRealMl: true },
+      { id: "err-2", sport: "basketball", league: "NBA", away: "MIA", home: "NYK", startTimestamp: 2000, completed: true, status: "Final", homeMl: -120, awayMl: 100, homeSpread: -1.5, overUnder: 211.5, source: "ESPN", hasRealMl: true }
+    ],
+    fetchEspnEventOdds: async (g, cfg, options) => { options.onError(new Error(`Core v2 timeout ${g.id}`)); return []; },
+    aggregateMultiBookProviders: () => null,
+    isGameConcluded: (g) => g.completed === true,
+    setProgress: () => {},
+    log: () => {},
+    ingestArchiveGames: null
+  });
+  await OA.clearArchive();
+  const res = await OA.fetchEspnArchive(1, { category: "basketball", nowMs: 5000, maxOddsGames: 1 });
+  assert.equal(res.oddsLookups, 1);
+  assert.equal(res.oddsLookupsSkipped, 1, "capped Core lookups must be reported");
+  assert.equal(res.oddsGames, 0);
+  assert.equal(res.errorCount, 1, "Core v2 lookup errors must reach the sync error count");
+  assert.ok(res.errors.some(e => /Core v2 timeout err-1/.test(e)), res.errors.join("; "));
+  assert.equal(res.archivedRecords, 2, "scoreboard odds remain archived as honest scoreboard snapshots");
+  const exported = await OA.exportArchive();
+  assert.ok(exported.records.every(r => r.source === "ESPN Scoreboard Archive"));
+  assert.equal(OA.getSummary().lastSyncResult.oddsLookupsSkipped, 1);
+});
+
+test("concluded-game detection accepts post status state without a completed flag", () => {
+  const QE = require("../quant-engine.js");
+  assert.equal(QE.isGameConcluded({ completed: false, statusState: "post", status: "" }), true);
+  assert.equal(QE.isGameConcluded({ completed: false, statusState: "in", status: "Halftime" }), false);
+  assert.equal(QE.isGameConcluded({ completed: true, statusState: "in", status: "In Progress" }), true);
+});
+
+test("seed refresh script parses options, rewrites blocked ESPN hosts and serializes compactly", async () => {
+  const script = require("../scripts/fetch-espn-archive-seed.js");
+  const defaults = script.parseArgs([]);
+  assert.equal(defaults.days, 7);
+  assert.equal(defaults.maxOddsGames, 500);
+  assert.equal(defaults.category, "all");
+  assert.equal(defaults.allowPartial, false);
+  assert.equal(defaults.help, false);
+  assert.equal(script.parseArgs(["--help"]).help, true);
+  assert.equal(script.parseArgs(["--allow-partial"]).allowPartial, true);
+  assert.equal(script.utcYyyymmddOffset(0, Date.UTC(2026, 11, 16, 1, 30, 0)), "20261216");
+  assert.equal(script.utcYyyymmddOffset(-1, Date.UTC(2026, 0, 1, 1, 0, 0)), "20251231");
+  assert.throws(() => script.assertCompleteSnapshot({ errorCount: 2 }), /Incomplete archive snapshot/);
+  assert.throws(() => script.assertCompleteSnapshot({ errorCount: 0, oddsLookupsSkipped: 3 }), /Incomplete archive snapshot/);
+  assert.deepEqual(script.assertCompleteSnapshot({ errorCount: 0, oddsLookupsSkipped: 0 }), []);
+  assert.equal(script.assertCompleteSnapshot({ errorCount: 1 }, true).length, 1);
+  assert.throws(() => script.parseArgs(["--days", "0"]), /--days/);
+  assert.throws(() => script.parseArgs(["--days", "61"]), /--days/);
+  assert.throws(() => script.parseArgs(["--max-odds-games", "0"]), /--max-odds-games/);
+  assert.throws(() => script.parseArgs(["--bogus", "1"]), /Unknown option/);
+  const parsed = script.parseArgs(["--days=3", "--max-odds-games", "25", "--category=basketball", "--out", "/tmp/seed.js"]);
+  assert.equal(parsed.days, 3);
+  assert.equal(parsed.maxOddsGames, 25);
+  assert.equal(parsed.category, "basketball");
+  assert.equal(parsed.out, path.resolve("/tmp/seed.js"));
+
+  const calls = [];
+  const restore = script.installFetchWrapper(async (url, init) => { calls.push({ url, init }); return { ok: true }; });
+  try {
+    await globalThis.fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20261215");
+    await globalThis.fetch("http://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/providers/100");
+  } finally { restore(); }
+  assert.equal(calls[0].url, "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20261215");
+  assert.equal(calls[1].url, "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/providers/100");
+  assert.equal(calls[0].init.headers.get("Accept"), "application/json");
+  assert.match(calls[0].init.headers.get("User-Agent"), /Mozilla/);
+
+  const seed = require("../espn-archive-seed.js");
+  const payload = script.buildSeedPayload(seed.records, seed.summary, { days: 7, fetchedAt: seed.exportedAt });
+  assert.equal(payload.records.length, seed.records.length);
+  assert.equal(payload.provenance.recordCount, seed.records.length);
+  assert.equal(payload.provenance.openCloseCount, seed.summary.recordsWithOpenClose);
+  assert.ok(payload.records.every(r => r.source === "ESPN Core v2 Archive" && r.archiveKind === "espn-core-open-close"));
+  assert.throws(() => script.validateCoreRecords([]), /no Core v2 archive records/);
+  assert.throws(() => script.validateCoreRecords([{ ...seed.records[0], archiveKind: "espn-scoreboard-snapshot" }]), /Core v2 only/);
+  const text = script.serializeSeed(payload);
+  assert.ok(text.split("\n").length < 500, "serialized seed must stay compact");
+  assert.equal((text.match(/^\s+\{"archiveId":/gm) || []).length, payload.records.length);
+  const mod = { exports: {} };
+  new Function("module", "exports", text)(mod, mod.exports);
+  assert.deepEqual(mod.exports.records, payload.records);
+  assert.deepEqual(mod.exports.provenance, payload.provenance);
+  assert.deepEqual(mod.exports.summary, payload.summary);
 });
 
 test("Lab archive controls render health, export archive JSON and recover from sync failures", async () => {

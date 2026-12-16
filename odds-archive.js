@@ -430,7 +430,8 @@
       const archiveKind = coreSourced ? "espn-core-open-close" : "espn-scoreboard-snapshot";
       const source = coreSourced ? SOURCE_ESPN_ARCHIVE : SOURCE_SCOREBOARD_ARCHIVE;
       const capturedAtMs = coreSourced ? (startTs || nowMs) : nowMs;
-      const archiveId = recordIdFor(String(g.id), startTs || capturedAtMs, archiveKind);
+      // Key ids on event id plus start time so re-syncs stay idempotent even when start time is missing.
+      const archiveId = recordIdFor(String(g.id), startTs, archiveKind);
       const rec = buildRecord(g, nowMs, source, {
         archiveKind,
         archiveId,
@@ -557,6 +558,8 @@
   }
 
   async function clearArchive() {
+    // Let queued IndexedDB writes finish first so an old write cannot land after the clear.
+    await flushArchive();
     try {
       const ls = getStorage();
       if (ls) ls.removeItem(META_KEY);
@@ -730,10 +733,13 @@
     const state = _host.getState ? (_host.getState() || {}) : {};
     const category = opts.category || "all";
     const allLeagues = Array.isArray(_host.ALL_ESPN_LEAGUES) ? _host.ALL_ESPN_LEAGUES : [];
-    const targets = category === "all" ? allLeagues.slice() : allLeagues.filter(l => l && l.sportCat === category);
+    // ESPN Site v2 has no scoreboard feed for esports (HTTP 400); skip it so sync error counts stay truthful.
+    const scoreboardLeagues = allLeagues.filter(l => l && l.sportCat !== "esports");
+    const targets = category === "all" ? scoreboardLeagues.slice() : scoreboardLeagues.filter(l => l.sportCat === category);
     const result = {
       ok: false, daysBack: days, dates: [], fetchedGames: 0, concludedGames: 0,
-      archivedRecords: 0, oddsGames: 0, errorCount: 0, errors: [], summary: null
+      archivedRecords: 0, oddsGames: 0, oddsLookups: 0, oddsLookupsSkipped: 0,
+      errorCount: 0, errors: [], summary: null
     };
     if (!targets.length) {
       if (typeof _host.log === "function") _host.log("ARCHIVE", `No ESPN leagues configured for category "${category}".`, "warn");
@@ -788,11 +794,14 @@
     result.concludedGames = concluded.length;
     const maxOddsGamesRaw = Number(opts.maxOddsGames);
     const maxOddsGames = Number.isFinite(maxOddsGamesRaw) && maxOddsGamesRaw > 0 ? Math.floor(maxOddsGamesRaw) : 120;
-    const needOdds = concluded.filter(g =>
+    const needOddsAll = concluded.filter(g =>
       validOdds(g.homeMl) === null || validOdds(g.awayMl) === null ||
       !Array.isArray(g.allOdds) || !g.allOdds.length ||
       validOdds(g.openHomeMl) === null || validOdds(g.openAwayMl) === null
-    ).slice(0, maxOddsGames);
+    );
+    const needOdds = needOddsAll.slice(0, maxOddsGames);
+    result.oddsLookups = needOdds.length;
+    result.oddsLookupsSkipped = Math.max(0, needOddsAll.length - needOdds.length);
     let oddsGames = 0;
     if (needOdds.length) {
       try { _host.setProgress(78, `ESPN archive: fetching Core v2 odds (${needOdds.length} games)...`, true); } catch (_) {}
@@ -803,7 +812,12 @@
             league: g.espnLeague || (_host.SPORT_CONFIG && _host.SPORT_CONFIG[g.sport] && _host.SPORT_CONFIG[g.sport].league) || String(g.league || "").toLowerCase(),
             label: g.league
           };
-          const bookOdds = await _host.fetchEspnEventOdds(g, cfg);
+          const bookOdds = await _host.fetchEspnEventOdds(g, cfg, {
+            onError: (err) => {
+              errorTotal++;
+              if (errors.length < 20) errors.push(String(err && err.message ? err.message : err));
+            }
+          });
           if (Array.isArray(bookOdds) && bookOdds.length) {
             g.allOdds = bookOdds;
             if (typeof _host.aggregateMultiBookProviders === "function") {
@@ -826,8 +840,11 @@
               if (validOdds(primary.openHomeMl) !== null && validOdds(primary.openAwayMl) !== null) {
                 g.openHomeMl = primary.openHomeMl;
                 g.openAwayMl = primary.openAwayMl;
-                g.openSpread = finiteNumber(primary.openSpread) ?? g.homeSpread ?? null;
-                g.openTotal = finiteNumber(primary.openTotal) ?? g.overUnder ?? null;
+                // Keep missing open lines null; never copy the closing spread/total into the opener.
+                const openSpread = finiteNumber(primary.openSpread);
+                const openTotal = finiteNumber(primary.openTotal);
+                if (openSpread !== null) g.openSpread = openSpread;
+                if (openTotal !== null) g.openTotal = openTotal;
               }
               const closeH = validOdds(primary.closeHomeMl) ?? validOdds(primary.homeMl);
               const closeA = validOdds(primary.closeAwayMl) ?? validOdds(primary.awayMl);
@@ -870,6 +887,8 @@
       concludedGames: result.concludedGames,
       archivedRecords: added.length,
       oddsGames,
+      oddsLookups: result.oddsLookups,
+      oddsLookupsSkipped: result.oddsLookupsSkipped,
       errorCount: errorTotal,
       dates: dates.length
     };

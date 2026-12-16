@@ -315,7 +315,7 @@
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   }
 
-  async function fetchEspnEventOdds(game, cfg) {
+  async function fetchEspnEventOdds(game, cfg, options = {}) {
     try {
       const evId = game.espnEventId || game.id;
       const compId = game.espnCompId || evId;
@@ -375,6 +375,9 @@
       return parsed;
     } catch (err) {
       logTerminal("WARN", `Core v2 Odds ${game.id} skipped (${err.message}).`, "warn");
+      if (options && typeof options.onError === "function") {
+        try { options.onError(err, game); } catch (_) {}
+      }
       return [];
     }
   }
@@ -1866,7 +1869,11 @@
     const overallRoi = hypothesisById.get("overall:roi") || null;
     const overallClv = hypothesisById.get("overall:clv") || null;
     const overallBrier = hypothesisById.get("overall:brier_skill") || null;
-    fdrControl.baseTests = 2;
+    const overallHypothesisCount = Array.isArray(fdrControl.hypotheses)
+      ? fdrControl.hypotheses.filter(h => h && h.family === "overall").length
+      : 0;
+    const baseTestCount = overallHypothesisCount || 3;
+    fdrControl.baseTests = baseTestCount;
     fdrControl.roi = overallRoi;
     fdrControl.clv = overallClv;
     fdrControl.brierSkill = overallBrier;
@@ -2003,8 +2010,8 @@
         method: fdrControl.method,
         alpha: fdrControl.alpha,
         tests: fdrControl.tests,
-        baseTests: 2,
-        leagueHypotheses: Math.max(0, Number(fdrControl.tests || 0) - 3),
+        baseTests: baseTestCount,
+        leagueHypotheses: Math.max(0, Number(fdrControl.tests || 0) - baseTestCount),
         significantCount: Number(fdrControl.significantCount) || 0,
         families: fdrControl.families || [],
         applied: true
