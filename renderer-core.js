@@ -93,7 +93,7 @@
   const runEspnWalkForwardBacktest = (...a) => getEHO().runEspnWalkForwardBacktest(...a);
 
   function formatPlayRecBadge(p) {
-    const rec = String(p.playRec || (p.signal === "PASS" ? "SKIP" : `PLAY ${p.signal}`));
+    const rec = String(p.playRec || (p.signal === "PASS" ? "SKIP" : (p.signal ? `PLAY ${p.signal}` : "—")));
     const isStrong = rec.startsWith("STRONG");
     const isOver = rec.includes("OVER");
     const isUnder = rec.includes("UNDER");
@@ -102,13 +102,13 @@
     if (isOver && !isLean) cls = isStrong ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60" : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40";
     else if (isUnder && !isLean) cls = isStrong ? "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/60" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/40";
     else if (isLean) cls = "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/35";
-    const safeProbPct = Number.isFinite(Number(p.chosenProb)) ? (Number(p.chosenProb) * 100).toFixed(0) : "50";
-    const safeHitPct = Number.isFinite(Number(p.hitRate)) ? Number(p.hitRate).toFixed(0) : "50";
+    const safeProbPct = (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? (Number(p.chosenProb) * 100).toFixed(0) : null;
+    const safeHitPct = (p.hitRate !== null && p.hitRate !== undefined && p.hitRate !== "" && Number.isFinite(Number(p.hitRate))) ? Number(p.hitRate).toFixed(0) : null;
     const sub = rec === "OUT / SKIP"
       ? "Player Out"
       : (rec === "SKIP"
         ? "No +EV edge"
-        : `${safeProbPct}% Prob · ${safeHitPct}% Hit`);
+        : `${safeProbPct !== null ? `${safeProbPct}% Prob` : "— Prob"} · ${safeHitPct !== null ? `${safeHitPct}% Hit` : "— Hit"}`);
     return `<div class="inline-flex flex-col items-center gap-0.5"><span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(rec)}</span><span class="text-[10px] text-slate-400 tabular-nums">${sub}</span></div>`;
   }
 

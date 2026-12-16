@@ -59,6 +59,27 @@
     state
   } = ctx;
 
+  function getPropPeriodScale(marketName = "") {
+    const m = String(marketName || "");
+    if (/(?:^|[\s\-–—(])(?:1st|2nd|3rd|4th|first|second|third|fourth)\s+quarter\b|\b[1-4]q\b/i.test(m)) return 0.25;
+    if (/(?:^|[\s\-–—(])(?:1st|2nd|first|second)\s+half\b|\b[12]h\b/i.test(m)) return 0.5;
+    return 1;
+  }
+
+  function scaleProfileForPeriod(profile, scale) {
+    if (!profile || scale === 1) return profile;
+    const sc = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) ? Number((Number(v) * scale).toFixed(4)) : v;
+    return {
+      ...profile,
+      avg: sc(profile.avg),
+      sd: sc(profile.sd),
+      curSeasonAvg: sc(profile.curSeasonAvg),
+      lastSeasonAvg: sc(profile.lastSeasonAvg),
+      rSpecific: sc(profile.rSpecific),
+      recentVals: Array.isArray(profile.recentVals) ? profile.recentVals.map(sc) : profile.recentVals
+    };
+  }
+
   function computeInjuryUsageShock(playerKey, teamKey, market = "", sport = "", outByTeam = null, roleOnly = false) {
     if (!teamKey || !outByTeam) return 1.0;
     let outs = outByTeam.get(teamKey);
@@ -131,7 +152,8 @@
   }
 
   function resolvePropRowContext(p, env) {
-    const profile = getPlayerStatProfile(p.player, p.market, p.sport), line = Number(p.line);
+    const periodScale = getPropPeriodScale(p.market);
+    const profile = scaleProfileForPeriod(getPlayerStatProfile(p.player, p.market, p.sport), periodScale), line = Number(p.line);
     const hasProfile = Boolean(profile && profile.count >= 2);
     let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = 50.0, hitRateUnderPct = 50.0;
     const cv = getStatDispersionCV(p.market, p.sport);
@@ -296,8 +318,12 @@
     const exactPmfPricing = probRes.zeroMonteCarloError === true;
     // A prop cannot signal without two-sided prices, and an OUT player is forced
     // to PASS. Skip the expensive MC/MCMC ensemble when it cannot affect a decision.
-    const hasBothOdds = hasValidPropPrice(p.overOdds) && hasValidPropPrice(p.underOdds);
-    const skipEnsemble = row.isOut || !hasBothOdds;
+    const hasOverOdds = hasValidPropPrice(p.overOdds);
+    const hasUnderOdds = hasValidPropPrice(p.underOdds);
+    const hasBothOdds = hasOverOdds && hasUnderOdds;
+    const overOnlyMarket = String(p.allowedWagerTypes || "").toLowerCase() === "over";
+    const canPriceProp = hasBothOdds || (overOnlyMarket && hasOverOdds);
+    const skipEnsemble = row.isOut || !canPriceProp;
     const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
     const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
     const mcPricingMethod = exactPmfPricing ? "EXACT_PMF" : (useMc ? "MONTE_CARLO" : "ANALYTIC");
@@ -354,20 +380,22 @@
     const strongHitTh = Number.isFinite(Number(state.dataSettings?.strongHitRatePct)) ? Number(state.dataSettings.strongHitRatePct) : 60;
 
     const overOnly = String(p.allowedWagerTypes || "").toLowerCase() === "over";
-    const evOverRaw = hasBothOdds ? expectedValue(blendedOver, p.overOdds) : null;
+    const canPrice = hasBothOdds || (overOnly && hasOverOdds);
+    const evOverRaw = (hasBothOdds || (overOnly && hasOverOdds)) ? expectedValue(blendedOver, p.overOdds) : null;
     const evUnderRaw = (!overOnly && hasBothOdds) ? expectedValue(blendedUnder, p.underOdds) : null;
     const evOver = Number.isFinite(evOverRaw) ? evOverRaw * 100 : null;
     const evUnder = Number.isFinite(evUnderRaw) ? evUnderRaw * 100 : null;
 
     const bestSideByEv = hasBothOdds
       ? ((overOnly || (evOver ?? -999) >= (evUnder ?? -999)) ? "OVER" : "UNDER")
-      : (blendedOver >= 0.5 ? "OVER" : "UNDER");
+      : (overOnly || blendedOver >= 0.5 ? "OVER" : "UNDER");
     const bestSideProb = bestSideByEv === "OVER" ? blendedOver : blendedUnder;
     const bestSideOdds = bestSideByEv === "OVER" ? (hasOverOdds ? Number(p.overOdds) : null) : (hasUnderOdds ? Number(p.underOdds) : null);
-    const bestSideEv = hasBothOdds ? (bestSideByEv === "OVER" ? evOver : evUnder) : null;
-    const bestSideImp = impliedProb(bestSideOdds);
-    const bestSideEdgePct = (hasBothOdds && Number.isFinite(bestSideImp)) ? (bestSideProb - bestSideImp) * 100 : null;
-    const propProbOk = (hasBothOdds && Number.isFinite(bestSideEdgePct))
+    const hasChosenPrice = hasValidPropPrice(bestSideOdds);
+    const bestSideEv = (canPrice && hasChosenPrice) ? (bestSideByEv === "OVER" ? evOver : evUnder) : null;
+    const bestSideImp = impliedProb(hasChosenPrice ? bestSideOdds : null);
+    const bestSideEdgePct = (canPrice && hasChosenPrice && Number.isFinite(bestSideImp)) ? (bestSideProb - bestSideImp) * 100 : null;
+    const propProbOk = (canPrice && hasChosenPrice && Number.isFinite(bestSideEdgePct))
       ? (Number(bestSideOdds) > 0 ? (bestSideEdgePct >= 1.0) : (bestSideProb >= minProbTh || bestSideEdgePct >= 1.5))
       : false;
 
@@ -375,20 +403,21 @@
     let sideLean = bestSideByEv;
     let chosenProb = bestSideProb;
     let bestEv = bestSideEv;
-    if (hasBothOdds && Number.isFinite(bestSideEv) && bestSideEv >= minEvTh && propProbOk) {
+    if (canPrice && hasChosenPrice && Number.isFinite(bestSideEv) && bestSideEv >= minEvTh && propProbOk) {
       signal = bestSideByEv;
     }
     const effHitForRec = sideLean === "UNDER" ? row.hitRateUnderPct : row.hitRateOverPct;
     const strongHitOk = row.totalRecent > 0 ? (effHitForRec >= strongHitTh) : (chosenProb >= 0.62);
     const leanHitOk = row.totalRecent > 0 ? (effHitForRec >= 52) : true;
-    let playRec = !hasBothOdds
+    let playRec = (!canPrice || !hasChosenPrice)
       ? "NO PRICE"
       : (signal === "PASS"
         ? (chosenProb >= 0.525 && leanHitOk && (bestEv ?? -1) >= 0 ? `LEAN ${sideLean}` : "SKIP")
         : ((chosenProb >= 0.59 && strongHitOk && (bestEv ?? -1) >= minEvTh + 1.0) ? `STRONG ${signal}` : `PLAY ${signal}`));
 
-    const chosenOdds = sideLean === "OVER" ? (hasOverOdds ? Number(p.overOdds) : null) : (hasUnderOdds ? Number(p.underOdds) : null);
-    const breakEvenProb = hasBothOdds ? impliedProb(chosenOdds) : null;
+    const chosenOdds = hasChosenPrice ? (sideLean === "OVER" ? Number(p.overOdds) : Number(p.underOdds)) : null;
+    const breakEvenRaw = impliedProb(chosenOdds);
+    const breakEvenProb = (breakEvenRaw !== null && Number.isFinite(breakEvenRaw)) ? breakEvenRaw : null;
     const injSdPenalty = row.isDoubtful ? 0.06 : (row.isQuestionable ? 0.03 : 0);
     const zProb = (row.projection - row.line) / Math.max(0.35, row.sd);
     const phiZ = Math.exp(-0.5 * zProb * zProb) / Math.sqrt(2 * Math.PI);
@@ -398,7 +427,7 @@
       ? Math.min(0.025, Number(row.quoteAgeMin) * 0.0004) : 0;
     const pForSizing = clampProb(chosenProb - staleProbHaircut);
     const chosenMarketProb = sideLean === "OVER" ? nvOver : clampProb(1 - nvOver);
-    let { kellyPct: propKelly } = hasBothOdds
+    let { kellyPct: propKelly } = (canPrice && hasChosenPrice)
       ? quantKellySizing(pForSizing, chosenOdds, Number.isFinite(postSd) ? postSd : 0.04, state.settings.kellyMult, chosenMarketProb)
       : { kellyPct: 0 };
     const ledgerAdj = lookupLedgerAdjustment(ledgerFeedback, p.sport, [p.market, "prop"]);
@@ -420,7 +449,7 @@
     const lineupBadge = row.lin?.role === "starter"
       ? { label: row.lin.status === "confirmed" ? "STARTER" : "EXP START", cls: "bg-sky-500/15 text-sky-300 border border-sky-500/25" }
       : null;
-    const edgePct = (hasBothOdds && Number.isFinite(breakEvenProb)) ? Number(((chosenProb - breakEvenProb) * 100).toFixed(1)) : null;
+    const edgePct = (canPrice && hasChosenPrice && Number.isFinite(breakEvenProb)) ? Number(((chosenProb - breakEvenProb) * 100).toFixed(1)) : null;
     const confidenceLabel = p.bbConfidence || (chosenProb >= 0.62 ? "Strong" : (chosenProb >= 0.57 ? "Good" : (chosenProb >= 0.53 ? "Lean" : "Toss-Up")));
     const effectiveFairOdds = Number.isFinite(Number(p.bbFairOdds)) ? Number(p.bbFairOdds) : probToAmerican(chosenProb);
     const displayPlayRec = (missingModelData || row.isOut) ? playRec : (p.bbVerdict || playRec);
@@ -433,18 +462,19 @@
 
     const pWithTeam = row.resolvedTeam !== p.team ? { ...p, team: row.resolvedTeam } : p;
     const resolvedStartTs = Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx);
+    const hasModelData = !missingModelData;
     return {
       ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
-      gamesPlayed: row.profile?.gamesPlayed || 0, seasonAvg: row.profile?.curSeasonAvg ?? row.profile?.avg ?? row.projection, lastSeasonAvg: row.profile?.lastSeasonAvg ?? null,
-      projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: model.probRes.dist, equation: model.probRes.equation,
+      gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile?.curSeasonAvg ?? row.profile?.avg ?? row.projection) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
+      projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
       pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
-      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), breakEvenProb, edgePct, confidenceLabel,
-      nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: effectiveFairOdds,
-      blendedOver, blendedUnder, chosenProb, modelPct, hitRate: effectiveHitRate, sampleLabel, signal, sideLean,
+      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
+      nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
+      blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
-      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
+      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
     };
   }
 
@@ -484,8 +514,9 @@
         }
         p.bestBook = bestBook;
         p.bestBookOdds = bestOdds;
-        const impMy = impliedProb(myOdds), impBest = impliedProb(bestOdds);
-        p.lineShopDeltaCents = (bestOdds > myOdds && Number.isFinite(impMy) && Number.isFinite(impBest)) ? Math.round((impMy - impBest) * 1000) / 10 : 0;
+        const centsFromEven = (o) => { const n = Number(o); if (!Number.isFinite(n) || n === 0) return null; return n >= 100 ? n - 100 : n + 100; };
+        const myCents = centsFromEven(myOdds), bestCents = centsFromEven(bestOdds);
+        p.lineShopDeltaCents = (myCents !== null && bestCents !== null && bestCents > myCents) ? Number((bestCents - myCents).toFixed(1)) : 0;
       }
     }
   }

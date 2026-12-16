@@ -196,13 +196,29 @@
     return parseAmericanOdds(s, null);
   }
 
+  function parseBetBetterLineSpec(raw) {
+    if (raw === null || raw === undefined || raw === "") return { line: NaN, lineDisplay: null };
+    const s = String(raw).trim();
+    if (!s) return { line: NaN, lineDisplay: null };
+    const plus = s.match(/^(\d+(?:\.\d+)?)\s*\+\s*$/);
+    if (plus) {
+      const n = parseFloat(plus[1]);
+      return Number.isFinite(n) && n > 0 ? { line: Math.max(0.5, n - 0.5), lineDisplay: `${n}+` } : { line: NaN, lineDisplay: null };
+    }
+    const n = parseFloat(s.replace(/^\+/, ""));
+    return Number.isFinite(n) ? { line: n, lineDisplay: String(n) } : { line: NaN, lineDisplay: null };
+  }
+
   function parseBetBetterSelection(selectionRaw, it = {}) {
     const sel = String(selectionRaw || "").trim();
     let player = String(it.player || it.player_name || it.athlete || it.name || "").trim();
     let market = String(it.market || it.stat || it.stat_type || it.prop_type || it.category || "").trim();
-    let line = parseFloat(it.line ?? it.prop_line ?? it.threshold ?? it.value);
+    const explicitLine = parseBetBetterLineSpec(it.line ?? it.prop_line ?? it.threshold ?? it.value);
+    let line = explicitLine.line;
+    let lineDisplay = explicitLine.lineDisplay;
     let side = String(it.pick ?? it.side ?? it.signal ?? "").toUpperCase();
     if (!/^(OVER|UNDER)$/.test(side)) side = null;
+    let isBinary = false;
 
     if (sel) {
       // Pattern 1: "Player Name Over/Under 25.5 Points"
@@ -210,7 +226,7 @@
       if (ouMatch) {
         if (!player) player = ouMatch[1].trim();
         if (!side) side = /^U/i.test(ouMatch[2]) ? "UNDER" : "OVER";
-        if (!Number.isFinite(line)) line = parseFloat(ouMatch[3]);
+        if (!Number.isFinite(line)) { line = parseFloat(ouMatch[3]); lineDisplay = String(line); }
         if (!market) market = (ouMatch[4] || "").trim() || "Prop";
       } else {
         // Pattern 2: "Player Name 2+ Shots on Target" or "Player Name Anytime Goalscorer"
@@ -218,14 +234,18 @@
         if (plusMatch) {
           if (!player) player = plusMatch[1].trim();
           if (!side) side = "OVER";
-          if (!Number.isFinite(line)) line = Math.max(0.5, parseInt(plusMatch[2], 10) - 0.5);
+          if (!Number.isFinite(line)) {
+            const n = parseInt(plusMatch[2], 10);
+            line = Math.max(0.5, n - 0.5);
+            lineDisplay = `${n}+`;
+          }
           if (!market) market = plusMatch[3].trim();
         } else {
           const binMatch = sel.match(/^(.+?)\s+(Anytime Goalscorer|To Score(?: Anytime)?|To Record .*|First Goalscorer|Yes|No)$/i);
           if (binMatch) {
             if (!player) player = binMatch[1].trim();
             if (!side) side = /^no$/i.test(binMatch[2]) ? "UNDER" : "OVER";
-            if (!Number.isFinite(line)) line = 0.5;
+            if (!Number.isFinite(line)) { line = 0.5; isBinary = true; lineDisplay = /^no$/i.test(binMatch[2]) ? "No" : "Yes"; }
             if (!market) market = binMatch[2].trim();
           } else {
             if (!player) player = sel;
@@ -241,7 +261,8 @@
       else if (/\bOVER\b/.test(vUp)) side = "OVER";
     }
     if (!Number.isFinite(line)) line = 0.5;
-    return { player, market: market || "Prop", line, side, selection: sel };
+    if (isBinary) lineDisplay = side === "UNDER" ? "No" : "Yes";
+    return { player, market: market || "Prop", line, lineDisplay, side, isBinary, selection: sel };
   }
 
   function parseBetBetterTimestamp(raw) {
@@ -281,15 +302,15 @@
       const bbSignal = parsedSel.side;
 
       const bbFairOdds = parseBetBetterFairOdds(it.fairOdds ?? it.fair_odds);
-      const rawSingleOdds = parseAmericanOdds(it.odds ?? it.book_odds, NaN);
-      let overOdds = parseAmericanOdds(it.over_odds ?? it.overOdds, NaN);
-      let underOdds = parseAmericanOdds(it.under_odds ?? it.underOdds, NaN);
+      const rawSingleOdds = parseBetBetterFairOdds(it.odds ?? it.book_odds);
+      let overOdds = parseBetBetterFairOdds(it.over_odds ?? it.overOdds);
+      let underOdds = parseBetBetterFairOdds(it.under_odds ?? it.underOdds);
+      const hasBookOdds = Number.isFinite(rawSingleOdds) || Number.isFinite(overOdds) || Number.isFinite(underOdds);
       if (!Number.isFinite(overOdds) && !Number.isFinite(underOdds)) {
+        overOdds = null; underOdds = null;
         if (Number.isFinite(rawSingleOdds)) {
-          if (bbSignal === "UNDER") { underOdds = rawSingleOdds; overOdds = null; }
-          else { overOdds = rawSingleOdds; underOdds = null; }
-        } else {
-          overOdds = null; underOdds = null;
+          if (bbSignal === "UNDER") underOdds = rawSingleOdds;
+          else overOdds = rawSingleOdds;
         }
       } else {
         if (!Number.isFinite(overOdds)) overOdds = null;
@@ -307,6 +328,7 @@
       const bbEdge = parseFloat(it.edge ?? it.ev ?? it.ev_pct);
       const matchup = gameStr || (opp ? `${team || cfg.league} vs ${opp}` : (team || cfg.league));
       const selSlug = canonicalPlayerKey(parsedSel.selection || market);
+      const bbQuoteAt = parseBetBetterTimestamp(it.sourceQuoteAt ?? it.updatedAt ?? it.updated_at ?? it.lastUpdated ?? it.last_updated ?? it.timestamp ?? it.createdAt ?? it.created_at);
 
       out.push({
         id: `bb_${cfg.league}_${canonicalPlayerKey(player)}_${selSlug}_${line}_${String(bbSignal || "").toUpperCase()}`,
@@ -316,10 +338,12 @@
         team,
         opp,
         game: gameStr || matchup,
-        selection: parsedSel.selection || `${player} ${bbSignal || "OVER"} ${line} ${market}`,
+        selection: parsedSel.selection || `${player} ${bbSignal || "OVER"} ${parsedSel.lineDisplay || line} ${market}`,
         matchup,
         market,
         line,
+        lineDisplay: parsedSel.lineDisplay || null,
+        allowedWagerTypes: (parsedSel.isBinary && parsedSel.side === "OVER") ? "over" : "under_or_over",
         projection: Number.isFinite(proj) ? proj : line,
         bbProjection: Number.isFinite(proj) ? proj : null,
         bbHitRate,
@@ -334,13 +358,13 @@
         sd: Math.max(0.5, Math.abs(line) * getStatDispersionCV(market, cfg.sportCat)),
         overOdds,
         underOdds,
-        hasBookOdds: Number.isFinite(rawSingleOdds) || Number.isFinite(parseAmericanOdds(it.over_odds ?? it.overOdds, NaN)),
+        hasBookOdds,
         sportsbook: "BetBetter",
         source: "BetBetter",
         receivedAt: Date.now(),
         parsedAt: Date.now(),
-        sourceQuoteAt: parseBetBetterTimestamp(it.sourceQuoteAt),
-        quoteTs: parseBetBetterTimestamp(it.sourceQuoteAt),
+        sourceQuoteAt: bbQuoteAt,
+        quoteTs: bbQuoteAt,
         startTimestamp: parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date),
         dateIso: String(it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
         gameDateTime: it.game_time || it.commence_time || it.date || "Upcoming"
@@ -544,6 +568,23 @@
     return 1.0;
   }
 
+  function parsePrizePicksPrice(rawOdds, rawMultiplier, hasExplicitOdds) {
+    if (hasExplicitOdds && rawOdds !== null && rawOdds !== undefined && rawOdds !== "") {
+      const s = String(rawOdds).trim();
+      if (!s) return null;
+      if (/\b(EVEN|PK)\b/i.test(s)) return 100;
+      const n = parseFloat(s.replace(/^\+/, ""));
+      if (!Number.isFinite(n) || n === 0) return null;
+      if (/^[+\-]/.test(s) || Math.abs(n) >= 100) return n;
+      if (n > 1.01 && n < 25) return n >= 2 ? Math.round((n - 1) * 100) : Math.round(-100 / (n - 1));
+      return null;
+    }
+    // A standard 1x payout multiplier is not a price; only use non-unit multipliers.
+    const m = parseFloat(rawMultiplier);
+    if (Number.isFinite(m) && m > 1.01 && m < 25) return m >= 2 ? Math.round((m - 1) * 100) : Math.round(-100 / (m - 1));
+    return null;
+  }
+
   function mapPrizePicksLeagueToSport(lg = "") {
     const s = String(lg || "").toLowerCase().trim();
     if (/nba|wnba|ncaab|wcbb|cbb|basketball/.test(s)) return "basketball";
@@ -626,7 +667,8 @@
         const durAttr = rel.duration?.data?.id ? (durationsById.get(rel.duration.data.id) || {}) : {};
 
         const leagueRaw = String(lgAttr.name || pAttr.league || attr.league_ppid || "NBA");
-        const isAlreadyScoped = /1H|2H|1Q|1P|HALF|QUARTER|MAP/i.test(leagueRaw) || /1H|2H|1Q|MAP|HALF/i.test(String(durAttr.name || attr.description || ""));
+        const statName = String(stAttr.name || attr.stat_display_name || attr.stat_type || "");
+        const isAlreadyScoped = /1H|2H|1Q|2Q|3Q|4Q|1P|2P|3P|1ST|2ND|3RD|4TH|HALF|QUARTER|INNING|PERIOD|MAP/i.test(`${leagueRaw} ${durAttr.name || ""} ${statName}`);
         const effScale = (period !== "FULL" && !isAlreadyScoped) ? scale : 1.0;
         const hasLineVal = attr.line_score !== null && attr.line_score !== undefined && attr.line_score !== "";
         const lineScore = hasLineVal ? Number(attr.line_score) * effScale : NaN;
@@ -647,6 +689,7 @@
           const opp = attr.description || "";
           const market = stAttr.name || attr.stat_display_name || attr.stat_type || "Points";
           const oddsType = attr.odds_type || "standard";
+          const ppOdds = parsePrizePicksPrice(attr.odds, attr.payout_multiplier, attr.odds !== null && attr.odds !== undefined && attr.odds !== "");
           results.push({
             id: `pp:${item.id}`,
             gameId: attr.game_id ? `ppgame:${attr.game_id}` : `ppgame:${team}`,
@@ -660,19 +703,15 @@
             matchup: opp ? `${teamFull} · ${opp}` : teamFull,
             position: pAttr.position || "",
             market,
-            line: Number(lineScore.toFixed(2)),
-            overOdds: (() => {
-              const rawO = parseFloat(attr.odds ?? attr.payout_multiplier);
-              if (Number.isFinite(rawO) && rawO > 1 && attr.payout_multiplier) return rawO >= 2 ? Math.round((rawO - 1) * 100) : Math.round(-100 / (rawO - 1));
-              return null;
-            })(),
+            line: Number(lineScore.toFixed(3)),
+            overOdds: ppOdds,
             underOdds: null,
-            oddsSource: (attr.odds || attr.payout_multiplier) ? "feed" : "hardcoded",
+            oddsSource: ppOdds !== null ? "feed" : "hardcoded",
             isPickEmFixedPayout: true,
             oddsType,
             allowedWagerTypes: attr.allowed_wager_types || (oddsType === "demon" || oddsType === "goblin" ? "over" : "under_or_over"),
             sportsbook: "PrizePicks",
-            isLiveBook: Boolean(attr.odds || attr.payout_multiplier)
+            isLiveBook: ppOdds !== null
           });
         }
       }

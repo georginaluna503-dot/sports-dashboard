@@ -264,15 +264,25 @@
         ? `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 tabular-nums">● ESPN (GP ${p.gamesPlayed})</button>`
         : `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/25 tabular-nums">○ Sync ESPN</button>`;
 
-      const projNum = Number(p.projection), lineNum = Number(p.line);
-      const diff = (Number.isFinite(projNum) && Number.isFinite(lineNum)) ? (projNum - lineNum) : 0;
-      const diffStr = (Number.isFinite(projNum) && Number.isFinite(lineNum)) ? `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}` : "—";
-      const hasEv = p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
+      const hasModelData = !p.missingModelData;
+      const hasProjNum = hasModelData && p.projection !== null && p.projection !== undefined && p.projection !== "" && Number.isFinite(Number(p.projection));
+      const hasLineNum = p.line !== null && p.line !== undefined && p.line !== "" && Number.isFinite(Number(p.line));
+      const projNum = hasProjNum ? Number(p.projection) : NaN;
+      const lineNum = hasLineNum ? Number(p.line) : NaN;
+      const hasLineDiff = hasProjNum && hasLineNum;
+      const diff = hasLineDiff ? (projNum - lineNum) : null;
+      const diffStr = hasLineDiff ? `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}` : "—";
+      const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : (hasLineNum ? String(lineNum) : "—");
+      const fmtBlend = (v) => { if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return "—"; return `${(Number(v) * 100).toFixed(1)}%`; };
+      const hasEv = hasModelData && p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
       const evNum = hasEv ? Number(p.evPct) : null;
       const evCls = !hasEv ? "text-slate-500" : (evNum >= 2 ? "text-emerald-400" : (evNum > 0 ? "text-sky-400" : "text-slate-400"));
-      const chosenNum = Number.isFinite(Number(p.chosenProb)) ? Number(p.chosenProb) : 0.5;
-      const probPct = (chosenNum * 100).toFixed(1);
-      const barColor = p.sideLean === "OVER" ? "bg-emerald-400" : "bg-rose-400";
+      const hasChosenProb = p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb));
+      const probPct = hasChosenProb ? (Number(p.chosenProb) * 100).toFixed(1) : null;
+      const barColor = p.sideLean === "OVER" ? "bg-emerald-400" : (p.sideLean === "UNDER" ? "bg-rose-400" : "bg-slate-500");
+      const hasHitRate = p.hitRate !== null && p.hitRate !== undefined && p.hitRate !== "" && Number.isFinite(Number(p.hitRate));
+      const hasAvg = p.seasonAvg !== null && p.seasonAvg !== undefined && p.seasonAvg !== "" && Number.isFinite(Number(p.seasonAvg));
+      const sdLabel = (p.sd !== null && p.sd !== undefined && p.sd !== "" && Number.isFinite(Number(p.sd))) ? String(p.sd) : "—";
 
       return `
         <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
@@ -286,33 +296,33 @@
           <td class="px-3 py-3">${statusBtn}</td>
           <td class="px-3 py-3 tabular-nums">
             ${p.gamesPlayed > 0 || p.recentVals?.length ? `
-              <div class="text-[11px] font-semibold text-slate-200">Avg ${(Number.isFinite(Number(p.seasonAvg)) ? Number(p.seasonAvg) : 0).toFixed(1)} <span class="text-slate-400 font-normal">| sd ${p.sd} | ${p.gamesPlayed} GP</span></div>
-              <div class="mt-0.5 flex flex-wrap gap-1">${(p.recentVals || []).slice(-5).map(v => `<span class="rounded px-1 py-0.5 text-[10px] font-bold ${v > p.line ? "bg-emerald-500/20 text-emerald-300" : v < p.line ? "bg-rose-500/20 text-rose-300" : "bg-slate-800 text-slate-300"}">${v}</span>`).join("")}</div>
+              <div class="text-[11px] font-semibold text-slate-200">Avg ${hasAvg ? Number(p.seasonAvg).toFixed(1) : "—"} <span class="text-slate-400 font-normal">| sd ${escapeHtml(sdLabel)} | ${p.gamesPlayed ?? 0} GP</span></div>
+              <div class="mt-0.5 flex flex-wrap gap-1">${(p.recentVals || []).slice(-5).map(v => { const vn = Number(v); const cls = !hasLineNum || !Number.isFinite(vn) ? "bg-slate-800 text-slate-300" : (vn > lineNum ? "bg-emerald-500/20 text-emerald-300" : (vn < lineNum ? "bg-rose-500/20 text-rose-300" : "bg-slate-800 text-slate-300")); return `<span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(String(v))}</span>`; }).join("")}</div>
             ` : `<span class="text-[11px] text-slate-500">Click Sync ESPN</span>`}
           </td>
           <td class="px-3 py-3">
             <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
-            <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${p.line}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
+            <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${escapeHtml(lineLabel)}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
             <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? ` · quote ${p.quoteAgeMin}m old` : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
             ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
           </td>
           <td class="px-3 py-3 text-right tabular-nums">
-            <div class="font-bold text-white">${Number.isFinite(Number(p.projection)) ? Number(p.projection).toFixed(2) : "—"}</div>
-            <div class="text-[11px] ${diff >= 0 ? "text-emerald-400" : "text-rose-400"}">${diffStr} vs line | ${p.dist}</div>
+            <div class="font-bold text-white">${hasProjNum ? projNum.toFixed(2) : "—"}</div>
+            <div class="text-[11px] ${hasLineDiff ? (diff >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-500"}">${hasLineDiff ? `${diffStr} vs line | ` : ""}${escapeHtml(hasModelData ? (p.dist || "—") : "—")}</div>
           </td>
           <td class="px-3 py-3 tabular-nums">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-white">${probPct}% ${p.sideLean}</span>
-              <span class="text-[10px] font-semibold text-sky-300">${p.confidenceLabel}</span>
+              <span class="font-bold text-white">${hasChosenProb ? `${probPct}%` : "—"} ${escapeHtml(p.sideLean || "—")}</span>
+              <span class="text-[10px] font-semibold text-sky-300">${escapeHtml(p.confidenceLabel || "—")}</span>
             </div>
             <div class="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
-              <div class="h-full rounded-full ${barColor}" style="width:${Math.min(100, Math.max(8, Number(probPct)))}%"></div>
+              <div class="h-full rounded-full ${barColor}" style="width:${hasChosenProb ? Math.min(100, Math.max(8, Number(probPct))) : 0}%"></div>
             </div>
-            <div class="mt-0.5 text-[10px] text-slate-400">O ${((Number.isFinite(Number(p.blendedOver)) ? Number(p.blendedOver) : 0.5) * 100).toFixed(1)}% · U ${((Number.isFinite(Number(p.blendedUnder)) ? Number(p.blendedUnder) : 0.5) * 100).toFixed(1)}%</div>
+            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver)} · U ${fmtBlend(p.blendedUnder)}</div>
           </td>
           <td class="px-3 py-3 text-right tabular-nums">
-            <div class="font-semibold text-slate-200">${(Number.isFinite(Number(p.hitRate)) ? Number(p.hitRate) : 50).toFixed(0)}%</div>
-            <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel)}</div>
+            <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
+            <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
           <td class="px-3 py-3 text-center">${sigBadge}</td>
           <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>

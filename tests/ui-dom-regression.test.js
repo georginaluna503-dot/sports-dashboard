@@ -968,6 +968,60 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(propsHtml.includes("usage +2.9%"));
   });
 
+  it("renders prop display lines, binary Yes lines, and neutral missing fields without NaN", () => {
+    const { AR, getEl } = loadRenderersHarness();
+    AR.renderPropsTable([
+      {
+        id: "prop_ms", league: "NBA", sport: "basketball", player: "James Harden",
+        matchup: "SA @ CLE", gameDateTime: "Dec 16", espnResolved: true,
+        gamesPlayed: 24, seasonAvg: 20.5, sd: 4.2, recentVals: [17, 18, 19, 16, 20],
+        market: "Points Milestones", line: 17.5, lineDisplay: "18+", overOdds: -113, underOdds: null,
+        sportsbook: "DraftKings", projection: 20.2, dist: "Normal", chosenProb: 0.62, sideLean: "OVER",
+        confidenceLabel: "Good", blendedOver: 0.62, blendedUnder: 0.38, hitRate: 60, sampleLabel: "3/5 O",
+        signal: "OVER", evPct: 3.1
+      },
+      {
+        id: "prop_bin", league: "NBA", sport: "basketball", player: "James Harden",
+        matchup: "SA @ CLE", gameDateTime: "Dec 16", espnResolved: false,
+        gamesPlayed: 24, seasonAvg: null, sd: null, recentVals: [],
+        market: "To Record a Double Double", line: 0.5, lineDisplay: "Yes", overOdds: 620, underOdds: null,
+        sportsbook: "DraftKings", projection: 0.52, dist: "Normal", chosenProb: null, sideLean: "OVER",
+        confidenceLabel: "", hitRate: null, sampleLabel: "", evPct: 186.6, mcOverProb: 0.4, mcmcOverProb: 0.4,
+        missingModelData: true, playRec: "MISSING MODEL DATA"
+      }
+    ]);
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.ok(propsHtml.includes('Line: <span class="font-semibold text-white">18+</span>'));
+    assert.ok(propsHtml.includes('Line: <span class="font-semibold text-white">Yes</span>'));
+    assert.ok(!propsHtml.includes('Line: <span class="font-semibold text-white">17.5</span>'));
+    assert.ok(propsHtml.includes("Avg —"));
+    assert.ok(propsHtml.includes("MISSING MODEL DATA"));
+    assert.ok(!propsHtml.includes("0.52"), "Missing model data must not display a line-prior projection");
+    assert.ok(!propsHtml.includes("186.6"), "Missing model data must not display a fabricated EV");
+    assert.ok(!propsHtml.includes("NaN"));
+    assert.ok(!propsHtml.includes("undefined"));
+  });
+
+  it("renders BetBetter lineDisplay and avoids fabricated probabilities", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterProps: [{
+        id: "bb_plus", league: "EPL", sport: "soccer", player: "Plus Player",
+        selection: "Plus Player 2+ Shots on Target", game: "ARS vs CHE",
+        market: "Shots on Target", line: 1.5, lineDisplay: "2+",
+        source: "BetBetter", sportsbook: "BetBetter", bbSignal: "OVER",
+        bbWinProbabilityPct: null, bbFairOdds: null, fairOdds: null,
+        chosenProb: null, projection: null, propKelly: null, hitRate: null
+      }]
+    });
+    AR.renderBetBetterPage([]);
+    const bbPropsHtml = getEl("betBetterPropsBody").innerHTML;
+    assert.ok(bbPropsHtml.includes("Shots on Target (2+)"));
+    assert.ok(!bbPropsHtml.includes("NaN"));
+    assert.ok(!bbPropsHtml.includes("undefined"));
+    assert.ok(bbPropsHtml.includes("— OVER"), "Missing probability must stay neutral, not 50.0%");
+    assert.ok(!bbPropsHtml.includes("50.0%"), "Missing probability must not default to 50.0%");
+  });
+
   it("ships the model card, data-limit notices and accessibility basics", () => {
     const { html } = loadRenderersHarness();
     assert.ok(html.includes('href="#mainContentCol"'), "Expected a skip link to main content");

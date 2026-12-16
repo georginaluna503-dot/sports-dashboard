@@ -351,7 +351,7 @@
       if (p) {
         const side = String(p.sideLean || p.recommendation || p.side || "OVER").toUpperCase();
         attribution = PA.explainPropPick({
-          player: p.player || p.selection || p.name, market: p.market || p.statType, line: p.line,
+          player: p.player || p.selection || p.name, market: p.market || p.statType, line: p.line, lineDisplay: p.lineDisplay ?? null,
           side, odds: side.includes("UNDER") ? (p.underOdds ?? p.oddsUnder) : (p.overOdds ?? p.oddsOver),
           projection: p.projection, hitProb: p.chosenProb ?? p.hitProb ?? p.bbWinProbabilityPct,
           recentVals: p.recentVals, context: p.contextMeta, sportsbook: p.sportsbook, bookCount: p.propBookCount,

@@ -72,17 +72,19 @@
     const player = String(raw.player || raw.playerName || raw.name || "").trim();
     const market = String(raw.market || raw.statType || raw.propType || "").trim().toUpperCase();
     const line = cleanLine(raw.line ?? raw.propLine);
+    const b = raw.baseline && typeof raw.baseline === "object" ? raw.baseline : {};
+    const lineDisplay = String(b.lineDisplay ?? raw.lineDisplay ?? "").trim();
     const propId = String(propIdRaw ?? `${player}|${market}|${line ?? ""}`).trim();
     if (!propId && !player) return null;
-    const b = raw.baseline && typeof raw.baseline === "object" ? raw.baseline : {};
+    const labelLine = lineDisplay || (line !== null && line !== undefined ? String(line) : "");
     return {
       kind: "prop", id: propId, propId, gameId: raw.gameId !== undefined && raw.gameId !== null ? String(raw.gameId) : null,
-      player, market, line: cleanLine(b.line ?? line), side: String(raw.side || "").toUpperCase(),
-      label: String(raw.label || `${player} ${market}${line !== null && line !== undefined ? ` ${line}` : ""}`).trim(),
+      player, market, line: cleanLine(b.line ?? line), lineDisplay: lineDisplay || null, side: String(raw.side || "").toUpperCase(),
+      label: String(raw.label || `${player} ${market}${labelLine ? ` ${labelLine}` : ""}`).trim(),
       sport: String(raw.sport || "").toLowerCase(), league: String(raw.league || "").toUpperCase(),
       addedAt: finite(raw.addedAt) ?? Date.now(),
       baseline: {
-        line: cleanLine(b.line ?? line),
+        line: cleanLine(b.line ?? line), lineDisplay: lineDisplay || null,
         overOdds: validOdds(b.overOdds ?? raw.overOdds ?? raw.oddsOver), underOdds: validOdds(b.underOdds ?? raw.underOdds ?? raw.oddsUnder),
         sourceQuoteAt: tsOf(b.sourceQuoteAt ?? raw.sourceQuoteAt)
       }
@@ -158,7 +160,7 @@
     return normalizeEntry({
       kind: "prop", propId: prop.id ?? prop.propId ?? prop.propKey,
       gameId: prop.gameId, player: prop.player || prop.playerName, market: prop.market || prop.statType || prop.propType,
-      line: prop.line ?? prop.propLine, side: prop.side || prop.recommendation,
+      line: prop.line ?? prop.propLine, lineDisplay: prop.lineDisplay ?? null, side: prop.side || prop.sideLean || prop.recommendation,
       sport: prop.sport, league: prop.league, overOdds: prop.overOdds ?? prop.oddsOver, underOdds: prop.underOdds ?? prop.oddsUnder,
       sourceQuoteAt: prop.sourceQuoteAt ?? prop.quoteTs
     });
@@ -254,7 +256,9 @@
         if (!p) { push(entry, "missing", "warn", "Prop is not in the current feed."); continue; }
         const curLine = finite(p.line ?? p.propLine);
         if (b.line !== null && curLine !== null && Math.abs(curLine - b.line) >= propLineMoveMin - 1e-9) {
-          push(entry, "line_move", "info", `Prop line moved ${b.line} → ${curLine} (${(curLine - b.line) > 0 ? "+" : ""}${(curLine - b.line).toFixed(1)})`, { from: b.line, to: curLine });
+          const fromLabel = (b.lineDisplay !== null && b.lineDisplay !== undefined && b.lineDisplay !== "") ? String(b.lineDisplay) : String(b.line);
+          const toLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : String(curLine);
+          push(entry, "line_move", "info", `Prop line moved ${fromLabel} → ${toLabel} (${(curLine - b.line) > 0 ? "+" : ""}${(curLine - b.line).toFixed(1)})`, { from: b.line, to: curLine, fromLineDisplay: b.lineDisplay ?? null, toLineDisplay: p.lineDisplay ?? null });
         }
         const curOver = validOdds(p.overOdds ?? p.oddsOver), curUnder = validOdds(p.underOdds ?? p.oddsUnder);
         if (b.overOdds !== null && curOver !== null && Math.abs(curOver - b.overOdds) >= oddsMoveMin) push(entry, "odds_move", "info", `Over price moved ${b.overOdds > 0 ? "+" : ""}${b.overOdds} → ${curOver > 0 ? "+" : ""}${curOver}.`, { from: b.overOdds, to: curOver, side: "OVER" });

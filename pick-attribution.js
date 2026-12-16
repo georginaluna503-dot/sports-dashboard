@@ -138,6 +138,7 @@
     const player = String(x.player || x.playerName || x.name || "Player");
     const market = String(x.market || x.statType || x.propType || x.stat || "Prop");
     const line = firstFinite(x.line, x.propLine, x.target);
+    const lineDisplay = String(x.lineDisplay ?? "").trim() || (line !== null ? String(line) : "—");
     const odds = validOdds(x.odds ?? (side === "UNDER" ? (x.underOdds ?? x.oddsUnder) : (x.overOdds ?? x.oddsOver)) ?? x.price);
     const projection = firstFinite(x.projection, x.projectedLine, x.proj, x.modelLine, x.modelProjection, x.mean, x.distribution?.mean);
     const shift = (projection !== null && line !== null) ? (projection - line) * (side === "UNDER" ? -1 : 1) : null;
@@ -154,7 +155,7 @@
     if (projection !== null && line !== null) {
       const better = side === "UNDER" ? projection < line : projection > line;
       factors.push(factor("Projection vs line", better ? "positive" : (projection === line ? "neutral" : "negative"),
-        `${side === "UNDER" ? "Under" : "Over"} ${line}: model projection ${projection}${shift !== null ? ` (${shift >= 0 ? "+" : ""}${shift.toFixed(2)} in pick direction)` : ""}`, projection));
+        `${side === "UNDER" ? "Under" : "Over"} ${lineDisplay}: model projection ${projection}${shift !== null ? ` (${shift >= 0 ? "+" : ""}${shift.toFixed(2)} in pick direction)` : ""}`, projection));
     } else factors.push(factor("Projection vs line", "neutral", projection === null ? "Model projection not present on this record" : "Prop line not present on this record", projection));
     if (hitProb !== null) {
       const band = (U && U.proportionBand && recent.length >= 3) ? U.proportionBand(hitProb, recent.length) : null;
@@ -192,12 +193,12 @@
     if (recent.length > 0 && recent.length < 5) warnings.push(`Small recent sample (n=${recent.length})`);
     if (projection === null) warnings.push("No model projection attached");
     if (x.weakEv === true) warnings.push("Engine flagged weak EV");
-    const verdict = (shift !== null && shift > 0 && ev !== null && ev > 0) ? `${side} ${line}: projection ${projection} beats the line by ${shift.toFixed(2)} with EV ${pct(ev)}.`
+    const verdict = (shift !== null && shift > 0 && ev !== null && ev > 0) ? `${side} ${lineDisplay}: projection ${projection} beats the line by ${shift.toFixed(2)} with EV ${pct(ev)}.`
       : (projection === null ? "No projection attribution available; factors show only the inputs present."
-        : (ev !== null && ev > 0 ? `Positive EV ${pct(ev)} on ${side} ${line}.` : `Model does not show positive EV at ${fmtOdds(odds)}.`));
+        : (ev !== null && ev > 0 ? `Positive EV ${pct(ev)} on ${side} ${lineDisplay}.` : `Model does not show positive EV at ${fmtOdds(odds)}.`));
     return {
       schema: "pick-attribution-v1", kind: "prop",
-      title: `${player} — ${market} ${side}${line !== null ? ` ${line}` : ""}`,
+      title: `${player} — ${market} ${side}${line !== null ? ` ${lineDisplay}` : ""}`,
       side, market, line, odds, player,
       projection, shift, hitProb,
       probabilities: { hit: hitProb, marketImplied: implied(odds) },

@@ -444,14 +444,18 @@
     const propsBody = document.getElementById("betBetterPropsBody");
     if (propsBody) {
       propsBody.innerHTML = propRows.length ? propRows.map(p => {
-        const safeChosenProb = Number.isFinite(Number(p.chosenProb)) ? Number(p.chosenProb) : 0.5;
-        const safeHitRate = Number.isFinite(Number(p.hitRate)) ? Number(p.hitRate) : 50;
-        const hasBbEv = p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
+        const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+        const hasChosenProb = hasNum(p.chosenProb);
+        const safeChosenProb = hasChosenProb ? Number(p.chosenProb) : 0.5;
+        const hasBbWin = hasNum(p.bbWinProbabilityPct) && !p.espnCalibrated;
+        const hasBbEv = hasNum(p.evPct);
         const safeEvPct = hasBbEv ? Number(p.evPct) : null;
-        const safeProjTxt = Number.isFinite(Number(p.projection)) ? Number(p.projection).toFixed(2) : "—";
-        const displayProbPct = p.bbWinProbabilityPct !== null && p.bbWinProbabilityPct !== undefined && !p.espnCalibrated ? Number(p.bbWinProbabilityPct).toFixed(1) : (safeChosenProb * 100).toFixed(1);
-        const displayFairOdds = Number.isFinite(Number(p.bbFairOdds)) ? fmtOdds(p.bbFairOdds) : (Number.isFinite(Number(p.fairOdds)) ? fmtOdds(p.fairOdds) : fmtOdds(probToAmerican(safeChosenProb)));
-        const confTxt = p.bbConfidence ? escapeHtml(p.bbConfidence) : `${safeHitRate.toFixed(0)}%`;
+        const safeProjTxt = hasNum(p.projection) ? Number(p.projection).toFixed(2) : "—";
+        const displayProbPct = hasBbWin ? Number(p.bbWinProbabilityPct).toFixed(1) : (hasChosenProb ? (safeChosenProb * 100).toFixed(1) : null);
+        const displayFairOdds = hasNum(p.bbFairOdds) ? fmtOdds(p.bbFairOdds) : (hasNum(p.fairOdds) ? fmtOdds(p.fairOdds) : (hasChosenProb ? fmtOdds(probToAmerican(safeChosenProb)) : "—"));
+        const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : (hasNum(p.line) ? String(Number(p.line)) : "—");
+        const kellyTxt = hasNum(p.propKelly) ? Number(p.propKelly).toFixed(2) : "0.00";
+        const confTxt = p.bbConfidence ? escapeHtml(p.bbConfidence) : (hasNum(p.hitRate) ? `${Number(p.hitRate).toFixed(0)}%` : "—");
         const verdictBadge = p.bbVerdict
           ? `<span class="rounded-md ${/PASS|SKIP|AVOID|NO/i.test(p.bbVerdict) ? "bg-slate-800 text-slate-400" : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"} px-2 py-0.5 text-[11px] font-semibold">${escapeHtml(p.bbVerdict)}</span>`
           : formatPlayRecBadge(p);
@@ -467,14 +471,14 @@
           </td>
           <td class="px-3 py-3 text-[11px] text-slate-300 whitespace-nowrap">${escapeHtml(p.displayDateTime || p.gameDateTime || "Upcoming")}</td>
           <td class="px-3 py-3">
-            <div class="font-medium text-slate-200">${escapeHtml(p.market)} (${p.line})</div>
+            <div class="font-medium text-slate-200">${escapeHtml(p.market)} (${escapeHtml(lineLabel)})</div>
             <div class="text-[11px] text-violet-300">Fair Odds: ${displayFairOdds}</div>
           </td>
           <td class="px-3 py-3 text-right font-bold text-white">${safeProjTxt}</td>
-          <td class="px-3 py-3 font-semibold text-sky-300">${displayProbPct}% ${escapeHtml(p.sideLean || "OVER")}</td>
+          <td class="px-3 py-3 font-semibold text-sky-300">${displayProbPct !== null ? `${displayProbPct}%` : "—"} ${escapeHtml(p.sideLean || p.bbSignal || "—")}</td>
           <td class="px-3 py-3 text-right"><div class="font-semibold text-emerald-400">${confTxt}</div><div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div></td>
           <td class="px-3 py-3 text-center">${verdictBadge}</td>
-          <td class="px-4 py-3 text-right"><div class="font-semibold ${hasBbEv && safeEvPct >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasBbEv ? `${safeEvPct >= 0 ? "+" : ""}${safeEvPct.toFixed(1)}%` : "—"}</div><div class="text-[10px] text-amber-300">${(p.propKelly ?? 0).toFixed(2)}% Kelly</div></td>
+          <td class="px-4 py-3 text-right"><div class="font-semibold ${hasBbEv && safeEvPct >= 0 ? "text-emerald-400" : "text-slate-400"}">${hasBbEv ? `${safeEvPct >= 0 ? "+" : ""}${safeEvPct.toFixed(1)}%` : "—"}</div><div class="text-[10px] text-amber-300">${kellyTxt}% Kelly</div></td>
         </tr>`;
       }).join("") : `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No BetBetter props loaded (isolated from PrizePicks). Click + Import BetBetter Props or Sync BetBetter Live.</td></tr>`;
     }

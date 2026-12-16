@@ -145,11 +145,15 @@
 
   const openPropModalById = (propId) => {
     const prop = findPropByIdAnyStore(propId); if (!prop) return;
-    const projTxt = Number.isFinite(Number(prop.projection)) ? Number(prop.projection).toFixed(2) : "—";
-    const sdTxt = Number.isFinite(Number(prop.sd)) ? prop.sd : "—";
-    const avgTxt = Number.isFinite(Number(prop.seasonAvg)) ? Number(prop.seasonAvg).toFixed(1) : "—";
-    const chosenPct = Number.isFinite(Number(prop.chosenProb)) ? (Number(prop.chosenProb) * 100).toFixed(1) : (Number.isFinite(Number(prop.bbWinProbabilityPct)) ? Number(prop.bbWinProbabilityPct).toFixed(1) : "50.0");
-    const bePct = Number.isFinite(Number(prop.breakEvenProb)) ? (Number(prop.breakEvenProb) * 100).toFixed(1) : "52.4";
+    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const hasModelData = !prop.missingModelData;
+    const projTxt = hasModelData && hasNum(prop.projection) ? Number(prop.projection).toFixed(2) : "—";
+    const sdTxt = hasModelData && hasNum(prop.sd) ? prop.sd : "—";
+    const avgTxt = hasModelData && hasNum(prop.seasonAvg) ? Number(prop.seasonAvg).toFixed(1) : "—";
+    const chosenPct = hasNum(prop.chosenProb) ? (Number(prop.chosenProb) * 100).toFixed(1) : (hasNum(prop.bbWinProbabilityPct) ? Number(prop.bbWinProbabilityPct).toFixed(1) : "—");
+    const bePct = hasNum(prop.breakEvenProb) ? (Number(prop.breakEvenProb) * 100).toFixed(1) : "—";
+    const lineLabel = (prop.lineDisplay !== null && prop.lineDisplay !== undefined && prop.lineDisplay !== "") ? String(prop.lineDisplay) : (hasNum(prop.line) ? String(Number(prop.line)) : "—");
+    const lineNum = hasNum(prop.line) ? Number(prop.line) : NaN;
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : null;
     const _rv = Array.isArray(prop.recentVals) ? prop.recentVals.map(Number).filter(v => Number.isFinite(v)) : [];
     const _cp = Number(prop.chosenProb);
@@ -161,28 +165,28 @@
     const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
     const _propWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "prop", prop.id || propId) : false;
     const propWatchBox = `<div class="flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-prop rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-prop-id="${escapeHtml(prop.id || propId)}">${_propWatched ? "★ Watching" : "☆ Watch Prop"}</button><button type="button" class="btn-explain-prop rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-prop-id="${escapeHtml(prop.id || propId)}">Why This Prop?</button></div>`;
-    const mcPct = Number.isFinite(Number(prop.mcOverProb)) ? `${(Number(prop.mcOverProb) * 100).toFixed(1)}%` : "—";
-    const mcmcPct = Number.isFinite(Number(prop.mcmcOverProb)) ? `${(Number(prop.mcmcOverProb) * 100).toFixed(1)}%` : "—";
-    const ciTxt = Array.isArray(prop.mcmcCi) && prop.mcmcCi.length >= 2 ? `[${prop.mcmcCi[0]}–${prop.mcmcCi[1]} · R̂=${prop.mcmcRhat || 1.0}]` : "";
-    const eqTxt = prop.equation || `${prop.player || prop.selection || "Prop"} · ${prop.market || ""} ${prop.line ?? ""}`;
-    document.getElementById("propModalTitle").textContent = `${prop.player || prop.selection} — ${prop.market} ${prop.line ?? ""}`;
+    const mcPct = hasModelData && hasNum(prop.mcOverProb) ? `${(Number(prop.mcOverProb) * 100).toFixed(1)}%` : "—";
+    const mcmcPct = hasModelData && hasNum(prop.mcmcOverProb) ? `${(Number(prop.mcmcOverProb) * 100).toFixed(1)}%` : "—";
+    const ciTxt = hasModelData && Array.isArray(prop.mcmcCi) && prop.mcmcCi.length >= 2 ? `[${prop.mcmcCi[0]}–${prop.mcmcCi[1]} · R̂=${prop.mcmcRhat || 1.0}]` : "";
+    const eqTxt = prop.equation || `${prop.player || prop.selection || "Prop"} · ${prop.market || ""} ${lineLabel}`;
+    document.getElementById("propModalTitle").textContent = `${prop.player || prop.selection} — ${prop.market} ${lineLabel}`;
     document.getElementById("propModalSub").textContent = `${prop.league || ""} · ${prop.matchup || prop.game || ""} · ${prop.gameDateTime || "Upcoming"} · GP: ${prop.gamesPlayed ?? 0}`;
-    const bars = (prop.recentVals || []).map(v => `<span class="rounded px-1.5 py-0.5 text-[10px] font-bold ${v > prop.line ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"}">${v}</span>`).join("");
+    const bars = (prop.recentVals || []).map(v => { const vn = Number(v); const cls = !Number.isFinite(lineNum) || !Number.isFinite(vn) ? "bg-slate-800 text-slate-300" : (vn > lineNum ? "bg-emerald-500/20 text-emerald-400" : (vn < lineNum ? "bg-rose-500/20 text-rose-400" : "bg-slate-800 text-slate-300")); return `<span class="rounded px-1.5 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(String(v))}</span>`; }).join("");
     document.getElementById("propModalBody").innerHTML = `
       ${propWatchBox}
       <div class="rounded-lg border border-[#2F3139] bg-slate-950/70 p-3 font-mono text-[11px] text-sky-300">${escapeHtml(eqTxt)}</div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Bayesian Projection</div><div class="text-sm font-bold text-white tabular-nums">${projTxt} (&sigma;=${sdTxt})</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Season / Last Season Avg</div><div class="text-sm font-bold text-slate-100 tabular-nums">${avgTxt} / ${Number.isFinite(Number(prop.lastSeasonAvg)) && prop.lastSeasonAvg !== null && prop.lastSeasonAvg !== "" ? Number(prop.lastSeasonAvg).toFixed(1) : "—"}</div></div>
-        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Win Prob (${escapeHtml(prop.sideLean || "OVER")}) vs Break-Even</div><div class="text-sm font-bold text-sky-300 tabular-nums">${chosenPct}% vs ${bePct}%</div><div class="text-[10px] text-slate-400">Recent-form 95% Wilson band ${escapeHtml(uncTxt)} (not a model CI)</div></div>
+        <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Win Prob (${escapeHtml(prop.sideLean || "—")}) vs Break-Even</div><div class="text-sm font-bold text-sky-300 tabular-nums">${chosenPct === "—" ? "—" : `${chosenPct}%`} vs ${bePct === "—" ? "—" : `${bePct}%`}</div><div class="text-[10px] text-slate-400">Recent-form 95% Wilson band ${escapeHtml(uncTxt)} (not a model CI)</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Monte Carlo Over %</div><div class="text-sm font-bold text-indigo-300 tabular-nums">${mcPct}</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">MCMC Posterior Over %</div><div class="text-sm font-bold text-emerald-300 tabular-nums">${mcmcPct} <span class="text-[10px] text-slate-400">${ciTxt}</span></div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Quant Kelly Stake</div><div class="text-sm font-bold text-amber-300 tabular-nums">${(Number.isFinite(Number(prop.propKelly)) ? Number(prop.propKelly) : 0).toFixed(2)}%</div></div>
         <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400" title="Stake at risk on this single bet (equals the Kelly stake); see Ledger risk view for Monte Carlo drawdown">Single-Bet Loss (stake)</div><div class="text-sm font-bold text-rose-300 tabular-nums">${(() => { const stake = Number.isFinite(Number(prop.propKelly)) ? Math.max(0, Number(prop.propKelly)) : 0; return `${stake > 0 ? "-" : ""}${stake.toFixed(2)}%`; })()}</div></div>
       </div>
-      ${prop.source === "BetBetter" ? `<div class="rounded-lg border border-violet-500/30 bg-violet-950/30 p-2.5 text-[11px] text-violet-200 tabular-nums"><span class="font-semibold text-violet-300">BetBetter Model:</span> ${escapeHtml(prop.selection || prop.market || "Prop")} · Win Prob ${escapeHtml(String(prop.bbWinProbabilityPct ?? chosenPct))}% · Fair Odds ${fmtOdds(prop.bbFairOdds ?? prop.fairOdds)} · Confidence ${escapeHtml(prop.bbConfidence || prop.confidenceLabel || "—")} · Verdict ${escapeHtml(prop.bbVerdict || prop.playRec || "—")}</div>` : ""}
+      ${prop.source === "BetBetter" ? `<div class="rounded-lg border border-violet-500/30 bg-violet-950/30 p-2.5 text-[11px] text-violet-200 tabular-nums"><span class="font-semibold text-violet-300">BetBetter Model:</span> ${escapeHtml(prop.selection || prop.market || "Prop")} · Win Prob ${hasNum(prop.bbWinProbabilityPct) ? `${Number(prop.bbWinProbabilityPct).toFixed(1)}%` : (chosenPct === "—" ? "—" : `${chosenPct}%`)} · Fair Odds ${fmtOdds(hasNum(prop.bbFairOdds) ? prop.bbFairOdds : prop.fairOdds)} · Confidence ${escapeHtml(prop.bbConfidence || prop.confidenceLabel || "—")} · Verdict ${escapeHtml(prop.bbVerdict || prop.playRec || "—")}</div>` : ""}
       ${prop.contextMeta ? `<div class="rounded-lg border border-[#2F3139] bg-slate-950/60 p-2.5 text-[11px] text-slate-300 tabular-nums"><span class="font-semibold text-sky-300">Context Multipliers:</span> OppDef ${prop.contextMeta.oppDefMult}x · Pace ${prop.contextMeta.paceMult}x · Home/Away ${prop.contextMeta.homeMult}x · Starter ${prop.contextMeta.starterMult}x · Inj/Usage ${((Number.isFinite(Number(prop.contextMeta.injMult)) ? Number(prop.contextMeta.injMult) : 1) * (Number.isFinite(Number(prop.contextMeta.usageBoost)) ? Number(prop.contextMeta.usageBoost) : 1)).toFixed(3)}x</div>` : ""}
-      ${bars ? `<div><div class="mb-1.5 font-semibold text-slate-300">ESPN Game Log Samples (vs ${prop.line}):</div><div class="flex flex-wrap gap-1.5">${bars}</div></div>` : `<div class="text-[11px] text-slate-400">Click Sync Stats to pull live ESPN game log.</div>`}
+      ${bars ? `<div><div class="mb-1.5 font-semibold text-slate-300">ESPN Game Log Samples (vs ${escapeHtml(lineLabel)}):</div><div class="flex flex-wrap gap-1.5">${bars}</div></div>` : `<div class="text-[11px] text-slate-400">Click Sync Stats to pull live ESPN game log.</div>`}
     `;
     propModal.classList.remove("hidden"); propModal.classList.add("flex");
     applyDashboardLanguage(state.lang);

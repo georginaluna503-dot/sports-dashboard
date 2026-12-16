@@ -19,7 +19,13 @@
     get(k) { if (!this.map.has(k)) return undefined; const v = this.map.get(k); this.map.delete(k); this.map.set(k, v); return v; }
     has(k) { return this.map.has(k); }
     set(k, v) { if (this.map.has(k)) this.map.delete(k); else if (this.map.size >= this.max) this.map.delete(this.map.keys().next().value); this.map.set(k, v); }
+    delete(k) { return this.map.delete(k); }
+    keys() { return this.map.keys(); }
+    values() { return this.map.values(); }
+    entries() { return this.map.entries(); }
+    get size() { return this.map.size; }
     clear() { this.map.clear(); }
+    [Symbol.iterator]() { return this.map[Symbol.iterator](); }
   }
   const logGammaCache = new LruMap(6000);
 

@@ -1651,3 +1651,202 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(state.props.length, 1);
   });
 });
+
+describe("Prop lines and market audit", () => {
+  it("LruMap exposes size, keys and delete so expired JSON cache entries can refresh", () => {
+    const { QE } = loadQuantEngine();
+    const cache = new QE.LruMap(2);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    assert.equal(cache.size, 2);
+    assert.equal(cache.delete("a"), true);
+    assert.equal(cache.size, 1);
+    assert.deepEqual([...cache.keys()], ["b"]);
+    cache.set("c", 3);
+    cache.set("d", 4);
+    assert.deepEqual([...cache.keys()], ["c", "d"]);
+  });
+
+  function loadPropEHO() {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state, ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey, normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey, parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample, buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+    return { EHO, QE, state, sandbox, root };
+  }
+
+  it("parses flat ESPN Core v2 paired prop odds, team, and provider quote time", async () => {
+    const { EHO } = loadPropEHO();
+    const game = { id: "g_flat", away: "SA", home: "CLE", homeFull: "Cleveland Cavaliers", startTimestamp: Date.now() };
+    const cfg = { sport: "basketball", label: "NBA", league: "nba" };
+    const base = {
+      athlete: { id: "3992", displayName: "James Harden", team: { displayName: "Cleveland Cavaliers" } },
+      type: { id: "1", name: "Total Points" },
+      current: { target: { value: 17.5, displayValue: "17.5" } },
+      lastUpdated: "2026-12-16T03:26:00Z",
+      odds: { american: { value: "-113", open: "-110" }, decimal: { value: "1.88", open: "1.90" } }
+    };
+    const underItem = { ...base, id: "2", odds: { american: { value: "+102" }, decimal: { value: "2.02" } } };
+    const prop = await EHO.parseEspnPropBetDetail({ ...base, id: "1" }, game, cfg, "100", "DraftKings", 0, { underItem });
+    assert.equal(prop.line, 17.5);
+    assert.equal(prop.lineDisplay, "17.5");
+    assert.equal(prop.overOdds, -113);
+    assert.equal(prop.underOdds, 102);
+    assert.equal(prop.team, "Cleveland Cavaliers");
+    assert.equal(prop.allowedWagerTypes, "under_or_over");
+    assert.equal(prop.sourceQuoteAt, Date.parse("2026-12-16T03:26:00Z"));
+    assert.equal(prop.quoteTs, Date.parse("2026-12-16T03:26:00Z"));
+  });
+
+  it("parses ESPN milestones and binary props with display lines and no fake home-team fallback", async () => {
+    const { EHO } = loadPropEHO();
+    const game = { id: "g_ms", away: "SA", home: "CLE", homeFull: "Cleveland Cavaliers", startTimestamp: Date.now() };
+    const cfg = { sport: "basketball", label: "NBA", league: "nba" };
+    const athlete = { id: "3992", displayName: "James Harden" };
+    const milestone = await EHO.parseEspnPropBetDetail({
+      id: "3", athlete, type: { id: "227", name: "Points Milestones" },
+      current: { target: { value: 18, displayValue: "18+" } },
+      lastUpdated: "2026-12-16T03:26:00Z", odds: { american: { value: "+620" }, decimal: { value: "7.20" } }
+    }, game, cfg, "100", "DraftKings", 1);
+    assert.equal(milestone.line, 17.5);
+    assert.equal(milestone.lineDisplay, "18+");
+    assert.equal(milestone.overOdds, 620);
+    assert.equal(milestone.underOdds, null);
+    assert.equal(milestone.allowedWagerTypes, "over");
+    assert.equal(milestone.team, "", "Missing athlete team must not inherit the home team");
+
+    const binary = await EHO.parseEspnPropBetDetail({
+      id: "4", athlete, type: { id: "79", name: "To Record a Double Double" },
+      current: {}, lastUpdated: "2026-12-16T03:26:00Z", odds: { american: { value: "+620" } }
+    }, game, cfg, "100", "DraftKings", 2);
+    assert.equal(binary.line, 0.5);
+    assert.equal(binary.lineDisplay, "Yes");
+    assert.equal(binary.overOdds, 620);
+    assert.equal(binary.underOdds, null);
+    assert.equal(binary.allowedWagerTypes, "over");
+  });
+
+  it("groups paired and duplicate ESPN propBets in one fetch", async () => {
+    const { EHO, sandbox } = loadPropEHO();
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = setTimeout;
+    sandbox.clearTimeout = clearTimeout;
+    sandbox.URL = URL;
+    sandbox.encodeURIComponent = encodeURIComponent;
+    const athleteRef = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2027/athletes/3992?lang=en&region=us";
+    const teamRef = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2027/teams/5?lang=en&region=us";
+    const jsonRes = (data) => ({ ok: true, status: 200, json: async () => data });
+    const items = [
+      { athlete: { $ref: athleteRef }, type: { id: "1", name: "Total Points" }, current: { target: { value: 17.5, displayValue: "17.5" } }, odds: { american: { value: "-113" } }, lastUpdated: "2026-12-16T03:26:00Z" },
+      { athlete: { $ref: athleteRef }, type: { id: "1", name: "Total Points" }, current: { target: { value: 17.5, displayValue: "17.5" } }, odds: { american: { value: "-105" } }, lastUpdated: "2026-12-16T03:27:00Z" },
+      { athlete: { $ref: athleteRef }, type: { id: "79", name: "To Record a Double Double" }, current: {}, odds: { american: { value: "+900" } }, lastUpdated: "2026-12-16T03:26:00Z" },
+      { athlete: { $ref: athleteRef }, type: { id: "79", name: "To Record a Double Double" }, current: {}, odds: { american: { value: "+1000" } }, lastUpdated: "2026-12-16T03:28:00Z" },
+      { athlete: { $ref: athleteRef }, type: { id: "227", name: "Points Milestones" }, current: { target: { value: 18, displayValue: "18+" } }, odds: { american: { value: "+150" } }, lastUpdated: "2026-12-16T03:26:00Z" }
+    ];
+    const fetched = [];
+    sandbox.fetch = async (rawUrl) => {
+      const u = String(rawUrl);
+      fetched.push(u);
+      if (u.includes("/propBets")) return jsonRes({ count: items.length, pageCount: 1, items });
+      if (u.includes("/athletes/3992")) return jsonRes({ id: "3992", displayName: "James Harden", team: { $ref: teamRef } });
+      if (u.includes("/teams/5")) return jsonRes({ id: "5", displayName: "Cleveland Cavaliers" });
+      throw new Error(`Unexpected fetch ${u}`);
+    };
+    const game = { id: "g_fetch", espnEventId: "g_fetch", espnCompId: "g_fetch", away: "SA", home: "CLE", startTimestamp: Date.now(), allOdds: [{ providerId: "100", providerName: "DraftKings" }] };
+    const props = await EHO.fetchEspnPropBets(game, { sport: "basketball", league: "nba", label: "NBA" }, ["100"]);
+    assert.equal(props.length, 3, "Pair and duplicate rows must collapse to one row per market");
+    assert.equal(fetched.filter(u => u.includes("/propBets")).length, 1);
+    const total = props.find(p => p.market === "Total Points");
+    assert.equal(total.overOdds, -113);
+    assert.equal(total.underOdds, -105);
+    assert.equal(total.team, "Cleveland Cavaliers");
+    assert.equal(total.sportsbook, "DraftKings");
+    assert.equal(total.quoteTs, Date.parse("2026-12-16T03:27:00Z"));
+    const binary = props.find(p => p.market === "To Record a Double Double");
+    assert.equal(binary.overOdds, 1000, "Duplicate binary rows keep the best available price");
+    assert.equal(binary.lineDisplay, "Yes");
+    assert.equal(binary.sourceQuoteAt, Date.parse("2026-12-16T03:28:00Z"));
+    const milestone = props.find(p => p.market === "Points Milestones");
+    assert.equal(milestone.line, 17.5);
+    assert.equal(milestone.lineDisplay, "18+");
+    assert.equal(milestone.allowedWagerTypes, "over");
+  });
+
+  it("prices over-only markets while keeping regular one-sided markets at NO PRICE", () => {
+    const { QE } = loadQuantEngine();
+    for (let i = 0; i < 6; i++) {
+      QE.recordPlayerStatSample({ player: "Milestone Man", sport: "basketball", league: "NBA", marketKey: "Points", value: 22 + i, sampleKey: `ms-${i}` });
+    }
+    const out = QE.buildEvaluatedProps([{
+      id: "over_only", player: "Milestone Man", team: "CLE", sport: "basketball", league: "NBA",
+      market: "Points Milestones", line: 17.5, lineDisplay: "18+", overOdds: -110, underOdds: null,
+      allowedWagerTypes: "over", sportsbook: "DraftKings", matchup: "SA @ CLE", quoteTs: Date.now()
+    }]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].lineDisplay, "18+");
+    assert.equal(out[0].sideLean, "OVER");
+    assert.notEqual(out[0].playRec, "NO PRICE");
+    assert.ok(out[0].breakEvenProb > 0.51 && out[0].breakEvenProb < 0.54, `Expected break-even near 52.4%, got ${out[0].breakEvenProb}`);
+    assert.ok(Number.isFinite(out[0].evPct));
+    assert.ok(out[0].propKelly > 0);
+  });
+
+  it("scales quarter-scoped prop projections and hit rates to the quarter period", () => {
+    const { QE } = loadQuantEngine();
+    const vals = [18, 20, 22, 24, 26, 28, 30, 32];
+    vals.forEach((v, i) => QE.recordPlayerStatSample({
+      player: "Quarter Man", sport: "basketball", league: "NBA", marketKey: "Points", value: v, sampleKey: `q-${i}`
+    }));
+    const base = { player: "Quarter Man", team: "CLE", sport: "basketball", league: "NBA", overOdds: -110, underOdds: -110, sportsbook: "DraftKings", matchup: "SA @ CLE", quoteTs: Date.now() };
+    const out = QE.buildEvaluatedProps([
+      { ...base, id: "full", market: "Total Points", line: 24.5, lineDisplay: "24.5" },
+      { ...base, id: "q1", market: "Points Milestones - 1st Quarter", line: 5.5, lineDisplay: "6+", allowedWagerTypes: "over" }
+    ]);
+    const full = out.find(p => p.id === "full"), q1 = out.find(p => p.id === "q1");
+    assert.ok(full.projection >= 24 && full.projection <= 26, `Expected full-game projection near 25, got ${full.projection}`);
+    assert.ok(q1.projection >= 5 && q1.projection <= 7.5, `Expected 1Q projection near a quarter of full-game, got ${q1.projection}`);
+    assert.ok(q1.projection < full.projection * 0.35, "1Q projection must be period-scaled, not full-game");
+    assert.ok(q1.chosenProb < 0.85, `1Q over probability must not be near-certain, got ${q1.chosenProb}`);
+    assert.equal(q1.lineDisplay, "6+");
+  });
+
+  it("does not show fabricated probability or EV for markets without model data", () => {
+    const { QE } = loadQuantEngine();
+    const out = QE.buildEvaluatedProps([{
+      id: "bin_missing", player: "No Logs", team: "CLE", sport: "basketball", league: "NBA",
+      market: "To Record a Double Double", line: 0.5, lineDisplay: "Yes", overOdds: 620, underOdds: null,
+      allowedWagerTypes: "over", sportsbook: "DraftKings", matchup: "SA @ CLE", quoteTs: Date.now()
+    }]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].missingModelData, true);
+    assert.equal(out[0].lineDisplay, "Yes");
+    assert.equal(out[0].playRec, "MISSING MODEL DATA");
+    assert.equal(out[0].chosenProb, null);
+    assert.equal(out[0].evPct, null);
+    assert.equal(out[0].hitRate, null);
+    assert.equal(out[0].seasonAvg, null);
+    assert.equal(out[0].fairOdds, null);
+    assert.equal(out[0].propKelly, 0);
+    assert.ok(out[0].breakEvenProb > 0.13 && out[0].breakEvenProb < 0.14);
+  });
+
+  it("measures line-shopping cents from even money (-110 to -105 is +5 cents)", () => {
+    const { QE } = loadQuantEngine();
+    const base = { player: "Shop Man", team: "CLE", sport: "basketball", league: "NBA", market: "Points", line: 24.5, matchup: "SA @ CLE", gameId: "g_shop" };
+    const out = QE.buildEvaluatedProps([
+      { ...base, id: "espn", sportsbook: "ESPN BET", overOdds: -110, underOdds: -110 },
+      { ...base, id: "dk", sportsbook: "DraftKings", overOdds: -105, underOdds: -105 }
+    ]);
+    const espn = out.find(p => p.id === "espn");
+    const dk = out.find(p => p.id === "dk");
+    assert.equal(espn.bestBook, "DraftKings");
+    assert.equal(espn.lineShopDeltaCents, 5);
+    assert.equal(dk.lineShopDeltaCents, 0);
+  });
+});

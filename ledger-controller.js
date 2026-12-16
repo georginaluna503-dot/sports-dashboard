@@ -513,14 +513,15 @@
       const p = findPropByIdAnyStore(pid);
       if (!p) return;
       const side = p.sideLean || "OVER";
+      const lineLabel = (p.lineDisplay !== null && p.lineDisplay !== undefined && p.lineDisplay !== "") ? String(p.lineDisplay) : String(p.line);
       const rawSideOdds = side === "UNDER" ? p.underOdds : p.overOdds;
       const odds = (rawSideOdds !== null && rawSideOdds !== undefined && rawSideOdds !== "" && Number.isFinite(Number(rawSideOdds)) && Number(rawSideOdds) !== 0) ? Number(rawSideOdds) : null;
       if (odds === null) {
-        logTerminal("WARN", `Cannot log ${p.player} ${side} ${p.line} ${p.market}: missing book price.`, "warn");
+        logTerminal("WARN", `Cannot log ${p.player} ${side} ${lineLabel} ${p.market}: missing book price.`, "warn");
         return;
       }
       if (Math.abs(odds) < 100) {
-        logTerminal("WARN", `Cannot log ${p.player} ${side} ${p.line} ${p.market}: invalid book price.`, "warn");
+        logTerminal("WARN", `Cannot log ${p.player} ${side} ${lineLabel} ${p.market}: invalid book price.`, "warn");
         return;
       }
       const stake = Number(p.propKelly);
@@ -544,9 +545,10 @@
         player: p.player || "",
         market: p.market || "",
         matchup: p.matchup || "",
-        selection: `${p.player} ${side} ${p.line} ${p.market}`,
+        selection: `${p.player} ${side} ${lineLabel} ${p.market}`,
         side,
         line: p.line,
+        lineDisplay: p.lineDisplay ?? null,
         odds,
         sourceQuoteAt: Number(p.sourceQuoteAt),
         fairOdds: p.fairOdds ?? null,
@@ -563,7 +565,7 @@
         state.betLedger.push(ledgerEntry);
       });
       renderAll();
-      logTerminal("LEDGER", `Logged ${p.player} ${side} ${p.line} ${p.market} (${odds}) · ${stake.toFixed(2)}u.`);
+      logTerminal("LEDGER", `Logged ${p.player} ${side} ${lineLabel} ${p.market} (${odds}) · ${stake.toFixed(2)}u.`);
     });
 
     document.getElementById("ledgerTableBody")?.addEventListener("click", (e) => {

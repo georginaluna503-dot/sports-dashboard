@@ -399,34 +399,156 @@
     }
   }
 
-  const PROP_PROVIDER_NAMES = { "41": "DraftKings", "58": "ESPN BET", "100": "Caesars", "47": "FanDuel", "46": "Unibet / Book 46" };
+  const PROP_PROVIDER_NAMES = { "100": "DraftKings", "58": "ESPN BET", "41": "SugarHouse", "47": "MGM", "46": "Caesars Sportsbook (NJ)" };
   function americanFromDecimal(dec) {
     const d = Number(dec);
     if (!Number.isFinite(d) || d <= 1.01) return NaN;
     return d >= 2.0 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1));
   }
-  async function parseEspnPropBetDetail(it, game, cfg, pid, providerName, idx) {
+  function parseFlexiblePropOdds(raw) {
+    if (raw === null || raw === undefined || raw === "") return NaN;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      if (!s) return NaN;
+      if (/\b(EVEN|PK)\b/i.test(s)) return 100;
+      const n = Number(s.replace(/^\+/, ""));
+      if (Number.isFinite(n) && n !== 0) {
+        if (/^[+\-]/.test(s) || Math.abs(n) >= 100) return n;
+        if (n > 1.01 && n < 25) return americanFromDecimal(n);
+        return NaN;
+      }
+      const extracted = parseFloat(s.replace(/[^+\-0-9.]/g, ""));
+      if (!Number.isFinite(extracted) || extracted === 0) return NaN;
+      if (/[+\-]/.test(s) || Math.abs(extracted) >= 100) return extracted;
+      return extracted > 1.01 && extracted < 25 ? americanFromDecimal(extracted) : NaN;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n === 0) return NaN;
+    if (Math.abs(n) >= 100) return n;
+    return n > 1.01 && n < 25 ? americanFromDecimal(n) : n;
+  }
+  function parseEspnPriceNode(node) {
+    if (node === null || node === undefined || node === "") return NaN;
+    if (typeof node === "number" || typeof node === "string") return parseFlexiblePropOdds(node);
+    if (typeof node !== "object") return NaN;
+    const decimalCandidates = [
+      [node.decimal, node.decimal?.value, node.decimal?.current],
+      [node.current?.decimal, node.current?.decimal?.value, node.current?.decimal?.current]
+    ];
+    const americanCandidates = [node.american?.value, node.american?.current, node.american, node.current?.american?.value, node.current?.american?.current, node.current?.american, node.alternateDisplayValue, node.value, node.displayValue];
+    for (const c of americanCandidates) {
+      if (c === null || c === undefined || c === "" || typeof c === "object" && c === node) continue;
+      const v = parseFlexiblePropOdds(c);
+      if (Number.isFinite(v) && v !== 0) return v;
+    }
+    for (const [a, b] of decimalCandidates) {
+      const decRaw = b ?? a;
+      if (decRaw === null || decRaw === undefined || decRaw === "") continue;
+      const d = Number(typeof decRaw === "object" ? decRaw.value ?? decRaw.decimal : decRaw);
+      const v = d > 1.01 ? americanFromDecimal(d) : NaN;
+      if (Number.isFinite(v) && v !== 0) return v;
+    }
+    return NaN;
+  }
+  function espnPropOutcomes(it) {
+    return Array.isArray(it?.outcomes) ? it.outcomes : (Array.isArray(it?.odds?.outcomes) ? it.odds.outcomes : []);
+  }
+  function hasExplicitPropSideFields(it) {
+    if (!it || typeof it !== "object") return false;
+    const outcomes = espnPropOutcomes(it);
+    const outcomeSide = outcomes.some(o => /over|under/i.test(String(o?.type || o?.name || o?.label || "")));
+    return Boolean(outcomeSide || it.odds?.over || it.odds?.under || it.odds?.current?.over || it.odds?.current?.under ||
+      it.current?.over || it.current?.under || it.over || it.under ||
+      it.overOdds !== undefined || it.underOdds !== undefined);
+  }
+  function extractExplicitPropOdds(it) {
+    const outcomes = espnPropOutcomes(it);
+    const overOutcome = outcomes.find(o => /over/i.test(String(o?.type || o?.name || o?.label || "")));
+    const underOutcome = outcomes.find(o => /under/i.test(String(o?.type || o?.name || o?.label || "")));
+    const overNodes = [it.odds?.over, it.odds?.current?.over, it.current?.over, it.over, overOutcome, it.overOdds];
+    const underNodes = [it.odds?.under, it.odds?.current?.under, it.current?.under, it.under, underOutcome, it.underOdds];
+    let overOdds = null, underOdds = null;
+    for (const node of overNodes) { const v = parseEspnPriceNode(node); if (Number.isFinite(v) && v !== 0) { overOdds = v; break; } }
+    for (const node of underNodes) { const v = parseEspnPriceNode(node); if (Number.isFinite(v) && v !== 0) { underOdds = v; break; } }
+    return { overOdds, underOdds };
+  }
+  function extractFlatPropPrice(it) {
+    if (!it || typeof it !== "object") return NaN;
+    const nodes = [it.odds?.american, it.odds?.current?.american, it.odds?.decimal, it.odds?.current?.decimal, it.american, it.price, it.odds];
+    for (const node of nodes) {
+      if (node === null || node === undefined || node === "" || node === it.odds && typeof node === "object" && node.over) continue;
+      const v = parseEspnPriceNode(node);
+      if (Number.isFinite(v) && v !== 0) return v;
+    }
+    return NaN;
+  }
+  function extractEspnPropTarget(it) {
+    if (!it || typeof it !== "object") return { hasTarget: false, line: NaN, lineDisplay: null, isMilestone: false };
+    const tgt = it.currentTarget ?? it.current?.target ?? it.target ?? null;
+    let rawVal = null, rawDisp = null;
+    if (tgt && typeof tgt === "object") {
+      rawVal = tgt.value ?? tgt.displayValue ?? null;
+      rawDisp = tgt.displayValue ?? null;
+    } else if (tgt !== null && tgt !== undefined) {
+      rawVal = tgt;
+      rawDisp = typeof tgt === "string" ? tgt : null;
+    }
+    if (rawVal === null || rawVal === undefined || rawVal === "") {
+      rawVal = it.current?.total ?? it.current?.line ?? it.total ?? it.line ?? null;
+    }
+    const rawStr = String(rawDisp ?? rawVal ?? "").trim();
+    const n = parseFloat(rawStr.replace(/[^+\-0-9.]/g, ""));
+    if (!Number.isFinite(n)) return { hasTarget: false, line: NaN, lineDisplay: null, isMilestone: false };
+    const isMilestone = /\+\s*$/.test(rawStr) && n > 0;
+    return {
+      hasTarget: true,
+      line: isMilestone ? Math.max(0.5, n - 0.5) : n,
+      lineDisplay: isMilestone ? `${n}+` : String(n),
+      isMilestone
+    };
+  }
+  function isBinaryEspnPropMarket(market = "") {
+    return /double[-\s]*double|triple[-\s]*double|first basket|first team to score|first\s+(?:touchdown|goal|fg|field goal|card|run|score)|fg scorer|field goal scorer|anytime|to score|to record/i.test(String(market || ""));
+  }
+  function espnPropGroupKey(it) {
+    if (!it || typeof it !== "object" || hasExplicitPropSideFields(it)) return null;
+    const target = extractEspnPropTarget(it);
+    if (!target.hasTarget) return null;
+    const athRef = it.athlete?.$ref || it.athlete?.id || it.athlete?.displayName || it.athletes?.[0]?.$ref || "";
+    const rawPt = it.propType || it.type || it.market;
+    const mkt = typeof rawPt === "string" ? rawPt : (rawPt?.$ref || rawPt?.id || rawPt?.name || rawPt?.text || rawPt?.displayName || "");
+    const teamRef = it.team?.$ref || it.team?.id || it.team?.displayName || "";
+    return `${athRef}|${mkt}|${target.line}|${target.lineDisplay}|${teamRef}`;
+  }
+  async function parseEspnPropBetDetail(it, game, cfg, pid, providerName, idx, opts = {}) {
     if (!it) return null;
+    const underItem = opts && opts.underItem ? opts.underItem : null;
     const athObj = await resolveEspnRef(it.athlete || it.athletes?.[0]);
     const player = athObj?.displayName || athObj?.shortName || athObj?.fullName || it.athlete?.displayName || it.athleteName || "";
     const rawPt = it.propType || it.type || it.market;
     const propTypeObj = (rawPt && typeof rawPt === "object" && rawPt.$ref) ? (await resolveEspnRef(rawPt) || rawPt) : rawPt;
     const market = propTypeObj?.name || propTypeObj?.displayName || propTypeObj?.text || propTypeObj?.description || it.label || it.description || (typeof propTypeObj === "string" ? propTypeObj : "");
-    const rawTarget = it.currentTarget?.value ?? it.currentTarget?.displayValue ?? it.currentTarget ?? it.current?.target?.value ?? it.current?.target?.displayValue ?? it.current?.target ?? it.target?.value ?? it.target?.displayValue ?? it.target ?? it.current?.total ?? it.current?.line ?? it.total ?? it.line;
-    const line = parseFloat(String(rawTarget ?? "").replace(/[^+\-0-9.]/g, ""));
-    if (!player || !market || !Number.isFinite(line)) return null;
-
-    const outcomes = Array.isArray(it.outcomes) ? it.outcomes : (Array.isArray(it.odds?.outcomes) ? it.odds.outcomes : []);
-    const overOutcome = outcomes.find(o => /over/i.test(String(o?.type || o?.name || o?.label || "")));
-    const underOutcome = outcomes.find(o => /under/i.test(String(o?.type || o?.name || o?.label || "")));
-
-    const overAmer = it.odds?.over?.american ?? it.odds?.current?.over?.american ?? it.current?.over?.american ?? it.current?.over?.alternateDisplayValue ?? it.over?.american ?? overOutcome?.american ?? it.overOdds;
-    const underAmer = it.odds?.under?.american ?? it.odds?.current?.under?.american ?? it.current?.under?.american ?? it.current?.under?.alternateDisplayValue ?? it.under?.american ?? underOutcome?.american ?? it.underOdds;
-    const overDec = it.odds?.over?.decimal ?? it.odds?.current?.over?.decimal ?? it.over?.decimal ?? overOutcome?.decimal;
-    const underDec = it.odds?.under?.decimal ?? it.odds?.current?.under?.decimal ?? it.under?.decimal ?? underOutcome?.decimal;
-    const overOdds = Number.isFinite(Number(overAmer)) && Number(overAmer) !== 0 ? Number(overAmer) : americanFromDecimal(overDec);
-    const underOdds = Number.isFinite(Number(underAmer)) && Number(underAmer) !== 0 ? Number(underAmer) : americanFromDecimal(underDec);
+    if (!player || !market) return null;
+    const target = extractEspnPropTarget(it);
+    const binary = !target.hasTarget && isBinaryEspnPropMarket(market);
+    if (!target.hasTarget && !binary) return null;
+    const line = binary ? 0.5 : target.line;
+    const lineDisplay = binary ? "Yes" : target.lineDisplay;
+    const explicit = extractExplicitPropOdds(it);
+    let overOdds = explicit.overOdds, underOdds = explicit.underOdds;
+    const flatOver = extractFlatPropPrice(it);
+    if (underItem && !hasExplicitPropSideFields(it)) {
+      const flatUnder = extractFlatPropPrice(underItem);
+      overOdds = Number.isFinite(flatOver) && flatOver !== 0 ? flatOver : null;
+      underOdds = Number.isFinite(flatUnder) && flatUnder !== 0 ? flatUnder : null;
+    } else if (overOdds === null && underOdds === null && Number.isFinite(flatOver) && flatOver !== 0) {
+      overOdds = flatOver;
+    }
+    const overOnly = binary || target.isMilestone;
     const teamObj = athObj?.team ? await resolveEspnRef(athObj.team) : null;
+    const itemTeamObj = it.team ? await resolveEspnRef(it.team) : null;
+    const teamName = teamObj?.displayName || teamObj?.name || itemTeamObj?.displayName || itemTeamObj?.name || it.team?.displayName || "";
+    const quoteTs = Math.max(parseProviderQuoteAt(it) || 0, underItem ? (parseProviderQuoteAt(underItem) || 0) : 0) || null;
 
     return {
       id: `espn-prop-${game.id}-${pid}-${it.id || idx}`,
@@ -435,25 +557,26 @@
       date: game.date || "",
       player,
       espnAthleteId: athObj?.id ? String(athObj.id) : null,
-      team: teamObj?.displayName || it.team?.displayName || game.homeFull,
+      team: teamName,
       matchup: `${game.away} @ ${game.home}`,
       sport: cfg.sport,
       league: String(cfg.label || game.league || cfg.league || "NBA").toUpperCase(),
       market,
       line,
-      overOdds: Number.isFinite(overOdds) && overOdds !== 0 ? overOdds : null,
-      underOdds: Number.isFinite(underOdds) && underOdds !== 0 ? underOdds : null,
-      allowedWagerTypes: "under_or_over",
+      lineDisplay,
+      overOdds,
+      underOdds,
+      allowedWagerTypes: overOnly ? "over" : "under_or_over",
       sportsbook: providerName,
       isLiveBook: true,
       receivedAt: Date.now(),
       parsedAt: Date.now(),
-      sourceQuoteAt: parseProviderQuoteAt(it),
-      quoteTs: parseProviderQuoteAt(it)
+      sourceQuoteAt: quoteTs,
+      quoteTs
     };
   }
 
-  async function fetchEspnPropBets(game, cfg, providerIds = ["58", "41", "100"]) {
+  async function fetchEspnPropBets(game, cfg, providerIds = ["100", "58", "41"]) {
     // Only query propBets for sports/leagues where ESPN Core v2 publishes player props
     if (!/^(basketball|football|hockey|baseball)$/.test(String(cfg.sport || ""))) return [];
     const pids = Array.isArray(providerIds) ? providerIds : [String(providerIds)];
@@ -469,10 +592,51 @@
         if (!items.length) return [];
         logTerminal("PARSE", `Provider ${pid} (${providerName}): ${firstJson?.count || items.length} propBets (${pageCount}p) for ${game.away}@${game.home}.`);
         const details = await mapWithConcurrency(items, 16, (item) => (item && item.$ref) ? resolveEspnRef(item) : item);
-        const parsedPage = await mapWithConcurrency(details, 16, (it, idx) => parseEspnPropBetDetail(it, game, cfg, pid, providerName, idx));
+        // Core v2 returns flat-priced props. Over/Under sides are adjacent items with
+        // identical athlete, market and target, without a side field: first is Over,
+        // second is Under. Group them before parsing so one line keeps both prices.
+        const groups = [];
+        const byKey = new Map();
+        for (let i = 0; i < details.length; i++) {
+          const it = details[i];
+          if (!it) continue;
+          const key = espnPropGroupKey(it);
+          if (!key) { groups.push({ items: [it], idx: i }); continue; }
+          let grp = byKey.get(key);
+          if (!grp || grp.items.length >= 2) {
+            grp = { items: [it], idx: i };
+            byKey.set(key, grp);
+            groups.push(grp);
+          } else {
+            grp.items.push(it);
+          }
+        }
+        const parsedPage = await mapWithConcurrency(groups, 16, (grp) =>
+          parseEspnPropBetDetail(grp.items[0], game, cfg, pid, providerName, grp.idx, { underItem: grp.items[1] || null })
+        );
         const valid = parsedPage.filter(Boolean);
-        if (valid.length) logTerminal("PARSE", `Parsed ${valid.length} propBets for ${game.away}@${game.home} (${providerName}).`);
-        return valid;
+        // Some feed markets repeat the same binary market for one athlete with
+        // different prices. Keep one row per player/market/line/book at the best
+        // available price and keep the newest provider timestamp.
+        const deduped = new Map();
+        const overScore = (x) => (x && x.overOdds !== null && x.overOdds !== undefined && Number.isFinite(Number(x.overOdds)) ? Number(x.overOdds) : -Infinity);
+        for (const p of valid) {
+          const k = `${p.player}|${p.market}|${p.lineDisplay ?? p.line}|${p.allowedWagerTypes}|${p.sportsbook}`;
+          const prev = deduped.get(k);
+          if (!prev) { deduped.set(k, p); continue; }
+          let keep = prev;
+          if (overScore(p) > overScore(prev)) {
+            keep = p;
+            deduped.set(k, keep);
+          }
+          if (p.sourceQuoteAt && (!keep.sourceQuoteAt || p.sourceQuoteAt > keep.sourceQuoteAt)) {
+            keep.sourceQuoteAt = p.sourceQuoteAt;
+            keep.quoteTs = p.sourceQuoteAt;
+          }
+        }
+        const unique = Array.from(deduped.values());
+        if (unique.length) logTerminal("PARSE", `Parsed ${unique.length} propBets for ${game.away}@${game.home} (${providerName}).`);
+        return unique;
       } catch (err) {
         logTerminal("WARN", `Core v2 PropBets ${game.id} (${providerName}) skipped (${err.message}).`, "warn");
         return [];

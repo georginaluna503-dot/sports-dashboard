@@ -57,6 +57,7 @@ function loadDataFeeds(customState = {}) {
   const sandbox = {
     window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON,
     isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout, Promise,
+    performance: { now: () => Date.now() },
     localStorage,
     indexedDB: undefined
   };
@@ -122,6 +123,71 @@ test("BetBetter source quote time is separate from local receipt time", () => {
   assert.equal(noSource[0].sourceQuoteAt, null);
   assert.equal(noSource[0].quoteTs, null);
   assert.ok(Number.isFinite(noSource[0].receivedAt));
+});
+
+test("BetBetter parser keeps decimal odds, milestone display lines, and binary over-only markets", () => {
+  const { DF } = loadDataFeeds();
+  const cfg = { sport: "soccer", league: "EPL", sportCat: "soccer", label: "EPL" };
+  const props = DF.parseBetBetterProps([
+    { selection: "Plus Player 2+ Shots on Target", odds: "1.91", updated_at: "2026-12-16T12:00:00Z" },
+    { player: "Line Player", market: "Points", selection: "Line Player Over 25 Points", line: "25+", over_odds: "+150", under_odds: "2.20" },
+    { selection: "Test Player To Record a Double Double", odds: "+620" }
+  ], cfg);
+  assert.equal(props.length, 3);
+  const plus = props.find(p => p.player === "Plus Player");
+  assert.equal(plus.line, 1.5);
+  assert.equal(plus.lineDisplay, "2+");
+  assert.equal(plus.overOdds, -110);
+  assert.equal(plus.underOdds, null);
+  assert.equal(plus.hasBookOdds, true);
+  assert.equal(plus.sourceQuoteAt, Date.parse("2026-12-16T12:00:00Z"));
+  const linePlus = props.find(p => p.player === "Line Player");
+  assert.equal(linePlus.line, 24.5);
+  assert.equal(linePlus.lineDisplay, "25+");
+  assert.equal(linePlus.overOdds, 150);
+  assert.equal(linePlus.underOdds, 120);
+  const binary = props.find(p => p.player === "Test Player");
+  assert.equal(binary.line, 0.5);
+  assert.equal(binary.lineDisplay, "Yes");
+  assert.equal(binary.overOdds, 620);
+  assert.equal(binary.allowedWagerTypes, "over");
+});
+
+test("PrizePicks parser uses real odds, ignores 1x multipliers, and keeps 3-decimal scaled lines", async () => {
+  const { DF } = loadDataFeeds();
+  const included = [
+    { type: "league", id: "lg1", attributes: { name: "NBA" } },
+    { type: "stat_type", id: "st1", attributes: { name: "Points" } },
+    { type: "duration", id: "du1", attributes: { name: "Full Game" } },
+    { type: "new_player", id: "pl1", attributes: { display_name: "PP Player", team: "BOS", team_name: "Boston Celtics" } }
+  ];
+  const projection = (id, attrs, durId = "du1") => ({
+    type: "projection", id, attributes: { start_time: "2026-12-16T18:00:00Z", description: "vs NYK", game_id: "g1", odds_type: "standard", ...attrs },
+    relationships: { new_player: { data: { id: "pl1" } }, stat_type: { data: { id: "st1" } }, league: { data: { id: "lg1" } }, duration: { data: { id: durId } } }
+  });
+  const full = await DF.parsePrizePicksProjectionsAsync({ included, data: [
+    projection("p1", { line_score: 24.5, odds: -119, payout_multiplier: 1 }),
+    projection("p2", { line_score: 24.5, payout_multiplier: 1 })
+  ] }, "FULL");
+  assert.equal(full.length, 2);
+  const withOdds = full.find(p => p.id === "pp:p1");
+  assert.equal(withOdds.overOdds, -119);
+  assert.equal(withOdds.oddsSource, "feed");
+  assert.equal(withOdds.isLiveBook, true);
+  const noOdds = full.find(p => p.id === "pp:p2");
+  assert.equal(noOdds.overOdds, null);
+  assert.equal(noOdds.oddsSource, "hardcoded");
+  assert.equal(noOdds.isLiveBook, false);
+
+  const firstQuarter = await DF.parsePrizePicksProjectionsAsync({
+    included: [...included, { type: "duration", id: "du2", attributes: { name: "1st Quarter" } }],
+    data: [
+      projection("q1", { line_score: 24.5, description: "vs 1Q Opponent" }),
+      projection("q2", { line_score: 6.5 }, "du2")
+    ]
+  }, "1Q");
+  assert.equal(firstQuarter.find(p => p.id === "pp:q1").line, 6.125);
+  assert.equal(firstQuarter.find(p => p.id === "pp:q2").line, 6.5, "Already-scoped quarter markets must not be scaled twice");
 });
 
 test("invalid ESPN dates are rejected instead of becoming contemporary games", () => {

@@ -1193,4 +1193,30 @@ describe("App UI listeners (DOM stub)", () => {
     assert.equal(state.betLedger.length, 0);
     assert.ok(state.terminalLogs.some(l => /Cleared local bet ledger/.test(l.message)));
   });
+
+  it("shows display lines and a neutral dash when prop modal break-even is unavailable", async () => {
+    const harness = loadAppUi();
+    const { sandbox, getEl } = harness;
+    await waitReady(harness);
+    const state = sandbox.window.__QUANT_STATE__;
+    state.props = [
+      propFixture({ id: "prop-ms", market: "Points Milestones", line: 17.5, lineDisplay: "18+", overOdds: -113, underOdds: null, allowedWagerTypes: "over", breakEvenProb: 0.5305, sideLean: "OVER" }),
+      propFixture({ id: "prop-noprice", market: "Points", line: 24.5, lineDisplay: null, overOdds: null, underOdds: null, breakEvenProb: null, chosenProb: null, propKelly: 0 })
+    ];
+    dispatch(getEl("propsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-prop-info" ? { dataset: { infoPropId: "prop-ms" } } : null) },
+      stopPropagation() {}
+    });
+    assert.match(getEl("propModalTitle").textContent, /18\+/);
+    assert.ok(getEl("propModalBody").innerHTML.includes("58.0% vs 53.0%"), getEl("propModalBody").innerHTML.slice(0, 600));
+    assert.ok(getEl("propModalBody").innerHTML.includes("(vs 18+)"));
+    dispatch(getEl("btnClosePropModal"), "click");
+    dispatch(getEl("propsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-prop-info" ? { dataset: { infoPropId: "prop-noprice" } } : null) },
+      stopPropagation() {}
+    });
+    const body = getEl("propModalBody").innerHTML;
+    assert.ok(body.includes("— vs —"), "Missing model probability and break-even must display dashes");
+    assert.ok(!body.includes("vs 0.0%"), "Missing break-even must not display 0.0%");
+  });
 });

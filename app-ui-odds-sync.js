@@ -92,7 +92,8 @@
           for (const b of bookOdds) if (b.providerId) discoveredPids.push(b.providerId);
           applyPrimaryBookOdds(g, bookOdds);
         }
-        const pidOrder = discoveredPids.length ? Array.from(new Set([...discoveredPids, "58", "41", "100"])) : ["58", "41", "100"];
+        const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
+        const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
         const [pb] = await Promise.all([
           settingsStore.getDataSettings().enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
           (typeof fetchEspnGameSummaryWithFallback === "function" ? fetchEspnGameSummaryWithFallback(g, cfg, dsTimeout) : fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/summary?event=${g.id}`, dsTimeout))
