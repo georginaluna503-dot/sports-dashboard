@@ -242,6 +242,7 @@ describe("QuantEngine Regression Suite", () => {
     sandbox.window.fetch = async () => ({ ok: false, status: 404 });
     sandbox.fetch = sandbox.window.fetch;
     vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
 
     const games = [];
     const snaps = {};
@@ -287,6 +288,14 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(bt.clvStdErr), `expected finite clvStdErr, got ${bt.clvStdErr}`);
     assert.ok(Array.isArray(bt.clvCi95) && bt.clvCi95.length === 2 && bt.clvCi95[0] <= bt.clvCi95[1]);
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
+    assert.equal(bt.executionModel.slippageHaircutPct, 0.005);
+    assert.equal(bt.dsrMetrics.sharpeBasis, "per-bet");
+    assert.equal(bt.dsrMetrics.observations, bt.bets);
+    assert.ok(bt.bets >= 5, `expected >=5 bets for DSR coverage, got ${bt.bets}`);
+    assert.ok(Number.isFinite(bt.dsrMetrics.dsr), `expected finite DSR, got ${bt.dsrMetrics.dsr}`);
+    const noSlip = sandbox.window.EspnHistoricalOdds.runEspnWalkForwardBacktest(games, -50, { slippageHaircutPct: 0 });
+    const highSlip = sandbox.window.EspnHistoricalOdds.runEspnWalkForwardBacktest(games, -50, { slippageHaircutPct: 0.02 });
+    assert.ok(highSlip.flatRoiPct < noSlip.flatRoiPct, `Slippage must lower ROI (${highSlip.flatRoiPct} vs ${noSlip.flatRoiPct})`);
   });
 
   it("computes cross-book line shopping deltas via buildEvaluatedProps", () => {

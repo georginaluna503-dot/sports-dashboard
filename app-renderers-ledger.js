@@ -11,13 +11,14 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, escapeHtml, fmtOdds, getChartThemeColors, applyChartTheme } = core;
+  const { getState, escapeHtml, fmtOdds, getChartThemeColors, applyChartTheme, renderPortfolioRiskSummary } = core;
 
   let chartLedgerEquity = null;
 
   function renderBetLedger() {
     const state = getState();
     const ledger = Array.isArray(state.betLedger) ? state.betLedger : [];
+    renderPortfolioRiskSummary();
     const totalEl = document.getElementById("ledgerTotalCount");
     const recEl = document.getElementById("ledgerRecord");
     const roiEl = document.getElementById("ledgerRealizedRoi");

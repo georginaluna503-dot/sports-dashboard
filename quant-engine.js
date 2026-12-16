@@ -263,6 +263,18 @@
     }
     return typeof fn === "function" ? fn(providers) : null;
   }
+  function backtestDatasetSignature(games) {
+    const rows = (Array.isArray(games) ? games : [])
+      .filter(g => g && isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) &&
+        Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) &&
+        Number(g.homeScore) !== Number(g.awayScore))
+      .map(g => `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}`)
+      .sort();
+    let h = 2166136261 >>> 0;
+    const s = rows.join(";");
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return `${rows.length}:${h >>> 0}`;
+  }
   function openPositionsFromLedger(ledgerEntries) {
     return (Array.isArray(ledgerEntries) ? ledgerEntries : [])
       .filter(b => b && typeof b === "object" && String(b.status || "OPEN").toUpperCase() === "OPEN")
@@ -283,7 +295,10 @@
           // Dashboard ledger units are percentage points of bankroll (1u = 1%).
           return { id: b.id, gameId: b.gameId, stakeFraction: units / 100 };
         }
-        return null;
+        const hasAnyStake = [b.stakeFraction, b.portfolioKellyPct, b.stakeUnits]
+          .some(v => v !== null && v !== undefined && v !== "");
+        // The Ledger renders a missing stake as 1.00u; keep sizing consistent.
+        return hasAnyStake ? null : { id: b.id, gameId: b.gameId, stakeFraction: 0.01 };
       })
       .filter(Boolean);
   }
@@ -810,6 +825,7 @@
 
   return Object.freeze({
     version: "1.7.0-quant",
+    backtestDatasetSignature,
     openPositionsFromLedger,
     configure,
     InDashboardUpgrades: InDashboardUpgradesBridge,

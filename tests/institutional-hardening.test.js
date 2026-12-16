@@ -112,7 +112,7 @@ describe("Institutional Hardening Regression Tests", () => {
     for (const openPosition of [
       { stakeFraction: 0.245, gameId: "prior" },
       { portfolioKellyPct: 24.5, gameId: "prior" },
-      { stakeUnits: 245, gameId: "prior" }
+      { stakeUnits: 24.5, gameId: "prior" }
     ]) {
       const res = optimizer.solvePortfolioKelly([baseBet], 0.25, 0.25, { openPositions: [openPosition] });
       assert.equal(res.length, 1);
@@ -122,6 +122,12 @@ describe("Institutional Hardening Regression Tests", () => {
       assert.equal(res.qpMeta.effectiveMaxGrossExposurePct, 0.5);
       assert.equal(res.qpMeta.allocationHalted, false);
     }
+
+    const unitsHalt = optimizer.solvePortfolioKelly([baseBet], 0.25, 0.25, {
+      openPositions: [{ stakeUnits: 245, gameId: "prior" }]
+    });
+    assert.equal(unitsHalt[0].portfolioKellyPct, 0);
+    assert.equal(unitsHalt.qpMeta.openExposurePct, 245);
 
     const halted = optimizer.solvePortfolioKelly([baseBet], 0.25, 0.25, {
       openPositions: [{ stakeFraction: 0.30, gameId: "prior" }]
@@ -162,6 +168,13 @@ describe("Institutional Hardening Regression Tests", () => {
     });
     const [freeBet] = settled.QE.solvePortfolioKelly([baseBet], 0.25, 0.25);
     assert.ok(freeBet.portfolioKellyPct > 0.5, "Settled ledger rows must not consume open exposure");
+
+    const defaultStake = loadEngine({
+      betLedger: [{ id: "open-default", type: "MARKET", status: "OPEN" }]
+    });
+    assert.equal(defaultStake.QE.openPositionsFromLedger(defaultStake.state.betLedger)[0].stakeFraction, 0.01);
+    const [defaultBet] = defaultStake.QE.solvePortfolioKelly([baseBet], 0.25, 0.25);
+    assert.ok(defaultBet.portfolioKellyPct > 0, "A missing stake must default to 1u, not zero exposure");
   });
 
   it("applies execution slippage to both bet sides and reports deflated Sharpe metrics", () => {

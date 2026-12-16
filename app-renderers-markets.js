@@ -11,10 +11,11 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, renderPortfolioRiskSummary } = core;
 
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    renderPortfolioRiskSummary();
     document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
     const tbody = document.getElementById("marketsTableBody");
     const mlTopEl = document.getElementById("topProbableMoneylinesBody");

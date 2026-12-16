@@ -12,7 +12,8 @@
     expectedValue, kellyFraction, decimalFromAmerican, getSportHfa, glicko2Step,
     canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, parseStatNumericValue,
     recordPlayerStatSample, buildTeamAndPropFeatureStore,
-    evaluateAllProps, seedRatingsFromGames, runEspnCalibration, isGameConcluded
+    evaluateAllProps, seedRatingsFromGames, runEspnCalibration, isGameConcluded,
+    backtestDatasetSignature
   } = QE;
 
   let _host = {
@@ -1478,10 +1479,17 @@
 
 
 
-  function runEspnWalkForwardBacktest(gamesList = state.scores, minEdgePct = 2.0) {
+  function runEspnWalkForwardBacktest(gamesList = state.scores, minEdgePct = 2.0, options = {}) {
+    const slipRaw = options && options.slippageHaircutPct;
+    const slippageHaircutPct = slipRaw !== null && slipRaw !== undefined && slipRaw !== "" && Number.isFinite(Number(slipRaw))
+      ? clamp(Number(slipRaw), 0, 1) : 0.005;
+    const trialsRaw = Number(options && options.numTestedHypotheses);
+    const numTestedHypotheses = Number.isFinite(trialsRaw) && trialsRaw >= 1 ? Math.floor(trialsRaw) : 12;
     const completed = dedupeGamesList(gamesList)
       .filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) && Number(g.homeScore) !== Number(g.awayScore))
       .sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+    const datasetSignature = backtestDatasetSignature(completed);
+    const datasetSource = gamesList === state.scores ? "state.scores" : "custom";
 
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();
     const equityCurve = [{ label: "Start", flatUnits: 0, kellyPct: 0 }];
@@ -1553,7 +1561,7 @@
           bets++;
           const won = pickHome ? (actualH === 1) : (actualH === 0);
           if (won) wins++;
-          const dec = decimalFromAmerican(pickOdds);
+          const dec = Math.max(1.01, decimalFromAmerican(pickOdds) * (1 - slippageHaircutPct));
           const uPnl = won ? (dec - 1) : -1;
           flatProfit += uPnl;
           unitReturns.push(uPnl);
@@ -1675,6 +1683,18 @@
     };
     const wfEce = calcEce(wfModelPreds, wfOutcomes);
     const wfMarketEce = calcEce(wfMarketPreds, wfMarketOutcomes);
+    const dsrMetrics = (() => {
+      const bh = typeof globalThis !== "undefined" ? globalThis.BacktestHarness : null;
+      if (bh && typeof bh.calculateDeflatedSharpe === "function") {
+        return bh.calculateDeflatedSharpe(unitReturns, numTestedHypotheses);
+      }
+      return {
+        sharpe: null, psr: null, dsr: null, skewness: 0, kurtosis: 3,
+        adjustedBenchmarkSr: null, observations: unitReturns.length,
+        trials: numTestedHypotheses, sharpeBasis: "per-bet",
+        unavailableReason: "BacktestHarness not loaded"
+      };
+    })();
     return {
       totalGames,
       bets,
@@ -1696,6 +1716,15 @@
       clvRecords,
       sharpeRatio,
       sortinoRatio,
+      dsrMetrics,
+      datasetSignature,
+      datasetSource,
+      generatedAt: Date.now(),
+      executionModel: {
+        slippageHaircutPct,
+        appliedTo: "flatRoiPct+kellyRoiPct+maxDdPct+profitFactor+equityCurve+dsrMetrics",
+        note: "Decimal payout is reduced by (1 - slippageHaircutPct) before unit PnL."
+      },
       profitFactor,
       avgEdgePct: bets ? Number((edgeSum / bets).toFixed(2)) : 0,
       brier: totalGames ? Number((brierSum / totalGames).toFixed(4)) : null,

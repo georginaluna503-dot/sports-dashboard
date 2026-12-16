@@ -128,6 +128,47 @@
     }
   }
 
+  function getPortfolioRiskSummary(btOverride = null) {
+    const state = getState() || {};
+    const qe = getQE() || {};
+    const ledger = Array.isArray(state.betLedger) ? state.betLedger : [];
+    let openPositions = [];
+    try {
+      openPositions = typeof qe.openPositionsFromLedger === "function"
+        ? qe.openPositionsFromLedger(ledger)
+        : [];
+    } catch (_) { openPositions = []; }
+    const openExposurePct = openPositions.reduce((sum, p) => sum + (Number(p?.stakeFraction) || 0), 0) * 100;
+    const maxGrossPct = 25;
+    const residualPct = Math.max(0, maxGrossPct - openExposurePct);
+    const halted = residualPct <= 0.1;
+    const bt = btOverride || state.backtestResults || {};
+    const dsrRaw = bt.dsrMetrics && bt.dsrMetrics.dsr;
+    const dsr = dsrRaw !== null && dsrRaw !== undefined && Number.isFinite(Number(dsrRaw)) ? Number(dsrRaw) : null;
+    const slipRaw = bt.executionModel && bt.executionModel.slippageHaircutPct;
+    const slippagePct = slipRaw !== null && slipRaw !== undefined && Number.isFinite(Number(slipRaw)) ? Number(slipRaw) : null;
+    const currentSignature = bt.datasetSource === "state.scores" && typeof qe.backtestDatasetSignature === "function"
+      ? qe.backtestDatasetSignature(state.scores || [])
+      : null;
+    const stale = Boolean(bt.datasetSignature && currentSignature && bt.datasetSignature !== currentSignature);
+    return { openCount: openPositions.length, openExposurePct, maxGrossPct, residualPct, halted, dsr, slippagePct, stale };
+  }
+
+  function renderPortfolioRiskSummary(btOverride = null) {
+    const r = getPortfolioRiskSummary(btOverride);
+    const set = (id, txt) => { const el = typeof document !== "undefined" ? document.getElementById(id) : null; if (el) el.textContent = txt; };
+    const openTxt = `${r.openExposurePct.toFixed(2)}%${r.openCount ? ` · ${r.openCount} open` : ""}${r.halted ? " · HALTED" : ""}`;
+    const residualTxt = `${r.residualPct.toFixed(2)}%${r.halted ? " · HALTED" : ""}`;
+    const staleTxt = r.stale ? " · STALE" : "";
+    const dsrTxt = r.dsr !== null ? `${(r.dsr * 100).toFixed(1)}%${staleTxt}` : "—";
+    const slipTxt = r.slippagePct !== null ? `${(r.slippagePct * 100).toFixed(2)}%${staleTxt}` : "—";
+    for (const id of ["portfolioOpenExposure", "ledgerOpenExposure", "btOpenExposure"]) set(id, openTxt);
+    for (const id of ["portfolioResidualCap", "ledgerResidualCap"]) set(id, residualTxt);
+    for (const id of ["portfolioBacktestDsr", "ledgerBacktestDsr"]) set(id, dsrTxt);
+    for (const id of ["portfolioSlippage", "ledgerSlippage", "btSlippage"]) set(id, slipTxt);
+    return r;
+  }
+
   return Object.freeze({
     configure,
     getState,
@@ -175,6 +216,8 @@
     formatPlayRecBadge,
     getChartThemeColors,
     applyChartTheme,
+    getPortfolioRiskSummary,
+    renderPortfolioRiskSummary,
     safeHref
   });
 });

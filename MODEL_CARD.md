@@ -166,16 +166,21 @@ the dashboard already reads:
 
 - Portfolio Kelly deducts gross exposure from OPEN `state.betLedger` rows
   before sizing new bets. Ledger `stakeUnits` are percentage points of bankroll
-  (1u = 1%). Residual gross capacity at or below 0.1% halts new allocations
-  with `allocationHaltedReason`; `qpMeta` reports `openExposurePct` and
-  `effectiveMaxGrossExposurePct`.
+  (1u = 1%) in both ledger-derived and explicit open-position paths. Residual
+  gross capacity at or below 0.1% halts new allocations with
+  `allocationHaltedReason`; `qpMeta` reports `openExposurePct` and
+  `effectiveMaxGrossExposurePct`. The UI marks this state as `HALTED` and marks
+  a saved backtest as `STALE` when its dataset signature no longer matches
+  current ESPN scores.
 - Cross-book consensus rejects dislocated quotes when the best executable line
   per outcome implies a synthetic overround below 0.985. The check covers
   2-way and 3-way markets. `selectBestExecutableLine` returns the best fresh,
   non-synthetic line for HOME, AWAY, or DRAW.
-- Matchup backtests apply `slippageHaircutPct` (default 0.5%) to decimal
-  payouts on both sides and report `dsrMetrics`: per-bet Sharpe, PSR, DSR,
-  skewness, kurtosis, and the trial-adjusted benchmark SR.
+- Matchup and ESPN walk-forward backtests apply `slippageHaircutPct`
+  (default 0.5%) to decimal payouts on both sides and report `dsrMetrics`:
+  per-bet Sharpe, PSR, DSR, skewness, kurtosis, and the trial-adjusted
+  benchmark SR. The Lab and portfolio views show DSR, slippage, and OPEN
+  ledger exposure with the residual 25% gross cap.
 - Ledger mutations are journaled to `sports_ledger_wal_v1` before memory
   changes and cleared only after the durable ledger mirror save succeeds.
   Pending entries replay at startup through `recoverLedgerWal`.

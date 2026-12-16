@@ -251,6 +251,8 @@ describe("UI & HTML Regression Suite", () => {
         roiTStat: 1.98,
         roiPValue: 0.0477,
         sharpeRatio: 2.1,
+        dsrMetrics: { dsr: 0.42, sharpe: 0.18, observations: 18, sharpeBasis: "per-bet" },
+        executionModel: { slippageHaircutPct: 0.005 },
         profitFactor: 1.85,
         brier: 0.2145,
         logLoss: 0.618,
@@ -260,6 +262,7 @@ describe("UI & HTML Regression Suite", () => {
         bySport: [{ sport: "basketball", bets: 18, wins: 11, profit: 2.23 }],
         equityCurve: [{ label: "Start", flatUnits: 0, kellyPct: 0 }]
       },
+      betLedger: [{ id: "open-1", status: "OPEN", stakeUnits: 2.5 }],
       pregameSnapshots: {
         g_clv_1: {
           league: "NBA",
@@ -281,6 +284,10 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(getEl("btAvgClv").textContent.includes("+2.35%"));
     assert.ok(getEl("btAvgClv").textContent.includes("t=+2.41"));
     assert.ok(getEl("btBrierLogLoss").textContent.includes("ROI t=+1.98"));
+    assert.ok(getEl("btDsr").textContent.includes("42.0%"));
+    assert.ok(getEl("btDsr").textContent.includes("SR/bet 0.18"));
+    assert.equal(getEl("btSlippage").textContent, "0.50%");
+    assert.equal(getEl("btOpenExposure").textContent, "2.50% · 1 open");
     const btText = getEl("btBrierLogLoss").textContent;
     assert.ok(btText.includes("ECE 5.1%"), `Expected model ECE in Backtest panel, got ${btText}`);
     assert.ok(btText.includes("mkt Brier 0.22 / LL 0.63 / ECE 6.0% (40G)"), `Expected market baseline metrics, got ${btText}`);
@@ -332,6 +339,74 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(html.includes('href="./manifest.webmanifest"'), "index.html should link PWA manifest");
     assert.ok(html.includes('id="tab-ledger"'), "index.html should include Bet Ledger tab");
     assert.ok(html.includes('id="propsVirtualScrollWrap"'), "index.html should include virtualized props scroll container");
+  });
+
+  it("syncs Lab-computed DSR and slippage into the portfolio strip", () => {
+    const { AR, sandbox, getEl } = loadRenderersHarness({
+      backtestResults: null,
+      betLedger: [{ id: "open-1", status: "OPEN", stakeUnits: 1.5 }]
+    });
+    sandbox.window.EspnHistoricalOdds = {
+      runEspnWalkForwardBacktest: () => ({
+        totalGames: 10, bets: 8, winRatePct: 50, flatRoiPct: 1, kellyRoiPct: 2, maxDdPct: 1,
+        avgClvPct: null, clvCount: 0, brier: null, logLoss: null, bssPct: null,
+        sharpeRatio: null, profitFactor: null, bySport: [], equityCurve: [],
+        dsrMetrics: { dsr: 0.55, sharpe: 0.22, observations: 8, sharpeBasis: "per-bet" },
+        executionModel: { slippageHaircutPct: 0.005 }
+      })
+    };
+    AR.renderBacktestPanel();
+    assert.equal(getEl("btDsr").textContent, "55.0% · SR/bet 0.22 · 8 bets");
+    assert.equal(getEl("portfolioBacktestDsr").textContent, "55.0%");
+    assert.equal(getEl("portfolioSlippage").textContent, "0.50%");
+    assert.equal(getEl("btOpenExposure").textContent, "1.50% · 1 open");
+  });
+
+  it("marks a halted residual cap and stale backtest metrics", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }],
+      betLedger: [{ id: "open-1", status: "OPEN", stakeUnits: 24.95 }],
+      backtestResults: {
+        datasetSource: "state.scores",
+        datasetSignature: "old-signature",
+        dsrMetrics: { dsr: 0.37, sharpe: 0.21, observations: 24, sharpeBasis: "per-bet" },
+        executionModel: { slippageHaircutPct: 0.005 }
+      }
+    });
+    AR.renderMarketsTable([]);
+    assert.equal(getEl("portfolioOpenExposure").textContent, "24.95% · 1 open · HALTED");
+    assert.equal(getEl("portfolioResidualCap").textContent, "0.05% · HALTED");
+    assert.equal(getEl("portfolioBacktestDsr").textContent, "37.0% · STALE");
+    assert.equal(getEl("portfolioSlippage").textContent, "0.50% · STALE");
+  });
+
+  it("counts a missing ledger stake as 1u of open exposure", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betLedger: [{ id: "open-default", status: "OPEN" }]
+    });
+    AR.renderMarketsTable([]);
+    assert.equal(getEl("portfolioOpenExposure").textContent, "1.00% · 1 open");
+    assert.equal(getEl("portfolioResidualCap").textContent, "24.00%");
+  });
+
+  it("renders portfolio open exposure, DSR, and slippage in Markets and Ledger", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betLedger: [{ id: "open-1", status: "OPEN", stakeUnits: 3 }],
+      backtestResults: {
+        dsrMetrics: { dsr: 0.37, sharpe: 0.21, observations: 24, sharpeBasis: "per-bet" },
+        executionModel: { slippageHaircutPct: 0.005 }
+      }
+    });
+    AR.renderMarketsTable([]);
+    assert.equal(getEl("portfolioOpenExposure").textContent, "3.00% · 1 open");
+    assert.equal(getEl("portfolioResidualCap").textContent, "22.00%");
+    assert.equal(getEl("portfolioBacktestDsr").textContent, "37.0%");
+    assert.equal(getEl("portfolioSlippage").textContent, "0.50%");
+    AR.renderBetLedger();
+    assert.equal(getEl("ledgerOpenExposure").textContent, "3.00% · 1 open");
+    assert.equal(getEl("ledgerResidualCap").textContent, "22.00%");
+    assert.equal(getEl("ledgerBacktestDsr").textContent, "37.0%");
+    assert.equal(getEl("ledgerSlippage").textContent, "0.50%");
   });
 
   it("renders Bet Ledger metrics and rows via renderBetLedger", () => {

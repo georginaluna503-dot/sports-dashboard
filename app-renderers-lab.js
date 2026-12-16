@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, renderPortfolioRiskSummary } = core;
   const _CAL = calibration;
   let _nodeAuditApi = null;
   try {
@@ -80,7 +80,13 @@
 
   function renderBacktestPanel() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
-    const bt = state.backtestResults || runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
+    let bt = state.backtestResults;
+    if (!bt) {
+      bt = runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
+      if (bt.totalGames > 0) state.backtestResults = bt;
+    }
+    const risk = renderPortfolioRiskSummary(bt);
+    const staleSuffix = risk.stale ? " · STALE" : "";
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}${bt.sampleGate && !bt.sampleGate.passed ? " · SMALL SAMPLE" : ""}`);
     const btWarnEl = document.getElementById("btSampleWarning");
@@ -92,7 +98,7 @@
     setTxt("btWinRate", bt.bets ? `${bt.winRatePct}%` : "—");
     setTxt("btFlatRoi", bt.bets ? `${bt.flatRoiPct >= 0 ? "+" : ""}${bt.flatRoiPct}%` : "—");
     setTxt("btKellyRoi", bt.bets ? `${bt.kellyRoiPct >= 0 ? "+" : ""}${bt.kellyRoiPct}%` : "—");
-    setTxt("btMaxDd", bt.bets ? `-${bt.maxDdPct}%` : "—");
+    setTxt("btMaxDd", bt.bets ? (Number(bt.maxDdPct) > 0 ? `-${bt.maxDdPct}%` : "0.0%") : "—");
     const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${bt.clvPValue})` : "";
     setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : "N/A (No Open)");
     const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${bt.roiPValue})` : "";
@@ -101,7 +107,14 @@
     const mktTxt = mb && mb.brier !== null && mb.brier !== undefined
       ? ` · mkt Brier ${mb.brier} / LL ${mb.logLoss}${mb.ece !== null && mb.ece !== undefined ? ` / ECE ${(Number(mb.ece) * 100).toFixed(1)}%` : ""} (${mb.games ?? "—"}G)`
       : "";
-    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.sharpeRatio !== null && bt.sharpeRatio !== undefined ? ` · SR ${bt.sharpeRatio} · PF ${bt.profitFactor ?? "—"}` : ""}${roiSigTxt}` : "—");
+    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.profitFactor !== null && bt.profitFactor !== undefined ? ` · PF ${bt.profitFactor}` : ""}${roiSigTxt}` : "—");
+    const dsr = bt.dsrMetrics || null;
+    const dsrVal = dsr && dsr.dsr !== null && dsr.dsr !== undefined && Number.isFinite(Number(dsr.dsr)) ? Number(dsr.dsr) : null;
+    setTxt("btDsr", dsrVal !== null
+      ? `${(dsrVal * 100).toFixed(1)}% · SR/bet ${dsr.sharpe ?? "—"} · ${dsr.observations ?? bt.bets} bets${staleSuffix}`
+      : (dsr && dsr.unavailableReason ? "— (DSR unavailable)" : (dsr && dsr.observations >= 5 ? "— (zero variance)" : (dsr && dsr.observations ? `— (${dsr.observations} bets; need ≥5)` : "—"))));
+    const slip = bt.executionModel && bt.executionModel.slippageHaircutPct;
+    setTxt("btSlippage", slip !== null && slip !== undefined && Number.isFinite(Number(slip)) ? `${(Number(slip) * 100).toFixed(2)}%${staleSuffix}` : "—");
 
     const tbody = document.getElementById("backtestSportBody");
     if (tbody) {

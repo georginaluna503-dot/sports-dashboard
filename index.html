@@ -527,6 +527,12 @@
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
                 <p class="text-xs text-slate-400">Model win probabilities (Away / Home / Draw where applicable), most probable spread cover, and projected scores.</p>
                 <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes only. No live Pinnacle feed; multi-book prices use a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK.</p>
+                <div id="portfolioRiskStrip" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 tabular-nums">
+                  <span>Open exposure <strong id="portfolioOpenExposure" class="text-amber-300">0.00%</strong></span>
+                  <span>Residual cap <strong id="portfolioResidualCap" class="text-sky-300">25.00%</strong></span>
+                  <span>Backtest DSR <strong id="portfolioBacktestDsr" class="text-emerald-300">—</strong></span>
+                  <span>Slippage <strong id="portfolioSlippage" class="text-indigo-300">—</strong></span>
+                </div>
               </div>
               <span id="marketCountBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums">0 games</span>
             </div>
@@ -816,7 +822,7 @@
                 </button>
               </div>
             </div>
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7 text-xs tabular-nums">
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5 text-xs tabular-nums">
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Games / Bets</div><div id="btGamesBets" class="mt-0.5 text-sm font-bold text-white">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Win Rate</div><div id="btWinRate" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Flat 1u ROI</div><div id="btFlatRoi" class="mt-0.5 text-sm font-bold text-emerald-400">—</div></div>
@@ -824,6 +830,9 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Drawdown</div><div id="btMaxDd" class="mt-0.5 text-sm font-bold text-rose-400">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="ESPN closing odds proxy; not sharp-book CLV">Avg CLV (ESPN proxy)</div><div id="btAvgClv" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Brier / LogLoss</div><div id="btBrierLogLoss" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="Deflated Sharpe Ratio: probability the per-bet Sharpe beats the expected maximum from 12 tested hypotheses.">Deflated Sharpe (DSR)</div><div id="btDsr" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="Execution haircut applied to decimal payouts before unit PnL.">Slippage Haircut</div><div id="btSlippage" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="Gross stake fraction of OPEN ledger rows; new Kelly allocations use only the residual 25% cap.">Live Open Exposure</div><div id="btOpenExposure" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
             </div>
             <div id="btSampleWarning" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
             <div class="grid gap-4 lg:grid-cols-3">
@@ -1274,6 +1283,12 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Expected EV</div><div id="ledgerExpectedEv" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Avg CLV</div><div id="ledgerAvgClv" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Net Units</div><div id="ledgerNetUnits" class="mt-0.5 text-sm font-bold text-white">0.00u</div></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs tabular-nums">
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Open Exposure</div><div id="ledgerOpenExposure" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Residual Gross Cap</div><div id="ledgerResidualCap" class="mt-0.5 text-sm font-bold text-sky-300">25.00%</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Backtest DSR</div><div id="ledgerBacktestDsr" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Slippage Haircut</div><div id="ledgerSlippage" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
             </div>
             <div class="relative h-52 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
               <canvas id="chartLedgerEquity"></canvas>

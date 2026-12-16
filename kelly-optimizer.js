@@ -112,11 +112,9 @@
       );
       if (!active.length) return [];
 
-      // INSTITUTIONAL: Open-position-aware bankroll and gross exposure adjustment.
+      // INSTITUTIONAL: Open-position-aware gross exposure adjustment.
       // Existing open positions consume the gross cap before new bets are sized.
       const openPositions = Array.isArray(options?.openPositions) ? options.openPositions : [];
-      const bankrollRaw = Number(options?.bankroll);
-      const bankroll = Number.isFinite(bankrollRaw) && bankrollRaw > 0 ? bankrollRaw : 1000;
       let openExposure = 0;
       for (const op of openPositions) {
         if (!op || typeof op !== "object") continue;
@@ -129,7 +127,8 @@
         } else if (pctRaw !== null && pctRaw !== undefined && pctRaw !== "" && Number.isFinite(Number(pctRaw)) && Number(pctRaw) > 0) {
           stake = Number(pctRaw) / 100;
         } else if (unitsRaw !== null && unitsRaw !== undefined && unitsRaw !== "" && Number.isFinite(Number(unitsRaw)) && Number(unitsRaw) > 0) {
-          stake = Number(unitsRaw) / bankroll;
+          // Dashboard ledger units are percentage points of bankroll (1u = 1%).
+          stake = Number(unitsRaw) / 100;
         }
         if (Number.isFinite(stake) && stake > 0) openExposure += stake;
       }
