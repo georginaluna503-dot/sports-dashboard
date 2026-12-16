@@ -162,6 +162,42 @@ the dashboard already reads:
   and export a replayable `sports-research-audit-v1` bundle. Export does not
   imply research release readiness; release gates stay fail-closed.
 
+## Local odds archive, validation, risk view, and audit chain
+
+- `odds-archive.js` stores timestamped multi-book snapshots in IndexedDB
+  (`sports_dashboard_odds_archive_v1`, object store `quote_records`) with an
+  in-memory fallback and a localStorage summary. Live polls feed the archive
+  through `DataFeeds.recordClientOddsSnapshots`. `fetchEspnArchive()` backfills
+  completed games from ESPN scoreboards (`site.web.api.espn.com`) and Core v2
+  event odds (`sports.core.api.espn.com`). Core-sourced records use source
+  `ESPN Core v2 Archive` (`espn-core-open-close`); scoreboard-only games use
+  `ESPN Scoreboard Archive` (`espn-scoreboard-snapshot`) with no fabricated
+  closing price. Missing prices and timestamps stay null. The bundled
+  `espn-archive-seed.js` contains real completed-game Core v2 records fetched
+  on 2026-12-16 for NBA, NCAAB, NFL, NHL, EPL, La Liga, Serie A, and Bundesliga;
+  it loads only when the local archive is empty. Missing games are never
+  invented.
+- `computeDataHealth()` grades current odds coverage (ML/spread/total), multi-book
+  depth, quote freshness, provider errors, and archive coverage (0-100, grades
+  A-F) and lists concrete flags. The Lab panel shows the grade, counts, last
+  sync, and per-league archive rows.
+- Per-league walk-forward validation reports chronological ROI, CLV, Brier,
+  market Brier, BSS, t-statistics, and sample gates per league. The wider
+  Benjamini-Hochberg FDR family covers overall ROI, CLV, Brier skill vs market,
+  and per-league ROI/CLV/Brier-skill hypotheses. Leagues below the sample gate
+  (30 games, 10 bets) remain visible with `SMALL` but do not enter the BH family.
+- The Ledger risk view reports OPEN exposure buckets by sport, league, game,
+  book, and market using the same stake normalization as portfolio exposure
+  (`stakeFraction`, `portfolioKellyPct`, `stakeUnits`, 1u = 1% default). Advisory
+  caps: single bet 3%, same game 5%, league 10%, book 15%. Drawdown throttles
+  Kelly: 5% CAUTION 0.75x, 10% REDUCE 0.5x, 20% or gross-cap halt 0x. Caps are
+  advisory warnings, not automatic bet rejection.
+- Research audit bundles are SHA-256 hash chained over canonical JSON
+  (genesis hash, per-record links, head hash, bundle hash). `verifyBundle()`
+  recomputes the chain and offline evaluation; exported bundles link records,
+  settings, evaluation, and chain metadata. UIs mark a saved chain as stale
+  when the current ledger no longer matches the saved bundle.
+
 ## Institutional sizing and durability
 
 - Portfolio Kelly deducts gross exposure from OPEN `state.betLedger` rows
@@ -196,7 +232,7 @@ scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.16.0`.
+- Cache version: `quant-sports-v1.22.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

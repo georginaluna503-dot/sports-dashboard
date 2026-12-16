@@ -202,8 +202,10 @@
     parseOddsSortable
   });
 
+  window.OddsArchive.configure({ getState: () => state, ALL_ESPN_LEAGUES, SPORT_CONFIG, ESPN_SCOREBOARD_LIMIT, yyyymmddOffset, fetchJsonWithTimeout, mapWithConcurrency, parseEspnScoreboard, fetchEspnEventOdds, aggregateMultiBookProviders, isGameConcluded, setProgress: setTerminalProgress, log: logTerminal, ingestArchiveGames: (games) => { state.scores = dedupeGamesList([...(state.scores || []), ...games]); recordClientOddsSnapshots(games, Date.now(), { skipArchive: true }); saveDataCache(); } });
+  if (window.ESPN_ARCHIVE_SEED && window.OddsArchive.getSummary().recordCount === 0) window.OddsArchive.importArchive(window.ESPN_ARCHIVE_SEED);
   DF.configure({
-    getState: () => state,
+    getState: () => state, oddsArchive: window.OddsArchive,
     CACHE_KEY,
     SPORT_CONFIG,
     BETBETTER_BASE,
@@ -256,7 +258,7 @@
   const eventsControls = window.AppUiEventsControls.createControlBindings(wire({
     applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
     cacheStore, clearDataCache, debounce, downloadJsonFile, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
-    logTerminal, refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
+    logTerminal, oddsArchive: window.OddsArchive, refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
     renderResearchAuditPanel, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
     toggleAutoRefresh
   }));

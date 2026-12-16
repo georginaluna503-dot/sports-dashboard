@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
 
 test.describe("Dashboard End-to-End Regression", () => {
@@ -21,6 +22,26 @@ test.describe("Dashboard End-to-End Regression", () => {
     await page.click('[data-sport="golf"]');
     await page.click("#btnSubbarGolfStats");
     await expect(page.locator("#tab-golf th", { hasText: "Proj Score" })).toBeVisible();
+
+    // Lab archive health panel, bundled ESPN seed, and JSON export are wired.
+    await page.click('[data-tab="lab"]');
+    await expect(page.locator("#btnSyncEspnArchive")).toBeVisible();
+    await expect(page.locator("#archiveHealthScore")).toBeVisible();
+    await expect(page.locator("#archiveRecordsCount")).not.toHaveText("0");
+    await expect(page.locator("#backtestLeagueBody")).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click("#btnExportOddsArchive")
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^odds-archive-\d{4}-\d{2}-\d{2}\.json$/);
+    const exported = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+    expect(exported.schema).toBe("sports-odds-archive-v1");
+    expect(exported.records.length).toBeGreaterThan(100);
+    expect(exported.records.every(r => r.source === "ESPN Core v2 Archive")).toBe(true);
+    // Ledger portfolio risk view is wired.
+    await page.click('[data-tab="ledger"]');
+    await expect(page.locator("#riskViewStatus")).toBeVisible();
+    await expect(page.locator("#riskBucketBody")).toBeVisible();
 
     expect(errors).toEqual([]);
   });

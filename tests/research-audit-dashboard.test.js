@@ -63,9 +63,12 @@ test("Lab evaluates saved moneyline ledger picks and exports a replayable audit 
   assert.ok(state.terminalLogs.some(l => /Saved moneyline research audit: 35\/35 accepted/.test(l.message)));
 
   const summary = getEl("researchAuditSummary").innerHTML;
-  for (const label of ["Accepted", "Rejected", "Model / Market Brier", "Model / Market Log-Loss", "Date Blocks", "95% CI"]) {
+  for (const label of ["Accepted", "Rejected", "Model / Market Brier", "Model / Market Log-Loss", "Date Blocks", "95% CI", "Audit hash chain"]) {
     assert.ok(summary.includes(label), `Lab audit summary must show ${label}`);
   }
+  assert.ok(summary.includes("valid"), "audit panel must show a valid hash chain after evaluation");
+  assert.ok(bundle.hashChain && bundle.hashChain.algorithm === "SHA-256");
+  assert.equal(sandbox.window.ResearchAudit.verifyBundle(bundle).valid, true);
 
   state.betLedger.push({
     id: "legacy-no-provenance", type: "MARKET", status: "WIN", outcome: 1,
@@ -90,6 +93,10 @@ test("Lab evaluates saved moneyline ledger picks and exports a replayable audit 
   assert.equal(downloaded.evaluation.rejected.length, 1);
   assert.equal(downloaded.settings.scope, "saved-ledger-moneyline-predictions");
   assert.equal(downloaded.release.researchReleaseReady, false);
+  assert.equal(downloaded.hashChain.algorithm, "SHA-256");
+  assert.equal(downloaded.hashChain.recordCount, downloaded.records.length);
+  assert.equal(sandbox.window.ResearchAudit.verifyBundle(downloaded).valid, true);
+  assert.ok(state.terminalLogs.some(l => /SHA-256 chain head/.test(l.message)));
   assert.deepEqual(
     JSON.parse(JSON.stringify(sandbox.window.ResearchAudit.replayBundle(downloaded))),
     downloaded.evaluation

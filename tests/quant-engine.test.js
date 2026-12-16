@@ -289,14 +289,21 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Array.isArray(bt.clvCi95) && bt.clvCi95.length === 2 && bt.clvCi95[0] <= bt.clvCi95[1]);
     assert.ok(Array.isArray(bt.clvRecords) && bt.clvRecords.length === bt.clvCount);
     assert.equal(bt.fdrControl.method, "benjamini-hochberg");
-    assert.equal(bt.fdrControl.tests, 2);
-    const expectedFdr = sandbox.window.BacktestHarness.evaluateBacktestFdr(bt.roiPValue, bt.clvPValue, 0.05);
-    assert.equal(bt.fdrControl.roi.isSignificant, expectedFdr.roiSignificant);
-    assert.equal(bt.fdrControl.clv.isSignificant, expectedFdr.clvSignificant);
-    assert.equal(bt.roiFdrSignificant, expectedFdr.roiSignificant);
-    assert.equal(bt.clvFdrSignificant, expectedFdr.clvSignificant);
-    assert.equal(bt.roiFdrQValue, expectedFdr.roi.qValue);
-    assert.equal(bt.clvFdrQValue, expectedFdr.clv.qValue);
+    assert.ok(bt.fdrControl.tests >= 3, "wider FDR must include overall + per-league hypotheses");
+    assert.equal(bt.fdrControl.baseTests, 2);
+    assert.ok(Array.isArray(bt.byLeague) && bt.byLeague.length >= 1, "per-league walk-forward rows are required");
+    assert.equal(bt.byLeague[0].evaluationScope, "walk-forward-chronological");
+    assert.ok(bt.byLeague[0].leakageGuard);
+    assert.ok(bt.widerFdr && bt.widerFdr.applied === true && bt.widerFdr.tests === bt.fdrControl.tests);
+    const expectedWider = sandbox.window.BacktestHarness.evaluateHypothesisFdr(bt.fdrControl.hypotheses, 0.05);
+    const expectedRoi = expectedWider.byId["overall:roi"];
+    const expectedClv = expectedWider.byId["overall:clv"];
+    assert.equal(bt.fdrControl.roi.isSignificant, expectedRoi.isSignificant);
+    assert.equal(bt.fdrControl.clv.isSignificant, expectedClv.isSignificant);
+    assert.equal(bt.roiFdrSignificant, expectedRoi.isSignificant);
+    assert.equal(bt.clvFdrSignificant, expectedClv.isSignificant);
+    assert.equal(bt.roiFdrQValue, expectedRoi.qValue);
+    assert.equal(bt.clvFdrQValue, expectedClv.qValue);
     const customAlpha = sandbox.window.EspnHistoricalOdds.runEspnWalkForwardBacktest(games, -50, { fdrAlpha: 0.01 });
     assert.equal(customAlpha.fdrControl.alpha, 0.01);
     assert.equal(bt.executionModel.slippageHaircutPct, 0.005);
@@ -365,7 +372,10 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(typeof bt.situationalCalibration.weather.recommendedScale === "number");
     assert.ok(typeof bt.situationalCalibration.altitude.recommendedScale === "number");
     assert.equal(bt.fdrControl.method, "benjamini-hochberg", "FDR must work without BacktestHarness loaded");
-    assert.equal(bt.fdrControl.tests, 2);
+    assert.equal(bt.fdrControl.tests, 3, "only overall hypotheses enter BH when every league fails the sample gate");
+    assert.equal(bt.byLeague.length, 2, "each league gets its own walk-forward row");
+    assert.ok(bt.byLeague.every(r => r.sampleGate && r.sampleGate.passed === false), "tiny leagues must fail the sample gate");
+    assert.ok(bt.byLeague.every(r => r.roiFdrQValue === null && r.clvFdrQValue === null && r.brierFdrQValue === null), "gated-out leagues must not get FDR q-values");
   });
 
   it("extracts player stats from boxscore.players and team efficiency from boxscore.teams", () => {

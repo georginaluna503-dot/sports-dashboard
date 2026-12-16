@@ -192,6 +192,156 @@
     };
   }
 
+  const RISK_VIEW_LIMITS = Object.freeze({
+    singleBetPct: 3,
+    sameGamePct: 5,
+    leaguePct: 10,
+    bookPct: 15,
+    drawdownCautionPct: 5,
+    drawdownReducePct: 10,
+    drawdownHaltPct: 20
+  });
+
+  function getPortfolioRiskView(btOverride = null) {
+    const state = getState() || {};
+    const qe = getQE() || {};
+    const ledger = Array.isArray(state.betLedger) ? state.betLedger : [];
+    const summary = getPortfolioRiskSummary(btOverride);
+    const limits = RISK_VIEW_LIMITS;
+    const openRows = ledger.filter(b => b && typeof b === "object" && String(b.status || "OPEN").toUpperCase() === "OPEN");
+    const stakePctOf = (b) => {
+      if (typeof qe.normalizeOpenPosition === "function") {
+        try {
+          const normalized = qe.normalizeOpenPosition(b);
+          return normalized && Number.isFinite(Number(normalized.stakeFraction)) ? Number(normalized.stakeFraction) * 100 : 0;
+        } catch (_) {}
+      }
+      const frac = b?.stakeFraction;
+      const pct = b?.portfolioKellyPct;
+      const units = b?.stakeUnits;
+      if (frac !== null && frac !== undefined && frac !== "" && Number.isFinite(Number(frac)) && Number(frac) > 0) return Number(frac) * 100;
+      if (pct !== null && pct !== undefined && pct !== "" && Number.isFinite(Number(pct)) && Number(pct) > 0) return Number(pct);
+      if (units !== null && units !== undefined && units !== "" && Number.isFinite(Number(units)) && Number(units) > 0) return Number(units);
+      const hasAny = [frac, pct, units].some(v => v !== null && v !== undefined && v !== "");
+      return hasAny ? 0 : 1;
+    };
+    const buckets = { sport: new Map(), league: new Map(), game: new Map(), book: new Map(), market: new Map() };
+    const add = (dim, key, label, stake) => {
+      if (!buckets[dim].has(key)) buckets[dim].set(key, { key, label, count: 0, units: 0 });
+      const row = buckets[dim].get(key);
+      row.count += 1;
+      row.units += stake;
+    };
+    let openUnits = 0;
+    let maxSingle = 0;
+    for (const b of openRows) {
+      const stake = stakePctOf(b);
+      if (!(stake > 0)) continue;
+      openUnits += stake;
+      if (stake > maxSingle) maxSingle = stake;
+      const sport = String(b.sport || "unknown").toLowerCase();
+      const league = String(b.league || "Unknown").toUpperCase();
+      const gameKey = String(b.gameId ?? b.eventId ?? b.matchup ?? b.selection ?? "unknown");
+      const gameLabel = String(b.matchup || b.selection || gameKey);
+      const book = String(b.sportsbook || "Unknown book");
+      const type = String(b.type || "MARKET").toUpperCase();
+      const market = String(b.market || (type === "PROP" ? "Player Prop" : "Moneyline"));
+      add("sport", sport, sport, stake);
+      add("league", `${sport}|${league}`, league, stake);
+      add("game", gameKey, gameLabel, stake);
+      add("book", book, book, stake);
+      add("market", `${type}|${market}`, `${type} · ${market}`, stake);
+    }
+    const dimensionRows = (dim, limit = 4) => Array.from(buckets[dim].values())
+      .map(x => ({
+        dimension: dim,
+        key: x.key,
+        label: x.label,
+        count: x.count,
+        exposureUnits: Number(x.units.toFixed(2)),
+        exposurePct: Number(x.units.toFixed(2)),
+        sharePct: openUnits > 0 ? Number(((x.units / openUnits) * 100).toFixed(1)) : 0
+      }))
+      .sort((a, b) => b.exposureUnits - a.exposureUnits)
+      .slice(0, limit);
+    const bucketRows = {
+      sport: dimensionRows("sport"),
+      league: dimensionRows("league"),
+      game: dimensionRows("game", 5),
+      book: dimensionRows("book"),
+      market: dimensionRows("market")
+    };
+    const maxOf = (rows) => rows.reduce((m, r) => Math.max(m, r.exposureUnits), 0);
+    const maxGamePct = maxOf(bucketRows.game);
+    const maxLeaguePct = maxOf(bucketRows.league);
+    const maxBookPct = maxOf(bucketRows.book);
+    const maxMarketPct = maxOf(bucketRows.market);
+    let realized = 0, peak = 100, maxDd = 0, currentDd = 0, settledCount = 0;
+    for (const b of ledger) {
+      const st = String((b && b.status) || "").toUpperCase();
+      if (st !== "WIN" && st !== "LOSS" && st !== "PUSH") continue;
+      settledCount += 1;
+      const pnlRaw = b && b.pnlUnits;
+      const pnl = pnlRaw !== null && pnlRaw !== undefined && pnlRaw !== "" && Number.isFinite(Number(pnlRaw)) ? Number(pnlRaw) : 0;
+      realized += pnl;
+      const equity = 100 + realized;
+      if (equity > peak) peak = equity;
+      const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+      if (dd > maxDd) maxDd = dd;
+      currentDd = dd;
+    }
+    let riskStatus = "NORMAL";
+    let throttleMultiplier = 1;
+    if (summary.halted || currentDd >= limits.drawdownHaltPct) {
+      riskStatus = "HALT";
+      throttleMultiplier = 0;
+    } else if (currentDd >= limits.drawdownReducePct) {
+      riskStatus = "REDUCE";
+      throttleMultiplier = 0.5;
+    } else if (currentDd >= limits.drawdownCautionPct) {
+      riskStatus = "CAUTION";
+      throttleMultiplier = 0.75;
+    }
+    const rawKelly = Number(state.settings && state.settings.kellyMult);
+    const baseKellyMult = Number.isFinite(rawKelly) && rawKelly > 0 ? rawKelly : 0.25;
+    const effectiveKellyMult = Number((baseKellyMult * throttleMultiplier).toFixed(4));
+    const warnings = [];
+    if (maxSingle > limits.singleBetPct) warnings.push(`Single-bet exposure ${maxSingle.toFixed(2)}% exceeds ${limits.singleBetPct}% advisory limit.`);
+    if (maxGamePct > limits.sameGamePct) warnings.push(`Same-game exposure ${maxGamePct.toFixed(2)}% exceeds ${limits.sameGamePct}% correlation cap.`);
+    if (maxLeaguePct > limits.leaguePct) warnings.push(`League exposure ${maxLeaguePct.toFixed(2)}% exceeds ${limits.leaguePct}% advisory limit.`);
+    if (maxBookPct > limits.bookPct) warnings.push(`Sportsbook exposure ${maxBookPct.toFixed(2)}% exceeds ${limits.bookPct}% advisory limit.`);
+    if (summary.halted) warnings.push("Gross exposure cap reached: new Kelly allocations are halted.");
+    else if (throttleMultiplier < 1) warnings.push(`Drawdown ${currentDd.toFixed(2)}% throttles Kelly to ${throttleMultiplier}x.`);
+    return {
+      openCount: summary.openCount,
+      openExposurePct: Number((Number.isFinite(Number(summary.openExposurePct)) ? Number(summary.openExposurePct) : openUnits).toFixed(2)),
+      maxGrossPct: summary.maxGrossPct,
+      residualPct: summary.residualPct,
+      capHalted: Boolean(summary.halted),
+      riskStatus,
+      throttleMultiplier,
+      baseKellyMult,
+      effectiveKellyMult,
+      drawdown: {
+        currentPct: Number(currentDd.toFixed(2)),
+        maxPct: Number(maxDd.toFixed(2)),
+        peakEquity: Number(peak.toFixed(2)),
+        currentEquity: Number((100 + realized).toFixed(2)),
+        realizedUnits: Number(realized.toFixed(2)),
+        settledCount
+      },
+      maxSingleBetPct: Number(maxSingle.toFixed(2)),
+      maxGamePct: Number(maxGamePct.toFixed(2)),
+      maxLeaguePct: Number(maxLeaguePct.toFixed(2)),
+      maxBookPct: Number(maxBookPct.toFixed(2)),
+      maxMarketPct: Number(maxMarketPct.toFixed(2)),
+      topBook: bucketRows.book[0] || null,
+      buckets: bucketRows,
+      warnings,
+      limits
+    };
+  }
+
   return Object.freeze({
     configure,
     getState,
@@ -242,6 +392,7 @@
     getCurrentBacktestSignature,
     getPortfolioRiskSummary,
     formatPortfolioRiskSummary,
+    getPortfolioRiskView,
     safeHref
   });
 });

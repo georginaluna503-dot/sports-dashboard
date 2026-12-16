@@ -28,6 +28,7 @@
       evaluateAllProps,
       fetchBetBetterFeeds,
       fetchEspnHistoricalBacktest,
+      oddsArchive,
       refreshAllTrackedPlayers,
       refreshFromEspn,
       refreshOddsOnly,
@@ -79,6 +80,44 @@
         const minEdge = Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
         fetchEspnHistoricalBacktest(days, minEdge);
       });
+      document.getElementById("btnSyncEspnArchive")?.addEventListener("click", async () => {
+        const btn = document.getElementById("btnSyncEspnArchive");
+        const statusEl = document.getElementById("archiveSyncStatus");
+        const days = Math.max(1, Math.min(60, Number(document.getElementById("selectArchiveDays")?.value || 14)));
+        if (!oddsArchive || typeof oddsArchive.fetchEspnArchive !== "function") {
+          if (statusEl) statusEl.textContent = "Odds archive module is not loaded.";
+          return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = `Syncing ${days}d...`; }
+        if (statusEl) statusEl.textContent = `Fetching ${days} days of ESPN historical scoreboards and Core v2 odds...`;
+        try {
+          const res = await oddsArchive.fetchEspnArchive(days);
+          const msg = res.archivedRecords > 0
+            ? `ESPN archive synced: ${res.archivedRecords} new records from ${res.fetchedGames} games (${res.oddsGames} with Core odds, ${res.errorCount} fetch errors).`
+            : `ESPN archive sync added no new odds (${res.fetchedGames} games found, ${res.errorCount} fetch errors).`;
+          if (statusEl) statusEl.textContent = msg;
+          if (typeof logTerminal === "function") logTerminal("ARCHIVE", msg, res.archivedRecords > 0 ? undefined : "warn");
+          renderAll();
+        } catch (err) {
+          const msg = `ESPN archive sync failed: ${err?.message || err}`;
+          if (statusEl) statusEl.textContent = msg;
+          if (typeof logTerminal === "function") logTerminal("ARCHIVE", msg, "warn");
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = "Sync ESPN Archive"; }
+        }
+      });
+      document.getElementById("btnExportOddsArchive")?.addEventListener("click", async () => {
+        if (!oddsArchive || typeof oddsArchive.exportArchive !== "function") return;
+        try {
+          const data = await oddsArchive.exportArchive();
+          const dayTag = new Date().toISOString().slice(0, 10);
+          const fileName = `odds-archive-${dayTag}.json`;
+          if (typeof downloadJsonFile === "function") downloadJsonFile(fileName, data);
+          if (typeof logTerminal === "function") logTerminal("EXPORT", `Exported ${data.records.length} archived odds records to ${fileName}.`);
+        } catch (err) {
+          if (typeof logTerminal === "function") logTerminal("EXPORT", `Archive export failed: ${err?.message || err}`, "warn");
+        }
+      });
       function buildResearchAuditBundle() {
         const audit = (typeof window !== "undefined" && window.ResearchAudit) ||
           (typeof globalThis !== "undefined" && globalThis.ResearchAudit) || null;
@@ -105,7 +144,8 @@
         else renderAll();
         const ev = bundle.evaluation;
         if (typeof logTerminal === "function") {
-          logTerminal("AUDIT", `Saved moneyline research audit: ${ev.accepted}/${ev.supplied} accepted, ${ev.rejected.length} rejected, ${ev.dateBlocks} date blocks.`);
+          const head = bundle.hashChain && bundle.hashChain.headHash ? bundle.hashChain.headHash.slice(0, 16) : "missing";
+          logTerminal("AUDIT", `Saved moneyline research audit: ${ev.accepted}/${ev.supplied} accepted, ${ev.rejected.length} rejected, ${ev.dateBlocks} date blocks, hash chain head ${head}.`);
         }
       });
       document.getElementById("btnExportResearchAudit")?.addEventListener("click", () => {
@@ -118,7 +158,8 @@
         const fileName = `research-audit-bundle-${dayTag}.json`;
         if (typeof downloadJsonFile === "function") downloadJsonFile(fileName, bundle);
         if (typeof logTerminal === "function") {
-          logTerminal("EXPORT", `Exported replayable research audit bundle (${bundle.evaluation.accepted} accepted / ${bundle.evaluation.supplied} saved) to ${fileName}.`);
+          const head = bundle.hashChain && bundle.hashChain.headHash ? bundle.hashChain.headHash.slice(0, 16) : "missing";
+          logTerminal("EXPORT", `Exported replayable research audit bundle (${bundle.evaluation.accepted} accepted / ${bundle.evaluation.supplied} saved, SHA-256 chain head ${head}) to ${fileName}.`);
         }
       });
       document.getElementById("btnRunCalibration").addEventListener("click", () => {

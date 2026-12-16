@@ -211,6 +211,37 @@
     };
   }
 
+  // Wider Benjamini-Hochberg family: overall tests plus per-league hypotheses.
+  function evaluateHypothesisFdr(tests, alpha = 0.05) {
+    const rows = (Array.isArray(tests) ? tests : []).filter(t => t && typeof t === "object");
+    const resolvedAlpha = normalizeFdrAlpha(alpha);
+    const results = controlFalseDiscoveryRate(rows.map(t => t.pValue), resolvedAlpha);
+    const hypotheses = rows.map((t, i) => {
+      const r = results[i] || null;
+      return {
+        id: String(t.id === undefined || t.id === null ? `hypothesis-${i + 1}` : t.id),
+        label: String(t.label === undefined || t.label === null ? (t.id ?? `Hypothesis ${i + 1}`) : t.label),
+        family: String(t.family === undefined || t.family === null ? "overall" : t.family),
+        pValue: r ? r.pValue : 1,
+        qValue: r ? r.qValue : 1,
+        rank: r ? r.rank : null,
+        criticalThreshold: r ? r.criticalThreshold : 0,
+        isSignificant: Boolean(r && r.isSignificant)
+      };
+    });
+    const byId = {};
+    for (const h of hypotheses) byId[h.id] = h;
+    return {
+      method: "benjamini-hochberg",
+      alpha: resolvedAlpha,
+      tests: hypotheses.length,
+      hypotheses,
+      byId,
+      significantCount: hypotheses.filter(h => h.isSignificant).length,
+      families: Array.from(new Set(hypotheses.map(h => h.family)))
+    };
+  }
+
   // Ledoit-Wolf analytical shrinkage toward a scaled identity target.
   // formula: Sigma* = (1 - delta) S + delta * (trace(S)/p) I
   function computeLedoitWolfShrinkage(sampleCov, sampleData) {
@@ -1077,6 +1108,7 @@
     calculateDeflatedSharpe,
     controlFalseDiscoveryRate,
     evaluateBacktestFdr,
+    evaluateHypothesisFdr,
     computeLedoitWolfShrinkage,
     runMatchupBacktest,
     runPropBacktest,

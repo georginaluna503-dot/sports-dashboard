@@ -883,7 +883,12 @@
     return Promise.resolve(false);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("pagehide", () => { flushPendingIdbWrite(); });
+    window.addEventListener("pagehide", () => {
+      flushPendingIdbWrite();
+      try {
+        if (_host.oddsArchive && typeof _host.oddsArchive.flushArchive === "function") _host.oddsArchive.flushArchive();
+      } catch (_) {}
+    });
   }
 
   function saveDataCache() {
@@ -1132,7 +1137,7 @@
         ? Number((Number(closeTotal) - Number(openTotal)).toFixed(2)) : null
     };
   }
-  function recordClientOddsSnapshots(games = null, nowMs = Date.now()) {
+  function recordClientOddsSnapshots(games = null, nowMs = Date.now(), options = {}) {
     const state = _host.getState();
     const cacheOwner = _host.refreshStores?.cache;
     if (!state.pregameSnapshots || typeof state.pregameSnapshots !== "object") {
@@ -1238,6 +1243,9 @@
         .slice(0, 600);
       if (cacheOwner) cacheOwner.setPregameSnapshots(Object.fromEntries(kept));
       else state.pregameSnapshots = Object.fromEntries(kept);
+    }
+    if (!(options && options.skipArchive) && _host.oddsArchive && typeof _host.oddsArchive.recordGames === "function") {
+      try { _host.oddsArchive.recordGames(list, nowMs, "ESPN Live Poll"); } catch (_) {}
     }
     return recorded;
   }

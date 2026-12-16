@@ -1538,6 +1538,36 @@
     };
   }
 
+  function localEvaluateHypothesisFdr(tests, alpha = 0.05) {
+    const rows = (Array.isArray(tests) ? tests : []).filter(t => t && typeof t === "object");
+    const resolvedAlpha = normalizeLocalFdrAlpha(alpha);
+    const results = localControlFalseDiscoveryRate(rows.map(t => t.pValue), resolvedAlpha);
+    const hypotheses = rows.map((t, i) => {
+      const r = results[i] || null;
+      return {
+        id: String(t.id === undefined || t.id === null ? `hypothesis-${i + 1}` : t.id),
+        label: String(t.label === undefined || t.label === null ? (t.id ?? `Hypothesis ${i + 1}`) : t.label),
+        family: String(t.family === undefined || t.family === null ? "overall" : t.family),
+        pValue: r ? r.pValue : 1,
+        qValue: r ? r.qValue : 1,
+        rank: r ? r.rank : null,
+        criticalThreshold: r ? r.criticalThreshold : 0,
+        isSignificant: Boolean(r && r.isSignificant)
+      };
+    });
+    const byId = {};
+    for (const h of hypotheses) byId[h.id] = h;
+    return {
+      method: "benjamini-hochberg",
+      alpha: resolvedAlpha,
+      tests: hypotheses.length,
+      hypotheses,
+      byId,
+      significantCount: hypotheses.filter(h => h.isSignificant).length,
+      families: Array.from(new Set(hypotheses.map(h => h.family)))
+    };
+  }
+
   function runEspnWalkForwardBacktest(gamesList = state.scores, minEdgePct = 2.0, options = {}) {
     const slipRaw = options && options.slippageHaircutPct;
     const fdrAlpha = normalizeLocalFdrAlpha(options && options.fdrAlpha);
@@ -1553,6 +1583,8 @@
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();
     const equityCurve = [{ label: "Start", flatUnits: 0, kellyPct: 0 }];
     const bySport = new Map();
+    const byLeague = new Map();
+    const pairedBrierDiffs = [];
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
     const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
@@ -1596,12 +1628,32 @@
       const blendedH = hasValidMl ? blendLogitProbability(nvHome, modelOnlyH, state.settings.bbWeight) : modelOnlyH;
       const actualH = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
+      const leagueLabel = String(g.league || "Unknown").toUpperCase();
+      const leagueKey = `${sport}|${leagueLabel}`;
+      let leagueAcc = byLeague.get(leagueKey);
+      if (!leagueAcc) {
+        leagueAcc = {
+          key: leagueKey, sport, league: leagueLabel, games: 0, brierSum: 0,
+          pairedModelBrierSum: 0, pairedMarketBrierSum: 0, pairedGames: 0, brierDiffs: [],
+          bets: 0, wins: 0, profit: 0, unitReturns: [], clvValues: []
+        };
+        byLeague.set(leagueKey, leagueAcc);
+      }
       totalGames++;
-      brierSum += Math.pow(blendedH - actualH, 2);
+      const gameModelBrier = Math.pow(blendedH - actualH, 2);
+      brierSum += gameModelBrier;
+      leagueAcc.games++;
+      leagueAcc.brierSum += gameModelBrier;
       wfModelPreds.push(blendedH); wfOutcomes.push(actualH);
       if (hasValidMl) {
-        pairedModelBrierSum += Math.pow(blendedH - actualH, 2);
-        mktBrierSum += Math.pow(nvHome - actualH, 2);
+        const gameMarketBrier = Math.pow(nvHome - actualH, 2);
+        pairedModelBrierSum += gameModelBrier;
+        mktBrierSum += gameMarketBrier;
+        leagueAcc.pairedModelBrierSum += gameModelBrier;
+        leagueAcc.pairedMarketBrierSum += gameMarketBrier;
+        leagueAcc.pairedGames++;
+        leagueAcc.brierDiffs.push(gameMarketBrier - gameModelBrier);
+        pairedBrierDiffs.push(gameMarketBrier - gameModelBrier);
         wfMarketPreds.push(clampProb(nvHome)); wfMarketOutcomes.push(actualH);
         mktBrierCount++;
         const nvH = clampProb(nvHome);
@@ -1630,6 +1682,10 @@
           const uPnl = won ? (dec - 1) : -1;
           flatProfit += uPnl;
           unitReturns.push(uPnl);
+          leagueAcc.bets++;
+          if (won) leagueAcc.wins++;
+          leagueAcc.profit += uPnl;
+          leagueAcc.unitReturns.push(uPnl);
           edgeSum += edgePct;
           if (uPnl > 0) grossWinU += uPnl; else grossLossU += Math.abs(uPnl);
           const kFrac = clamp(kellyFraction(pickProb, pickOdds, state.settings.kellyMult), 0, 0.05);
@@ -1646,6 +1702,7 @@
               clvSum += betClvPct;
               clvCount++;
               clvValues.push(betClvPct);
+              leagueAcc.clvValues.push(betClvPct);
               clvRecords.push({
                 gameId: g.id,
                 matchup: `${g.away}@${g.home}`,
@@ -1732,13 +1789,101 @@
     };
     const roiSig = computeTwoSidedTTest(unitReturns);
     const clvSig = computeTwoSidedTTest(clvValues);
+    const brierSkillSig = computeTwoSidedTTest(pairedBrierDiffs);
+    const leagueRows = Array.from(byLeague.values()).map(acc => {
+      const roiSigL = computeTwoSidedTTest(acc.unitReturns);
+      const clvSigL = computeTwoSidedTTest(acc.clvValues);
+      const brierSigL = computeTwoSidedTTest(acc.brierDiffs);
+      const pairedGames = acc.pairedGames;
+      const modelPairedBrier = pairedGames ? acc.pairedModelBrierSum / pairedGames : null;
+      const marketPairedBrier = pairedGames ? acc.pairedMarketBrierSum / pairedGames : null;
+      const bssPct = pairedGames >= 3 && acc.pairedMarketBrierSum > 0 && modelPairedBrier !== null
+        ? Number(((1 - modelPairedBrier / marketPairedBrier) * 100).toFixed(1))
+        : null;
+      const avgClv = acc.clvValues.length
+        ? acc.clvValues.reduce((s, v) => s + v, 0) / acc.clvValues.length
+        : null;
+      return {
+        key: acc.key,
+        sport: acc.sport,
+        league: acc.league,
+        games: acc.games,
+        pairedGames,
+        bets: acc.bets,
+        wins: acc.wins,
+        winRatePct: acc.bets ? Number(((acc.wins / acc.bets) * 100).toFixed(1)) : 0,
+        roiPct: acc.bets ? Number(((acc.profit / acc.bets) * 100).toFixed(1)) : 0,
+        avgClvPct: avgClv !== null ? Number(avgClv.toFixed(2)) : null,
+        clvCount: acc.clvValues.length,
+        brier: acc.games ? Number((acc.brierSum / acc.games).toFixed(4)) : null,
+        pairedModelBrier: modelPairedBrier !== null ? Number(modelPairedBrier.toFixed(4)) : null,
+        marketBrier: marketPairedBrier !== null ? Number(marketPairedBrier.toFixed(4)) : null,
+        bssPct,
+        roiTStat: roiSigL.tStat,
+        roiPValue: roiSigL.pValue,
+        roiCi95: roiSigL.ci95,
+        clvTStat: clvSigL.tStat,
+        clvPValue: clvSigL.pValue,
+        brierSkillTStat: brierSigL.tStat,
+        brierSkillPValue: brierSigL.pValue,
+        brierSkillMean: (pairedGames && modelPairedBrier !== null && marketPairedBrier !== null)
+          ? Number((marketPairedBrier - modelPairedBrier).toFixed(4))
+          : null,
+        sampleGate: {
+          minGames: 30, minBets: 10, games: acc.games, bets: acc.bets,
+          passed: acc.games >= 30 && acc.bets >= 10
+        },
+        evaluationScope: "walk-forward-chronological",
+        leakageGuard: "predictions-before-outcome-update"
+      };
+    }).sort((a, b) => (b.games - a.games) || (b.bets - a.bets) || a.league.localeCompare(b.league));
+    const hypotheses = [
+      { id: "overall:roi", label: "Overall ROI", family: "overall", pValue: roiSig.pValue },
+      { id: "overall:clv", label: "Overall CLV", family: "overall", pValue: clvSig.pValue },
+      { id: "overall:brier_skill", label: "Overall Brier skill vs market", family: "overall", pValue: brierSkillSig.pValue }
+    ];
+    for (const row of leagueRows) {
+      // Small-sample leagues stay visible in byLeague but do not enter the BH family.
+      if (!row.sampleGate || !row.sampleGate.passed) continue;
+      if (row.roiPValue !== null && row.roiPValue !== undefined) {
+        hypotheses.push({ id: `league:${row.key}:roi`, label: `${row.league} ROI (${row.sport})`, family: "league_roi", pValue: row.roiPValue });
+      }
+      if (row.clvPValue !== null && row.clvPValue !== undefined) {
+        hypotheses.push({ id: `league:${row.key}:clv`, label: `${row.league} CLV (${row.sport})`, family: "league_clv", pValue: row.clvPValue });
+      }
+      if (row.brierSkillPValue !== null && row.brierSkillPValue !== undefined) {
+        hypotheses.push({ id: `league:${row.key}:brier_skill`, label: `${row.league} Brier skill (${row.sport})`, family: "league_brier", pValue: row.brierSkillPValue });
+      }
+    }
     const fdrControl = (() => {
       const bh = typeof globalThis !== "undefined" ? globalThis.BacktestHarness : null;
-      if (bh && typeof bh.evaluateBacktestFdr === "function") {
-        return bh.evaluateBacktestFdr(roiSig.pValue, clvSig.pValue, fdrAlpha);
+      if (bh && typeof bh.evaluateHypothesisFdr === "function") {
+        return bh.evaluateHypothesisFdr(hypotheses, fdrAlpha);
       }
-      return localEvaluateBacktestFdr(roiSig.pValue, clvSig.pValue, fdrAlpha);
+      return localEvaluateHypothesisFdr(hypotheses, fdrAlpha);
     })();
+    const hypothesisById = new Map((Array.isArray(fdrControl.hypotheses) ? fdrControl.hypotheses : []).map(h => [h.id, h]));
+    const overallRoi = hypothesisById.get("overall:roi") || null;
+    const overallClv = hypothesisById.get("overall:clv") || null;
+    const overallBrier = hypothesisById.get("overall:brier_skill") || null;
+    fdrControl.baseTests = 2;
+    fdrControl.roi = overallRoi;
+    fdrControl.clv = overallClv;
+    fdrControl.brierSkill = overallBrier;
+    fdrControl.roiSignificant = Boolean(overallRoi && overallRoi.isSignificant);
+    fdrControl.clvSignificant = Boolean(overallClv && overallClv.isSignificant);
+    fdrControl.brierSkillSignificant = Boolean(overallBrier && overallBrier.isSignificant);
+    for (const row of leagueRows) {
+      const roiH = hypothesisById.get(`league:${row.key}:roi`) || null;
+      const clvH = hypothesisById.get(`league:${row.key}:clv`) || null;
+      const brierH = hypothesisById.get(`league:${row.key}:brier_skill`) || null;
+      row.roiFdrQValue = roiH ? roiH.qValue : null;
+      row.roiFdrSignificant = Boolean(roiH && roiH.isSignificant);
+      row.clvFdrQValue = clvH ? clvH.qValue : null;
+      row.clvFdrSignificant = Boolean(clvH && clvH.isSignificant);
+      row.brierFdrQValue = brierH ? brierH.qValue : null;
+      row.brierFdrSignificant = Boolean(brierH && brierH.isSignificant);
+    }
     const calcEce = (preds, outs, numBins = 10) => {
       if (!Array.isArray(preds) || !preds.length || !Array.isArray(outs) || preds.length !== outs.length) return null;
       const bins = Array.from({ length: numBins }, () => ({ n: 0, p: 0, y: 0 }));
@@ -1789,6 +1934,12 @@
       clvFdrQValue: fdrControl.clv ? fdrControl.clv.qValue : null,
       clvStdErr: clvSig.stdErr,
       clvCi95: clvSig.ci95,
+      brierSkillTStat: brierSkillSig.tStat,
+      brierSkillPValue: brierSkillSig.pValue,
+      brierSkillMean: pairedBrierDiffs.length ? Number(((mktBrierSum - pairedModelBrierSum) / pairedBrierDiffs.length).toFixed(4)) : null,
+      brierSkillCi95: brierSkillSig.ci95,
+      brierSkillFdrSignificant: fdrControl.brierSkillSignificant,
+      brierSkillFdrQValue: fdrControl.brierSkill ? fdrControl.brierSkill.qValue : null,
       clvRecords,
       sharpeRatio,
       sortinoRatio,
@@ -1846,7 +1997,18 @@
         }
         return res;
       })(),
-      bySport: Array.from(bySport.values()).sort((a, b) => b.bets - a.bets)
+      bySport: Array.from(bySport.values()).sort((a, b) => b.bets - a.bets),
+      byLeague: leagueRows,
+      widerFdr: {
+        method: fdrControl.method,
+        alpha: fdrControl.alpha,
+        tests: fdrControl.tests,
+        baseTests: 2,
+        leagueHypotheses: Math.max(0, Number(fdrControl.tests || 0) - 3),
+        significantCount: Number(fdrControl.significantCount) || 0,
+        families: fdrControl.families || [],
+        applied: true
+      }
     };
   }
 

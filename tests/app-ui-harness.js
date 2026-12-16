@@ -214,7 +214,7 @@ function loadAppUi(options = {}) {
     "prop-calibration.js", "ml-ratings.js", "engine-math.js", "sim-tennis.js",
     "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
-    "quant-engine.js", "espn-historical-odds.js", "data-feeds.js",
+    "quant-engine.js", "espn-historical-odds.js", "data-feeds.js", "odds-archive.js",
     "compliance-credits.js", "backtest-harness.js", "research-audit.js",
     "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js",

@@ -13,6 +13,7 @@
   "use strict";
   const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
   const _CAL = calibration;
+  const auditVerifyCache = new WeakMap();
   let _nodeAuditApi = null;
   try {
     if (typeof module === "object" && module.exports) _nodeAuditApi = require("./research-audit.js");
@@ -21,6 +22,12 @@
     if (typeof window !== "undefined" && window.ResearchAudit) return window.ResearchAudit;
     if (typeof globalThis !== "undefined" && globalThis.ResearchAudit) return globalThis.ResearchAudit;
     return _nodeAuditApi;
+  }
+
+  function getArchiveApi() {
+    if (typeof window !== "undefined" && window.OddsArchive) return window.OddsArchive;
+    if (typeof globalThis !== "undefined" && globalThis.OddsArchive) return globalThis.OddsArchive;
+    return null;
   }
 
   let chartProbOutcome = null;
@@ -249,6 +256,37 @@
       }).join("") : `<tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Click "Run ESPN Backtest" to evaluate historical ESPN slates.</td></tr>`;
     }
 
+    const fdrSummaryEl = document.getElementById("btWiderFdrSummary");
+    if (fdrSummaryEl) {
+      const hyps = fdr && Array.isArray(fdr.hypotheses) ? fdr.hypotheses : [];
+      if (hyps.length) {
+        const sigCount = Number.isFinite(Number(fdr.significantCount))
+          ? Number(fdr.significantCount)
+          : hyps.filter(h => h && h.isSignificant).length;
+        const leagueHyp = hyps.filter(h => String((h && h.family) || "").startsWith("league_")).length;
+        fdrSummaryEl.textContent = `Wider BH-FDR: ${hyps.length} hypotheses (overall ROI/CLV/Brier skill + ${leagueHyp} league tests), ${sigCount} significant at alpha=${fdrAlpha}.`;
+      } else {
+        fdrSummaryEl.textContent = "Wider BH-FDR: run a fresh backtest to include overall Brier skill and per-league hypotheses.";
+      }
+    }
+    const leagueBody = document.getElementById("backtestLeagueBody");
+    if (leagueBody) {
+      const leagueRows = Array.isArray(bt.byLeague) ? bt.byLeague.slice() : [];
+      leagueBody.innerHTML = leagueRows.length ? leagueRows.map(r => {
+        const roi = Number(r.roiPct);
+        const roiCls = Number.isFinite(roi) ? (roi >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-400";
+        const clvTxt = r.avgClvPct !== null && r.avgClvPct !== undefined && Number.isFinite(Number(r.avgClvPct))
+          ? `${Number(r.avgClvPct) >= 0 ? "+" : ""}${Number(r.avgClvPct).toFixed(2)}%` : "—";
+        const brierTxt = (r.brier !== null && r.brier !== undefined)
+          ? `${Number(r.brier).toFixed(4)} / ${r.marketBrier !== null && r.marketBrier !== undefined ? Number(r.marketBrier).toFixed(4) : "—"}` : "—";
+        const bssTxt = r.bssPct !== null && r.bssPct !== undefined ? `${Number(r.bssPct) >= 0 ? "+" : ""}${Number(r.bssPct).toFixed(1)}%` : "—";
+        const qRoi = r.roiFdrQValue !== null && r.roiFdrQValue !== undefined ? Number(r.roiFdrQValue).toFixed(4) : "—";
+        const qBrier = r.brierFdrQValue !== null && r.brierFdrQValue !== undefined ? Number(r.brierFdrQValue).toFixed(4) : "—";
+        const gate = Boolean(r.sampleGate && r.sampleGate.passed);
+        return `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 font-semibold text-white">${escapeHtml(r.league || "")} <span class="text-[10px] font-normal uppercase text-slate-500">${escapeHtml(r.sport || "")}</span></td><td class="px-2 py-2 text-right text-slate-300">${Number(r.games) || 0}</td><td class="px-2 py-2 text-right text-slate-300">${Number(r.bets) || 0}</td><td class="px-2 py-2 text-right font-semibold ${roiCls}">${Number.isFinite(roi) ? `${roi >= 0 ? "+" : ""}${roi.toFixed(1)}%` : "—"}</td><td class="px-2 py-2 text-right text-amber-300">${escapeHtml(clvTxt)}</td><td class="px-2 py-2 text-right text-indigo-300">${escapeHtml(brierTxt)}</td><td class="px-2 py-2 text-right text-sky-300">${escapeHtml(bssTxt)}</td><td class="px-3 py-2 text-right text-[10px] text-slate-400">${escapeHtml(qRoi)} / ${escapeHtml(qBrier)}</td><td class="px-3 py-2 text-right"><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ${gate ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}">${gate ? "PASS" : "SMALL"}</span></td></tr>`;
+      }).join("") : '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-500">No per-league walk-forward rows yet. Run the ESPN backtest or fetch a historical dataset.</td></tr>';
+    }
+
     const clvBody = document.getElementById("espnClvRecordsBody");
     const clvBadge = document.getElementById("espnClvRecordsBadge");
     if (clvBody) {
@@ -360,6 +398,28 @@
       ? `[${fmtNum(ci[0])}, ${fmtNum(ci[1])}]`
       : "Insufficient date blocks";
     const rejected = Array.isArray(evaluation.rejected) ? evaluation.rejected : [];
+    const savedBundle = state.researchAudit && state.researchAudit.schema === audit.SCHEMA ? state.researchAudit : null;
+    let chainInfo = null;
+    if (savedBundle && typeof audit.verifyBundle === "function") {
+      if (auditVerifyCache.has(savedBundle)) {
+        chainInfo = auditVerifyCache.get(savedBundle);
+      } else {
+        try {
+          chainInfo = audit.verifyBundle(savedBundle);
+        } catch (_) {
+          chainInfo = { valid: false, errors: ["verification-error"], headHash: null };
+        }
+        auditVerifyCache.set(savedBundle, chainInfo);
+      }
+    }
+    const bundleStale = Boolean(savedBundle && savedBundle.evaluation &&
+      JSON.stringify(savedBundle.evaluation) !== JSON.stringify(evaluation));
+    const chainValid = Boolean(chainInfo && chainInfo.valid);
+    const chainLabel = !chainValid ? "invalid / tampered" : (bundleStale ? "valid for saved bundle (ledger changed — re-run Evaluate)" : "valid");
+    const chainCls = !chainValid ? "text-rose-300" : (bundleStale ? "text-amber-300" : "text-emerald-300");
+    const chainHtml = savedBundle && savedBundle.hashChain
+      ? `<span>Audit hash chain: <strong class="${chainCls}">${chainLabel}</strong>${chainInfo && chainInfo.headHash ? ` · head ${escapeHtml(String(chainInfo.headHash).slice(0, 16))}…` : ""}${chainInfo && chainInfo.errors && chainInfo.errors.length ? ` · ${escapeHtml(chainInfo.errors.slice(0, 3).join(", "))}` : ""}</span>`
+      : '<span>Audit hash chain: <strong class="text-slate-400">not built</strong> — click Evaluate or Export to build the SHA-256 chain.</span>';
     const rejectionRows = rejected.slice(0, 8).map(r => {
       const reasons = Array.isArray(r.reasons) ? r.reasons.join(", ") : String(r.reasons || "rejected");
       return `<li><span class="text-slate-300">${escapeHtml(r.id || "unknown")}</span>: ${escapeHtml(reasons)}</li>`;
@@ -377,10 +437,64 @@
         <span>Positive Brier evidence: <strong class="${evaluation.positiveBrierEvidence ? "text-emerald-300" : "text-amber-300"}">${evaluation.positiveBrierEvidence ? "yes" : "no"}</strong> · Research release ready: <strong class="text-amber-300">no (release gates fail closed)</strong></span>
         <span>Scope: ${escapeHtml(evaluation.scope || "frozen-binary-moneyline-predictions")}</span>
       </div>
+      <div class="mt-1 text-[11px] text-slate-400">${chainHtml}</div>
       ${rejectionRows ? `<details class="mt-2 text-[11px] text-slate-400"><summary class="cursor-pointer text-amber-300">Rejected picks (${rejected.length})</summary><ul class="mt-1.5 list-disc space-y-0.5 pl-5">${rejectionRows}</ul></details>` : ""}
     `;
     if (typeof Node === "undefined") {
       host.textContent = `Accepted: ${evaluation.accepted} / ${evaluation.supplied} | Rejected: ${rejected.length} | Model / Market Brier: ${fmtNum(evaluation.modelBrier)} / ${fmtNum(evaluation.marketBrier)} | Model / Market Log-Loss: ${fmtNum(evaluation.modelLogLoss)} / ${fmtNum(evaluation.marketLogLoss)} | Date Blocks: ${evaluation.dateBlocks} | Paired Brier Improvement: ${fmtNum(evaluation.pairedBrierImprovement)} | 95% CI: ${ciText} | Positive Brier evidence: ${evaluation.positiveBrierEvidence ? "yes" : "no"} | Research release ready: no`;
+    }
+  }
+
+  function renderArchiveHealthPanel() {
+    const api = getArchiveApi();
+    const state = getState() || {};
+    if (!document.getElementById("archiveHealthSummary")) return;
+    const summary = api && typeof api.getSummary === "function"
+      ? api.getSummary()
+      : { recordCount: 0, eventCount: 0, bookQuoteCount: 0, lastSyncAt: null, lastSyncResult: null, topLeagues: [] };
+    let health = null;
+    if (api && typeof api.computeDataHealth === "function") {
+      try {
+        health = api.computeDataHealth(state.scores || [], summary, {
+          nowMs: Date.now(),
+          pregameSnapshots: state.pregameSnapshots || {},
+          providerSync: state.providerSync || {}
+        });
+      } catch (_) { health = null; }
+    }
+    if (!health) {
+      health = {
+        score: 0, grade: "F", status: "degraded", games: (state.scores || []).length,
+        gamesWithOdds: 0, gamesWithMl: 0, gamesWithSpread: 0, gamesWithTotal: 0,
+        bookQuotes: 0, staleBooks: 0, booksMissingTimestamp: 0, freshQuotePct: 0,
+        archive: { records: Number(summary.recordCount) || 0, events: Number(summary.eventCount) || 0 },
+        flags: ["Odds archive module not loaded"]
+      };
+    }
+    const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    set("archiveHealthScore", `${health.score}/100 · ${health.grade} (${health.status})`);
+    set("archiveHealthCoverage", `${health.gamesWithMl}/${health.games} ML · ${health.gamesWithSpread} spread · ${health.gamesWithTotal} O/U`);
+    set("archiveHealthFreshness", `${Number(health.freshQuotePct || 0).toFixed(0)}% fresh${(health.staleBooks + health.booksMissingTimestamp) ? ` · ${health.staleBooks} stale / ${health.booksMissingTimestamp} no-ts` : ""}`);
+    set("archiveRecordsCount", String(health.archive.records));
+    set("archiveEventsCount", String(health.archive.events));
+    let syncTxt = "Never";
+    if (summary.lastSyncAt) {
+      const d = new Date(summary.lastSyncAt);
+      syncTxt = Number.isFinite(d.getTime()) ? d.toLocaleString() : "Recorded";
+      const r = summary.lastSyncResult || {};
+      if (r.archivedRecords !== undefined || r.fetchedGames !== undefined) {
+        syncTxt += ` · ${Number(r.fetchedGames) || 0}G / ${Number(r.archivedRecords) || 0} rec${Number(r.errorCount) ? ` / ${r.errorCount} err` : ""}`;
+      }
+    }
+    set("archiveLastSync", syncTxt);
+    const flagsEl = document.getElementById("archiveHealthFlags");
+    if (flagsEl) flagsEl.textContent = (health.flags && health.flags.length) ? health.flags.join(" · ") : "No data health issues detected.";
+    const leagueBody = document.getElementById("archiveLeagueBody");
+    if (leagueBody) {
+      const leagues = Array.isArray(summary.topLeagues) ? summary.topLeagues : [];
+      leagueBody.innerHTML = leagues.length
+        ? leagues.map(l => `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 font-semibold text-white">${escapeHtml(l.league || "")}</td><td class="px-3 py-2 text-slate-300">${escapeHtml(l.sport || "")}</td><td class="px-3 py-2 text-right text-sky-300">${Number(l.records) || 0}</td><td class="px-3 py-2 text-right text-slate-300">${Number(l.bookQuotes) || 0}</td></tr>`).join("")
+        : '<tr><td colspan="4" class="px-3 py-5 text-center text-slate-500">No archived odds yet. Live polls or an ESPN archive sync will populate this table.</td></tr>';
     }
   }
 
@@ -403,6 +517,7 @@
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     renderBacktestPanel({ sync: Boolean(options && options.syncBacktest === true), deferMs: options?.deferMs });
     renderResearchAuditPanel();
+    renderArchiveHealthPanel();
     const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal || {};
     const calTargetLabel = _CAL.getTargetLabel(cal.target);
     const calScopeInfo = _CAL.getScopeInfo(cal.evaluationScope);

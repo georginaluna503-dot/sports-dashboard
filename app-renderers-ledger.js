@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, escapeHtml, fmtOdds, getChartThemeColors, applyChartTheme, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+  const { getState, escapeHtml, fmtOdds, getChartThemeColors, applyChartTheme, getPortfolioRiskSummary, formatPortfolioRiskSummary, getPortfolioRiskView } = core;
 
   let chartLedgerEquity = null;
 
@@ -39,10 +39,40 @@
     set("ledgerSlippage", text.slippageText);
   }
 
+  function renderRiskView() {
+    const view = getPortfolioRiskView();
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    const statusLabel = view.riskStatus === "NORMAL"
+      ? "NORMAL"
+      : (view.riskStatus === "HALT" ? "HALT · new allocations blocked" : `${view.riskStatus} · throttle ${view.throttleMultiplier}x`);
+    set("riskViewStatus", statusLabel);
+    set("riskViewKellyThrottle", `${view.effectiveKellyMult.toFixed(2)}x (${view.baseKellyMult.toFixed(2)}x × ${view.throttleMultiplier})`);
+    set("riskViewDrawdown", `-${view.drawdown.currentPct.toFixed(2)}% now / -${view.drawdown.maxPct.toFixed(2)}% max`);
+    set("riskViewMaxSingle", `${view.maxSingleBetPct.toFixed(2)}%`);
+    set("riskViewMaxGame", `${view.maxGamePct.toFixed(2)}%`);
+    set("riskViewTopBook", view.topBook ? `${view.topBook.label} ${view.topBook.exposurePct.toFixed(2)}%` : "—");
+    const warnEl = document.getElementById("riskViewWarnings");
+    if (warnEl) warnEl.textContent = view.warnings.length ? view.warnings.join(" ") : "No concentration or drawdown warnings.";
+    const tbody = document.getElementById("riskBucketBody");
+    if (!tbody) return;
+    const rows = [
+      ...view.buckets.sport,
+      ...view.buckets.league,
+      ...view.buckets.game.slice(0, 5),
+      ...view.buckets.book,
+      ...view.buckets.market
+    ].sort((a, b) => b.exposureUnits - a.exposureUnits);
+    const dimLabel = { sport: "SPORT", league: "LEAGUE", game: "GAME", book: "BOOK", market: "MARKET" };
+    tbody.innerHTML = rows.length
+      ? rows.map(r => `<tr class="hover:bg-slate-800/30"><td class="px-3 py-2 text-[10px] font-semibold uppercase text-slate-400">${escapeHtml(dimLabel[r.dimension] || r.dimension)}</td><td class="px-3 py-2 font-semibold text-white">${escapeHtml(r.label)}</td><td class="px-2 py-2 text-right text-slate-300">${r.count}</td><td class="px-2 py-2 text-right font-semibold ${r.exposurePct > 0 ? "text-amber-300" : "text-slate-300"}">${r.exposurePct.toFixed(2)}%</td><td class="px-3 py-2 text-right text-sky-300">${r.sharePct.toFixed(1)}%</td></tr>`).join("")
+      : '<tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No open picks. Log a pick to see exposure by sport, league, game, book and market.</td></tr>';
+  }
+
   function renderBetLedger() {
     const state = getState();
     const ledger = Array.isArray(state.betLedger) ? state.betLedger : [];
     renderLedgerRiskCards();
+    renderRiskView();
     const totalEl = document.getElementById("ledgerTotalCount");
     const recEl = document.getElementById("ledgerRecord");
     const roiEl = document.getElementById("ledgerRealizedRoi");

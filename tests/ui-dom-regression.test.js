@@ -312,6 +312,92 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(clvHtml.includes("ESPN Core v2"));
   });
 
+  it("renders per-league walk-forward validation and the wider FDR summary", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      backtestResults: {
+        totalGames: 80, bets: 25, wins: 14, winRatePct: 56, flatRoiPct: 4.2, kellyRoiPct: 6.0, maxDdPct: 3.1,
+        avgClvPct: 1.2, clvCount: 25, clvTStat: 1.2, clvPValue: 0.24, roiTStat: 1.1, roiPValue: 0.27,
+        brier: 0.21, logLoss: 0.61, bssPct: 2.5, sharpeRatio: 1.1, profitFactor: 1.2,
+        fdrControl: {
+          method: "benjamini-hochberg", alpha: 0.05, tests: 6, significantCount: 0,
+          hypotheses: [
+            { id: "overall:roi", family: "overall", isSignificant: false },
+            { id: "overall:clv", family: "overall", isSignificant: false },
+            { id: "overall:brier_skill", family: "overall", isSignificant: false },
+            { id: "league:basketball|NBA:roi", family: "league_roi", isSignificant: false },
+            { id: "league:basketball|NBA:clv", family: "league_clv", isSignificant: false },
+            { id: "league:basketball|NBA:brier_skill", family: "league_brier", isSignificant: false }
+          ]
+        },
+        bySport: [], equityCurve: [],
+        byLeague: [{
+          key: "basketball|NBA", sport: "basketball", league: "NBA", games: 50, bets: 15, winRatePct: 60,
+          roiPct: 5.5, avgClvPct: 1.4, clvCount: 15, brier: 0.208, marketBrier: 0.215, bssPct: 3.2,
+          roiFdrQValue: 0.61, brierFdrQValue: 0.44,
+          sampleGate: { minGames: 30, minBets: 10, passed: true },
+          evaluationScope: "walk-forward-chronological", leakageGuard: "predictions-before-outcome-update"
+        }]
+      },
+      betLedger: [],
+      pregameSnapshots: {}
+    });
+    AR.renderBacktestPanel();
+    const fdrText = getEl("btWiderFdrSummary").textContent;
+    assert.ok(fdrText.includes("6 hypotheses"), fdrText);
+    assert.ok(fdrText.includes("3 league tests"), fdrText);
+    const leagueHtml = getEl("backtestLeagueBody").innerHTML;
+    assert.ok(leagueHtml.includes("NBA"), leagueHtml);
+    assert.ok(leagueHtml.includes("+5.5%"), leagueHtml);
+    assert.ok(leagueHtml.includes("0.6100 / 0.4400"), leagueHtml);
+    assert.ok(leagueHtml.includes("PASS"), leagueHtml);
+  });
+
+  it("renders the portfolio risk view with exposure buckets and drawdown throttle", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+      betLedger: [
+        { id: "settled-loss-1", status: "LOSS", stakeUnits: 11, pnlUnits: -11 },
+        { id: "open-1", status: "OPEN", sport: "basketball", league: "NBA", gameId: "g1", matchup: "LAL @ BOS", type: "MARKET", market: "ML", sportsbook: "DraftKings", stakeUnits: 3 },
+        { id: "open-2", status: "OPEN", sport: "basketball", league: "NBA", gameId: "g1", matchup: "LAL @ BOS", type: "PROP", market: "Points", sportsbook: "PrizePicks", stakeUnits: 2.5 },
+        { id: "open-3", status: "OPEN", sport: "football", league: "NFL", gameId: "g2", matchup: "BUF @ MIA", type: "MARKET", market: "ML", sportsbook: "ESPN BET", stakeUnits: 1 }
+      ]
+    });
+    AR.renderBetLedger();
+    assert.match(getEl("riskViewStatus").textContent, /REDUCE/);
+    assert.ok(getEl("riskViewKellyThrottle").textContent.includes("0.13x (0.25x × 0.5)"), getEl("riskViewKellyThrottle").textContent);
+    assert.ok(getEl("riskViewDrawdown").textContent.includes("-11.00% now / -11.00% max"), getEl("riskViewDrawdown").textContent);
+    assert.equal(getEl("riskViewMaxSingle").textContent, "3.00%");
+    assert.equal(getEl("riskViewMaxGame").textContent, "5.50%");
+    assert.ok(getEl("riskViewWarnings").textContent.includes("Same-game exposure 5.50% exceeds 5% correlation cap"));
+    assert.equal(getEl("ledgerOpenExposure").textContent, "6.50% · 3 open");
+    const bucketHtml = getEl("riskBucketBody").innerHTML;
+    for (const token of ["SPORT", "LEAGUE", "GAME", "BOOK", "MARKET", "basketball", "NBA", "LAL @ BOS", "DraftKings", "MARKET · ML"]) {
+      assert.ok(bucketHtml.includes(token), `risk buckets must include ${token}`);
+    }
+    assert.ok(!bucketHtml.includes("NaN"));
+  });
+
+  it("risk view normalizes stakeFraction and portfolioKellyPct like the portfolio summary", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      settings: { bbWeight: 0.65, kellyMult: 0.25, minEdge: -100 },
+      betLedger: [
+        { id: "frac-1", status: "OPEN", sport: "basketball", league: "NBA", gameId: "g1", matchup: "LAL @ BOS", type: "MARKET", market: "ML", sportsbook: "DraftKings", stakeFraction: 0.02 },
+        { id: "pct-1", status: "OPEN", sport: "basketball", league: "NBA", gameId: "g2", matchup: "MIA @ NYK", type: "MARKET", market: "ML", sportsbook: "FanDuel", portfolioKellyPct: 10 }
+      ]
+    });
+    AR.renderBetLedger();
+    assert.equal(getEl("ledgerOpenExposure").textContent, "12.00% · 2 open");
+    assert.equal(getEl("riskViewStatus").textContent, "NORMAL");
+    assert.equal(getEl("riskViewMaxSingle").textContent, "10.00%");
+    assert.equal(getEl("riskViewMaxGame").textContent, "10.00%");
+    const warnings = getEl("riskViewWarnings").textContent;
+    assert.ok(warnings.includes("Single-bet exposure 10.00% exceeds 3% advisory limit."), warnings);
+    assert.ok(warnings.includes("Same-game exposure 10.00% exceeds 5% correlation cap."), warnings);
+    const bucketHtml = getEl("riskBucketBody").innerHTML;
+    assert.ok(bucketHtml.includes("12.00%"), "league/book totals must include normalized stake fields");
+    assert.ok(!bucketHtml.includes("NaN"));
+  });
+
   it("shows FDR FAIL decisions in the Lab for a zero-bet backtest", () => {
     const BH = require(path.join(__dirname, "..", "backtest-harness.js"));
     const fdr = BH.evaluateBacktestFdr(null, null, 0.05);

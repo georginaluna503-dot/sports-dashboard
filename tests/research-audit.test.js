@@ -130,6 +130,40 @@ test("bundle reproduces evaluation offline", () => {
   assert.throws(() => Audit.replayBundle({ schema: "sports-research-audit-v1" }), /bundle records must be an array/);
 });
 
+test("audit bundles carry a verifiable SHA-256 hash chain", () => {
+  const bundle = Audit.createBundle([record(0), record(1)], { kellyMult: 0.25 }, {}, { minBlocks: 2 });
+  assert.equal(bundle.hashChain.algorithm, "SHA-256");
+  assert.equal(bundle.hashChain.recordCount, 2);
+  assert.equal(bundle.hashChain.links.length, 2);
+  assert.equal(bundle.hashChain.links[0].previousHash, Audit.GENESIS_HASH);
+  assert.equal(bundle.hashChain.links[1].previousHash, bundle.hashChain.links[0].recordHash);
+  assert.equal(bundle.hashChain.headHash, bundle.hashChain.links[1].recordHash);
+  assert.equal(bundle.hashChain.bundleHash.length, 64);
+  assert.equal(Audit.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  const verified = Audit.verifyBundle(bundle);
+  assert.equal(verified.valid, true);
+  assert.equal(verified.chainValid, true);
+  assert.equal(verified.evaluationMatches, true);
+  assert.deepEqual(verified.errors, []);
+
+  const tamperedRecord = JSON.parse(JSON.stringify(bundle));
+  tamperedRecord.records[0].modelProbability = 0.99;
+  const badRecord = Audit.verifyBundle(tamperedRecord);
+  assert.equal(badRecord.valid, false);
+  assert.ok(badRecord.errors.includes("record-0-hash-mismatch"));
+
+  const tamperedSettings = JSON.parse(JSON.stringify(bundle));
+  tamperedSettings.settings.kellyMult = 0.99;
+  const badSettings = Audit.verifyBundle(tamperedSettings);
+  assert.equal(badSettings.valid, false);
+  assert.ok(badSettings.errors.includes("bundle-hash-mismatch"));
+
+  const tamperedEval = JSON.parse(JSON.stringify(bundle));
+  tamperedEval.evaluation.accepted = 99;
+  assert.equal(Audit.verifyBundle(tamperedEval).valid, false);
+  assert.equal(Audit.verifyBundle({ ...bundle, hashChain: null }).valid, false);
+});
+
 test("release gates do not imply readiness from model performance", () => {
   const gates = Audit.releaseGates({ commit: "a".repeat(40) });
   assert.equal(gates.researchReleaseReady, false);

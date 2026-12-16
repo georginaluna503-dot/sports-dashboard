@@ -836,6 +836,7 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400" title="Gross stake fraction of OPEN ledger rows; new Kelly allocations use only the residual 25% cap.">Live Open Exposure</div><div id="btOpenExposure" class="mt-0.5 text-sm font-bold text-amber-300">—</div></div>
             </div>
             <div id="btSampleWarning" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
+            <div id="btWiderFdrSummary" class="text-[11px] leading-relaxed text-slate-400" role="status"></div>
             <div class="grid gap-4 lg:grid-cols-3">
               <div class="relative h-56 lg:col-span-2 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
                 <canvas id="chartBacktestEquity"></canvas>
@@ -847,6 +848,32 @@
                   </thead>
                   <tbody id="backtestSportBody" class="divide-y divide-slate-800/60">
                     <tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Click "Run ESPN Backtest" to evaluate historical ESPN slates.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-[#2F3139] bg-slate-950/50">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-3 py-2">
+                <span class="text-xs font-semibold text-white">Per-League Walk-Forward Validation &amp; Wider FDR</span>
+                <span class="text-[10px] text-slate-400">Chronological out-of-sample predictions · BH-FDR across overall and league hypotheses</span>
+              </div>
+              <div class="max-h-72 overflow-x-auto overflow-y-auto">
+                <table class="w-full text-left text-xs tabular-nums">
+                  <thead class="border-b border-[#2F3139] bg-slate-950/80 text-[10px] uppercase text-slate-400">
+                    <tr>
+                      <th scope="col" class="px-3 py-2">League</th>
+                      <th scope="col" class="px-2 py-2 text-right">Games</th>
+                      <th scope="col" class="px-2 py-2 text-right">Bets</th>
+                      <th scope="col" class="px-2 py-2 text-right">ROI%</th>
+                      <th scope="col" class="px-2 py-2 text-right">CLV%</th>
+                      <th scope="col" class="px-2 py-2 text-right">Brier / Mkt</th>
+                      <th scope="col" class="px-2 py-2 text-right">BSS%</th>
+                      <th scope="col" class="px-3 py-2 text-right">ROI q / Brier q</th>
+                      <th scope="col" class="px-3 py-2 text-right">Gate</th>
+                    </tr>
+                  </thead>
+                  <tbody id="backtestLeagueBody" class="divide-y divide-slate-800/60">
+                    <tr><td colspan="9" class="px-3 py-6 text-center text-slate-500">Run the ESPN backtest to validate leagues chronologically.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -876,12 +903,52 @@
             </div>
           </div>
 
+          <!-- Local Odds Archive & Data Health -->
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
+              <div>
+                <h3 class="text-sm font-semibold text-white">Local Odds Archive &amp; Data Health</h3>
+                <p class="text-xs text-slate-400">Timestamped multi-book quotes stay in local IndexedDB. A bundled seed of real completed-game ESPN Core v2 odds loads on first visit; Sync backfills recent completed slates and Core v2 open/close odds. Data health grades coverage, multi-book depth, quote freshness and archive coverage.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="selectArchiveDays" aria-label="ESPN archive lookback days" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
+                  <option value="7">7 Days ESPN Archive</option>
+                  <option value="14" selected>14 Days ESPN Archive</option>
+                  <option value="30">30 Days ESPN Archive</option>
+                  <option value="60">60 Days ESPN Archive</option>
+                </select>
+                <button id="btnSyncEspnArchive" type="button" class="rounded-full bg-[#A8C7FA] px-4 py-1.5 text-xs font-semibold text-[#062E6F] transition hover:bg-sky-300 disabled:opacity-50">Sync ESPN Archive</button>
+                <button id="btnExportOddsArchive" type="button" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25">Export Archive</button>
+              </div>
+            </div>
+            <div id="archiveSyncStatus" class="text-[11px] text-slate-400" role="status">Archive idle. Live polls append quotes automatically; use Sync ESPN Archive for historical ESPN backfill.</div>
+            <div id="archiveHealthSummary" class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-6">
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Data Health</div><div id="archiveHealthScore" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Odds Coverage</div><div id="archiveHealthCoverage" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Quote Freshness</div><div id="archiveHealthFreshness" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Archive Records</div><div id="archiveRecordsCount" class="mt-0.5 text-sm font-bold text-white">0</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Archived Events</div><div id="archiveEventsCount" class="mt-0.5 text-sm font-bold text-white">0</div></div>
+              <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Last ESPN Sync</div><div id="archiveLastSync" class="mt-0.5 text-[11px] font-bold text-amber-300">Never</div></div>
+            </div>
+            <div id="archiveHealthFlags" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
+            <div class="overflow-x-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
+              <table class="w-full text-left text-xs tabular-nums">
+                <thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-400">
+                  <tr><th scope="col" class="px-3 py-2">Archived League</th><th scope="col" class="px-3 py-2">Sport</th><th scope="col" class="px-3 py-2 text-right">Records</th><th scope="col" class="px-3 py-2 text-right">Book Quotes</th></tr>
+                </thead>
+                <tbody id="archiveLeagueBody" class="divide-y divide-slate-800/60">
+                  <tr><td colspan="4" class="px-3 py-5 text-center text-slate-500">No archived odds yet. Live polls or an ESPN archive sync will populate this table.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <!-- Saved Moneyline Research Audit -->
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
                 <h3 class="text-sm font-semibold text-white">Saved Moneyline Research Audit</h3>
-                <p class="text-xs text-slate-400">Evaluates saved MARKET ledger picks with <code>research-audit.js</code> and exports a replayable <code>sports-research-audit-v1</code> bundle. Incomplete or post-decision provenance is rejected, and export does not imply research release readiness.</p>
+                <p class="text-xs text-slate-400">Evaluates saved MARKET ledger picks with <code>research-audit.js</code> and exports a replayable <code>sports-research-audit-v1</code> bundle with a SHA-256 hash chain over records and bundle payload. Incomplete or post-decision provenance is rejected, and export does not imply research release readiness.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <button id="btnRunResearchAudit" type="button" class="rounded-full bg-[#A8C7FA] px-4 py-1.5 text-xs font-semibold text-[#062E6F] transition hover:bg-sky-300">
@@ -1291,6 +1358,31 @@
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Backtest DSR</div><div id="ledgerBacktestDsr" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Slippage Haircut</div><div id="ledgerSlippage" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
             </div>
+            <div class="rounded-2xl border border-[#2F3139] bg-slate-950/40 p-3 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-xs font-semibold text-white">Portfolio Risk View</h3>
+                <span id="riskViewStatus" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[10px] font-bold text-slate-200">NORMAL</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-5">
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Drawdown (Now / Max)</div><div id="riskViewDrawdown" class="mt-0.5 text-sm font-bold text-rose-300">-0.00% now / -0.00% max</div></div>
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Kelly Throttle</div><div id="riskViewKellyThrottle" class="mt-0.5 text-sm font-bold text-amber-300">0.25x (0.25x × 1)</div></div>
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Single Bet</div><div id="riskViewMaxSingle" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Same-Game</div><div id="riskViewMaxGame" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Top Book Exposure</div><div id="riskViewTopBook" class="mt-0.5 text-sm font-bold text-sky-300">—</div></div>
+              </div>
+              <div id="riskViewWarnings" class="text-[11px] leading-relaxed text-amber-300/90" role="status"></div>
+              <div class="max-h-56 overflow-x-auto overflow-y-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
+                <table class="w-full text-left text-xs tabular-nums">
+                  <thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-400">
+                    <tr><th scope="col" class="px-3 py-2">Dimension</th><th scope="col" class="px-3 py-2">Bucket</th><th scope="col" class="px-2 py-2 text-right">Open</th><th scope="col" class="px-2 py-2 text-right">Exposure %</th><th scope="col" class="px-3 py-2 text-right">Share of Open</th></tr>
+                  </thead>
+                  <tbody id="riskBucketBody" class="divide-y divide-slate-800/60">
+                    <tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No open picks. Log a pick to see exposure by sport, league, game, book and market.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="text-[10px] text-slate-500">Open exposure uses 1u = 1% bankroll. Advisory caps: single bet 3%, same game 5%, league 10%, book 15%. Drawdown throttle: 5% CAUTION (0.75x), 10% REDUCE (0.5x), 20% HALT (0x).</p>
+            </div>
             <div class="relative h-52 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
               <canvas id="chartLedgerEquity"></canvas>
               <div id="ledgerEquitySvgFallback" class="hidden h-full"></div>
@@ -1554,48 +1646,50 @@
 <script src="./engine-prop-distributions.js"></script>
 <script src="./engine-simulation.js"></script>
 <script src="./engine-golf.js"></script>
-<script src="./engine-props.js?v=1.21.0"></script>
+<script src="./engine-props.js?v=1.22.0"></script>
 <script src="./market-integrity.js"></script>
-<script src="./engine-evaluation.js?v=1.21.0"></script>
-<script src="./quant-engine.js?v=1.21.0"></script>
-<script src="./espn-historical-odds.js?v=1.21.0"></script>
-<script src="./data-feeds.js?v=1.21.0"></script>
+<script src="./engine-evaluation.js?v=1.22.0"></script>
+<script src="./quant-engine.js?v=1.22.0"></script>
+<script src="./espn-historical-odds.js?v=1.22.0"></script>
+<script src="./data-feeds.js?v=1.22.0"></script>
+<script src="./odds-archive.js?v=1.22.0"></script>
+<script src="./espn-archive-seed.js?v=1.22.0"></script>
 <script src="./compliance-credits.js"></script>
-<script src="./backtest-harness.js"></script>
-<script src="./research-audit.js"></script>
-<script src="./renderer-core.js"></script>
-<script src="./app-renderers-markets.js?v=1.21.0"></script>
+<script src="./backtest-harness.js?v=1.22.0"></script>
+<script src="./research-audit.js?v=1.22.0"></script>
+<script src="./renderer-core.js?v=1.22.0"></script>
+<script src="./app-renderers-markets.js?v=1.22.0"></script>
 <script src="./app-renderers-scores.js"></script>
 <script src="./app-renderers-betbetter.js"></script>
-<script src="./app-renderers-lab.js?v=1.21.0"></script>
-<script src="./app-renderers-ledger.js"></script>
+<script src="./app-renderers-lab.js?v=1.22.0"></script>
+<script src="./app-renderers-ledger.js?v=1.22.0"></script>
 <script src="./app-renderers.js"></script>
 <script src="./prosumer-visuals.js"></script>
 <script src="./dashboard-i18n.js"></script>
 <script src="./ledger-controller.js"></script>
 <script src="./app-ui-state.js"></script>
 <script src="./app-ui-status.js"></script>
-<script src="./app-ui-live.js?v=1.21.0"></script>
+<script src="./app-ui-live.js?v=1.22.0"></script>
 <script src="./app-ui-ledger-tools.js"></script>
-<script src="./app-ui-render.js?v=1.21.0"></script>
+<script src="./app-ui-render.js?v=1.22.0"></script>
 <script src="./app-ui-actions.js"></script>
 <script src="./app-ui-refresh-store.js"></script>
 <script src="./app-ui-scoreboard-sync.js"></script>
 <script src="./app-ui-odds-sync.js"></script>
 <script src="./app-ui-sync-feeds.js"></script>
-<script src="./app-ui-hydrate.js?v=1.21.0"></script>
+<script src="./app-ui-hydrate.js?v=1.22.0"></script>
 <script src="./app-ui-auto-refresh.js"></script>
-<script src="./app-ui-refresh.js?v=1.21.0"></script>
+<script src="./app-ui-refresh.js?v=1.22.0"></script>
 <script src="./app-ui-settings.js"></script>
 <script src="./app-ui-modals.js"></script>
 <script src="./app-ui-events-core.js"></script>
-<script src="./app-ui-events-controls.js"></script>
+<script src="./app-ui-events-controls.js?v=1.22.0"></script>
 <script src="./app-ui-events-io.js"></script>
 <script src="./app-ui-events-data.js"></script>
-<script src="./app-ui.js?v=1.21.0"></script>
+<script src="./app-ui.js?v=1.22.0"></script>
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=1.21.0").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1.22.0").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
