@@ -156,7 +156,7 @@
     dedupeProvidersList, evaluateAllProps, feedsSyncTools, getClientClvSummary, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
     renderAll, renderProviderSyncBadge, runEspnCalibration, saveDataCache, scoreboardSyncTools,
-    scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore
+    scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
   }));
   const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;
 

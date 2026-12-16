@@ -15,6 +15,21 @@
 
   let chartLedgerEquity = null;
 
+  function renderLedgerEquityFallback(ledger) {
+    const host = document.getElementById("ledgerEquitySvgFallback");
+    const canvas = document.getElementById("chartLedgerEquity");
+    const pv = typeof window !== "undefined" ? window.ProsumerVisuals : null;
+    if (typeof Chart === "function") {
+      if (host) host.classList.add("hidden");
+      if (canvas) canvas.classList.remove("hidden");
+      return;
+    }
+    if (!host || !pv || typeof pv.renderEquityCurveSVG !== "function") return;
+    host.innerHTML = pv.renderEquityCurveSVG(ledger || [], 100);
+    host.classList.remove("hidden");
+    if (canvas) canvas.classList.add("hidden");
+  }
+
   function renderLedgerRiskCards() {
     const text = formatPortfolioRiskSummary(getPortfolioRiskSummary());
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
@@ -115,6 +130,7 @@
         }
       }
     } catch (_) {}
+    renderLedgerEquityFallback(ledger);
   }
 
   return Object.freeze({ renderBetLedger });

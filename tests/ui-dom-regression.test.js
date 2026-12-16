@@ -64,7 +64,9 @@ function loadRenderersHarness(stateOverrides = {}) {
     isNaN,
     isFinite,
     parseFloat,
-    parseInt
+    parseInt,
+    setTimeout,
+    clearTimeout
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -76,7 +78,7 @@ function loadRenderersHarness(stateOverrides = {}) {
   for (const f of ["engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js", "betting-math.js", "engine-features.js", "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js", "quant-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
-  for (const f of ["renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js", "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers.js"]) {
+  for (const f of ["renderer-core.js", "prosumer-visuals.js", "app-renderers-markets.js", "app-renderers-scores.js", "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox);
   }
 
@@ -364,6 +366,63 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("portfolioSlippage").textContent, "0.50%");
     assert.equal(typeof sandbox.window.RendererCore.renderPortfolioRiskSummary, "undefined");
     assert.equal(typeof sandbox.window.RendererCore.formatPortfolioRiskSummary, "function");
+  });
+
+  it("defers stale backtest recompute during refresh and finishes after unlock", async () => {
+    const { AR, sandbox, state, getEl } = loadRenderersHarness({
+      scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }],
+      isRefreshing: true,
+      backtestResults: {
+        datasetSource: "state.scores",
+        datasetSignature: "old-signature",
+        totalGames: 8, bets: 5, winRatePct: 50, flatRoiPct: 1, kellyRoiPct: 2, maxDdPct: 1,
+        bySport: [], equityCurve: [],
+        dsrMetrics: { dsr: 0.42, sharpe: 0.18, observations: 8, sharpeBasis: "per-bet" }
+      }
+    });
+    let calls = 0;
+    sandbox.window.EspnHistoricalOdds = {
+      runEspnWalkForwardBacktest: () => {
+        calls++;
+        return {
+          datasetSource: "state.scores", datasetSignature: "new-signature",
+          totalGames: 9, bets: 6, winRatePct: 50, flatRoiPct: 1, kellyRoiPct: 2, maxDdPct: 1,
+          bySport: [], equityCurve: [],
+          dsrMetrics: { dsr: 0.55, sharpe: 0.22, observations: 6, sharpeBasis: "per-bet" }
+        };
+      }
+    };
+    AR.renderBacktestPanel({ sync: false, deferMs: 10 });
+    assert.equal(calls, 0, "Refresh must not run the backtest synchronously");
+    assert.equal(getEl("btGamesBets").textContent, "8 / 5");
+    assert.match(getEl("btSampleWarning").textContent, /queued/i);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(calls, 0, "Backtest must wait while the refresh lock is active");
+    state.isRefreshing = false;
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(calls, 1, "Backtest should run once after refresh ends");
+    assert.equal(state.backtestResults.totalGames, 9);
+    assert.ok(getEl("btDsr").textContent.includes("55.0%"));
+  });
+
+  it("keeps the Lab responsive by deferring backtest recompute", async () => {
+    const { AR, sandbox, state, getEl } = loadRenderersHarness({
+      scores: [{ id: "g1", source: "ESPN", completed: true, homeScore: 2, awayScore: 1 }],
+      backtestResults: null
+    });
+    let calls = 0;
+    sandbox.window.EspnHistoricalOdds = {
+      runEspnWalkForwardBacktest: () => {
+        calls++;
+        return { totalGames: 1, bets: 0, bySport: [], equityCurve: [] };
+      }
+    };
+    AR.renderLab({ deferMs: 10 });
+    assert.equal(calls, 0, "Lab must paint before recomputing the backtest");
+    assert.equal(getEl("btGamesBets").textContent, "Updating...");
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(calls, 1);
+    assert.equal(state.backtestResults.totalGames, 1);
   });
 
   it("recomputes an empty cached backtest and labels zero-variance DSR", () => {

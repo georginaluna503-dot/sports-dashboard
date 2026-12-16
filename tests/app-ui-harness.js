@@ -218,7 +218,7 @@ function loadAppUi(options = {}) {
     "compliance-credits.js", "backtest-harness.js", "research-audit.js",
     "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js",
-    "app-renderers.js", "dashboard-i18n.js", "ledger-controller.js",
+    "app-renderers.js", "prosumer-visuals.js", "dashboard-i18n.js", "ledger-controller.js",
     "app-ui-state.js", "app-ui-status.js", "app-ui-live.js", "app-ui-ledger-tools.js",
     "app-ui-render.js", "app-ui-actions.js", "app-ui-refresh-store.js", "app-ui-scoreboard-sync.js",
     "app-ui-odds-sync.js", "app-ui-sync-feeds.js", "app-ui-hydrate.js",

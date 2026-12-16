@@ -42,7 +42,8 @@
       seedRatingsFromGames,
       setSyncStatus,
       setTerminalProgress,
-      settingsStore
+      settingsStore,
+      state
     } = ctx;
     let isRefreshing = false;
     const getIsRefreshing = () => isRefreshing;
@@ -51,8 +52,11 @@
     async function refreshFromEspn() {
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
+      if (state) state.isRefreshing = true;
       const btn = document.getElementById("btnRefreshData"), icon = document.getElementById("refreshIcon"), txt = document.getElementById("refreshBtnText");
-      btn.disabled = true; icon.classList.add("animate-spin"); txt.textContent = "Refreshing...";
+      if (btn) btn.disabled = true;
+      if (icon) icon.classList.add("animate-spin");
+      if (txt) txt.textContent = "Refreshing...";
       setSyncStatus("syncing", "Syncing ESPN...");
       providersStore.setProviderSync({
         ...providersStore.getProviderSync(),
@@ -117,7 +121,10 @@
         setSyncStatus("warn", "Sync Error");
         setTerminalProgress(100, "Sync interrupted", true);
       } finally {
-        btn.disabled = false; icon.classList.remove("animate-spin"); txt.textContent = "Refresh ESPN";
+        if (btn) btn.disabled = false;
+        if (icon) icon.classList.remove("animate-spin");
+        if (txt) txt.textContent = "Refresh ESPN";
+        if (state) state.isRefreshing = false;
         setIsRefreshing(false);
       }
     }
@@ -125,6 +132,7 @@
     async function refreshOddsOnly() {
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
+      if (state) state.isRefreshing = true;
       const btn = document.getElementById("btnRefreshOdds"), txt = document.getElementById("refreshOddsText");
       if (btn) btn.disabled = true;
       if (txt) txt.textContent = "Refreshing Odds...";
@@ -162,6 +170,7 @@
       } finally {
         if (btn) btn.disabled = false;
         if (txt) txt.textContent = "Refresh ML & Odds";
+        if (state) state.isRefreshing = false;
         setIsRefreshing(false);
       }
     }

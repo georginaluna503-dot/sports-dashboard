@@ -438,4 +438,39 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.equal(back.selection, selection);
     assert.equal(back.odds, -110);
   });
+
+  it("exports and parses player, market key, actual value, and fair closing probability", () => {
+    const IE = require(path.join(root, "import-export.js"));
+    const csv = IE.formatLedgerCsv([{
+      id: "x", selection: "Player A OVER 24.5 Points", player: "Player A",
+      marketKey: "points", actualValue: 31, odds: -110, fairClosingProb: 0.5238,
+      status: "WIN", stakeUnits: 1
+    }]);
+    const header = csv.split("\n")[0];
+    for (const col of ["player", "marketKey", "actualValue", "fairClosingProb"]) {
+      assert.ok(header.split(",").includes(col), `CSV header must include ${col}`);
+    }
+    const back = IE.parseLedgerCsv(csv)[0];
+    assert.equal(back.player, "Player A");
+    assert.equal(back.marketKey, "points");
+    assert.equal(back.actualValue, 31);
+    assert.equal(back.fairClosingProb, 0.5238);
+  });
+
+  it("renders fallback SVG visuals with ledger WIN/LOSS/PUSH statuses and drawdown", () => {
+    const PV = require(path.join(root, "prosumer-visuals.js"));
+    const equity = PV.renderEquityCurveSVG([
+      { status: "WIN", stakeUnits: 1, pnlUnits: 2 },
+      { status: "LOSS", stakeUnits: 1, pnlUnits: -1 },
+      { status: "PUSH", stakeUnits: 1, pnlUnits: 0 },
+      { status: "OPEN", stakeUnits: 1 }
+    ], 100);
+    assert.ok(equity.includes("End: 101.0u (+1.0u)"), "WIN and LOSS rows must update the equity curve");
+    assert.ok(equity.includes("Max drawdown: 1.0%"), "drawdown must be calculated from the peak");
+    assert.ok(!equity.includes("No settled ledger history"));
+    const empty = PV.renderEquityCurveSVG([{ status: "OPEN", stakeUnits: 1 }], 100);
+    assert.ok(empty.includes("No settled ledger history"));
+    const cal = PV.renderCalibrationSVG([{ avgCal: 0, actualWinRate: 0.5, count: 2 }]);
+    assert.ok(cal.includes("<circle"), "zero predicted probability must still render a calibration point");
+  });
 });

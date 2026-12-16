@@ -788,6 +788,7 @@
               <p class="mb-3 text-xs text-slate-400">Predicted probability bins vs. empirical win rate (calibrated vs. actual).</p>
               <div class="relative h-64">
                 <canvas id="chartCalibration"></canvas>
+                <div id="calibrationSvgFallback" class="hidden h-64"></div>
               </div>
             </div>
           </div>
@@ -1292,6 +1293,7 @@
             </div>
             <div class="relative h-52 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
               <canvas id="chartLedgerEquity"></canvas>
+              <div id="ledgerEquitySvgFallback" class="hidden h-full"></div>
             </div>
             <div class="overflow-x-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
               <table class="w-full text-left text-xs tabular-nums">
@@ -1568,6 +1570,7 @@
 <script src="./app-renderers-lab.js"></script>
 <script src="./app-renderers-ledger.js"></script>
 <script src="./app-renderers.js"></script>
+<script src="./prosumer-visuals.js"></script>
 <script src="./dashboard-i18n.js"></script>
 <script src="./ledger-controller.js"></script>
 <script src="./app-ui-state.js"></script>

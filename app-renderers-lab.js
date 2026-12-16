@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
   const _CAL = calibration;
   let _nodeAuditApi = null;
   try {
@@ -28,6 +28,10 @@
   let chartSportEdges = null;
   let chartCalibration = null;
   let chartBacktestEquity = null;
+  const BACKTEST_RECOMPUTE_DELAY_MS = 350;
+  let backtestRecomputeTimer = null;
+  let backtestRecomputeGeneration = 0;
+  let backtestPending = false;
 
   function renderDataSourcesTab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
@@ -78,26 +82,107 @@
 
   }
 
-  function renderBacktestPanel() {
-    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
-    let bt = state.backtestResults;
+  function getBacktestRecomputeState() {
+    const state = getState() || {};
+    const bt = state.backtestResults;
+    const hasScores = Array.isArray(state.scores) && state.scores.length > 0;
     const currentSignature = getCurrentBacktestSignature();
     const btStale = Boolean(bt && bt.datasetSource === "state.scores" && bt.datasetSignature && currentSignature && bt.datasetSignature !== currentSignature);
-    const emptyCached = Boolean(bt && bt.totalGames === 0 && (state.scores || []).length > 0);
-    if (!bt || emptyCached || btStale) {
-      bt = runEspnWalkForwardBacktest(state.scores, Number(document.getElementById("selectBacktestMinEdge")?.value || 2));
-      if (bt.totalGames > 0) state.backtestResults = bt;
+    const emptyCached = Boolean(bt && bt.totalGames === 0 && hasScores);
+    return { state, bt, hasScores, needsRecompute: !bt || emptyCached || btStale };
+  }
+
+  function cancelScheduledBacktest() {
+    if (backtestRecomputeTimer) {
+      clearTimeout(backtestRecomputeTimer);
+      backtestRecomputeTimer = null;
     }
+    backtestRecomputeGeneration++;
+    backtestPending = false;
+  }
+
+  function readBacktestMinEdge() {
+    return Number(document.getElementById("selectBacktestMinEdge")?.value || 2);
+  }
+
+  function runBacktestNow(minEdge = readBacktestMinEdge()) {
+    const state = getState() || {};
+    const bt = runEspnWalkForwardBacktest(state.scores, minEdge);
+    if (bt && bt.totalGames > 0) state.backtestResults = bt;
+    return bt;
+  }
+
+  function scheduleBacktestRecompute(options = {}) {
+    const deferRaw = Number(options.deferMs);
+    const delay = Number.isFinite(deferRaw) && deferRaw >= 0 ? deferRaw : BACKTEST_RECOMPUTE_DELAY_MS;
+    if (backtestRecomputeTimer) clearTimeout(backtestRecomputeTimer);
+    backtestPending = true;
+    const generation = ++backtestRecomputeGeneration;
+    const tick = () => {
+      if (generation !== backtestRecomputeGeneration) return;
+      backtestRecomputeTimer = null;
+      const current = getBacktestRecomputeState();
+      if (current.state.isRefreshing) {
+        backtestRecomputeTimer = setTimeout(tick, Math.max(50, delay));
+        return;
+      }
+      if (!current.needsRecompute || !current.hasScores) {
+        backtestPending = false;
+        paintBacktestPanel(current.bt);
+        return;
+      }
+      try {
+        const bt = runBacktestNow(readBacktestMinEdge());
+        backtestPending = false;
+        paintBacktestPanel(bt);
+      } catch (err) {
+        backtestPending = false;
+        const warnEl = document.getElementById("btSampleWarning");
+        if (warnEl) warnEl.textContent = `Backtest update failed: ${err?.message || err}`;
+        if (typeof logTerminal === "function") logTerminal("BACKTEST", `Backtest update failed: ${err?.message || err}`, "warn");
+      }
+    };
+    backtestRecomputeTimer = setTimeout(tick, delay);
+  }
+
+  function renderBacktestPanel(options = {}) {
+    const defer = Boolean(options && options.sync === false);
+    const current = getBacktestRecomputeState();
+    if (current.needsRecompute) {
+      if (defer) {
+        if (current.hasScores) scheduleBacktestRecompute(options);
+        paintBacktestPanel(current.bt);
+        return current.bt;
+      }
+      cancelScheduledBacktest();
+      const bt = runBacktestNow(readBacktestMinEdge());
+      paintBacktestPanel(bt);
+      return bt;
+    }
+    cancelScheduledBacktest();
+    paintBacktestPanel(current.bt);
+    return current.bt;
+  }
+
+  function paintBacktestPanel(bt) {
+    const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const hasBt = Boolean(bt && typeof bt === "object");
+    if (!hasBt) bt = {};
     const risk = getPortfolioRiskSummary(bt);
     const riskText = formatPortfolioRiskSummary(risk);
     const staleSuffix = risk.stale ? " · STALE" : "";
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     setTxt("btOpenExposure", riskText.openText);
-    setTxt("btGamesBets", `${bt.totalGames} / ${bt.bets}${bt.sampleGate && !bt.sampleGate.passed ? " · SMALL SAMPLE" : ""}`);
+    setTxt("btGamesBets", backtestPending && !hasBt
+      ? "Updating..."
+      : (hasBt && bt.totalGames !== undefined
+        ? `${bt.totalGames} / ${bt.bets ?? 0}${bt.sampleGate && !bt.sampleGate.passed ? " · SMALL SAMPLE" : ""}`
+        : "—"));
     const btWarnEl = document.getElementById("btSampleWarning");
     if (btWarnEl) {
       const notes = [...(bt.sampleWarnings || []), ...(bt.warnings || [])];
-      if (!bt.sharpClvAvailable) notes.push("CLV uses the ESPN closing price proxy, not a sharp-book close.");
+      if (backtestPending) notes.push("Backtest update queued for the latest scores.");
+      if (hasBt && !bt.sharpClvAvailable) notes.push("CLV uses the ESPN closing price proxy, not a sharp-book close.");
       btWarnEl.textContent = notes.join(" ");
     }
     setTxt("btWinRate", bt.bets ? `${bt.winRatePct}%` : "—");
@@ -105,14 +190,14 @@
     setTxt("btKellyRoi", bt.bets ? `${bt.kellyRoiPct >= 0 ? "+" : ""}${bt.kellyRoiPct}%` : "—");
     setTxt("btMaxDd", bt.bets ? (Number(bt.maxDdPct) > 0 ? `-${bt.maxDdPct}%` : "0.0%") : "—");
     const clvSigTxt = (bt.clvTStat !== null && bt.clvTStat !== undefined) ? ` (t=${bt.clvTStat >= 0 ? "+" : ""}${bt.clvTStat}, p=${bt.clvPValue})` : "";
-    setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : "N/A (No Open)");
+    setTxt("btAvgClv", bt.avgClvPct !== null && bt.avgClvPct !== undefined ? `${bt.avgClvPct >= 0 ? "+" : ""}${bt.avgClvPct}%${clvSigTxt}` : (hasBt ? "N/A (No Open)" : "—"));
     const roiSigTxt = (bt.roiTStat !== null && bt.roiTStat !== undefined) ? ` · ROI t=${bt.roiTStat >= 0 ? "+" : ""}${bt.roiTStat} (p=${bt.roiPValue})` : "";
     const mb = bt.marketBaseline || null;
     const eceTxt = (bt.ece !== null && bt.ece !== undefined && Number.isFinite(Number(bt.ece))) ? ` · ECE ${(Number(bt.ece) * 100).toFixed(1)}%` : "";
     const mktTxt = mb && mb.brier !== null && mb.brier !== undefined
       ? ` · mkt Brier ${mb.brier} / LL ${mb.logLoss}${mb.ece !== null && mb.ece !== undefined ? ` / ECE ${(Number(mb.ece) * 100).toFixed(1)}%` : ""} (${mb.games ?? "—"}G)`
       : "";
-    setTxt("btBrierLogLoss", bt.brier !== null ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.profitFactor !== null && bt.profitFactor !== undefined ? ` · PF ${bt.profitFactor}` : ""}${roiSigTxt}` : "—");
+    setTxt("btBrierLogLoss", bt.brier !== null && bt.brier !== undefined ? `${bt.brier} / ${bt.logLoss}${eceTxt}${mktTxt}${bt.bssPct !== null && bt.bssPct !== undefined ? ` (BSS ${bt.bssPct >= 0 ? "+" : ""}${bt.bssPct}%)` : ""}${bt.profitFactor !== null && bt.profitFactor !== undefined ? ` · PF ${bt.profitFactor}` : ""}${roiSigTxt}` : "—");
     const dsr = bt.dsrMetrics || null;
     const dsrVal = dsr && dsr.dsr !== null && dsr.dsr !== undefined && Number.isFinite(Number(dsr.dsr)) ? Number(dsr.dsr) : null;
     setTxt("btDsr", dsrVal !== null
@@ -271,9 +356,24 @@
     }
   }
 
-  function renderLab() {
+  function renderCalibrationFallback(bins) {
+    const host = document.getElementById("calibrationSvgFallback");
+    const canvas = document.getElementById("chartCalibration");
+    const pv = typeof window !== "undefined" ? window.ProsumerVisuals : null;
+    if (typeof Chart !== "undefined") {
+      if (host) host.classList.add("hidden");
+      if (canvas) canvas.classList.remove("hidden");
+      return;
+    }
+    if (!host || !pv || typeof pv.renderCalibrationSVG !== "function") return;
+    host.innerHTML = pv.renderCalibrationSVG((Array.isArray(bins) ? bins : []).filter(b => b && Number(b.count) > 0));
+    host.classList.remove("hidden");
+    if (canvas) canvas.classList.add("hidden");
+  }
+
+  function renderLab(options = {}) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
-    renderBacktestPanel();
+    renderBacktestPanel({ sync: Boolean(options && options.syncBacktest === true), deferMs: options?.deferMs });
     renderResearchAuditPanel();
     const empW = getEmpiricalWeights(), cal = ratingStore.calibration.probCal || {};
     const calTargetLabel = _CAL.getTargetLabel(cal.target);
@@ -298,6 +398,7 @@
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
       <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.7.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
     `;
+    renderCalibrationFallback(cal.bins || []);
   }
 
   function renderCharts(markets) {

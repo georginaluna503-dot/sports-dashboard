@@ -30,9 +30,9 @@
 
   function formatLedgerCsv(entries = []) {
     const headers = [
-      "id", "createdAt", "type", "sport", "league", "gameId", "matchup", "selection",
-      "side", "line", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits",
-      "sportsbook", "status", "pnlUnits", "closingOdds", "clvPct"
+      "id", "createdAt", "type", "sport", "league", "gameId", "matchup", "player", "marketKey", "selection",
+      "side", "line", "actualValue", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits",
+      "sportsbook", "status", "pnlUnits", "closingOdds", "fairClosingProb", "clvPct"
     ];
     const lines = [headers.join(",")];
     for (const e of entries) {
@@ -65,7 +65,7 @@
     const lines = String(csvText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (lines.length < 2) return [];
     const headers = parseCsvRow(lines[0]).map(h => h.trim());
-    const numFields = new Set(["line", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits", "pnlUnits", "closingOdds", "clvPct"]);
+    const numFields = new Set(["line", "actualValue", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits", "pnlUnits", "closingOdds", "fairClosingProb", "clvPct"]);
     const out = [];
     for (let i = 1; i < lines.length; i++) {
       const vals = parseCsvRow(lines[i]);
