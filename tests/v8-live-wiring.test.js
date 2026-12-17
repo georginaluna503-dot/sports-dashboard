@@ -729,6 +729,7 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   assert.equal(finished, true, "Real refresh orchestrator must finish");
   assert.ok(state.lastSyncTimings && Number.isFinite(state.lastSyncTimings.totalMs), "Refresh must record stage timings");
   assert.ok(Number.isFinite(state.lastSyncTimings.evaluateMs) && Number.isFinite(state.lastSyncTimings.fetchMs) && Number.isFinite(state.lastSyncTimings.setupMs), "Stage timing must separate fetch, setup and prop evaluation");
+  assert.ok(Number.isFinite(state.lastSyncTimings.parallelStagesMs) && Number.isFinite(state.lastSyncTimings.oddsMs) && Number.isFinite(state.lastSyncTimings.feedsMs), "Stage timing must record parallel odds and feeds stages");
 
   const urls = harness.fetchCalls.map(c => c.url);
   assert.ok(urls.some(u => u.includes("/events/777/competitions/777/odds?limit=")), "Refresh must call Core odds fetch");

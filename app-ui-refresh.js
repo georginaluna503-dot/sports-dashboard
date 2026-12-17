@@ -96,12 +96,32 @@
 
         const gamesToEnrich = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
 
-        setTerminalProgress(45, "Fetching Core v2 moneylines, spreads & propBets...", true);
-        const liveProps = await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout);
-        const tOdds = nowMs();
-
-        const { liveProviders, liveFutures } = await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
-        const tFeeds = nowMs();
+        setTerminalProgress(45, "Fetching core odds, props & supplemental feeds in parallel...", true);
+        const tStagesStart = nowMs();
+        let oddsDurationMs = 0;
+        let feedsDurationMs = 0;
+        const oddsStage = (async () => {
+          const stageStart = nowMs();
+          try {
+            return await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout);
+          } finally {
+            oddsDurationMs = nowMs() - stageStart;
+          }
+        })();
+        const feedsStage = (async () => {
+          const stageStart = nowMs();
+          try {
+            return await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
+          } finally {
+            feedsDurationMs = nowMs() - stageStart;
+          }
+        })();
+        const [oddsOutcome, feedsOutcome] = await Promise.allSettled([oddsStage, feedsStage]);
+        const tStages = nowMs();
+        if (oddsOutcome.status === "rejected") throw oddsOutcome.reason;
+        if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
+        const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
+        const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
         if (typeof hydrateSummaryMetrics === "function") {
           await hydrateSummaryMetrics(scoresStore.getScores());
         }
@@ -140,14 +160,14 @@
         const tFinal = nowMs();
         const r = (v) => Math.round(v);
         const timings = {
-          fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), oddsMs: r(tOdds - tBoards),
-          feedsMs: r(tFeeds - tOdds), summariesMs: r(tSummaries - tFeeds), setupMs: r(tTrackedStart - tSummaries),
-          trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked),
-          finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart)
+          fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart),
+          oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), summariesMs: r(tSummaries - tStages),
+          setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart),
+          evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart)
         };
         if (state) state.lastSyncTimings = timings;
         if (typeof logTerminal === "function") {
-          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, odds ${timings.oddsMs}, feeds ${timings.feedsMs}, summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
         }
 
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
