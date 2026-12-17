@@ -272,7 +272,7 @@
     if (state.activeTab === "live") renderLiveScoresTab();
     else if (state.activeTab === "markets") { renderMarketsTable(filteredMarkets); renderCharts(filteredMarkets); }
     else if (state.activeTab === "props") renderPropsTable(filteredProps);
-    else if (state.activeTab === "betbetter") renderBetBetterPage(filteredMarkets);
+    else if (state.activeTab === "betbetter") renderBetBetterPage(evaluatedMarkets);
     else if (state.activeTab === "calendar") renderCalendarTab();
     else if (state.activeTab === "recap") renderRecapAndStandingsTab();
     else if (state.activeTab === "golf") renderGolfTab();

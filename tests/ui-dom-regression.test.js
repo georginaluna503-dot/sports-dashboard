@@ -1128,4 +1128,88 @@ describe("UI & HTML Regression Suite", () => {
     assert.equal(getEl("bbKpiHitRate").textContent, "—", "Missing hit rate must be neutral, not 0% or 50%");
     assert.ok(!html.includes("NaN") && !html.includes("undefined"));
   });
+
+  it("cleans cached BetBetter selection labels and marks locked picks", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterProps: [{
+        id: "bb_locked", league: "NHL", sport: "hockey", player: "Boone Jenner",
+        selection: "Boone Jenner OVER Yes Anytime Goal Scorer", game: "DET @ WSH",
+        market: "Anytime Goal Scorer", line: 0.5, lineDisplay: "Yes", bbSignal: "OVER",
+        locked: true, bbWinProbabilityPct: null,
+        bbVerdict: "As of Dec 17, 2026, Bet Better's model rates Boone Jenner a chance to score. Confidence: HIGH."
+      }]
+    });
+    AR.renderBetBetterPage([]);
+    const html = getEl("betBetterPropsBody").innerHTML;
+    assert.ok(html.includes("Boone Jenner"));
+    assert.ok(html.includes("Anytime Goal Scorer (Yes)"));
+    assert.ok(!html.includes("OVER Yes"), "raw selection text must not render");
+    assert.ok(html.includes("LOCKED"));
+    assert.ok(!html.includes("Confidence: HIGH"), "long verdict paragraph must not render in the badge");
+    assert.ok(html.includes("bb-prob-bar"));
+    assert.ok(html.includes('style="width:0%"'), "missing probability bar must be empty");
+    assert.ok(!html.includes("NaN") && !html.includes("undefined"));
+  });
+
+  it("renders percentage bars for BetBetter props with probabilities", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterProps: [{
+        id: "bb_prob", league: "NHL", sport: "hockey", player: "Leo Carlsson",
+        selection: "Leo Carlsson — Points (1.5)", game: "VAN @ ANA", market: "Points",
+        line: 1.5, lineDisplay: "1.5", bbSignal: null, bbWinProbabilityPct: 77.1,
+        bbConfidence: "HIGH", sideLean: "OVER", missingModelData: true
+      }]
+    });
+    AR.renderBetBetterPage([]);
+    const html = getEl("betBetterPropsBody").innerHTML;
+    assert.ok(html.includes("77.1%"));
+    assert.ok(html.includes("bb-prob-bar"));
+    assert.ok(html.includes('style="width:77.1%"'), "bar width must match the displayed probability");
+  });
+
+  it("fills top probable lists from linked evaluated markets when cached predictions lack probabilities", () => {
+    const future = Date.now() + 3600000;
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterPredictions: [{
+        sportCat: "basketball", league: "NBA", away: "Los Angeles Lakers", home: "Boston Celtics",
+        game: "Los Angeles Lakers @ Boston Celtics", gameTimeUtc: new Date(future).toISOString(),
+        startTimestamp: future, home_win_prob: null
+      }]
+    });
+    AR.renderBetBetterPage([{
+      id: "g_link", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+      awayFull: "Los Angeles Lakers", homeFull: "Boston Celtics", startTimestamp: future,
+      missingModelData: false, sim: { simAwayScore: 110, simHomeScore: 115, mktTotal: 225.5 },
+      mlHomeProb: 0.61, mlAwayProb: 0.39, mlRecProb: 0.49, mlRecTeam: "BOS",
+      effHomeMl: -180, effAwayMl: 155, effNvHome: 0.62, effNvAway: 0.38,
+      effHomeSpread: -4.5, spModelHomeCov: 0.436, spModelAwayCov: 0.564,
+      spHomeCov: 0.436, spAwayCov: 0.564, spMarketHomeCov: null, spMarketAwayCov: null,
+      spRecTeam: "LAL", spRecLine: null, spRecProb: 0.564
+    }]);
+    const mlHtml = getEl("bbTopProbableMoneylinesBody").innerHTML;
+    assert.equal((mlHtml.match(/bb-game-row/g) || []).length, 1, "top moneyline list must use the linked evaluated market once");
+    assert.ok(mlHtml.includes("Boston Celtics"));
+    assert.ok(mlHtml.includes("Model 61.0%"));
+    assert.ok(mlHtml.includes("Mkt 62.0%"));
+    const spHtml = getEl("bbTopProbableSpreadsBody").innerHTML;
+    assert.equal((spHtml.match(/bb-game-row/g) || []).length, 1, "top spread list must use the linked evaluated market once");
+    assert.ok(spHtml.includes("Model 56.4%"));
+  });
+
+  it("shows clear empty states for top probable lists when no linked model data exists", () => {
+    const { AR, getEl } = loadRenderersHarness({
+      betBetterPredictions: [{
+        sportCat: "basketball", league: "NBA", away: "Los Angeles Lakers", home: "Boston Celtics",
+        game: "Los Angeles Lakers @ Boston Celtics", startTimestamp: Date.now() + 3600000, home_win_prob: null
+      }]
+    });
+    AR.renderBetBetterPage([]);
+    const mlHtml = getEl("bbTopProbableMoneylinesBody").innerHTML;
+    const spHtml = getEl("bbTopProbableSpreadsBody").innerHTML;
+    assert.ok(mlHtml.includes('data-empty-state="top-moneylines"'));
+    assert.ok(mlHtml.includes("No linked model moneyline probabilities yet"));
+    assert.ok(spHtml.includes('data-empty-state="top-spreads"'));
+    assert.ok(spHtml.includes("No linked model spread cover probabilities yet"));
+    assert.ok(!mlHtml.includes("50.0%") && !spHtml.includes("50.0%"));
+  });
 });

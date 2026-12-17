@@ -40,6 +40,7 @@
       runEspnCalibration,
       sanitizeCachedGame,
       sanitizeCachedProp,
+      sanitizeCachedBetBetterPrediction,
       scoresStore,
       seedRatingsFromGames
     } = ctx;
@@ -48,7 +49,7 @@
       let hasCache = false;
       if (!forceRefresh) {
         const idbData = await idbReadPayload();
-        if (idbData && (idbData.scores?.length || idbData.props?.length || idbData.standings?.length || idbData.betBetterRankings?.length)) {
+        if (idbData && (idbData.scores?.length || idbData.props?.length || idbData.standings?.length || idbData.betBetterRankings?.length || idbData.betBetterProps?.length || idbData.betBetterPredictions?.length)) {
           scoresStore.setScores(Array.isArray(idbData.scores) ? dedupeGamesList(idbData.scores.map(sanitizeCachedGame).filter(Boolean)) : []);
           propsStore.setProps(Array.isArray(idbData.props) ? dedupePropsList(idbData.props.map(sanitizeCachedProp).filter(Boolean)) : []);
           propsStore.setBetBetterProps(Array.isArray(idbData.betBetterProps) ? dedupePropsList(idbData.betBetterProps.map(sanitizeCachedProp).filter(Boolean)) : []);
@@ -60,7 +61,7 @@
           providersStore.setProviders(Array.isArray(idbData.providers) ? idbData.providers : []);
           providersStore.setFutures(Array.isArray(idbData.futures) ? idbData.futures : []);
           cacheStore.setBetBetterRankings(Array.isArray(idbData.betBetterRankings) ? idbData.betBetterRankings : []);
-          cacheStore.setBetBetterPredictions(Array.isArray(idbData.betBetterPredictions) ? idbData.betBetterPredictions : []);
+          cacheStore.setBetBetterPredictions(Array.isArray(idbData.betBetterPredictions) ? (typeof sanitizeCachedBetBetterPrediction === "function" ? idbData.betBetterPredictions.map(sanitizeCachedBetBetterPrediction).filter(Boolean) : idbData.betBetterPredictions) : []);
           scoresStore.setGolfTournaments(Array.isArray(idbData.golfTournaments) ? idbData.golfTournaments : []);
           feedsStore.setStandings(Array.isArray(idbData.standings) ? idbData.standings : []);
           feedsStore.setTeamHistory((idbData.teamHistory && typeof idbData.teamHistory === "object") ? idbData.teamHistory : {});

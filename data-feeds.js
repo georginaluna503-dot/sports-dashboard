@@ -147,7 +147,7 @@
   }
 
   function parseSimpleCsv(csvText = "") {
-    const lines = String(csvText || "").trim().split(/\r?\n/).filter(Boolean);
+    const lines = String(csvText || "").replace(/^\uFEFF/, "").split(/\r?\n/).map(ln => ln.trim()).filter(ln => ln && !ln.startsWith("#"));
     if (lines.length < 2) return [];
     const splitRow = (row) => {
       const out = []; let cur = "", inQ = false;
@@ -161,7 +161,7 @@
       out.push(cur.trim());
       return out;
     };
-    const headers = splitRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+    const headers = splitRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""));
     return lines.slice(1).map(ln => {
       const cols = splitRow(ln);
       const obj = {};
@@ -209,6 +209,53 @@
     return Number.isFinite(n) ? { line: n, lineDisplay: String(n) } : { line: NaN, lineDisplay: null };
   }
 
+  const BETBETTER_GAME_LINE_RE = /^(game|game lines?|moneyline|ml|3-way moneyline|head to head|draw no bet|spread|run lines?|puck lines?|handicap|totals?|total (?:goals|points|runs|sets|games)\b.*|over\/under|ou|both teams to score|btts|match result|1x2|double chance|to qualify|outright)$/i;
+
+  function cleanBetBetterMarketLabel(raw) {
+    const s = String(raw || "").trim();
+    if (!s || !/_/.test(s)) return s;
+    const key = s.toLowerCase().replace(/[^a-z0-9+]+/g, "_").replace(/^_+|_+$/g, "");
+    const map = {
+      player_rush_yds: "Rushing Yards", rushing_yards: "Rushing Yards", rush_yards: "Rushing Yards",
+      player_rec_yds: "Receiving Yards", receiving_yards: "Receiving Yards", rec_yards: "Receiving Yards",
+      player_pass_yds: "Passing Yards", passing_yards: "Passing Yards", pass_yards: "Passing Yards",
+      player_pass_tds: "Passing TDs", passing_tds: "Passing TDs",
+      player_rush_tds: "Rushing TDs", rushing_tds: "Rushing TDs",
+      player_rec_tds: "Receiving TDs", receiving_tds: "Receiving TDs",
+      player_receptions: "Receptions", receptions: "Receptions",
+      player_anytime_td: "Anytime TD", anytime_td: "Anytime TD"
+    };
+    if (map[key]) return map[key];
+    const tokens = key.replace(/^player_/, "").split("_").filter(Boolean).map(tok => {
+      if (tok === "yds" || tok === "yd") return "Yards";
+      if (tok === "tds") return "TDs";
+      if (tok === "td") return "TD";
+      if (tok === "pts") return "Points";
+      if (tok === "reb" || tok === "rebs") return "Rebounds";
+      if (tok === "ast" || tok === "asts") return "Assists";
+      if (tok === "stl") return "Steals";
+      if (tok === "blk") return "Blocks";
+      if (tok === "fg") return "FG";
+      if (tok === "3pt") return "3PT";
+      return tok.charAt(0).toUpperCase() + tok.slice(1);
+    });
+    return tokens.join(" ") || s;
+  }
+
+  function formatBetBetterSelectionLabel({ player, market, lineDisplay, side, isBinary, line } = {}) {
+    const pl = String(player || "").trim();
+    const mk = cleanBetBetterMarketLabel(market) || "Prop";
+    const ldRaw = (lineDisplay !== null && lineDisplay !== undefined && String(lineDisplay).trim() !== "") ? String(lineDisplay).trim() : (Number.isFinite(Number(line)) ? String(Number(line)) : "");
+    const sd = /^(OVER|UNDER)$/i.test(String(side || "")) ? String(side).toUpperCase() : "";
+    if (isBinary || /^(yes|no)$/i.test(ldRaw)) {
+      const yn = /^(yes|no)$/i.test(ldRaw) ? ldRaw.charAt(0).toUpperCase() + ldRaw.slice(1).toLowerCase() : (sd === "UNDER" ? "No" : "Yes");
+      return `${pl ? `${pl} \u2014 ` : ""}${mk} (${yn})`;
+    }
+    if (pl && sd) return `${pl} ${sd}${ldRaw ? ` ${ldRaw}` : ""} ${mk}`.replace(/\s+/g, " ").trim();
+    if (pl) return `${pl} \u2014 ${mk}${ldRaw ? ` (${ldRaw})` : ""}`;
+    return `${mk}${ldRaw ? ` (${ldRaw})` : ""}`;
+  }
+
   function parseBetBetterSelection(selectionRaw, it = {}) {
     const sel = String(selectionRaw || "").trim();
     let player = String(it.player || it.player_name || it.athlete || it.name || "").trim();
@@ -241,7 +288,7 @@
           }
           if (!market) market = plusMatch[3].trim();
         } else {
-          const binMatch = sel.match(/^(.+?)\s+(Anytime Goalscorer|To Score(?: Anytime)?|To Record .*|First Goalscorer|Yes|No)$/i);
+          const binMatch = sel.match(/^(.+?)\s+(Anytime Goal ?Scorer|To Score(?: Anytime)?|To Record .*|First Goal ?Scorer|Yes|No)$/i);
           if (binMatch) {
             if (!player) player = binMatch[1].trim();
             if (!side) side = /^no$/i.test(binMatch[2]) ? "UNDER" : "OVER";
@@ -254,7 +301,7 @@
         }
       }
     }
-    const binaryMarketText = /\b(anytime goalscorer|anytime goal scorer|to score(?: anytime)?|first goalscorer|to record\b.*|yes\/no)\b/i;
+    const binaryMarketText = /\b(anytime goalscorer|anytime goal scorer|to score(?: anytime)?|first goalscorer|first goal scorer|to record\b.*|yes\/no)\b/i;
     if (binaryMarketText.test(market || "") || binaryMarketText.test(sel)) isBinary = true;
     if (!side && it.verdict) {
       const vUp = String(it.verdict).toUpperCase();
@@ -268,7 +315,7 @@
       if (!side) side = /\bno\b/i.test(market || "") && !/\byes\b/i.test(market || "") ? "UNDER" : "OVER";
       lineDisplay = side === "UNDER" ? "No" : "Yes";
     }
-    return { player, market: market || "Prop", line, lineDisplay, side, isBinary, selection: sel };
+    return { player, market: cleanBetBetterMarketLabel(market) || "Prop", line, lineDisplay, side, isBinary, selection: sel };
   }
 
   function parseBetBetterTimestamp(raw) {
@@ -287,6 +334,16 @@
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   }
 
+  function parseBetBetterStartTime(it = {}) {
+    let ts = parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.gameTimeUtc ?? it.game_time_utc ?? it.startTimeUtc ?? it.game_time ?? it.date_time ?? it.date);
+    if (!ts && it.date_utc) {
+      const tm = String(it.time_utc || "").trim();
+      const t = tm ? (tm.length <= 5 ? `${tm}:00` : tm) : "12:00:00";
+      ts = parseBetBetterTimestamp(`${it.date_utc}T${t}Z`);
+    }
+    return ts;
+  }
+
   function parseBetBetterProps(items = [], cfg) {
     const out = [];
     for (let i = 0; i < items.length; i++) {
@@ -294,12 +351,15 @@
       if (!it || typeof it !== "object") continue;
       const kindStr = String(it.type || it.bet_type || it.market_type || it.category || "").toLowerCase();
       const hasExplicitPlayer = Boolean(it.player || it.player_name || it.athlete);
-      if (!hasExplicitPlayer && /^(game|moneyline|ml|spread|total|game_line|best_bet)$/.test(kindStr)) continue;
+      const itemMarketRaw = String(it.market || it.stat || it.stat_type || it.prop_type || "").trim();
+      const gameLineMarket = BETBETTER_GAME_LINE_RE.test(itemMarketRaw);
+      if (!hasExplicitPlayer && (gameLineMarket || /^(game|moneyline|ml|spread|total|game_line|best_bet|game_lines)$/.test(kindStr))) continue;
       const parsedSel = parseBetBetterSelection(it.selection || it.pick_text || it.title || "", it);
       const player = parsedSel.player;
       const market = parsedSel.market;
       const line = parsedSel.line;
       if (!player || !market || !Number.isFinite(line)) continue;
+      const locked = it.locked === true || String(it.locked || "").toLowerCase() === "true";
 
       const proj = parseFloat(it.projection ?? it.predicted ?? it.model_projection ?? it.proj ?? it.expected ?? it.mean ?? it.fair_value);
       const gameStr = String(it.game || it.matchup || "").trim();
@@ -325,16 +385,21 @@
 
       const rawHit = parseFloat(it.hit_rate ?? it.hitRate ?? it.l10_hit_rate ?? it.l5_hit_rate);
       const bbHitRate = Number.isFinite(rawHit) ? (rawHit <= 1 ? Number((rawHit * 100).toFixed(1)) : Number(rawHit.toFixed(1))) : null;
-      const rawProbStr = String(it.winProbabilityPct ?? it.win_probability_pct ?? it.win_prob_pct ?? it.win_prob ?? it.prob ?? it.probability ?? "").replace(/%/g, "");
+      const rawProbStr = String(it.winProbabilityPct ?? it.win_probability_pct ?? it.win_prob_pct ?? it.modelProbabilityPct ?? it.model_probability_pct ?? it.win_prob ?? it.prob ?? it.probability ?? "").replace(/%/g, "");
       const rawProb = parseFloat(rawProbStr);
       const bbWinProb = Number.isFinite(rawProb) ? clampProb(rawProb > 1 ? rawProb / 100 : rawProb) : null;
       const bbWinProbabilityPct = Number.isFinite(bbWinProb) ? Number((bbWinProb * 100).toFixed(1)) : null;
       const bbConfidence = it.confidence !== undefined && it.confidence !== null && String(it.confidence).trim() !== "" ? String(it.confidence).trim() : null;
-      const bbVerdict = it.verdict !== undefined && it.verdict !== null && String(it.verdict).trim() !== "" ? String(it.verdict).trim() : null;
+      const rawVerdict = it.verdict !== undefined && it.verdict !== null && String(it.verdict).trim() !== "" ? String(it.verdict).trim() : "";
+      const isShortVerdict = Boolean(rawVerdict && rawVerdict.length <= 32 && !/[.!?]\s/.test(rawVerdict));
+      const bbVerdict = isShortVerdict ? rawVerdict : null;
+      const bbVerdictText = rawVerdict && !isShortVerdict ? rawVerdict : null;
       const bbEdge = parseFloat(it.edge ?? it.ev ?? it.ev_pct);
       const matchup = gameStr || (opp ? `${team || cfg.league} vs ${opp}` : (team || cfg.league));
       const selSlug = canonicalPlayerKey(parsedSel.selection || market);
-      const bbQuoteAt = parseBetBetterTimestamp(it.sourceQuoteAt ?? it.updatedAt ?? it.updated_at ?? it.lastUpdated ?? it.last_updated ?? it.timestamp ?? it.createdAt ?? it.created_at);
+      const bbQuoteAt = parseBetBetterTimestamp(it.sourceQuoteAt ?? it.updatedAt ?? it.updated_at ?? it.lastUpdated ?? it.last_updated ?? it.timestamp ?? it.createdAt ?? it.created_at ?? cfg?.updatedUtc);
+      const selectionLabel = formatBetBetterSelectionLabel({ player, market, lineDisplay: parsedSel.lineDisplay || (Number.isFinite(line) ? String(line) : ""), side: bbSignal, isBinary: parsedSel.isBinary, line });
+      const startTimestamp = parseBetBetterStartTime(it);
 
       out.push({
         id: `bb_${cfg.league}_${canonicalPlayerKey(player)}_${selSlug}_${line}_${String(bbSignal || "").toUpperCase()}`,
@@ -344,11 +409,12 @@
         team,
         opp,
         game: gameStr || matchup,
-        selection: parsedSel.selection || `${player} ${bbSignal || "OVER"} ${parsedSel.lineDisplay || line} ${market}`,
+        selection: selectionLabel,
         matchup,
         market,
         line,
         lineDisplay: parsedSel.lineDisplay || null,
+        locked,
         allowedWagerTypes: (parsedSel.isBinary && parsedSel.side === "OVER") ? "over" : "under_or_over",
         projection: Number.isFinite(proj) ? proj : line,
         hasModelProjection: Number.isFinite(proj),
@@ -359,6 +425,7 @@
         bbFairOdds,
         bbConfidence,
         bbVerdict,
+        bbVerdictText,
         bbEdge: Number.isFinite(bbEdge) ? bbEdge : null,
         bbSignal: /^(OVER|UNDER)$/.test(bbSignal) ? bbSignal : null,
         importedBb: Boolean(cfg.imported),
@@ -372,9 +439,9 @@
         parsedAt: Date.now(),
         sourceQuoteAt: bbQuoteAt,
         quoteTs: bbQuoteAt,
-        startTimestamp: parseBetBetterTimestamp(it.startTimestamp ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date),
-        dateIso: String(it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
-        gameDateTime: it.game_time || it.commence_time || it.date || "Upcoming"
+        startTimestamp,
+        dateIso: String(it.gameTimeUtc ?? it.commence_time ?? it.start_time ?? it.game_time ?? it.date_time ?? it.date ?? "").trim() || null,
+        gameDateTime: it.gameTimeUtc || it.game_time || it.commence_time || it.date || "Upcoming"
       });
     }
     return out;
@@ -433,7 +500,7 @@
         let gotPropsForLeague = false;
         if (propRes) {
           okHits++;
-          const parsed = parseBetBetterProps(extractBetBetterArray(propRes), cfg);
+          const parsed = parseBetBetterProps(extractBetBetterArray(propRes), { ...cfg, updatedUtc: propRes.updatedUtc || null });
           if (parsed.length) { bbProps.push(...parsed); gotPropsForLeague = true; }
         }
         if (!gotPropsForLeague || !gotBestForLeague) {
@@ -442,7 +509,7 @@
             okHits++;
             const arr = extractBetBetterArray(picksRes);
             if (!gotPropsForLeague) {
-              const parsedPicks = parseBetBetterProps(arr, cfg);
+              const parsedPicks = parseBetBetterProps(arr, { ...cfg, updatedUtc: picksRes.updatedUtc || null });
               if (parsedPicks.length) bbProps.push(...parsedPicks);
             }
             if (!gotBestForLeague) {
@@ -484,13 +551,15 @@
             if (!team || !Number.isFinite(rating)) continue;
             const key = `${cfg.sportCat}:${cfg.label.toUpperCase()}:${canonicalTeamKey(team)}`;
             const fallbackKey = `${cfg.sportCat}:${canonicalTeamKey(team)}`;
+            const winsN = parseInt(r.wins ?? r.w ?? "", 10), lossesN = parseInt(r.losses ?? r.l ?? "", 10), drawsN = parseInt(r.draws ?? r.d ?? "0", 10) || 0;
+            const record = r.record || r.w_l || r.wl || (Number.isFinite(winsN) && Number.isFinite(lossesN) ? `${winsN}-${lossesN}${drawsN > 0 ? `-${drawsN}` : ""}` : "—");
             const entry = {
               sportCat: cfg.sportCat, league: cfg.label,
               rank: parseInt(r.rank || r.rk || "0", 10) || (bbRankings.length + 1),
               team, rating: Number(rating.toFixed(2)),
-              record: r.record || r.w_l || r.wl || "—",
-              pf: r.pf || r.ppg || r.pts_for || "—",
-              pa: r.pa || r.papg || r.pts_against || "—"
+              record,
+              pf: r.pf || r.ppg || r.pts_for || r.avg_for || "—",
+              pa: r.pa || r.papg || r.pts_against || r.avg_against || "—"
             };
             ratingStore.betBetterSrs.set(key, entry);
             if (!ratingStore.betBetterSrs.has(fallbackKey)) ratingStore.betBetterSrs.set(fallbackKey, entry);
@@ -524,8 +593,7 @@
         const kA = canonicalTeamKey(rawA), kH = canonicalTeamKey(rawH);
         const pairKey = (kA && kH) ? [kA, kH].sort().join("|") : canonicalTeamKey(p.matchup || p.game || p.team || "");
         const key = `${p.sportCat}|${String(p.league || "").toUpperCase()}|${pairKey}`;
-        const ts = parseBetBetterTimestamp(p.startTimestamp ?? p.commence_time ?? p.start_time ?? p.game_time ?? p.date_time ?? p.date);
-        const enriched = ts ? { ...p, startTimestamp: ts } : p;
+        const enriched = sanitizeCachedBetBetterPrediction(p) || p;
         if (!seenPred.has(key)) {
           seenPred.set(key, enriched);
         } else {
@@ -902,7 +970,8 @@
     const map = new Map();
     for (const p of list) {
       if (!p) continue;
-      const mktKey = p.source === "BetBetter" ? canonicalPlayerKey(p.selection || p.market) : normalizePlayerStatKey(p.market, p.sport);
+      const isBbProp = p.source === "BetBetter" || p.sportsbook === "BetBetter";
+      const mktKey = isBbProp ? `${canonicalPlayerKey(p.market || p.selection || "")}|${String(p.lineDisplay ?? p.line ?? "")}|${String(p.bbSignal || p.side || "").toUpperCase()}` : normalizePlayerStatKey(p.market, p.sport);
       const key = `${p.gameId || p.matchup}|${canonicalPlayerKey(p.player)}|${mktKey}|${p.line}|${p.sportsbook || "ESPN BET"}`;
       if (!map.has(key)) map.set(key, p);
     }
@@ -930,9 +999,108 @@
       overUnder: (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder)) && Number(g.overUnder) > 0) ? Number(g.overUnder) : null
     };
   }
+  function normalizeBetBetterProp(p) {
+    if (!p || typeof p !== "object") return p;
+    const isBb = p.source === "BetBetter" || p.sportsbook === "BetBetter" || String(p.id || "").startsWith("bb_");
+    if (!isBb) return p;
+    let player = String(p.player || "").trim();
+    let market = cleanBetBetterMarketLabel(p.market);
+    let line = Number(p.line);
+    let lineDisplay = (p.lineDisplay !== null && p.lineDisplay !== undefined && String(p.lineDisplay).trim() !== "") ? String(p.lineDisplay).trim() : "";
+    let side = /^(OVER|UNDER)$/i.test(String(p.bbSignal || p.side || "")) ? String(p.bbSignal || p.side).toUpperCase() : null;
+    const rawSelection = String(p.selection || "").trim();
+    // Repair older caches that saved the raw one-line selection into player/market.
+    if (rawSelection && (!player || !market)) {
+      const parsed = parseBetBetterSelection(rawSelection, { ...p, player, market, line });
+      if (!player) player = parsed.player;
+      if (!market) market = cleanBetBetterMarketLabel(parsed.market);
+      if (!Number.isFinite(line)) line = parsed.line;
+      if (!lineDisplay) lineDisplay = parsed.lineDisplay || "";
+      if (!side) side = parsed.side;
+    }
+    const rawPlayerMatch = player.match(/^(.+?)\s+(OVER|UNDER)\s+(Yes|No|\d+(?:\.\d+)?\+?)\s+(.+)$/i);
+    if (rawPlayerMatch) {
+      const embeddedMarket = cleanBetBetterMarketLabel(rawPlayerMatch[4]);
+      if (!market || embeddedMarket.toLowerCase().includes(market.toLowerCase()) || market.toLowerCase().includes(embeddedMarket.toLowerCase())) market = embeddedMarket;
+      player = rawPlayerMatch[1].trim();
+      if (!side) side = rawPlayerMatch[2].toUpperCase();
+      if (!lineDisplay || lineDisplay === "0.5") lineDisplay = rawPlayerMatch[3];
+    }
+    const binaryMarketText = /\b(anytime goalscorer|anytime goal scorer|first goalscorer|first goal scorer|to score(?: anytime)?|to record\b.*)\b/i;
+    const isBinary = p.allowedWagerTypes === "over" || /^(yes|no)$/i.test(lineDisplay) || binaryMarketText.test(market || "") || binaryMarketText.test(rawSelection);
+    if (!Number.isFinite(line) && isBinary) line = 0.5;
+    if (isBinary) {
+      if (!side) side = /^(no)$/i.test(lineDisplay) ? "UNDER" : "OVER";
+      lineDisplay = side === "UNDER" ? "No" : "Yes";
+    } else if (!lineDisplay && Number.isFinite(line)) {
+      lineDisplay = String(line);
+    }
+    const selection = formatBetBetterSelectionLabel({ player, market, lineDisplay, side, isBinary, line });
+    const rawVerdict = String(p.bbVerdictText || p.bbVerdict || "").trim();
+    const isShortVerdict = Boolean(rawVerdict && rawVerdict.length <= 32 && !/[.!?]\s/.test(rawVerdict));
+    const bbVerdict = isShortVerdict ? rawVerdict : null;
+    const bbVerdictText = rawVerdict && !isShortVerdict ? rawVerdict : null;
+    const hasBbProb = p.bbWinProbabilityPct !== null && p.bbWinProbabilityPct !== undefined && p.bbWinProbabilityPct !== "" && Number.isFinite(Number(p.bbWinProbabilityPct));
+    const hasBbFair = p.bbFairOdds !== null && p.bbFairOdds !== undefined && p.bbFairOdds !== "" && Number.isFinite(Number(p.bbFairOdds));
+    // Legacy cached locked picks had raw "OVER Yes" selections and no price/probability.
+    const legacyRawSelection = /\bOVER\s+(Yes|No)\b/i.test(rawSelection);
+    const locked = p.locked === true || String(p.locked || "").toLowerCase() === "true" || (legacyRawSelection && !hasBbProb && !hasBbFair);
+    const rawPlayRec = String(p.playRec || "").trim();
+    const isLegacyVerdictPlayRec = rawPlayRec.length > 32 || /^As of\s/i.test(rawPlayRec) || /Confidence:\s*[A-Z-]+\.?$/i.test(rawPlayRec);
+    const playRec = rawPlayRec && !isLegacyVerdictPlayRec ? rawPlayRec : null;
+    return {
+      ...p,
+      player,
+      market: market || "Prop",
+      line,
+      lineDisplay: lineDisplay || null,
+      selection,
+      bbVerdict,
+      bbVerdictText,
+      playRec,
+      bbSignal: side || p.bbSignal || null,
+      allowedWagerTypes: isBinary && side === "OVER" ? "over" : (p.allowedWagerTypes || "under_or_over"),
+      locked,
+      source: p.source || "BetBetter",
+      sportsbook: p.sportsbook || "BetBetter"
+    };
+  }
   function sanitizeCachedProp(p) {
-    if (!p || typeof p !== "object" || !p.player || !p.market || !Number.isFinite(Number(p.line))) return null;
-    return { ...p, line: Number(p.line) };
+    if (!p || typeof p !== "object") return null;
+    const isBb = p.source === "BetBetter" || p.sportsbook === "BetBetter" || String(p.id || "").startsWith("bb_");
+    if (isBb && !p.importedBb) {
+      const rawSel = String(p.selection || "").trim();
+      const player = String(p.player || "").trim();
+      // Older caches parsed game-line picks (Spread, Total Goals, ...) as player
+      // props with the selection text copied into player. Drop those rows.
+      if (BETBETTER_GAME_LINE_RE.test(String(p.market || "").trim()) && (rawSel === player || /^(over|under|yes|no)$/i.test(rawSel))) return null;
+    }
+    const normalized = normalizeBetBetterProp(p);
+    if (!normalized.player || !normalized.market || !Number.isFinite(Number(normalized.line))) return null;
+    return { ...normalized, line: Number(normalized.line) };
+  }
+  function sanitizeCachedBetBetterPrediction(p) {
+    if (!p || typeof p !== "object") return null;
+    let away = String(p.away || p.away_team || p.visitor || "").trim();
+    let home = String(p.home || p.home_team || "").trim();
+    const gameRaw = String(p.game || p.matchup || "").trim();
+    if ((!away || !home) && gameRaw) {
+      const parts = gameRaw.split(/\s+(?:@|vs\.?)\s+/i);
+      if (parts.length === 2) { away = away || parts[0].trim(); home = home || parts[1].trim(); }
+    }
+    const game = gameRaw || (away && home ? `${away} @ ${home}` : "");
+    if (!away && !home && !game) return null;
+    const ts = parseBetBetterStartTime(p);
+    const existingTs = Number(p.startTimestamp);
+    return {
+      ...p,
+      away,
+      home,
+      game,
+      matchup: p.matchup || game,
+      startTimestamp: ts || (Number.isFinite(existingTs) && existingTs > 0 ? existingTs : null),
+      dateIso: String(p.dateIso || p.gameTimeUtc || p.game_time_utc || "").trim() || null
+    };
   }
   function hydrateSettingsFromCache(parsed) {
     if (parsed.settings && typeof parsed.settings === "object") {
@@ -982,7 +1150,11 @@
       state.props = dedupePropsList(state.props);
       state.providers = dedupeProvidersList(state.providers);
       state.futures = dedupeFuturesList(state.futures);
-      state.betBetterProps = dedupePropsList(state.betBetterProps || []);
+      state.betBetterProps = dedupePropsList((state.betBetterProps || []).map(sanitizeCachedProp).filter(Boolean));
+      state.betBetterPredictions = (state.betBetterPredictions || []).map(sanitizeCachedBetBetterPrediction).filter(Boolean);
+      if (state.betBetterProps.length) {
+        state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter" && p.source !== "BetBetter"), ...state.betBetterProps]);
+      }
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
         scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
@@ -1092,7 +1264,7 @@
           }
         }
       }
-      if (Array.isArray(parsed.betBetterPredictions)) state.betBetterPredictions = parsed.betBetterPredictions;
+      if (Array.isArray(parsed.betBetterPredictions)) state.betBetterPredictions = parsed.betBetterPredictions.map(sanitizeCachedBetBetterPrediction).filter(Boolean);
       if (parsed.teamHistory && typeof parsed.teamHistory === "object") state.teamHistory = parsed.teamHistory;
       if (parsed.leagueStats && typeof parsed.leagueStats === "object") state.leagueStats = parsed.leagueStats;
       if (parsed.calibration && typeof parsed.calibration === "object") {
@@ -1871,6 +2043,7 @@
     dedupeFuturesList,
     sanitizeCachedGame,
     sanitizeCachedProp,
+    sanitizeCachedBetBetterPrediction,
     hydrateSettingsFromCache,
     flushPendingIdbWrite,
     saveDataCache,

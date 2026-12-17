@@ -268,7 +268,11 @@
   function getGameTimeMs(g, fallback = Number.MAX_SAFE_INTEGER) {
     const ts = Number(g?.startTimestamp);
     if (Number.isFinite(ts) && ts > 0) return ts < 1e12 ? ts * 1000 : ts;
-    const raw = g?.dateIso || g?.commence_time || g?.start_time || g?.game_time || g?.date_time || g?.date || g?.gameDateTime;
+    let raw = g?.dateIso || g?.commence_time || g?.start_time || g?.gameTimeUtc || g?.game_time_utc || g?.startTimeUtc || g?.game_time || g?.date_time || g?.date || g?.gameDateTime;
+    if (!raw && g?.date_utc) {
+      const tm = String(g.time_utc || "").trim();
+      raw = `${g.date_utc}T${tm ? (tm.length <= 5 ? `${tm}:00` : tm) : "12:00:00"}Z`;
+    }
     if (raw && raw !== "Upcoming" && raw !== "Date TBD") {
       if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw < 1e12 ? raw * 1000 : raw;
       const s = String(raw).trim();

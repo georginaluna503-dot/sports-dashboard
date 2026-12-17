@@ -70,7 +70,7 @@
     fetchBetBetterFeeds, fetchPrizePicksLiveViaProxy, parsePrizePicksProjectionsAsync,
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
-    sanitizeCachedGame, sanitizeCachedProp, hydrateSettingsFromCache,
+    sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
     saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
@@ -150,7 +150,7 @@
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
     cacheStore, feedsStore, hydrateSettingsFromCache, hydrateSummaryMetrics, idbReadPayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
-    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, scoresStore, seedRatingsFromGames
+    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames
   }));
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({

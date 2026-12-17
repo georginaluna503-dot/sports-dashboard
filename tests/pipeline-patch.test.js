@@ -387,4 +387,69 @@ describe("Pipeline patch regressions", () => {
     assert.ok(ids.includes("nfl-cached"), "cached NFL game must stay when the NFL scoreboard request fails");
     assert.equal(ids.includes("nba-old"), false, "stale NBA row must be replaced by the fresh game");
   });
+
+  it("skips CSV comment headers in BetBetter power rankings", () => {
+    const { DF: api } = loadDataFeeds();
+    const rows = api.parseSimpleCsv("# Bet Better NHL power rankings — https://betbetter.world/power-rankings/nhl — CC BY 4.0\r\nrank,team,rating,wins,losses,draws,avg_for,avg_against,games\r\n1,Carolina Hurricanes,2.0,25,5,0,4.4,2.0,30\r\n");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].team, "Carolina Hurricanes");
+    assert.equal(rows[0].rating, "2.0");
+    assert.equal(rows[0].wins, "25");
+  });
+
+  it("skips BetBetter game lines, cleans prop labels, timestamps and locked picks", () => {
+    const { DF: api } = loadDataFeeds();
+    const cfg = { sportCat: "hockey", league: "NHL", updatedUtc: "2026-12-17T00:39:09Z" };
+    const props = api.parseBetBetterProps([
+      { game: "Calgary Flames @ Tampa Bay Lightning", gameTimeUtc: "2026-12-18T00:00:00Z", market: "Total Goals", selection: "Under", line: 6.5, winProbabilityPct: 52.1 },
+      { game: "Brentford @ Ipswich Town", market: "Spread", selection: "Brentford", line: -1, winProbabilityPct: 49.6 },
+      { game: "Brentford @ Ipswich Town", market: "Both Teams to Score", selection: "Yes", line: null, winProbabilityPct: 55 },
+      { game: "Detroit Red Wings @ Washington Capitals", gameTimeUtc: "2026-12-18T00:00:00Z", market: "Anytime Goal Scorer", player: "Boone Jenner", locked: true, lockedPicks: 1 },
+      { game: "A @ B", gameTimeUtc: "2026-12-18T00:00:00Z", market: "player_rush_yds", selection: "Test Rusher", line: 44.5, modelProbabilityPct: 50.4, confidence: "LEAN" }
+    ], cfg);
+    assert.equal(props.length, 2, "game-line markets with no player must not become player props");
+    const boone = props.find(p => p.player === "Boone Jenner");
+    assert.ok(boone, "locked binary player prop must remain");
+    assert.equal(boone.selection, "Boone Jenner \u2014 Anytime Goal Scorer (Yes)");
+    assert.equal(boone.lineDisplay, "Yes");
+    assert.equal(boone.locked, true);
+    assert.equal(boone.bbWinProbabilityPct, null, "locked pick must not invent a probability");
+    assert.equal(boone.startTimestamp, Date.parse("2026-12-18T00:00:00Z"));
+    assert.ok(boone.sourceQuoteAt > 0, "top-level BetBetter updatedUtc supplies quote time");
+    const rusher = props.find(p => p.player === "Test Rusher");
+    assert.equal(rusher.market, "Rushing Yards");
+    assert.equal(rusher.bbWinProbabilityPct, 50.4, "modelProbabilityPct must be read");
+    assert.equal(rusher.lineDisplay, "44.5");
+    assert.equal(rusher.startTimestamp, Date.parse("2026-12-18T00:00:00Z"));
+  });
+
+  it("sanitizes legacy cached BetBetter labels, verdicts and timestamp fields", () => {
+    const { DF: api } = loadDataFeeds();
+    const cached = api.sanitizeCachedProp({
+      id: "bb_old", source: "BetBetter", sportsbook: "BetBetter", player: "Boone Jenner",
+      market: "Anytime Goal Scorer", selection: "Boone Jenner OVER Yes Anytime Goal Scorer",
+      line: 0.5, lineDisplay: "Yes", bbSignal: "OVER",
+      playRec: "As of Dec 17, 2026, Bet Better's model rates Boone Jenner a chance to score. Confidence: HIGH.",
+      bbVerdict: "As of Dec 17, 2026, Bet Better's model rates Boone Jenner a chance to score. Confidence: HIGH."
+    });
+    assert.ok(cached);
+    assert.equal(cached.selection, "Boone Jenner \u2014 Anytime Goal Scorer (Yes)");
+    assert.equal(cached.lineDisplay, "Yes");
+    assert.equal(cached.locked, true, "legacy raw OVER Yes row without a price is a locked pick");
+    assert.equal(cached.bbVerdict, null, "long API verdict must not become a badge label");
+    assert.equal(cached.playRec, null, "legacy verdict paragraph must be cleared from the badge field");
+    assert.match(cached.bbVerdictText, /Confidence: HIGH/);
+
+    const pred = api.sanitizeCachedBetBetterPrediction({ away_team: "Vancouver Canucks", home_team: "Anaheim Ducks", gameTimeUtc: "2026-12-17T02:00:00Z", pred_away_score: 2.6, pred_home_score: 3.6 });
+    assert.equal(pred.away, "Vancouver Canucks");
+    assert.equal(pred.home, "Anaheim Ducks");
+    assert.equal(pred.game, "Vancouver Canucks @ Anaheim Ducks");
+    assert.equal(pred.startTimestamp, Date.parse("2026-12-17T02:00:00Z"));
+
+    const legacyGameLine = api.sanitizeCachedProp({
+      id: "bb_fake_gl", source: "BetBetter", sportsbook: "BetBetter", player: "Under",
+      market: "Total Goals", selection: "Under", line: 3.5, lineDisplay: "3.5"
+    });
+    assert.equal(legacyGameLine, null, "legacy cached game-line picks must not survive as player props");
+  });
 });
