@@ -1,0 +1,7 @@
+{
+  "name": "sbr-proxy",
+  "main": "index.mjs",
+  // Set this to today's date.
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true
+}

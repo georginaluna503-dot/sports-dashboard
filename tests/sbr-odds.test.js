@@ -1,0 +1,293 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const SBR = require("../sbr-odds.js");
+const EHO = require("../espn-historical-odds.js");
+const { createOddsSyncTools } = require("../app-ui-odds-sync.js");
+
+const NOW = Date.UTC(2026, 11, 17, 18, 0, 0);
+const KICKOFF = NOW + 2 * 3600 * 1000;
+const QUOTE_MS = NOW - 30 * 1000;
+const HOME = "Boston Celtics";
+const AWAY = "Los Angeles Lakers";
+
+function optionMaps() {
+  return {
+    1: { 101: HOME, 102: AWAY },
+    2: { 201: "Over 224.5", 202: "Under 224.5" },
+    3: { 301: HOME, 302: AWAY }
+  };
+}
+
+function sampleLines() {
+  const tim = String(QUOTE_MS) + ".000000";
+  return [
+    { mtid: 1, eid: 9001, boid: 101, paid: 4, sequence: 1, ap: -150, pri: 1.6667, adj: 0, tim },
+    { mtid: 1, eid: 9001, boid: 102, paid: 4, sequence: 1, ap: 130, pri: 2.3, adj: 0, tim },
+    { mtid: 3, eid: 9001, boid: 301, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: -4.5, tim },
+    { mtid: 3, eid: 9001, boid: 302, paid: 4, sequence: 1, ap: -105, pri: 1.9524, adj: 4.5, tim },
+    { mtid: 2, eid: 9001, boid: 201, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
+    { mtid: 2, eid: 9001, boid: 202, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
+    { mtid: 1, eid: 9001, boid: 101, paid: 8, sequence: 1, ap: -145, pri: 1.6897, adj: 0, tim },
+    { mtid: 1, eid: 9001, boid: 102, paid: 8, sequence: 1, ap: 125, pri: 2.25, adj: 0, tim },
+    { mtid: 3, eid: 9001, boid: 301, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: -4.5, tim },
+    { mtid: 3, eid: 9001, boid: 302, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: 4.5, tim },
+    { mtid: 2, eid: 9001, boid: 201, paid: 8, sequence: 1, ap: -105, pri: 1.9524, adj: 223.5, tim },
+    { mtid: 2, eid: 9001, boid: 202, paid: 8, sequence: 1, ap: -115, pri: 1.8696, adj: 223.5, tim }
+  ];
+}
+
+function gameFixture(overrides = {}) {
+  return {
+    id: "g1",
+    sport: "basketball",
+    league: "NBA",
+    home: "BOS",
+    homeFull: HOME,
+    away: "LAL",
+    awayFull: AWAY,
+    startTimestamp: KICKOFF,
+    source: "ESPN",
+    allOdds: [{ providerId: "58", providerName: "ESPN BET", homeMl: -160, awayMl: 140, spread: -4, overUnder: 223.5, sourceQuoteAt: QUOTE_MS }],
+    homeMl: -160,
+    awayMl: 140,
+    homeSpread: -4,
+    overUnder: 223.5,
+    ...overrides
+  };
+}
+
+function makeFetch(calls, opts = {}) {
+  return async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, init, body });
+    if (opts.fail) throw new Error("network blocked");
+    const q = body.query;
+    const respond = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
+    if (/query \{ events\(/.test(q) || /calendarEventsByEventGroup\(/.test(q)) {
+      return respond({ events: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }], calendarEventsByEventGroup: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }] });
+    }
+    if (/sportsbooks\(/.test(q)) return respond({ sportsbooks: [{ sbid: 1, paid: 4, nam: "FanDuel" }, { sbid: 2, paid: 8, nam: "Pinnacle" }] });
+    if (/mtid: 1\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
+    if (/mtid: 3\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 301, nam: HOME, partid: 1 }, { boid: 302, nam: AWAY, partid: 2 }] });
+    if (/mtid: 2\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 201, nam: "Over 224.5", partid: 3 }, { boid: 202, nam: "Under 224.5", partid: 4 }] });
+    if (/bestLines\(/.test(q)) return respond({ bestLines: opts.lines || sampleLines() });
+    throw new Error("unexpected query " + q);
+  };
+}
+
+test("query builders use inline literal arguments", () => {
+  assert.equal(
+    SBR.buildBestLinesQuery([9001, 9002], [1, 2, 3], [4, 8]),
+    "query { bestLines(eid: [9001, 9002], mtid: [1, 2, 3], paid: [4, 8]) }"
+  );
+  assert.match(SBR.buildBettingOptionsQuery(9001, 1), /bettingOptionsByEvent\(eid: 9001, mtid: 1\)/);
+  assert.match(SBR.buildSportsbooksQuery(), /sportsbooks\(sitid: 5, did: 1, enabled: true\)/);
+  assert.match(SBR.buildEventsQuery(1000, 2000, [5, 16], 50), /events\(dt: \{between: \[1000, 2000\]\}, lid: \[5, 16\], limit: 50\)/);
+  assert.match(SBR.buildCalendarEventsQuery(12, 1000, 2000, 50), /calendarEventsByEventGroup\(egid: 12, dt: \{between: \[1000, 2000\]\}, limit: 50\)/);
+});
+
+test("parseSbrBookRows groups lines by book into ESPN-compatible rows", () => {
+  const rows = SBR.parseSbrBookRows(sampleLines(), {
+    bookNames: { 4: "FanDuel", 8: "Pinnacle" },
+    optionsByMtid: optionMaps(),
+    homeName: HOME,
+    awayName: AWAY,
+    nowMs: NOW
+  });
+  assert.equal(rows.length, 2);
+  const fd = rows.find(r => r.providerId === "sbr:4");
+  assert.ok(fd);
+  assert.equal(fd.providerName, "FanDuel");
+  assert.equal(fd.provider, "SBR");
+  assert.equal(fd.homeMl, -150);
+  assert.equal(fd.awayMl, 130);
+  assert.equal(fd.spread, -4.5);
+  assert.equal(fd.homeSpreadOdds, -110);
+  assert.equal(fd.awaySpreadOdds, -105);
+  assert.equal(fd.overUnder, 224.5);
+  assert.equal(fd.sourceQuoteAt, QUOTE_MS);
+  assert.equal(fd.closeHomeMl, -150);
+  const pin = rows.find(r => r.providerId === "sbr:8");
+  assert.equal(pin.providerName, "Pinnacle");
+  assert.equal(pin.overUnder, 223.5);
+  assert.equal(pin.homeMl, -145);
+});
+
+test("mergeBooksIntoGame keeps ESPN rows, replaces old SBR rows, and recomputes consensus", () => {
+  const rows = SBR.parseSbrBookRows(sampleLines(), {
+    bookNames: { 4: "FanDuel", 8: "Pinnacle" },
+    optionsByMtid: optionMaps(),
+    homeName: HOME,
+    awayName: AWAY,
+    nowMs: NOW
+  });
+  const game = gameFixture();
+  const updated = SBR.mergeBooksIntoGame(game, rows, { aggregateMultiBookProviders: EHO.aggregateMultiBookProviders });
+  assert.equal(updated, 1);
+  assert.equal(game.allOdds.length, 3);
+  assert.equal(game.allOdds[0].providerId, "58");
+  assert.equal(game.homeMl, -160, "ESPN primary quote must stay unchanged");
+  assert.ok(game.oddsConsensus);
+  assert.equal(game.oddsConsensus.providerCount, 3);
+  assert.equal(game.oddsConsensus.sbrIncluded, true);
+  assert.equal(game.sbrBookCount, 2);
+
+  SBR.mergeBooksIntoGame(game, rows, { aggregateMultiBookProviders: EHO.aggregateMultiBookProviders });
+  assert.equal(game.allOdds.length, 3, "re-merging must replace earlier SBR rows");
+  assert.equal(game.allOdds.filter(b => String(b.providerId).startsWith("sbr:")).length, 2);
+});
+
+test("mergeBooksIntoGame seeds primary odds from SBR when no ESPN odds exist", () => {
+  const rows = SBR.parseSbrBookRows(sampleLines(), {
+    bookNames: { 4: "FanDuel" }, optionsByMtid: optionMaps(), homeName: HOME, awayName: AWAY, nowMs: NOW
+  });
+  const game = { id: "g-no-espn", homeMl: null, awayMl: null, homeSpread: null, overUnder: null, allOdds: [] };
+  assert.equal(SBR.mergeBooksIntoGame(game, rows, { aggregateMultiBookProviders: EHO.aggregateMultiBookProviders }), 1);
+  assert.equal(game.homeMl, -150);
+  assert.equal(game.awayMl, 130);
+  assert.equal(game.homeSpread, -4.5);
+  assert.equal(game.overUnder, 224.5);
+  assert.equal(game.bookName, "FanDuel");
+});
+
+test("enrichGamesWithSbrOdds matches a game and merges SBR multi-book lines", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const logs = [];
+  const game = gameFixture();
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
+    log: (tag, msg) => logs.push({ tag, msg })
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 1);
+  assert.equal(stats.updated, 1);
+  assert.equal(game.allOdds.length, 3);
+  assert.equal(game.allOdds[1].providerName, "FanDuel");
+  assert.equal(game.allOdds[2].providerName, "Pinnacle");
+  assert.equal(calls[0].url, "https://sbr.example/graphql");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].body.query.includes("variables"), false);
+  assert.ok(calls.some(c => /bestLines\(eid: \[9001\], mtid: \[1, 2, 3\]/.test(c.body.query)));
+  assert.ok(logs.some(l => l.tag === "PARSE" && /SBR multi-book odds/.test(l.msg)));
+});
+
+test("enrichGamesWithSbrOdds ignores lines without an eid", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const orphan = { mtid: 1, boid: 101, paid: 20, sequence: 1, ap: -120, pri: 1.8333, adj: 0, tim: String(QUOTE_MS) + ".000000" };
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { lines: [...sampleLines(), orphan] }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.updated, 1);
+  assert.equal(game.allOdds.length, 3, "an SBR line without eid must not be attached to a matched game");
+  assert.ok(!game.allOdds.some(b => b.providerId === "sbr:20"));
+});
+
+test("enrichGamesWithSbrOdds posts to the Worker proxy URL with query and endpoint", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    sbrProxyUrl: "https://sbr-proxy.example.workers.dev/"
+  }, {
+    fetch: makeFetch(calls),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.updated, 1);
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(c => c.url === "https://sbr-proxy.example.workers.dev/"));
+  assert.ok(calls.every(c => c.body.endpoint === "https://sbr.example/graphql"));
+  assert.ok(calls.every(c => typeof c.body.query === "string"));
+  assert.equal(game.allOdds.length, 3);
+});
+
+test("enrichGamesWithSbrOdds is a no-op when disabled and non-fatal on network failure", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const disabled = await SBR.enrichGamesWithSbrOdds([game], { enableSbr: false }, { fetch: makeFetch(calls) });
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.skipped, "disabled");
+  assert.equal(calls.length, 0);
+
+  const logs = [];
+  const failed = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql"
+  }, {
+    fetch: makeFetch([], { fail: true }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
+    log: (tag, msg) => logs.push({ tag, msg })
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.errors, 1);
+  assert.equal(game.allOdds.length, 1, "ESPN odds must stay untouched on SBR failure");
+  assert.ok(logs.some(l => l.tag === "WARN" && /SBR odds skipped/.test(l.msg)));
+});
+
+test("odds sync merges SBR rows when enableSbr is on", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const logs = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = makeFetch(calls);
+  try {
+    const ctx = {
+      SPORT_CONFIG: {},
+      fetchEspnEventOdds: async () => [{ providerId: "58", providerName: "ESPN BET", homeMl: -160, awayMl: 140, spread: -4, overUnder: 223.5 }],
+      fetchEspnPropBets: async () => [],
+      fetchEspnGameSummaryWithFallback: async () => ({}),
+      fetchJsonWithTimeout: async () => ({}),
+      isGameConcluded: () => false,
+      isGameLive: () => false,
+      logTerminal: (tag, msg) => logs.push({ tag, msg }),
+      mapWithConcurrency: async (items, concurrency, fn) => {
+        const out = [];
+        for (let i = 0; i < items.length; i++) out.push(await fn(items[i], i));
+        return out;
+      },
+      parseEspnBoxScoreJson: () => 0,
+      parseEspnTeamBoxStatsJson: () => 0,
+      parseEspnSummaryInjuriesAndLineups: () => ({ injCount: 0, lineupCount: 0 }),
+      settingsStore: {
+        getDataSettings: () => ({
+          enableEspnCore: false,
+          enableSbr: true,
+          sbrEndpoint: "https://sbr.example/graphql",
+          requestTimeoutMs: 2000
+        })
+      },
+      aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
+      recordSummaryMetrics: async () => null,
+      sbrOdds: SBR
+    };
+    const tools = createOddsSyncTools(ctx);
+    const game = gameFixture();
+    const updated = await tools.enrichGamesOddsOnly([game]);
+    assert.equal(updated, 1);
+    assert.equal(game.allOdds.length, 3);
+    assert.ok(game.allOdds.some(b => b.providerName === "FanDuel"));
+    assert.ok(game.allOdds.some(b => b.providerName === "Pinnacle"));
+    assert.ok(logs.some(l => l.tag === "PARSE" && /SBR multi-book odds/.test(l.msg)));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

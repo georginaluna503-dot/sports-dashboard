@@ -39,6 +39,7 @@ const SHELL_ASSETS = [
   "./quant-engine.js?v=1.25.0",
   "./quant-worker-client.js?v=1.25.0",
   "./espn-historical-odds.js?v=1.25.0",
+  "./sbr-odds.js?v=1.25.0",
   "./data-feeds.js?v=1.25.0",
   "./odds-archive.js?v=1.25.0",
   "./espn-archive-seed.js?v=1.25.0",
