@@ -1,3 +1,4 @@
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     let archiveAnalytics = null;
@@ -27,7 +28,7 @@
   const {
     LruMap, clamp, clampProb, safeLogit, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability,
     expectedValue, kellyFraction, decimalFromAmerican, getSportHfa, glicko2Step,
-    canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, parseStatNumericValue,
+    canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue,
     recordPlayerStatSample, buildTeamAndPropFeatureStore,
     evaluateAllProps, seedRatingsFromGames, runEspnCalibration, isGameConcluded,
     backtestDatasetSignature
@@ -145,6 +146,48 @@
     return fallbackTtlMs || SHORT_CACHE_TTL_MS;
   }
 
+  const endpointCircuits = new Map();
+  function endpointKeyForUrl(url) {
+    try {
+      const u = new URL(url);
+      const p = u.pathname || "/";
+      const m = p.match(/^(\/apis\/[^/]+\/[^/]+\/sports\/[^/]+\/[^/]+)/)
+        || p.match(/^(\/v2\/sports\/[^/]+\/leagues\/[^/]+)/)
+        || p.match(/^(\/[^/]+\/[^/]+)/);
+      return `${u.origin}${m ? m[1] : p}`;
+    } catch (_) { return String(url || "").split("?")[0]; }
+  }
+  function parseRetryAfterMs(raw) {
+    if (raw === null || raw === undefined || raw === "") return null;
+    const s = String(raw).trim();
+    if (/^\d+(\.\d+)?$/.test(s)) return Math.max(0, Number(s) * 1000);
+    const ts = Date.parse(s);
+    return Number.isFinite(ts) ? Math.max(0, ts - Date.now()) : null;
+  }
+  function getRateLimitSettings() {
+    const ds = state.dataSettings || {};
+    const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : d; };
+    return {
+      baseMs: num(ds.rateLimitBaseMs, 500),
+      maxMs: Math.max(1, num(ds.rateLimitMaxMs, 30000)),
+      openAfter: Math.max(1, Math.floor(num(ds.circuitOpenAfter, 3))),
+      cooldownMs: num(ds.circuitCooldownMs, 15000)
+    };
+  }
+  function getEndpointCircuit(url) {
+    const key = endpointKeyForUrl(url);
+    let c = endpointCircuits.get(key);
+    if (!c) { c = { failures: 0, nextAllowedAt: 0, openUntil: 0, lastDelayMs: 0 }; endpointCircuits.set(key, c); }
+    return c;
+  }
+  function resetRateLimitState() { endpointCircuits.clear(); }
+  function getRateLimitStats() {
+    return [...endpointCircuits.entries()].map(([endpoint, s]) => ({
+      endpoint, failures: s.failures, nextAllowedAt: s.nextAllowedAt, openUntil: s.openUntil, lastDelayMs: s.lastDelayMs
+    }));
+  }
+  function sleepMs(ms) { return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); }
+
   async function fetchJsonWithTimeout(url, timeoutMs = Number(state.dataSettings?.requestTimeoutMs) || 8000, useCache = true) {
     const cacheTtlMs = resolveCacheTtlForUrl(url, SHORT_CACHE_TTL_MS);
     if (useCache && shortJsonCache.has(url)) {
@@ -157,9 +200,13 @@
     const p = (async () => {
       logTerminal("REQ", `GET ${url}`);
       let lastErr = null;
+      const circuit = getEndpointCircuit(url);
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
           let retryDelayMs = null;
+          const waitUntil = Math.max(circuit.nextAllowedAt || 0, circuit.openUntil || 0);
+          if (waitUntil > Date.now()) await sleepMs(waitUntil - Date.now());
+          if (circuit.openUntil && circuit.openUntil <= Date.now()) circuit.openUntil = 0;
           try {
             return await runWithRequestSlot(async () => {
               const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -188,6 +235,7 @@
                   throw err;
                 }
                 const json = await res.json();
+                circuit.failures = 0; circuit.nextAllowedAt = 0; circuit.openUntil = 0; circuit.lastDelayMs = 0;
                 if (shortJsonCache.size >= 250) {
                   const oldestKey = shortJsonCache.keys().next().value;
                   if (oldestKey !== undefined) shortJsonCache.delete(oldestKey);
@@ -204,16 +252,28 @@
             lastErr = err;
             const msg = String(err?.message || "");
             const status = Number(err?.httpStatus) || 0;
-            if (attempt === 0 && (status === 429 || status >= 500)) {
-              const ra = err?.retryAfter;
-              retryDelayMs = (status === 429 && ra && Number.isFinite(Number(ra))) ? Math.min(5000, Math.max(450, Number(ra) * 1000)) : 450;
+            if (status === 429 || status === 503) {
+              const rl = getRateLimitSettings();
+              circuit.failures += 1;
+              const raMs = parseRetryAfterMs(err?.retryAfter);
+              const expMs = Math.min(rl.maxMs, rl.baseMs * Math.pow(2, Math.max(0, circuit.failures - 1)));
+              const baseDelay = raMs !== null ? Math.min(rl.maxMs, raMs) : expMs;
+              const jitter = Math.floor(baseDelay * 0.2 * Math.random());
+              const delay = Math.min(rl.maxMs, Math.max(0, baseDelay + jitter));
+              circuit.lastDelayMs = delay;
+              circuit.nextAllowedAt = Date.now() + delay;
+              if (circuit.failures >= rl.openAfter) circuit.openUntil = Date.now() + rl.cooldownMs;
+              logTerminal("WARN", `Rate limit ${status} on ${endpointKeyForUrl(url)}; backoff ${delay}ms (${circuit.failures} failures).`, "warn");
+              retryDelayMs = delay;
+            } else if (attempt === 0 && status >= 500) {
+              retryDelayMs = 450 + Math.floor(90 * Math.random());
             } else {
               const isCorsOrNet = err?.name === "TypeError" || /Failed to fetch|NetworkError|Load failed/i.test(msg);
               const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
               if (attempt === 0 && !/HTTP 4\d\d/.test(msg) && (!isCorsOrNet || hasProxy)) retryDelayMs = 400;
             }
             if (retryDelayMs !== null) {
-              await new Promise(r => setTimeout(r, retryDelayMs));
+              await sleepMs(retryDelayMs);
               continue;
             }
             throw err;
@@ -1314,10 +1374,94 @@
     return games;
   }
 
+  function parseMadeAttempt(raw) {
+    const s = String(raw ?? "").trim();
+    const m = s.match(/^(\d+)\s*[-/]\s*(\d+)$/);
+    if (m) return { made: Number(m[1]), attempts: Number(m[2]) };
+    const n = parseStatNumericValue(raw);
+    return { made: NaN, attempts: Number.isFinite(n) ? n : NaN };
+  }
+  function firstFiniteBox(...vals) {
+    for (const v of vals) {
+      if (v === null || v === undefined || v === "") continue;
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+    return NaN;
+  }
+  function teamScoreFromHeader(json, team) {
+    const comps = json?.header?.competitions?.[0]?.competitors || [];
+    const id = String(team?.team?.id || team?.id || "");
+    const name = String(team?.team?.displayName || team?.team?.name || team?.team?.abbreviation || "").toLowerCase();
+    for (const c of comps) {
+      const cid = String(c?.id || c?.team?.id || "");
+      const cname = String(c?.team?.displayName || c?.team?.name || c?.team?.abbreviation || "").toLowerCase();
+      if ((id && cid && id === cid) || (name && cname && name === cname)) {
+        const sc = firstFiniteBox(c?.score, c?.team?.score);
+        if (Number.isFinite(sc)) return sc;
+      }
+    }
+    return NaN;
+  }
+  function extractTeamBoxRaw(json, t, sportCat) {
+    const statMap = {}, rawMap = {};
+    for (const st of (t?.statistics || [])) {
+      if (!st || !st.name || st.athletes) continue;
+      const name = String(st.name);
+      const raw = st.displayValue ?? st.value ?? "";
+      rawMap[name] = raw;
+      const val = parseStatNumericValue(raw);
+      if (Number.isFinite(val)) statMap[name] = val;
+    }
+    const pick = (...names) => { for (const n of names) if (Number.isFinite(statMap[n])) return statMap[n]; return NaN; };
+    const fgRaw = rawMap.fieldGoals ?? rawMap["fieldGoalsMade-fieldGoalsAttempted"] ?? rawMap["fieldGoalsMade/fieldGoalsAttempted"];
+    const tpRaw = rawMap.threePointFieldGoals ?? rawMap["threePointFieldGoalsMade-threePointFieldGoalsAttempted"] ?? rawMap["threePointFieldGoalsMade/threePointFieldGoalsAttempted"];
+    const ftRaw = rawMap.freeThrows ?? rawMap["freeThrowsMade-freeThrowsAttempted"] ?? rawMap["freeThrowsMade/freeThrowsAttempted"];
+    const fg = parseMadeAttempt(fgRaw), tp = parseMadeAttempt(tpRaw), ft = parseMadeAttempt(ftRaw);
+    const fgPct = pick("fieldGoalPct"), threePct = pick("threePointFieldGoalPct"), ftPct = pick("freeThrowPct");
+    const fga = firstFiniteBox(pick("fieldGoalsAttempted"), fg.attempts, Number.isFinite(fg.made) && Number.isFinite(fgPct) && fgPct > 0 ? fg.made / (fgPct / 100) : NaN);
+    const fgm = firstFiniteBox(pick("fieldGoalsMade"), fg.made, Number.isFinite(fga) && Number.isFinite(fgPct) ? fga * fgPct / 100 : NaN);
+    const tpa = firstFiniteBox(pick("threePointFieldGoalsAttempted"), tp.attempts);
+    const tpm = firstFiniteBox(pick("threePointFieldGoalsMade"), tp.made);
+    const fta = firstFiniteBox(pick("freeThrowsAttempted"), ft.attempts);
+    const ftm = firstFiniteBox(pick("freeThrowsMade"), ft.made);
+    const orb = pick("offensiveRebounds", "offRebounds"), drb = pick("defensiveRebounds", "defRebounds");
+    const trb = pick("totalRebounds", "rebounds"), tov = pick("turnovers", "totalTurnovers");
+    const points = firstFiniteBox(pick("points", "score"), teamScoreFromHeader(json, t));
+    const possessionsRaw = pick("possessions", "pace");
+    const possessions = Number.isFinite(possessionsRaw) ? possessionsRaw
+      : (Number.isFinite(fga) && Number.isFinite(fta) && Number.isFinite(orb) && Number.isFinite(tov) ? fga + 0.44 * fta - orb + tov : NaN);
+    const efgPct = Number.isFinite(fgm) && Number.isFinite(tpm) && Number.isFinite(fga) && fga > 0 ? ((fgm + 0.5 * tpm) / fga) * 100 : (Number.isFinite(fgPct) ? fgPct : NaN);
+    const tovPct = Number.isFinite(tov) && Number.isFinite(fga) && Number.isFinite(fta) && (fga + 0.44 * fta + tov) > 0 ? (tov / (fga + 0.44 * fta + tov)) * 100 : NaN;
+    const ftr = Number.isFinite(fta) && Number.isFinite(fga) && fga > 0 ? fta / fga : NaN;
+    const passAtt = pick("passAttempts", "passingAttempts", "attempts"), rushAtt = pick("rushAttempts", "rushingAttempts", "carries");
+    const plays = pick("plays", "totalPlays");
+    const turnoversExpected = Number.isFinite(passAtt) || Number.isFinite(rushAtt)
+      ? (Number.isFinite(passAtt) ? passAtt * 0.025 : 0) + (Number.isFinite(rushAtt) ? rushAtt * 0.012 : 0)
+      : (Number.isFinite(plays) ? plays * 0.02 : NaN);
+    const shotsOnGoal = pick("shotsOnGoal", "shots", "shotsOnTarget");
+    const shotAttempts = pick("shotAttempts", "shots", "totalShots");
+    const goals = firstFiniteBox(pick("goals"), (sportCat === "soccer" || sportCat === "hockey") ? pick("points") : NaN);
+    return {
+      statMap, rawMap, fgPct, threePct, ftPct, fgm, fga, tpm, tpa, ftm, fta, orb, drb, trb, tov, points,
+      possessions, efgPct, tovPct, ftr, passAtt, rushAtt, plays, turnoversExpected,
+      shotsOnGoal, shotAttempts, saves: pick("saves"), goals,
+      totalYards: pick("totalYards"), yardsPerPlay: pick("yardsPerPlay"),
+      possessionPct: pick("possessionPct"), faceoffPct: pick("faceoffPct"), powerPlayPct: pick("powerPlayPct"),
+      penaltyMinutes: pick("penaltyMinutes"), passAccuracy: pick("passAccuracy", "passCompletionPct"),
+      thirdDownPct: pick("thirdDownPct"), redZonePct: pick("redZonePct"), timeOfPossession: pick("timeOfPossession")
+    };
+  }
+
   function parseEspnBoxScoreJson(json, sportCat = "basketball", league = "NBA") {
     let imported = 0;
     const playerTeams = [...(json?.boxscore?.players || []), ...(json?.boxscore?.teams || [])];
     const gameId = json?.header?.id || "box";
+    const recordDerived = (playerName, teamName, athId, key, value) => {
+      if (!Number.isFinite(value)) return;
+      recordPlayerStatSample({ player: playerName, team: teamName, sport: sportCat, league, marketKey: key, value: Number(value.toFixed(4)), source: "ESPN Box Derived", espnAthleteId: athId, espnResolved: true, sampleKey: `${gameId}|derived|${key}` });
+      imported++;
+    };
     for (const t of playerTeams) {
       const teamName = t?.team?.displayName || t?.team?.abbreviation || "";
       for (const grp of (t?.statistics || [])) {
@@ -1325,13 +1469,53 @@
         for (const ath of (grp?.athletes || [])) {
           const playerName = ath?.athlete?.displayName || ath?.athlete?.shortName, athId = ath?.athlete?.id || null, vals = ath?.stats || [];
           if (!playerName || !vals.length) continue;
+          const rawByLabel = {}, rawStrByLabel = {}, normByKey = {};
           labels.forEach((lbl, idx) => {
             const num = parseStatNumericValue(vals[idx]);
+            const lblKey = String(lbl || "").trim().toUpperCase();
+            rawStrByLabel[lblKey] = vals[idx];
             if (Number.isFinite(num)) {
+              rawByLabel[lblKey] = num;
+              const nk = normalizePlayerStatKey(lbl, sportCat);
+              if (nk) normByKey[nk] = num;
               recordPlayerStatSample({ player: playerName, team: teamName, sport: sportCat, league, marketKey: lbl, value: num, source: "ESPN Box", espnAthleteId: athId, espnResolved: true, sampleKey: `${gameId}|${lbl}` });
               imported++;
             }
           });
+          const labelNum = (re) => { for (const [k, v] of Object.entries(rawByLabel)) if (re.test(k)) return v; return NaN; };
+          const minutes = firstFiniteBox(labelNum(/^MIN(UTES)?$/), labelNum(/^MIN$/));
+          const points = firstFiniteBox(normByKey.points, labelNum(/^PTS?$/));
+          const rebounds = firstFiniteBox(normByKey.rebounds, labelNum(/^REB$/));
+          const assists = firstFiniteBox(normByKey.assists, labelNum(/^AST$/));
+          const turnovers = firstFiniteBox(normByKey.turnovers, labelNum(/^TO$/));
+          const fg = parseMadeAttempt(rawStrByLabel.FG), tp = parseMadeAttempt(rawStrByLabel["3PT"] ?? rawStrByLabel["3P"] ?? rawStrByLabel["3PM"]), ft = parseMadeAttempt(rawStrByLabel.FT);
+          const fga = firstFiniteBox(fg.attempts, labelNum(/^FGA$/)), fta = firstFiniteBox(ft.attempts, labelNum(/^FTA$/));
+          if (sportCat === "basketball" && minutes > 0) {
+            if (Number.isFinite(points)) { recordDerived(playerName, teamName, athId, "points_per_minute", points / minutes); recordDerived(playerName, teamName, athId, "points_per_36", (points / minutes) * 36); }
+            if (Number.isFinite(rebounds)) recordDerived(playerName, teamName, athId, "rebounds_per_minute", rebounds / minutes);
+            if (Number.isFinite(assists)) recordDerived(playerName, teamName, athId, "assists_per_minute", assists / minutes);
+            const usage = (Number.isFinite(fga) ? fga : 0) + 0.44 * (Number.isFinite(fta) ? fta : 0) + (Number.isFinite(turnovers) ? turnovers : 0);
+            if (usage > 0) recordDerived(playerName, teamName, athId, "usage_proxy", usage / minutes);
+          }
+          if (sportCat === "football") {
+            const targets = labelNum(/^(TGT|TARGETS?)$/), receptions = firstFiniteBox(normByKey.receptions, labelNum(/^(REC|RECEPTIONS?)$/));
+            const recYards = firstFiniteBox(normByKey.receiving_yards, labelNum(/^(REC YDS|RECEIVING YDS|YDS)$/));
+            const carries = labelNum(/^(CAR|CARRIES|RUSH ATT|RUSHES)$/), rushYards = firstFiniteBox(normByKey.rushing_yards, labelNum(/^(RUSH YDS|RUSHING YDS)$/));
+            const passAtt = labelNum(/^(ATT|PASS ATT|PASSING ATT)$/), passYards = firstFiniteBox(normByKey.passing_yards, labelNum(/^(PASS YDS|PASSING YDS)$/));
+            const snaps = labelNum(/^(SNAPS|OFF SNAPS)$/);
+            if (targets > 0 && Number.isFinite(recYards)) recordDerived(playerName, teamName, athId, "yards_per_target", recYards / targets);
+            if (targets > 0 && Number.isFinite(receptions)) recordDerived(playerName, teamName, athId, "catch_rate", receptions / targets);
+            if (carries > 0 && Number.isFinite(rushYards)) recordDerived(playerName, teamName, athId, "yards_per_carry", rushYards / carries);
+            if (passAtt > 0 && Number.isFinite(passYards)) recordDerived(playerName, teamName, athId, "yards_per_attempt", passYards / passAtt);
+            if (snaps > 0 && (Number.isFinite(carries) || Number.isFinite(targets))) recordDerived(playerName, teamName, athId, "opportunity_rate", ((Number.isFinite(carries) ? carries : 0) + (Number.isFinite(targets) ? targets : 0)) / snaps);
+          }
+          if (sportCat === "soccer" || sportCat === "hockey") {
+            const shots = firstFiniteBox(labelNum(/^(SHOTS|SH)$/), normByKey.shots_on_goal, normByKey.shots_on_target);
+            const goals = firstFiniteBox(normByKey.goals, labelNum(/^G$/));
+            if (shots > 0 && Number.isFinite(goals)) recordDerived(playerName, teamName, athId, "goals_per_shot", goals / shots);
+            if (minutes > 0 && Number.isFinite(shots)) recordDerived(playerName, teamName, athId, "shots_per_90", (shots / minutes) * 90);
+            if (minutes > 0 && Number.isFinite(goals)) recordDerived(playerName, teamName, athId, "goals_per_90", (goals / minutes) * 90);
+          }
         }
       }
     }
@@ -1348,35 +1532,54 @@
     if (gameId && Number.isFinite(predHome) && predHome > 0 && predHome < 100) {
       ratingStore.espnPredictor.set(`${sportCat}|${gameId}`, { homeProb: predHome / 100, updatedAt: Date.now() });
     }
-    const teams = json?.boxscore?.teams || [];
+    const teams = Array.isArray(json?.boxscore?.teams) ? json.boxscore.teams : [];
+    const rows = [];
     for (const t of teams) {
       const teamName = t?.team?.displayName || t?.team?.abbreviation || "";
       const tk = canonicalTeamKey(teamName);
       if (!tk) continue;
-      const statMap = {};
-      for (const st of (t?.statistics || [])) {
-        if (!st || !st.name || st.athletes) continue;
-        const val = parseFloat(String(st.displayValue ?? st.value ?? "").replace(/[^0-9.-]/g, ""));
-        if (Number.isFinite(val)) statMap[String(st.name)] = val;
-      }
-      if (!Object.keys(statMap).length) continue;
-      const key = `${sportCat}|${tk}`;
+      const raw = extractTeamBoxRaw(json, t, sportCat);
+      if (!Object.keys(raw.statMap).length) continue;
+      rows.push({ t, teamName, tk, key: `${sportCat}|${tk}`, raw });
+    }
+    for (const row of rows) {
+      const { teamName, key, raw } = row;
       const prev = ratingStore.teamEfficiency.get(key) || { games: 0, seenGames: [] };
       if (gameId && Array.isArray(prev.seenGames) && prev.seenGames.includes(gameId)) continue;
+      const oppRaw = (rows.find(r => r !== row) || {}).raw || null;
       const alpha = prev.games > 0 ? 0.30 : 1.0;
       const blend = (oldV, newV) => (Number.isFinite(newV) ? (Number.isFinite(oldV) ? oldV * (1 - alpha) + newV * alpha : newV) : oldV);
+      const orbPct = Number.isFinite(raw.orb) && oppRaw && Number.isFinite(oppRaw.drb) && (raw.orb + oppRaw.drb) > 0 ? (raw.orb / (raw.orb + oppRaw.drb)) * 100 : NaN;
+      const ortg = Number.isFinite(raw.points) && Number.isFinite(raw.possessions) && raw.possessions > 0 ? (raw.points / raw.possessions) * 100 : NaN;
+      const drtg = oppRaw && Number.isFinite(oppRaw.points) && Number.isFinite(raw.possessions) && raw.possessions > 0 ? (oppRaw.points / raw.possessions) * 100 : NaN;
+      const shotShare = Number.isFinite(raw.shotsOnGoal) && oppRaw && Number.isFinite(oppRaw.shotsOnGoal) && (raw.shotsOnGoal + oppRaw.shotsOnGoal) > 0 ? (raw.shotsOnGoal / (raw.shotsOnGoal + oppRaw.shotsOnGoal)) * 100 : NaN;
+      const shotAttemptShare = Number.isFinite(raw.shotAttempts) && oppRaw && Number.isFinite(oppRaw.shotAttempts) && (raw.shotAttempts + oppRaw.shotAttempts) > 0 ? (raw.shotAttempts / (raw.shotAttempts + oppRaw.shotAttempts)) * 100 : NaN;
+      const shootingPct = Number.isFinite(raw.goals) && Number.isFinite(raw.shotsOnGoal) && raw.shotsOnGoal > 0 ? (raw.goals / raw.shotsOnGoal) * 100 : NaN;
+      const savePct = Number.isFinite(raw.saves) && oppRaw && Number.isFinite(oppRaw.shotsOnGoal) && oppRaw.shotsOnGoal > 0 ? (raw.saves / oppRaw.shotsOnGoal) * 100 : NaN;
+      const pdo = Number.isFinite(shootingPct) && Number.isFinite(savePct) ? shootingPct + savePct : NaN;
+      const turnoverLuck = Number.isFinite(raw.tov) && Number.isFinite(raw.turnoversExpected) ? raw.tov - raw.turnoversExpected : NaN;
+      const yardsPerPoint = Number.isFinite(raw.totalYards) && Number.isFinite(raw.points) && raw.points > 0 ? raw.totalYards / raw.points : NaN;
       const next = {
         games: prev.games + 1,
         seenGames: gameId ? [...(prev.seenGames || []).slice(-19), gameId] : (prev.seenGames || []),
-        fgPct: blend(prev.fgPct, statMap.fieldGoalPct),
-        threePct: blend(prev.threePct, statMap.threePointFieldGoalPct),
-        turnovers: blend(prev.turnovers, statMap.turnovers ?? statMap.totalTurnovers),
-        rebounds: blend(prev.rebounds, statMap.totalRebounds ?? statMap.rebounds),
-        totalYards: blend(prev.totalYards, statMap.totalYards),
-        yardsPerPlay: blend(prev.yardsPerPlay, statMap.yardsPerPlay),
-        shotsOnGoal: blend(prev.shotsOnGoal, statMap.shotsOnGoal ?? statMap.shots ?? statMap.shotsOnTarget),
-        possessionPct: blend(prev.possessionPct, statMap.possessionPct),
-        updatedAt: Date.now()
+        team: teamName,
+        fgPct: blend(prev.fgPct, raw.fgPct), threePct: blend(prev.threePct, raw.threePct), ftPct: blend(prev.ftPct, raw.ftPct),
+        turnovers: blend(prev.turnovers, raw.tov), rebounds: blend(prev.rebounds, raw.trb),
+        totalYards: blend(prev.totalYards, raw.totalYards), yardsPerPlay: blend(prev.yardsPerPlay, raw.yardsPerPlay),
+        shotsOnGoal: blend(prev.shotsOnGoal, raw.shotsOnGoal), possessionPct: blend(prev.possessionPct, raw.possessionPct),
+        points: blend(prev.points, raw.points), oppPoints: blend(prev.oppPoints, oppRaw ? oppRaw.points : NaN),
+        possessions: blend(prev.possessions, raw.possessions), pace: blend(prev.pace, raw.possessions),
+        ortg: blend(prev.ortg, ortg), drtg: blend(prev.drtg, drtg), offRating: blend(prev.offRating, ortg), defRating: blend(prev.defRating, drtg),
+        efgPct: blend(prev.efgPct, raw.efgPct), tovPct: blend(prev.tovPct, raw.tovPct), orbPct: blend(prev.orbPct, orbPct),
+        ftr: blend(prev.ftr, raw.ftr), ftrPct: blend(prev.ftrPct, Number.isFinite(raw.ftr) ? raw.ftr * 100 : NaN),
+        turnoversExpected: blend(prev.turnoversExpected, raw.turnoversExpected), turnoverLuck: blend(prev.turnoverLuck, turnoverLuck),
+        shotAttempts: blend(prev.shotAttempts, raw.shotAttempts), shotsOnTarget: blend(prev.shotsOnTarget, raw.shotsOnGoal),
+        shotShare: blend(prev.shotShare, shotShare), shotAttemptShare: blend(prev.shotAttemptShare, shotAttemptShare),
+        shootingPct: blend(prev.shootingPct, shootingPct), savePct: blend(prev.savePct, savePct), pdo: blend(prev.pdo, pdo),
+        goals: blend(prev.goals, raw.goals), saves: blend(prev.saves, raw.saves),
+        faceoffPct: blend(prev.faceoffPct, raw.faceoffPct), powerPlayPct: blend(prev.powerPlayPct, raw.powerPlayPct), penaltyMinutes: blend(prev.penaltyMinutes, raw.penaltyMinutes),
+        passAccuracy: blend(prev.passAccuracy, raw.passAccuracy), thirdDownPct: blend(prev.thirdDownPct, raw.thirdDownPct), redZonePct: blend(prev.redZonePct, raw.redZonePct), timeOfPossession: blend(prev.timeOfPossession, raw.timeOfPossession),
+        yardsPerPoint: blend(prev.yardsPerPoint, yardsPerPoint), updatedAt: Date.now()
       };
       ratingStore.teamEfficiency.set(key, next);
       updated++;
@@ -2660,6 +2863,8 @@
     runWithRequestSlot,
     getRequestLimiterStats,
     resetRequestLimiterStats,
+    resetRateLimitState,
+    getRateLimitStats,
     mapWithConcurrency,
     fetchEspnPaginated,
     fetchEspnProviders,

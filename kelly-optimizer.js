@@ -1,3 +1,4 @@
+// @ts-check
 (function (root) {
   "use strict";
   // observed-market-integrity-v1
@@ -43,6 +44,30 @@
     return total;
   }
   function clampProb(p) { return clamp(p, 0.01, 0.99); }
+  function resolvePosteriorSd(posteriorSd = 0.04) {
+    if (posteriorSd && typeof posteriorSd === "object" && !Array.isArray(posteriorSd)) {
+      const baseRaw = Number(posteriorSd.baseSd);
+      const base = Number.isFinite(baseRaw) ? clamp(baseRaw, 0, 0.35) : 0.04;
+      const nRaw = Number(posteriorSd.sampleSize);
+      const n = Number.isFinite(nRaw) && nRaw > 0 ? nRaw : 0;
+      const calRaw = Number(posteriorSd.calibrationError);
+      const cal = Number.isFinite(calRaw) && calRaw >= 0 ? clamp(calRaw, 0, 0.25) : 0;
+      const sampleFactor = n > 0 ? Math.sqrt(1 + 20 / n) : 2.5;
+      const calFactor = 1 + cal * 4;
+      return clamp(base * sampleFactor * calFactor, 0, 0.35);
+    }
+    const sdRaw = Number(posteriorSd);
+    return Number.isFinite(sdRaw) ? clamp(sdRaw, 0, 0.35) : 0.04;
+  }
+  function isValidPosteriorSd(v) {
+    if (v === undefined) return true;
+    if (typeof v === "number") return Number.isFinite(v) && v >= 0;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return ["baseSd", "sampleSize", "calibrationError"].some(k =>
+        v[k] !== undefined && v[k] !== null && v[k] !== "" && Number.isFinite(Number(v[k])) && Number(v[k]) >= 0);
+    }
+    return false;
+  }
   function decimalFromAmerican(odds) {
     if (odds === null || odds === undefined || odds === "") return null;
     const o = Number(odds);
@@ -61,6 +86,9 @@
     const canonicalTeamKey = typeof deps.canonicalTeamKey === "function" ? deps.canonicalTeamKey : defaultTeamKey;
     const projectCorrelationToPSD = deps.projectCorrelationToPSD;
     const projectCappedSimplex = deps.projectCappedSimplex;
+    const empiricalCorrelation = typeof deps.empiricalCorrelation === "function"
+      ? deps.empiricalCorrelation
+      : (typeof deps.getEmpiricalCorrelation === "function" ? deps.getEmpiricalCorrelation : null);
 
     function estimateBetCorrelation(a, b) {
       if (!a || !b) return 0.0;
@@ -111,7 +139,17 @@
       } else if (sameTeam) {
         baseR = 0.22;
       }
-      return Number(((oppSide ? -baseR : baseR) * LW_SHRINK).toFixed(4));
+      let rho = (oppSide ? -baseR : baseR) * LW_SHRINK;
+      if (empiricalCorrelation) {
+        try {
+          const emp = empiricalCorrelation(a, b, { structuralPrior: rho, sport: sp });
+          const empRho = emp && Number.isFinite(Number(emp.rho)) ? Number(emp.rho) : null;
+          if (empRho !== null && (emp.empirical === true || Number(emp.nShared) >= 5)) {
+            rho = clamp(empRho, -0.95, 0.95);
+          }
+        } catch (_) {}
+      }
+      return Number(rho.toFixed(4));
     }
 
     function resolveLedgerAdjustment(bet, feedback) {
@@ -143,9 +181,7 @@
         Number.isFinite(b.ev) && b.ev > 0 &&
         Number.isFinite(b.prob) && b.prob > 0.01 && b.prob < 0.99 &&
         Number.isFinite(b.odds) && Math.abs(b.odds) >= 100 &&
-        (b.posteriorSd === undefined ||
-          (typeof b.posteriorSd === "number" &&
-           Number.isFinite(b.posteriorSd) && b.posteriorSd >= 0))
+        isValidPosteriorSd(b.posteriorSd)
       );
       if (!active.length) return [];
 
@@ -221,7 +257,13 @@
         // quotes or adverse ledger feedback must remove a bet.
         mu[i] = rawMu - stalenessHaircut - edgeHaircut;
         const impactPenalty = (1 / liquidityScale - 1) * 0.15;
-        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd === undefined ? 0.04 : active[i].posteriorSd, 2) * decB * decB) * (1 + impactPenalty);
+        const postSpec = active[i].posteriorSd !== undefined
+          ? active[i].posteriorSd
+          : ((active[i].sampleSize !== undefined || active[i].calibrationError !== undefined)
+            ? { sampleSize: active[i].sampleSize, calibrationError: active[i].calibrationError, baseSd: active[i].baseSd }
+            : undefined);
+        const postSd = resolvePosteriorSd(postSpec === undefined ? 0.04 : postSpec);
+        varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(postSd, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
         const capLimit = isPropBet && hasLiquidityScale ? DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE * liquidityScale : DEFAULT_MAX_SINGLE_BET;
         fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult * dampener), 0, capLimit);
@@ -500,7 +542,8 @@
       DEFAULT_MAX_GAME_EXPOSURE,
       DEFAULT_MAX_SINGLE_BET,
       DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE,
-      ADVISORY_CAPS
+      ADVISORY_CAPS,
+      resolvePosteriorSd
     };
   }
 
@@ -594,7 +637,8 @@
     DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE,
     ADVISORY_CAPS,
     normalizeOpenPosition,
-    sumOpenExposure
+    sumOpenExposure,
+    resolvePosteriorSd
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.KellyOptimizer = api;

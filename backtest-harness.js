@@ -1,3 +1,4 @@
+// @ts-check
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(require("./quant-engine.js"), require("./stats-utils.js"), require("./backtest-report.js"));
@@ -317,6 +318,63 @@
     };
   }
 
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function blockBootstrapCi(values, statFn, opts = {}) {
+    const arr = (Array.isArray(values) ? values : []).filter(Number.isFinite);
+    const n = arr.length;
+    const repsRaw = Number(opts.reps);
+    const reps = Number.isFinite(repsRaw) && repsRaw >= 20 ? Math.min(5000, Math.floor(repsRaw)) : 400;
+    const blockRaw = Number(opts.blockSize);
+    const blockSize = Number.isFinite(blockRaw) && blockRaw >= 1 ? Math.min(n || 1, Math.floor(blockRaw)) : Math.max(1, Math.round(Math.sqrt(Math.max(1, n))));
+    const seed = (Number(opts.seed) || 20261217) >>> 0;
+    const empty = { ci95: [null, null], reps, blockSize, seed, validReps: 0 };
+    if (n < 3 || typeof statFn !== "function") return empty;
+    const rand = mulberry32(seed);
+    const stats = [];
+    for (let r = 0; r < reps; r++) {
+      const sample = new Array(n);
+      let pos = 0;
+      while (pos < n) {
+        const start = Math.floor(rand() * n);
+        const len = Math.min(blockSize, n - pos);
+        for (let j = 0; j < len; j++) sample[pos++] = arr[(start + j) % n];
+      }
+      const val = statFn(sample);
+      if (Number.isFinite(val)) stats.push(val);
+    }
+    if (stats.length < Math.max(10, Math.floor(reps * 0.5))) return { ...empty, validReps: stats.length };
+    stats.sort((a, b) => a - b);
+    const q = (p) => {
+      const x = (stats.length - 1) * p;
+      const lo = Math.floor(x), hi = Math.ceil(x);
+      return stats[lo] + (stats[hi] - stats[lo]) * (x - lo);
+    };
+    return {
+      ci95: [Number(q(0.025).toFixed(4)), Number(q(0.975).toFixed(4))],
+      reps, blockSize, seed, validReps: stats.length
+    };
+  }
+  function bootstrapMeanStat(sample) {
+    return sample.reduce((a, b) => a + b, 0) / Math.max(1, sample.length);
+  }
+  function bootstrapSharpeStat(sample) {
+    const n = sample.length;
+    if (n < 2) return null;
+    const mean = sample.reduce((a, b) => a + b, 0) / n;
+    let ss = 0;
+    for (const v of sample) ss += (v - mean) * (v - mean);
+    const sd = Math.sqrt(ss / (n - 1));
+    return sd > 1e-12 ? mean / sd : null;
+  }
+
   function snapshotHost() {
     return QE && typeof QE.getHostConfig === "function" ? QE.getHostConfig() : null;
   }
@@ -353,6 +411,7 @@
         dsrMetrics: null, executionModel: null,
         roiStdErr: null, roiTStat: null, roiPValue: null, roiCi95: [null, null],
         clvStdErr: null, clvTStat: null, clvPValue: null, clvCi95: [null, null],
+        roiBootstrapCi95: [null, null], clvBootstrapCi95: [null, null], sharpeBootstrapCi95: [null, null], bootstrapMeta: null,
         roiFdrSignificant: false, clvFdrSignificant: false, roiFdrQValue: null, clvFdrQValue: null,
         fdrControl: evaluateBacktestFdr(null, null, opts.fdrAlpha),
         evaluationScope: "walk-forward-chronological",
@@ -553,6 +612,14 @@
       : { leagues: [] };
     const fdrControl = evaluateBacktestFdr(roiInf.pValue, clvInf.pValue, opts.fdrAlpha);
     const dsrMetrics = calculateDeflatedSharpe(betReturns, numTestedHypotheses);
+    const bootOpts = { blockSize: opts.bootstrapBlockSize, reps: opts.bootstrapReps, seed: opts.bootstrapSeed };
+    const roiBoot = blockBootstrapCi(betReturns, bootstrapMeanStat, bootOpts);
+    const clvBoot = blockBootstrapCi(clvDeltas, bootstrapMeanStat, bootOpts);
+    const sharpeBoot = blockBootstrapCi(betReturns, bootstrapSharpeStat, bootOpts);
+    const bootstrapMeta = {
+      method: "moving-block-bootstrap", reps: roiBoot.reps, blockSize: roiBoot.blockSize, seed: roiBoot.seed,
+      roiValidReps: roiBoot.validReps, clvValidReps: clvBoot.validReps, sharpeValidReps: sharpeBoot.validReps
+    };
     return {
       dsrMetrics,
       fdrControl,
@@ -578,12 +645,16 @@
       roiFdrSignificant: fdrControl.roiSignificant,
       roiFdrQValue: fdrControl.roi ? fdrControl.roi.qValue : null,
       roiCi95: roiInf.ci95,
+      roiBootstrapCi95: roiBoot.ci95,
       clvStdErr: clvInf.stdErr,
       clvTStat: clvInf.tStat,
       clvPValue: clvInf.pValue,
       clvFdrSignificant: fdrControl.clvSignificant,
       clvFdrQValue: fdrControl.clv ? fdrControl.clv.qValue : null,
       clvCi95: clvInf.ci95,
+      clvBootstrapCi95: clvBoot.ci95,
+      sharpeBootstrapCi95: sharpeBoot.ci95,
+      bootstrapMeta,
       bssPct: (pairedBrier !== null && marketBrier > 0) ? Number(((1 - pairedBrier / marketBrier) * 100).toFixed(1)) : null,
       evaluationScope: "walk-forward-chronological",
       lookaheadGuard: "prior games require availableAt/endTimestamp before kickoff",
@@ -1175,6 +1246,7 @@
     evaluateBacktestFdr,
     evaluateHypothesisFdr,
     computeLedoitWolfShrinkage,
+    blockBootstrapCi,
     runMatchupBacktest,
     runPropBacktest,
     evaluateSeparateBacktests: BR && BR.evaluateSeparateBacktests,

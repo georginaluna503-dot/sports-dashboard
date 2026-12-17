@@ -1,3 +1,4 @@
+// @ts-check
 /* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
 const CACHE_NAME = "quant-sports-v1.25.0";
 const SHELL_ASSETS = [
@@ -36,6 +37,7 @@ const SHELL_ASSETS = [
   "./market-integrity.js?v=1.25.0",
   "./engine-evaluation.js?v=1.25.0",
   "./quant-engine.js?v=1.25.0",
+  "./quant-worker-client.js?v=1.25.0",
   "./espn-historical-odds.js?v=1.25.0",
   "./data-feeds.js?v=1.25.0",
   "./odds-archive.js?v=1.25.0",

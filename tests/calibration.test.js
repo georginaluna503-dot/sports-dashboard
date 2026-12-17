@@ -20,6 +20,7 @@ describe("Calibration module", () => {
       sourceLabel: "Baseline",
       evaluationScope: C.EVALUATION_SCOPES.BASELINE,
       target: C.CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
+      ensembleWeights: null, marketWeight: null, marketShrinkWeight: 0, marketSkill: null, mcBlendWeight: 0.35, metaModel: null,
       bins: []
     });
     assert.deepEqual(a.propCal, {
@@ -66,7 +67,7 @@ describe("Calibration module", () => {
     assert.equal(C.EVALUATION_SCOPES.OUT_OF_SAMPLE, "out-of-sample-chronological-holdout");
 
     assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.OUT_OF_SAMPLE, { short: true }), "OOS");
-    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.OUT_OF_SAMPLE), "Out-of-sample (70/30)");
+    assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.OUT_OF_SAMPLE), "Out-of-sample (60/40)");
     assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.IN_SAMPLE, { short: true }), "In-sample");
     assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.IN_SAMPLE), "In-sample");
     assert.equal(C.getScopeLabel(C.EVALUATION_SCOPES.BASELINE, { short: true }), "Baseline");

@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * engine-features.js — Player Stats, Team Features & Model Blending (UMD)
  *
@@ -206,6 +207,9 @@
   function normalizePlayerStatKey(rawLabel = "", sportCat = "") {
     const s = String(rawLabel || "").trim().toLowerCase(), sc = String(sportCat || "").toLowerCase();
     if (!s) return "";
+    if (/^(points_per_minute|points_per_36|rebounds_per_minute|assists_per_minute|usage_proxy)$/.test(s)) return s;
+    if (/^(yards_per_target|catch_rate|yards_per_carry|yards_per_attempt|opportunity_rate)$/.test(s)) return s;
+    if (/^(goals_per_shot|shots_per_90|goals_per_90)$/.test(s)) return s;
     if (/points\s*\+\s*rebounds\s*\+\s*assists|\bpra\b|pts\+?rebs?\+?asts?/.test(s)) return "pra";
     if (/pts\+?rebs?|points\s*[+&]\s*rebounds/.test(s)) return "pts_rebs";
     if (/pts\+?asts?|points\s*[+&]\s*assists/.test(s)) return "pts_asts";
@@ -381,8 +385,28 @@
         if (k) ratingStore.standingsMap.set(`${st.sport}|${k}`, rec);
       }
     }
-    const stats = new Map(), nowMs = Date.now();
+    const stats = new Map(), marketSeries = new Map(), nowMs = Date.now();
     const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const firstFinite = (...vals) => { for (const v of vals) { if (hasScoreValue(v)) return Number(v); } return NaN; };
+    const addMarketSeries = (tk, sport, gameId, homeSpread, total) => {
+      if (!Number.isFinite(homeSpread) && !Number.isFinite(total)) return;
+      const k = `${sport}|${tk}`;
+      if (!marketSeries.has(k)) marketSeries.set(k, { spread: {}, total: {}, team_total: {} });
+      const series = marketSeries.get(k);
+      const isHome = marketSeries.get(k)._homeKey === tk;
+      const gid = String(gameId || `${sport}|${tk}`);
+      if (Number.isFinite(homeSpread)) {
+        const ownSpread = isHome ? homeSpread : -homeSpread;
+        series.spread[gid] = Number(ownSpread.toFixed(3));
+      }
+      if (Number.isFinite(total)) {
+        series.total[gid] = Number(total.toFixed(3));
+        if (Number.isFinite(homeSpread)) {
+          const ownTotal = isHome ? (total - homeSpread) / 2 : (total + homeSpread) / 2;
+          series.team_total[gid] = Number(ownTotal.toFixed(3));
+        }
+      }
+    };
     for (const g of games) {
       if (!g.completed || !hasScoreValue(g.awayScore) || !hasScoreValue(g.homeScore)) continue;
       const aNum = Number(g.awayScore), hNum = Number(g.homeScore);
@@ -397,6 +421,15 @@
         const rec = stats.get(k); rec.wSum += w; rec.wFor += w * pf; rec.wAgainst += w * pa; rec.games += 1;
       };
       addSample(hKey, hNum, aNum); addSample(aKey, aNum, hNum);
+      const firstBook = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds[0] : {};
+      const homeSpread = firstFinite(g.homeSpread, g.spread, firstBook.homeSpread, firstBook.spread);
+      const total = firstFinite(g.overUnder, g.total, firstBook.overUnder, firstBook.total);
+      for (const [tk, homeFlag] of [[hKey, true], [aKey, false]]) {
+        const k = `${sport}|${tk}`;
+        if (!marketSeries.has(k)) marketSeries.set(k, { spread: {}, total: {}, team_total: {} });
+        marketSeries.get(k)._homeKey = homeFlag ? tk : "";
+        addMarketSeries(tk, sport, g.id || `${g.startTimestamp || ""}|${hKey}|${aKey}`, homeSpread, total);
+      }
     }
     ratingStore.teamStats.clear();
     for (const [k, rec] of stats.entries()) {
@@ -407,7 +440,7 @@
       const gamma = (sport === "basketball" && /WNBA|NCAAB|NCAAW|MBB|WBB|COLLEGE/i.test(rec.league || "")) ? 11.5 : (SPORT_PYTH_EXP[sport] || 2.0);
       const fPow = Math.pow(Math.max(0.1, shrunkFor), gamma), aPow = Math.pow(Math.max(0.1, shrunkAgainst), gamma);
       const loR = sport === "soccer" ? 0.55 : 0.45, hiR = sport === "soccer" ? 1.75 : 2.1;
-      ratingStore.teamStats.set(k, { avgFor: shrunkFor, avgAgainst: shrunkAgainst, atk: clamp(shrunkFor / leagueAvg, loR, hiR), def: clamp(shrunkAgainst / leagueAvg, loR, hiR), pyth: fPow / (fPow + aPow), games: rec.games });
+      ratingStore.teamStats.set(k, { avgFor: shrunkFor, avgAgainst: shrunkAgainst, atk: clamp(shrunkFor / leagueAvg, loR, hiR), def: clamp(shrunkAgainst / leagueAvg, loR, hiR), pyth: fPow / (fPow + aPow), games: rec.games, keyedVals: marketSeries.get(k) || {} });
     }
     ratingStore.propTeamSignals.clear();
     const propAgg = new Map();
@@ -467,20 +500,28 @@
     const eA = ratingStore.teamEfficiency.get(`${sportCat}|${canonicalTeamKey(awayName)}`);
     if (!eH || !eA) return { eloAdj: 0, logitAdj: 0 };
     let score = 0;
+    const diff = (field) => (Number.isFinite(eH[field]) && Number.isFinite(eA[field]) ? eH[field] - eA[field] : 0);
     if (sportCat === "basketball") {
       if (Number.isFinite(eH.fgPct) && Number.isFinite(eA.fgPct)) score += (eH.fgPct - eA.fgPct) * 0.015;
       if (Number.isFinite(eH.threePct) && Number.isFinite(eA.threePct)) score += (eH.threePct - eA.threePct) * 0.008;
       if (Number.isFinite(eH.turnovers) && Number.isFinite(eA.turnovers)) score += (eA.turnovers - eH.turnovers) * 0.020;
       if (Number.isFinite(eH.rebounds) && Number.isFinite(eA.rebounds)) score += (eH.rebounds - eA.rebounds) * 0.010;
+      score += diff("efgPct") * 0.010 + diff("orbPct") * 0.004 + diff("ftr") * 0.04 - diff("tovPct") * 0.008;
+      if (Number.isFinite(eH.ortg) && Number.isFinite(eA.ortg) && Number.isFinite(eH.drtg) && Number.isFinite(eA.drtg)) {
+        score += ((eH.ortg - eH.drtg) - (eA.ortg - eA.drtg)) * 0.003;
+      }
     } else if (sportCat === "football") {
       if (Number.isFinite(eH.yardsPerPlay) && Number.isFinite(eA.yardsPerPlay)) score += (eH.yardsPerPlay - eA.yardsPerPlay) * 0.08;
       else if (Number.isFinite(eH.totalYards) && Number.isFinite(eA.totalYards)) score += (eH.totalYards - eA.totalYards) * 0.0012;
       if (Number.isFinite(eH.turnovers) && Number.isFinite(eA.turnovers)) score += (eA.turnovers - eH.turnovers) * 0.08;
+      score += diff("turnoverLuck") * 0.035 + diff("thirdDownPct") * 0.003 + diff("redZonePct") * 0.002;
     } else if (sportCat === "hockey") {
       if (Number.isFinite(eH.shotsOnGoal) && Number.isFinite(eA.shotsOnGoal)) score += (eH.shotsOnGoal - eA.shotsOnGoal) * 0.015;
+      score += diff("shotShare") * 0.004 - diff("pdo") * 0.0015 + diff("faceoffPct") * 0.0015;
     } else if (sportCat === "soccer") {
       if (Number.isFinite(eH.shotsOnGoal) && Number.isFinite(eA.shotsOnGoal)) score += (eH.shotsOnGoal - eA.shotsOnGoal) * 0.04;
       if (Number.isFinite(eH.possessionPct) && Number.isFinite(eA.possessionPct)) score += (eH.possessionPct - eA.possessionPct) * 0.006;
+      score += diff("shotShare") * 0.004 - diff("pdo") * 0.0012 + diff("passAccuracy") * 0.002;
     }
     const logitAdj = clamp(score, -0.22, 0.22);
     return { eloAdj: logitAdj * 95, logitAdj };

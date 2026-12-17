@@ -331,7 +331,18 @@
     try {
       const edgeEl = typeof document !== "undefined" ? document.getElementById("selectBacktestMinEdge") : null;
       const minEdge = numOr(edgeEl && edgeEl.value !== "" ? edgeEl.value : 2, 2);
-      const bt = EHO.runEspnWalkForwardBacktest(state.scores || [], minEdge);
+      const worker = typeof window !== "undefined" ? window.QuantWorker : null;
+      const bt = worker && typeof worker.walkForwardBacktest === "function"
+        ? await worker.walkForwardBacktest({
+            games: state.scores || [],
+            minEdgePct: minEdge,
+            hostState: {
+              scores: state.scores || [], props: state.props || [], pregameSnapshots: state.pregameSnapshots || {},
+              betLedger: state.betLedger || [], settings: state.settings || {}, dataSettings: state.dataSettings || {},
+              filters: state.filters || {}, sportCat: state.sportCat || "all"
+            }
+          })
+        : EHO.runEspnWalkForwardBacktest(state.scores || [], minEdge);
       if (!bt) { setStatus("intelModelsStatus", "Backtest returned no result."); return null; }
       if (bt.totalGames > 0) state.backtestResults = bt;
       if (!Array.isArray(bt.evaluatedGames) || !bt.evaluatedGames.length) {

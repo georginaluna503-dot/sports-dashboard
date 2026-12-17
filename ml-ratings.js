@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * ml-ratings.js — Glicko-2, GBDT (LightGBM/XGBoost), Dixon-Coles & Calibration
  *
@@ -386,6 +387,229 @@
     return { bins, brierCal: wSum > 0 ? brierCalSum / wSum : null, logLossCal: wSum > 0 ? logLossSum / wSum : null, eceCal: wSum > 0 ? eceCal : null };
   }
 
+  function normalizeWeights(weights, k) {
+    const n = Math.max(1, Number(k) || (Array.isArray(weights) ? weights.length : 0) || 1);
+    const raw = Array.from({ length: n }, (_, i) => {
+      const v = Array.isArray(weights) ? Number(weights[i]) : NaN;
+      return Number.isFinite(v) && v > 0 ? v : 0;
+    });
+    const sum = raw.reduce((a, b) => a + b, 0);
+    if (sum <= 0) return Array.from({ length: n }, () => 1 / n);
+    return raw.map(v => v / sum);
+  }
+  function blendEnsembleComponents(components, weights) {
+    const comps = Array.isArray(components) ? components : [];
+    const w = normalizeWeights(weights, comps.length);
+    let z = 0;
+    for (let i = 0; i < comps.length; i++) z += w[i] * safeLogit(comps[i]);
+    return clampProb(sigmoid(z));
+  }
+  /**
+   * Fit regularized log-loss/Brier-optimal ensemble weights on the logit scale.
+   * Weights are softmax-parameterized and shrunk toward a prior with L2 penalty.
+   * @param {Array<{components?: number[], probs?: number[], actual: number, weight?: number}>} samples
+   * @param {{prior?: number[], lambda?: number, lossMode?: string, iterations?: number, minSamples?: number}} [opts]
+   * @returns {{weights: number[], prior: number[], sampleCount: number, iterations: number, loss: number|null, objective: string|null, lossMode: string, lambda: number}}
+   */
+  function fitEnsembleWeights(samples, opts = {}) {
+    const rows = (Array.isArray(samples) ? samples : []).filter(s => {
+      const comps = Array.isArray(s?.components) ? s.components : (Array.isArray(s?.probs) ? s.probs : null);
+      return comps && comps.length >= 2 && comps.every(p => Number.isFinite(Number(p))) && Number.isFinite(Number(s.actual));
+    });
+    const k = rows.length ? (Array.isArray(rows[0].components) ? rows[0].components.length : rows[0].probs.length) : (Array.isArray(opts.prior) ? opts.prior.length : 3);
+    const prior = normalizeWeights(opts.prior, k);
+    const lambdaRaw = Number(opts.lambda);
+    const lambda = Number.isFinite(lambdaRaw) && lambdaRaw >= 0 ? lambdaRaw : 0.15;
+    const lossMode = String(opts.lossMode || opts.loss || "logloss").toLowerCase();
+    const minSamples = Math.max(4, Math.floor(Number(opts.minSamples) || 8));
+    if (rows.length < minSamples) {
+      return { weights: prior.slice(), prior, sampleCount: rows.length, iterations: 0, loss: null, objective: null, lossMode, lambda };
+    }
+    const xs = rows.map(s => (Array.isArray(s.components) ? s.components : s.probs).map(p => safeLogit(p)));
+    const ys = rows.map(s => softOutcome(s.actual));
+    const ws = rows.map(s => (Number.isFinite(Number(s.weight)) && Number(s.weight) > 0 ? Number(s.weight) : 1));
+    const wSum = Math.max(1e-9, ws.reduce((a, b) => a + b, 0));
+    let alpha = prior.map(p => Math.log(Math.max(1e-6, p)));
+    const m = new Array(k).fill(0), v = new Array(k).fill(0);
+    const lr = Math.max(0.005, Math.min(0.5, Number(opts.learningRate) || 0.08));
+    const maxIter = Math.max(20, Math.min(1200, Math.floor(Number(opts.iterations) || 400)));
+    let loss = null;
+    for (let iter = 1; iter <= maxIter; iter++) {
+      const maxA = Math.max(...alpha);
+      const exps = alpha.map(a => Math.exp(a - maxA));
+      const sumExp = exps.reduce((a, b) => a + b, 0);
+      const w = exps.map(e => e / sumExp);
+      const gW = new Array(k).fill(0);
+      let dataLoss = 0;
+      for (let r = 0; r < rows.length; r++) {
+        let z = 0;
+        for (let j = 0; j < k; j++) z += w[j] * xs[r][j];
+        const p = clampProb(sigmoid(z));
+        const y = ys[r], sw = ws[r] / wSum;
+        if (lossMode === "brier") {
+          dataLoss += sw * Math.pow(p - y, 2);
+          const d = 2 * (p - y) * p * (1 - p);
+          for (let j = 0; j < k; j++) gW[j] += sw * d * xs[r][j];
+        } else if (lossMode === "blend") {
+          dataLoss += sw * 0.5 * (Math.pow(p - y, 2) - (y * Math.log(p) + (1 - y) * Math.log(1 - p)));
+          const d = 0.5 * (2 * (p - y) * p * (1 - p) + (p - y));
+          for (let j = 0; j < k; j++) gW[j] += sw * d * xs[r][j];
+        } else {
+          dataLoss += sw * -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+          const d = p - y;
+          for (let j = 0; j < k; j++) gW[j] += sw * d * xs[r][j];
+        }
+      }
+      const pen = lambda * w.reduce((acc, wj, j) => acc + Math.pow(wj - prior[j], 2), 0);
+      loss = dataLoss + pen;
+      const dot = w.reduce((acc, wj, j) => acc + wj * gW[j], 0);
+      const penDot = w.reduce((acc, wj, j) => acc + (wj - prior[j]) * wj, 0);
+      const grad = new Array(k);
+      for (let j = 0; j < k; j++) {
+        const dataGrad = w[j] * (gW[j] - dot);
+        const penGrad = 2 * lambda * w[j] * ((w[j] - prior[j]) - penDot);
+        grad[j] = dataGrad + penGrad;
+      }
+      let gradNorm = 0;
+      for (let j = 0; j < k; j++) gradNorm += grad[j] * grad[j];
+      gradNorm = Math.sqrt(gradNorm);
+      if (gradNorm < 1e-8) break;
+      const b1 = 0.9, b2 = 0.999, eps = 1e-8;
+      for (let j = 0; j < k; j++) {
+        m[j] = b1 * m[j] + (1 - b1) * grad[j];
+        v[j] = b2 * v[j] + (1 - b2) * grad[j] * grad[j];
+        const mHat = m[j] / (1 - Math.pow(b1, iter));
+        const vHat = v[j] / (1 - Math.pow(b2, iter));
+        alpha[j] = clamp(alpha[j] - lr * mHat / (Math.sqrt(vHat) + eps), -8, 8);
+      }
+    }
+    const maxA = Math.max(...alpha);
+    const exps = alpha.map(a => Math.exp(a - maxA));
+    const sumExp = exps.reduce((a, b) => a + b, 0);
+    const weights = exps.map(e => Number((e / sumExp).toFixed(6)));
+    const roundedSum = weights.reduce((a, b) => a + b, 0);
+    if (roundedSum > 0) weights[weights.length - 1] = Number((weights[weights.length - 1] + (1 - roundedSum)).toFixed(6));
+    return { weights, prior, sampleCount: rows.length, iterations: maxIter, loss: Number(loss.toFixed(6)), objective: lossMode, lossMode, lambda };
+  }
+  /**
+   * Chronological 60/40 meta-model: fit weights, temperature and bias on the
+   * training slice, then score holdout and rolling skill against the de-vigged market.
+   * @param {Array<{components?: number[], probs?: number[], actual: number, weight?: number, marketProb?: number|null}>} samples
+   * @param {{prior?: number[], splitRatio?: number, minSamples?: number, minFit?: number, minHoldout?: number, minMarket?: number, lambda?: number, lossMode?: string}} [opts]
+   * @returns {any}
+   */
+  function fitMetaModel(samples, opts = {}) {
+    const rows = (Array.isArray(samples) ? samples : []).filter(s => {
+      const comps = Array.isArray(s?.components) ? s.components : (Array.isArray(s?.probs) ? s.probs : null);
+      return comps && comps.length >= 2 && comps.every(p => Number.isFinite(Number(p))) && Number.isFinite(Number(s.actual));
+    });
+    const k = rows.length ? (Array.isArray(rows[0].components) ? rows[0].components.length : rows[0].probs.length) : (Array.isArray(opts.prior) ? opts.prior.length : 3);
+    const prior = normalizeWeights(opts.prior, k);
+    const splitRatio = clamp(Number.isFinite(Number(opts.splitRatio)) ? Number(opts.splitRatio) : 0.6, 0.5, 0.8);
+    const minSamples = Math.max(8, Math.floor(Number(opts.minSamples) || 30));
+    const minFit = Math.max(8, Math.floor(Number(opts.minFit) || 20));
+    const minHoldout = Math.max(4, Math.floor(Number(opts.minHoldout) || 10));
+    const minMarket = Math.max(3, Math.floor(Number(opts.minMarket) || 8));
+    const splitIdx = Math.floor(rows.length * splitRatio);
+    const fitRows = rows.slice(0, splitIdx);
+    const holdRows = rows.slice(splitIdx);
+    const canHoldout = rows.length >= minSamples && fitRows.length >= minFit && holdRows.length >= minHoldout;
+    const trainRows = canHoldout ? fitRows : rows;
+    const evalRows = canHoldout ? holdRows : rows;
+    const fit = fitEnsembleWeights(trainRows, { prior, lambda: opts.lambda, lossMode: opts.lossMode, iterations: opts.iterations });
+    const weights = fit.weights;
+    const withRaw = (list) => list.map(s => ({ ...s, rawProb: blendEnsembleComponents(Array.isArray(s.components) ? s.components : s.probs, weights) }));
+    const trainWithRaw = withRaw(trainRows);
+    const evalWithRaw = withRaw(evalRows);
+    const cal = fitCalibrationTemperature(trainWithRaw);
+    const metrics = computeReliabilityBins(evalWithRaw, cal.temp, cal.bias, 10);
+    const inSampleMetrics = computeReliabilityBins(trainWithRaw, cal.temp, cal.bias, 10);
+    const marketRows = evalWithRaw.filter(s => Number.isFinite(Number(s.marketProb)) && Number(s.marketProb) > 0 && Number(s.marketProb) < 1);
+    let marketSkill = null, marketShrinkWeight = 0, marketWeight = null;
+    const trainMarketRows = trainWithRaw.filter(s => Number.isFinite(Number(s.marketProb)) && Number(s.marketProb) > 0 && Number(s.marketProb) < 1);
+    if (trainMarketRows.length >= minMarket) {
+      // Fit the market blend weight on the training slice only; holdout stays untouched.
+      let bestW = 0, bestLoss = Infinity;
+      for (let wi = 0; wi <= 20; wi++) {
+        const w = wi / 20;
+        let loss = 0;
+        for (const row of trainMarketRows) {
+          const sw = Number.isFinite(Number(row.weight)) && Number(row.weight) > 0 ? Number(row.weight) : 1;
+          const y = softOutcome(row.actual);
+          const pModel = clampProb(sigmoid(cal.temp * safeLogit(row.rawProb) + cal.bias));
+          const p = clampProb(sigmoid((1 - w) * safeLogit(pModel) + w * safeLogit(Number(row.marketProb))));
+          loss += sw * -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+        }
+        if (loss < bestLoss) { bestLoss = loss; bestW = w; }
+      }
+      marketWeight = Number(bestW.toFixed(4));
+    }
+    if (marketRows.length >= minMarket) {
+      let wSum = 0, modelBrier = 0, marketBrier = 0, modelLL = 0, marketLL = 0;
+      for (const s of marketRows) {
+        const sw = Number.isFinite(Number(s.weight)) && Number(s.weight) > 0 ? Number(s.weight) : 1;
+        const y = softOutcome(s.actual);
+        const p = clampProb(sigmoid(cal.temp * safeLogit(s.rawProb) + cal.bias));
+        const m = clampProb(Number(s.marketProb));
+        modelBrier += sw * Math.pow(p - y, 2);
+        marketBrier += sw * Math.pow(m - y, 2);
+        modelLL += sw * -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+        marketLL += sw * -(y * Math.log(m) + (1 - y) * Math.log(1 - m));
+        wSum += sw;
+      }
+      modelBrier /= wSum; marketBrier /= wSum; modelLL /= wSum; marketLL /= wSum;
+      const brierSkill = marketBrier > 1e-12 ? 1 - modelBrier / marketBrier : 0;
+      const logLossSkill = marketLL > 1e-12 ? 1 - modelLL / marketLL : 0;
+      const skillScore = 0.5 * (brierSkill + logLossSkill);
+      // Rolling window over holdout rows catches recent underperformance vs the market.
+      const rollingWindow = Math.max(5, Math.min(20, Math.floor(marketRows.length / 2) || 5));
+      const rolling = [];
+      for (let end = rollingWindow; end <= marketRows.length; end++) {
+        let rw = 0, rmB = 0, rkB = 0, rmL = 0, rkL = 0;
+        for (let j = end - rollingWindow; j < end; j++) {
+          const row = marketRows[j];
+          const sw = Number.isFinite(Number(row.weight)) && Number(row.weight) > 0 ? Number(row.weight) : 1;
+          const y = softOutcome(row.actual);
+          const p = clampProb(sigmoid(cal.temp * safeLogit(row.rawProb) + cal.bias));
+          const m = clampProb(Number(row.marketProb));
+          rmB += sw * Math.pow(p - y, 2); rkB += sw * Math.pow(m - y, 2);
+          rmL += sw * -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+          rkL += sw * -(y * Math.log(m) + (1 - y) * Math.log(1 - m));
+          rw += sw;
+        }
+        const rBrier = rkB > 1e-12 ? 1 - rmB / rkB : 0;
+        const rLL = rkL > 1e-12 ? 1 - rmL / rkL : 0;
+        rolling.push({ endIndex: end, sampleCount: rollingWindow, skillScore: Number((0.5 * (rBrier + rLL)).toFixed(6)) });
+      }
+      const recentSkillScore = rolling.length ? rolling[rolling.length - 1].skillScore : skillScore;
+      marketSkill = {
+        sampleCount: marketRows.length,
+        modelBrier: Number(modelBrier.toFixed(6)), marketBrier: Number(marketBrier.toFixed(6)),
+        modelLogLoss: Number(modelLL.toFixed(6)), marketLogLoss: Number(marketLL.toFixed(6)),
+        brierSkill: Number(brierSkill.toFixed(6)), logLossSkill: Number(logLossSkill.toFixed(6)),
+        skillScore: Number(skillScore.toFixed(6)),
+        rollingWindow, recentSkillScore: Number(recentSkillScore.toFixed(6)), rolling
+      };
+      if (canHoldout) {
+        const shrinkSkill = recentSkillScore;
+        marketShrinkWeight = shrinkSkill <= 0
+          ? clamp(0.15 + (-shrinkSkill) * 10, 0.15, 0.75)
+          : 0;
+      }
+    }
+    return {
+      weights, prior, temp: cal.temp, bias: cal.bias,
+      sampleCount: rows.length, fitCount: canHoldout ? fitRows.length : rows.length,
+      holdoutCount: canHoldout ? holdRows.length : 0,
+      evaluationScope: canHoldout ? "out-of-sample-chronological-holdout" : "in-sample-not-held-out",
+      passed: canHoldout,
+      metrics, inSampleMetrics,
+      marketSkill, marketWeight, marketShrinkWeight: Number(marketShrinkWeight.toFixed(4)),
+      marketSampleCount: marketRows.length,
+      splitRatio, lossMode: fit.lossMode, lambda: fit.lambda
+    };
+  }
+
   function getEmpiricalBinConfidence(prob, ratingStore) {
     const p = clampProb(prob);
     const bins = ratingStore.calibration?.probCal?.bins || [];
@@ -409,6 +633,10 @@
     fitDixonColesForSport,
     fitCalibrationTemperature,
     computeReliabilityBins,
+    fitEnsembleWeights,
+    fitMetaModel,
+    blendEnsembleComponents,
+    normalizeWeights,
     getEmpiricalBinConfidence
   };
 });

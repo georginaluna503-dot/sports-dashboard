@@ -1,3 +1,4 @@
+// @ts-check
 // sports-dashboard conservative audit patch v2
 /* ═══════════════════════════════════════════════════════════════════════
  * quant-engine.js — Core Quantitative Modeling & Portfolio Engine (UMD)
@@ -230,11 +231,22 @@
     }
     if (mod) _kellyOptModule = mod;
     if (mod && typeof mod.createKellyOptimizer === "function") {
+      let empiricalCorrelation = null;
+      const pcMod = getOptionalEngineModule("PropCorrelations", "./prop-correlations.js");
+      if (pcMod && typeof pcMod.createCrossMarketCorrelationResolver === "function") {
+        empiricalCorrelation = pcMod.createCrossMarketCorrelationResolver({
+          ratingStore,
+          canonicalPlayerKey,
+          canonicalTeamKey,
+          normalizePlayerStatKey
+        });
+      }
       _kellyOpt = mod.createKellyOptimizer({
         canonicalPlayerKey,
         canonicalTeamKey,
         projectCorrelationToPSD,
-        projectCappedSimplex
+        projectCappedSimplex,
+        empiricalCorrelation
       });
     }
     return _kellyOpt;
@@ -386,6 +398,12 @@
   function getCalibratedMarginSigma(sportCat, staticSigma) {
     return _CAL.getCalibratedMarginSigma(ratingStore.calibration, sportCat, staticSigma);
   }
+  function getActiveEnsembleWeights(sportCat = null) {
+    return _CAL.getActiveEnsembleWeights(ratingStore.calibration, sportCat);
+  }
+  function getMarketShrinkWeight(sportCat = null) {
+    return _CAL.getMarketShrinkWeight(ratingStore.calibration, sportCat);
+  }
   function calibrateProbability(rawProb, sportCat = null) {
     return _CAL.calibrateProbability(ratingStore.calibration, rawProb, sportCat);
   }
@@ -422,6 +440,8 @@
       glicko2Step,
       fitCalibrationTemperature,
       computeReliabilityBins,
+      fitMetaModel: _ML.fitMetaModel,
+      blendEnsembleComponents: _ML.blendEnsembleComponents,
       pregameSnapshots: state.pregameSnapshots || {},
       betLedger: state.betLedger || [],
       tennis: _SIM || null
@@ -779,6 +799,7 @@
     canonicalTeamKey, clamp, clampProb, findLastRestHours, fitDixonColesForSport, getCalibratedMarginSigma,
     teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus, computeRosterScratchEloDelta,
     getEloState, getEmpiricalBinConfidence, getEmpiricalWeights, getEngineVersion: () => _engineVersion,
+    getActiveEnsembleWeights, getMarketShrinkWeight,
     getGlicko2State, getLeagueScoringBaseline, getOuterBlendWeights, getPropSignalForMatchup,
     getSpforgeTeamAggAdjustment, getSportHfa, getTeamEfficiencyAdj, getTeamFeature, matchupSimCache,
     negBinPMF, normalCDF, normalizeTeamKey, parseRecordWinPct, poissonPMF, predictLightGBM, predictXGBoost,
@@ -796,6 +817,7 @@
     computePropOverUnderProb, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
     getPlayerStatProfile, getStatDispersionCV, getTeamFeature, impliedProb, isGameConcluded, mulberry32,
+    getPropCalibrationUncertainty: _PC ? _PC.getPropCalibrationUncertainty : null,
     noVigMultiWay, noVigTwoWay, normalCDF, normalizePlayerStatKey, parseAmericanOdds, probToAmerican,
     quantKellySizing, ratingStore, resolveGameTimeForProp, resolveGameTimestampForProp,
     runEnsembleSimulationForMatchup, runMcmcPropPosterior, runPropMonteCarlo, safeLogit, sampleStandardNormal,
@@ -819,6 +841,63 @@
       try { return require(modulePath); } catch (_) {}
     }
     return null;
+  }
+  function getQuantWorkerClient() {
+    if (typeof window !== "undefined" && window.QuantWorker) return window.QuantWorker;
+    if (typeof globalThis !== "undefined" && globalThis.QuantWorker) return globalThis.QuantWorker;
+    return null;
+  }
+  /**
+   * Offload heavy deterministic tasks to quant-worker.js with a local fallback.
+   * @param {string} sportCat
+   * @param {any[]} [games]
+   * @param {any} [opts]
+   */
+  async function fitDixonColesForSportAsync(sportCat, games = state.scores, opts = {}) {
+    const worker = getQuantWorkerClient();
+    if (worker && typeof worker.dixonColes === "function") return worker.dixonColes({ sportCat, games: games || [], opts: opts || {} });
+    return fitDixonColesForSport(sportCat, games, opts);
+  }
+  /**
+   * @param {any[]} [legs]
+   * @param {{trials?: number, df?: number|null, seedKey?: string}} [opts]
+   */
+  async function simulateCorrelatedPropsCopulaAsync(legs = [], opts = {}) {
+    const worker = getQuantWorkerClient();
+    if (worker && typeof worker.copula === "function") return worker.copula({ legs: legs || [], opts: opts || {} });
+    return simulateCorrelatedPropsCopula(legs, opts);
+  }
+  /**
+   * @param {any[]} [bets]
+   * @param {number|null} [maxGrossExposure]
+   * @param {number} [mult]
+   * @param {any} [options]
+   */
+  async function solvePortfolioKellyAsync(bets = [], maxGrossExposure = null, mult = state.settings.kellyMult, options = null) {
+    const worker = getQuantWorkerClient();
+    if (worker && typeof worker.portfolioKelly === "function") {
+      return worker.portfolioKelly({ bets: bets || [], maxGrossExposure, mult, options });
+    }
+    return solvePortfolioKelly(bets, maxGrossExposure, mult, options);
+  }
+  /**
+   * @param {any[]} [gamesList]
+   * @param {number} [minEdgePct]
+   * @param {any} [options]
+   */
+  async function runWalkForwardBacktestAsync(gamesList = state.scores, minEdgePct = 2.0, options = {}) {
+    const worker = getQuantWorkerClient();
+    if (worker && typeof worker.walkForwardBacktest === "function") {
+      const hostState = {
+        scores: state.scores || [], props: state.props || [], pregameSnapshots: state.pregameSnapshots || {},
+        betLedger: state.betLedger || [], settings: state.settings || {}, dataSettings: state.dataSettings || {},
+        filters: state.filters || {}, sportCat: state.sportCat || "all"
+      };
+      return worker.walkForwardBacktest({ games: gamesList || [], minEdgePct, options: options || {}, hostState });
+    }
+    const eho = getOptionalEngineModule("EspnHistoricalOdds", "./espn-historical-odds.js");
+    if (!eho || typeof eho.runEspnWalkForwardBacktest !== "function") throw new Error("EspnHistoricalOdds is unavailable");
+    return eho.runEspnWalkForwardBacktest(gamesList, minEdgePct, options);
   }
 
   const _haltonPairSamplers = new Map();
@@ -1012,6 +1091,11 @@
     getTeamFeature,
     getEmpiricalWeights,
     getActiveCalibrationParams,
+    getActiveEnsembleWeights,
+    getMarketShrinkWeight,
+    getPropCalibrationUncertainty: _PC ? _PC.getPropCalibrationUncertainty : null,
+    fitMetaModel: _ML.fitMetaModel,
+    fitEnsembleWeights: _ML.fitEnsembleWeights,
     getCalibratedMarginSigma,
     computeCalibrationGateDiagnostics: _CAL.computeCalibrationGateDiagnostics,
     shrinkMatchupTowardMarket: _CAL.shrinkMatchupTowardMarket,
@@ -1020,6 +1104,10 @@
     fitCalibrationTemperature,
     computeReliabilityBins,
     getEmpiricalBinConfidence,
+    fitDixonColesForSportAsync,
+    simulateCorrelatedPropsCopulaAsync,
+    solvePortfolioKellyAsync,
+    runWalkForwardBacktestAsync,
     runEspnCalibration,
     runEspnPropCalibration,
     calibratePropProbability,

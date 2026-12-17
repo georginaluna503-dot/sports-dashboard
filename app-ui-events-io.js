@@ -82,6 +82,52 @@
         logTerminal("EXPORT", `Exported ${games.length} historical/slate ESPN games to JSON.`);
       });
 
+      const getDataFeeds = () => (typeof window !== "undefined" ? window.DataFeeds : null);
+      const saveTextFile = (name, text, mime) => {
+        try {
+          if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+            const url = URL.createObjectURL(new Blob([text], { type: mime }));
+            const a = document.createElement("a");
+            a.href = url; a.download = name; a.click();
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 0);
+            return true;
+          }
+        } catch (_) {}
+        downloadJsonFile(name, text);
+        return true;
+      };
+      const exportClv = async (format) => {
+        const df = getDataFeeds();
+        if (!df || typeof df.exportClvArchive !== "function") { logTerminal("WARN", "CLV archive export is unavailable.", "warn"); return; }
+        try {
+          const text = await df.exportClvArchive(format);
+          const dayTag = new Date().toISOString().slice(0, 10);
+          const isNd = format === "ndjson";
+          const name = `clv-archive-${dayTag}.${isNd ? "ndjson" : "json"}`;
+          saveTextFile(name, text || (isNd ? "" : "[]"), isNd ? "application/x-ndjson" : "application/json");
+          const rows = isNd ? String(text || "").split(/\r?\n/).filter(Boolean).length : (() => { try { return JSON.parse(text || "[]").length; } catch (_) { return 0; } })();
+          logTerminal("EXPORT", `Exported ${rows} CLV archive rows (${name}).`);
+        } catch (err) { logTerminal("WARN", `CLV archive export error: ${err?.message || err}`, "warn"); }
+      };
+      document.getElementById("btnExportClvArchive")?.addEventListener("click", () => { void exportClv("json"); });
+      document.getElementById("btnExportClvArchiveNdjson")?.addEventListener("click", () => { void exportClv("ndjson"); });
+      document.getElementById("btnImportClvArchive")?.addEventListener("click", () => {
+        document.getElementById("clvArchiveFileInput")?.click();
+      });
+      document.getElementById("clvArchiveFileInput")?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const df = getDataFeeds();
+        if (!df || typeof df.importClvArchive !== "function") { logTerminal("WARN", "CLV archive import is unavailable.", "warn"); return; }
+        try {
+          const res = await df.importClvArchive(await file.text());
+          if (typeof df.flushClvArchive === "function") await df.flushClvArchive();
+          logTerminal("IMPORT", `Imported ${res.imported || 0} CLV rows (${res.skipped || 0} skipped) from ${file.name}.`);
+          renderAll();
+        } catch (err) { logTerminal("WARN", `CLV archive import error: ${err?.message || err}`, "warn"); }
+        finally { e.target.value = ""; }
+      });
+
       document.getElementById("btnExportDashboardBackup")?.addEventListener("click", () => {
         const dayTag = new Date().toISOString().slice(0, 10);
         const backup = {

@@ -975,7 +975,7 @@ describe("QuantEngine Regression Suite", () => {
     const cal = QE.runEspnCalibration({ log: false });
     assert.equal(cal.target, "home-win-or-expected-points-share");
     assert.equal(cal.evaluationScope, "out-of-sample-chronological-holdout");
-    assert.ok(cal.fitCount >= 20 && cal.holdoutCount >= 10, `Expected a 70/30 split, got fit ${cal.fitCount} / holdout ${cal.holdoutCount}`);
+    assert.ok(cal.fitCount >= 20 && cal.holdoutCount >= 10, `Expected a 60/40 split, got fit ${cal.fitCount} / holdout ${cal.holdoutCount}`);
     assert.ok(Number.isFinite(cal.brierCal) && Number.isFinite(cal.eceCal));
     assert.ok(!/OOS/.test(cal.sourceLabel), "The source label must not repeat the scope");
 

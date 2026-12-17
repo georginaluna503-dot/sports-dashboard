@@ -249,7 +249,21 @@
         ? { text: `${_gate.passed ? "PASS" : "SMALL"} (${_gate.games ?? bt.totalGames ?? 0}/${_gate.minGames ?? 200} games, ${_gate.bets ?? bt.bets ?? 0}/${_gate.minBets ?? 100} bets)${_pg && _pg.text ? `; ROI power ${_pg.passed ? "PASS" : "FAIL"} — ${_pg.text}` : ""}` }
         : _U.sampleGate(bt.bets || 0, 100, { powerGate: _pg || null });
       const _ciTxt = _ciOk ? ` · ROI 95% CI ${_ci[0] * 100 >= 0 ? "+" : ""}${(_ci[0] * 100).toFixed(1)}% to ${_ci[1] * 100 >= 0 ? "+" : ""}${(_ci[1] * 100).toFixed(1)}% (±${((_ci[1] - _ci[0]) * 50).toFixed(1)}%)` : "";
-      setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · Brier and CLV are the headline evidence · units are approximate t-based bands${_ciTxt}`);
+      const bootFmt = (arr, pct) => {
+        if (!Array.isArray(arr) || arr.length !== 2 || !arr.every(v => v !== null && v !== undefined && Number.isFinite(Number(v)))) return null;
+        const scale = pct ? 100 : 1, suffix = pct ? "%" : "";
+        const f = (v) => `${v >= 0 ? "+" : ""}${(v * scale).toFixed(2)}${suffix}`;
+        return `${f(arr[0])} to ${f(arr[1])}`;
+      };
+      const _bootParts = [];
+      const _roiBoot = bootFmt(bt.roiBootstrapCi95, true);
+      const _clvBoot = bootFmt(bt.clvBootstrapCi95, false);
+      const _sharpeBoot = bootFmt(bt.sharpeBootstrapCi95, false);
+      if (_roiBoot) _bootParts.push(`ROI ${_roiBoot}`);
+      if (_clvBoot) _bootParts.push(`CLV ${_clvBoot}`);
+      if (_sharpeBoot) _bootParts.push(`Sharpe ${_sharpeBoot}`);
+      const _bootTxt = _bootParts.length ? ` · Block-bootstrap 95% CIs: ${_bootParts.join(" · ")}${bt.bootstrapMeta ? ` (${bt.bootstrapMeta.reps} reps, block ${bt.bootstrapMeta.blockSize})` : ""}` : "";
+      setTxt("btRoiUncertainty", `Sample gate: ${_g.text} · Brier and CLV are the headline evidence · units are approximate t-based bands${_ciTxt}${_bootTxt}`);
     } else setTxt("btRoiUncertainty", "—");
     try { if (hasBt && typeof window !== "undefined" && window.AppUiResearch?.paintBacktestExtras) window.AppUiResearch.paintBacktestExtras(bt); } catch (_) {}
 

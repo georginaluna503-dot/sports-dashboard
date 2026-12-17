@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * engine-props.js — Prop Evaluation Pipeline (UMD)
  *
@@ -38,6 +39,7 @@
     getEmpiricalBinConfidence,
     getLeagueScoringBaseline,
     getPlayerStatProfile,
+    getPropCalibrationUncertainty,
     getStatDispersionCV,
     getTeamFeature,
     impliedProb,
@@ -509,17 +511,23 @@
     const zProb = (row.projection - row.line) / Math.max(0.35, row.sd);
     const phiZ = Math.exp(-0.5 * zProb * zProb) / Math.sqrt(2 * Math.PI);
     const postSd = clamp(((model.mcmcCi[1] - model.mcmcCi[0]) / (3.29 * Math.max(0.35, row.sd))) * phiZ, 0.01, 0.25) + injSdPenalty;
+    // Parameter-risk Kelly: widen posterior SD from actual out-of-sample prop
+    // sample size and calibration error when prop calibration is active.
+    const propUnc = typeof getPropCalibrationUncertainty === "function" ? getPropCalibrationUncertainty(ratingStore, p.sport) : null;
+    const posteriorSdInput = propUnc && propUnc.applied
+      ? { baseSd: Number.isFinite(postSd) ? Math.max(0.01, postSd) : 0.04, sampleSize: propUnc.sampleSize, calibrationError: propUnc.calibrationError }
+      : (Number.isFinite(postSd) ? postSd : 0.04);
     // Stale quotes shrink the effective probability before sizing (same haircut as portfolio solver).
     const staleProbHaircut = row.quoteAgeMin !== null && row.quoteAgeMin !== undefined && Number(row.quoteAgeMin) > 0
       ? Math.min(0.025, Number(row.quoteAgeMin) * 0.0004) : 0;
     const pForSizing = clampProb(chosenProb - staleProbHaircut);
     const chosenMarketProb = sideLean === "OVER" ? nvOver : clampProb(1 - nvOver);
     let { kellyPct: propKelly } = (canPrice && hasChosenPrice)
-      ? quantKellySizing(pForSizing, chosenOdds, Number.isFinite(postSd) ? postSd : 0.04, state.settings.kellyMult, chosenMarketProb)
+      ? quantKellySizing(pForSizing, chosenOdds, posteriorSdInput, state.settings.kellyMult, chosenMarketProb)
       : { kellyPct: 0 };
     const ledgerAdj = lookupLedgerAdjustment(ledgerFeedback, p.sport, [p.market, "prop"]);
     if (propKelly > 0 && (Number(ledgerAdj.edgeHaircutProb) > 0 || Number(ledgerAdj.kellyMultiplierDampener) < 1)) {
-      const adjustedKelly = adjustKellyWithLedger(propKelly, chosenProb, chosenOdds, ledgerAdj, Number.isFinite(postSd) ? postSd : 0.04, chosenMarketProb);
+      const adjustedKelly = adjustKellyWithLedger(propKelly, chosenProb, chosenOdds, ledgerAdj, posteriorSdInput, chosenMarketProb);
       if (adjustedKelly < propKelly) propKelly = adjustedKelly;
     }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; }
@@ -558,7 +566,7 @@
       pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
-      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
+      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
       nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
@@ -570,7 +578,7 @@
     const portInputs = evaluated.filter(p => p.signal !== "PASS" && p.propKelly > 0).map(p => ({
       id: p.id, gameId: p.gameId, sport: p.sport, market: p.market, player: p.player, team: p.team, type: "PROP",
       prob: p.chosenProb, odds: p.sideLean === "OVER" ? p.overOdds : p.underOdds,
-      ev: p.evPct / 100, posteriorSd: Number.isFinite(Number(p.posteriorSd)) ? Number(p.posteriorSd) : 0.04,
+      ev: p.evPct / 100, posteriorSd: p.posteriorSdInput ?? (Number.isFinite(Number(p.posteriorSd)) ? Number(p.posteriorSd) : 0.04),
       quoteAgeMin: p.quoteAgeMin,
       liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(p.propBookCount) || 1)))
     }));

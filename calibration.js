@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * calibration.js — Calibration Records, Math, Labels & KPI Rendering
  *
@@ -37,7 +38,7 @@
   const SCOPE_INFO = Object.freeze({
     [EVALUATION_SCOPES.BASELINE]: Object.freeze({ shortLabel: "Baseline", label: "Baseline", outOfSample: false }),
     [EVALUATION_SCOPES.IN_SAMPLE]: Object.freeze({ shortLabel: "In-sample", label: "In-sample", outOfSample: false }),
-    [EVALUATION_SCOPES.OUT_OF_SAMPLE]: Object.freeze({ shortLabel: "OOS", label: "Out-of-sample (70/30)", outOfSample: true })
+    [EVALUATION_SCOPES.OUT_OF_SAMPLE]: Object.freeze({ shortLabel: "OOS", label: "Out-of-sample (60/40)", outOfSample: true })
   });
 
   const TARGET_LABELS = Object.freeze({
@@ -94,6 +95,12 @@
       sourceLabel: DEFAULT_SOURCE_LABEL,
       evaluationScope: EVALUATION_SCOPES.BASELINE,
       target: CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
+      ensembleWeights: null,
+      marketWeight: null,
+      marketShrinkWeight: 0,
+      marketSkill: null,
+      mcBlendWeight: 0.35,
+      metaModel: null,
       bins: []
     };
     return { ...defaults, ...(overrides || {}) };
@@ -216,15 +223,72 @@
       const wS = nS / (nS + 15);
       const spTemp = getCalibrationTemp(spCal.temp, gTempRaw);
       const spBias = getCalibrationBias(spCal.bias, gBias);
+      const spHold = finiteCalibrationNumber(spCal.holdoutCount, 0);
       return {
         applied: true,
         temp: Number((wS * spTemp + (1 - wS) * gTempRaw).toFixed(4)),
         bias: Number((wS * spBias + (1 - wS) * gBias).toFixed(4)),
         count: nS,
+        holdoutCount: spHold > 0 ? spHold : nS,
         sport: spKey
       };
     }
-    return { applied: true, temp: Number(gTempRaw.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, sport: "global" };
+    const gHold = finiteCalibrationNumber(pc.holdoutCount, 0);
+    return { applied: true, temp: Number(gTempRaw.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, holdoutCount: gHold > 0 ? gHold : nG, sport: "global" };
+  }
+
+  function normalizeEnsembleWeights(weights, k = 3) {
+    if (!Array.isArray(weights) || weights.length < 2) return null;
+    const n = Math.max(2, Number(k) || weights.length);
+    const raw = Array.from({ length: n }, (_, i) => {
+      const v = Number(weights[i]);
+      return Number.isFinite(v) && v >= 0 ? v : NaN;
+    });
+    if (raw.some(v => !Number.isFinite(v))) return null;
+    const sum = raw.reduce((a, b) => a + b, 0);
+    if (!(sum > 0)) return null;
+    return raw.map(v => Number((v / sum).toFixed(6)));
+  }
+  function getActiveEnsembleWeights(calibration, sportCat = null) {
+    const prior = [0.45, 0.45, 0.10];
+    const sk = sportCat ? String(sportCat).toLowerCase() : null;
+    const sp = sk ? calibration?.bySport?.[sk] : null;
+    const globalRec = calibration?.probCal || null;
+    const pick = (rec, sportName) => {
+      if (!rec || !isCalibrationRecordActive(rec)) return null;
+      const w = normalizeEnsembleWeights(rec.ensembleWeights, 3);
+      if (!w) return null;
+      const shrinkRaw = Number(rec.marketShrinkWeight);
+      const mcRaw = Number(rec.mcBlendWeight);
+      return {
+        weights: w,
+        applied: true,
+        source: "out-of-sample-chronological-holdout",
+        sport: sportName,
+        marketWeight: Number.isFinite(Number(rec.marketWeight)) ? clampNum(Number(rec.marketWeight), 0.25, 0.95) : null,
+        marketShrinkWeight: Number((Number.isFinite(shrinkRaw) ? clampNum(shrinkRaw, 0, 0.75) : 0).toFixed(4)),
+        mcBlendWeight: Number((Number.isFinite(mcRaw) ? clampNum(mcRaw, 0.05, 0.95) : 0.35).toFixed(4))
+      };
+    };
+    const fromSport = sp && sp.sampleCount >= 12 ? pick(sp, sk) : null;
+    if (fromSport) return fromSport;
+    const fromGlobal = pick(globalRec, "global");
+    if (fromGlobal) return fromGlobal;
+    return { weights: prior, applied: false, source: "prior", sport: "prior", marketWeight: null, marketShrinkWeight: 0, mcBlendWeight: 0.35 };
+  }
+  function getMarketShrinkWeight(calibration, sportCat = null) {
+    const sk = sportCat ? String(sportCat).toLowerCase() : null;
+    const sp = sk ? calibration?.bySport?.[sk] : null;
+    if (sp && sp.sampleCount >= 12 && isCalibrationRecordActive(sp)) {
+      const v = Number(sp.marketShrinkWeight);
+      if (Number.isFinite(v)) return Number(clampNum(v, 0, 0.75).toFixed(4));
+    }
+    const g = calibration?.probCal;
+    if (g && isCalibrationRecordActive(g)) {
+      const v = Number(g.marketShrinkWeight);
+      if (Number.isFinite(v)) return Number(clampNum(v, 0, 0.75).toFixed(4));
+    }
+    return 0;
   }
 
   function calibrateProbability(calibration, rawProb, sportCat = null) {
@@ -752,10 +816,21 @@
       glicko2Step,
       fitCalibrationTemperature,
       computeReliabilityBins,
+      fitMetaModel = null,
+      blendEnsembleComponents = null,
+      pregameSnapshots = {},
+      betLedger = [],
       asOfTimestamp = null
     } = deps;
     const calibration = ratingStore?.calibration;
     if (!calibration) throw new Error("runEspnCalibration: ratingStore.calibration is required");
+    const ledgerByGame = new Map();
+    for (const entry of (Array.isArray(betLedger) ? betLedger : [])) {
+      if (!entry || !entry.gameId) continue;
+      const key = String(entry.gameId);
+      if (!ledgerByGame.has(key)) ledgerByGame.set(key, []);
+      ledgerByGame.get(key).push(entry);
+    }
 
     const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
     const allCompleted = dedupeGamesList(scores || []).filter(
@@ -807,9 +882,17 @@
           ? pointsShareFromWinProb(pythProb, soccerDrawEst)
           : toPointsShare(pythProb, soccerDrawEst))
         : pythProb;
-      const rawProb = clampProbability(1 / (1 + Math.exp(-(0.45 * logitProbability(eloProb) + 0.45 * logitProbability(glickoProb) + 0.10 * logitProbability(pythForCal)))));
+      const priorWeights = [0.45, 0.45, 0.10];
+      const rawProb = clampProbability(1 / (1 + Math.exp(-(priorWeights[0] * logitProbability(eloProb) + priorWeights[1] * logitProbability(glickoProb) + priorWeights[2] * logitProbability(pythForCal)))));
       const hSc = Number(g.homeScore), aSc = Number(g.awayScore);
       const actual = hSc > aSc ? 1 : (hSc < aSc ? 0 : 0.5);
+      const mkt = _pickTennisMatchOdds(g, pregameSnapshots, ledgerByGame);
+      let marketProb = mkt && Number.isFinite(Number(mkt.pMarketHome)) ? clampProbability(Number(mkt.pMarketHome)) : null;
+      if (marketProb !== null && String(sport).toLowerCase() === "soccer") {
+        marketProb = typeof pointsShareFromWinProb === "function"
+          ? pointsShareFromWinProb(marketProb, soccerDrawEst)
+          : toPointsShare(marketProb, soccerDrawEst);
+      }
       const tsMs = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
       const daysOld = Number.isFinite(tsMs) && refNowMs > 0 ? Math.max(0, (refNowMs - tsMs) / 86400000) : 0;
       const recencyW = Number.isFinite(tsMs) && refNowMs > 0
@@ -820,22 +903,40 @@
       const ptsPerElo = hfaElo > 0 ? (lgBase.homeAdv / Math.max(1, hfaElo)) : 0;
       const expectedMargin = (eloH + hfaElo - eloA) * ptsPerElo;
       marginBuckets.get(skLow).push({ margin: hSc - aSc, expected: expectedMargin });
-      samples.push({ rawProb, actual, sport, weight: recencyW });
+      samples.push({ rawProb, actual, sport, weight: recencyW, components: [eloProb, glickoProb, pythForCal], marketProb, ts: tsMs });
       const shift = 20 * (actual - eloProb);
       walkElo.set(hKey, eloH + shift); walkElo.set(aKey, eloA - shift);
       walkGlicko.set(hKey, glicko2Step(gH, gA, actual)); walkGlicko.set(aKey, glicko2Step(gA, gH, 1 - actual));
       walkStats.set(hKey, { pf: hStats.pf + hSc, pa: hStats.pa + aSc, n: hStats.n + 1 });
       walkStats.set(aKey, { pf: aStats.pf + aSc, pa: aStats.pa + hSc, n: aStats.n + 1 });
     }
+    const priorWeights = [0.45, 0.45, 0.10];
+    const meta = typeof fitMetaModel === "function"
+      ? fitMetaModel(samples, { prior: priorWeights, minSamples: 30, minFit: 20, minHoldout: 10, minMarket: 8, splitRatio: 0.6 })
+      : null;
+    const canBlend = typeof blendEnsembleComponents === "function";
+    const metaWeights = meta && Array.isArray(meta.weights) ? meta.weights : null;
+    if (metaWeights && canBlend) {
+      for (const s of samples) s.rawProb = blendEnsembleComponents(s.components, metaWeights);
+    }
     const fit = fitCalibrationTemperature(samples), metrics = computeReliabilityBins(samples, fit.temp, fit.bias, 10);
-    const splitIdx = Math.floor(samples.length * 0.7);
+    const splitIdx = Math.floor(samples.length * 0.6);
     const fitSamples = splitIdx >= 20 ? samples.slice(0, splitIdx) : [];
     const holdSamples = splitIdx >= 20 ? samples.slice(splitIdx) : [];
+    const splitPassed = samples.length >= 30 && fitSamples.length >= 20 && holdSamples.length >= 10;
     let evalMetrics = metrics, evaluationScope = EVALUATION_SCOPES.IN_SAMPLE, holdFit = null;
-    if (fitSamples.length >= 20 && holdSamples.length >= 10) {
-      holdFit = fitCalibrationTemperature(fitSamples);
-      evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
-      evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+    if (splitPassed) {
+      if (meta) {
+        if (meta.passed) {
+          holdFit = { temp: meta.temp, bias: meta.bias };
+          evalMetrics = meta.metrics;
+          evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+        }
+      } else {
+        holdFit = fitCalibrationTemperature(fitSamples);
+        evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
+        evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+      }
     }
     const evalFitForDiag = holdFit || fit;
     const evalRowsForDiag = evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples : samples;
@@ -854,42 +955,62 @@
     }
     const bySport = {};
     const sportBuckets = new Map();
-    const sportFitBuckets = new Map();
-    const sportHoldBuckets = new Map();
     const bucketPush = (map, s) => {
       const sk = String(s.sport || "other").toLowerCase();
       if (!map.has(sk)) map.set(sk, []);
       map.get(sk).push(s);
     };
     for (const s of samples) bucketPush(sportBuckets, s);
-    for (const s of fitSamples) bucketPush(sportFitBuckets, s);
-    for (const s of holdSamples) bucketPush(sportHoldBuckets, s);
-    for (const [sk, spSamples] of sportBuckets.entries()) {
-      if (spSamples.length >= 12) {
+    for (const [sk, spRawSamples] of sportBuckets.entries()) {
+      if (spRawSamples.length >= 12) {
+        const spMeta = typeof fitMetaModel === "function"
+          ? fitMetaModel(spRawSamples, { prior: priorWeights, minSamples: 20, minFit: 20, minHoldout: 10, minMarket: 8, splitRatio: 0.6 })
+          : null;
+        const spWeights = spMeta && Array.isArray(spMeta.weights) ? spMeta.weights : null;
+        const spSamples = spWeights && canBlend
+          ? spRawSamples.map(s => ({ ...s, rawProb: blendEnsembleComponents(s.components, spWeights) }))
+          : spRawSamples.map(s => ({ ...s }));
         const spFit = fitCalibrationTemperature(spSamples);
         const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
-        const spFitSamples = sportFitBuckets.get(sk) || [];
-        const spHoldSamples = sportHoldBuckets.get(sk) || [];
         let spTemp = spFit.temp, spBias = spFit.bias;
         let spEval = spMet, spScope = EVALUATION_SCOPES.IN_SAMPLE;
-        if (spFitSamples.length >= 20 && spHoldSamples.length >= 10) {
-          const spHoldFit = fitCalibrationTemperature(spFitSamples);
-          spEval = computeReliabilityBins(spHoldSamples, spHoldFit.temp, spHoldFit.bias, 10);
-          spTemp = spHoldFit.temp;
-          spBias = spHoldFit.bias;
-          spScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+        let spFitCount = spSamples.length, spHoldCount = 0, spPassed = false;
+        if (spMeta) {
+          spPassed = Boolean(spMeta.passed);
+          spScope = spPassed ? EVALUATION_SCOPES.OUT_OF_SAMPLE : EVALUATION_SCOPES.IN_SAMPLE;
+          spFitCount = spMeta.fitCount;
+          spHoldCount = spMeta.holdoutCount;
+          if (spPassed) {
+            spTemp = spMeta.temp; spBias = spMeta.bias; spEval = spMeta.metrics;
+          } else {
+            spTemp = 1.0; spBias = 0.0; spEval = spMet;
+          }
+        } else {
+          const spSplitIdx = Math.floor(spSamples.length * 0.6);
+          const spFitSamples = spSplitIdx >= 20 ? spSamples.slice(0, spSplitIdx) : [];
+          const spHoldSamples = spSplitIdx >= 20 ? spSamples.slice(spSplitIdx) : [];
+          if (spFitSamples.length >= 20 && spHoldSamples.length >= 10) {
+            const spHoldFit = fitCalibrationTemperature(spFitSamples);
+            spEval = computeReliabilityBins(spHoldSamples, spHoldFit.temp, spHoldFit.bias, 10);
+            spTemp = spHoldFit.temp; spBias = spHoldFit.bias; spScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+            spFitCount = spFitSamples.length; spHoldCount = spHoldSamples.length; spPassed = true;
+          }
         }
-        const spPassed = spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && spHoldSamples.length >= 10 && spSamples.length >= 20;
         bySport[sk] = {
           temp: spPassed ? spTemp : 1.0, bias: spPassed ? spBias : 0.0,
           tempInSample: spFit.temp, biasInSample: spFit.bias,
           brierCal: spEval.brierCal, eceCal: spEval.eceCal, logLossCal: spEval.logLossCal ?? null,
           brierInSample: spMet.brierCal, eceInSample: spMet.eceCal, logLossInSample: spMet.logLossCal ?? null,
           sampleCount: spSamples.length,
-          fitCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spFitSamples.length : spSamples.length,
-          holdoutCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spHoldSamples.length : 0,
+          fitCount: spFitCount,
+          holdoutCount: spPassed ? spHoldCount : 0,
           evaluationScope: spScope,
-          sampleGate: { minHoldout: 10, holdoutCount: spScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? spHoldSamples.length : 0, passed: spPassed }
+          ensembleWeights: spWeights || null,
+          marketWeight: spMeta && Number.isFinite(Number(spMeta.marketWeight)) ? Number(spMeta.marketWeight) : null,
+          marketShrinkWeight: spPassed && spMeta ? spMeta.marketShrinkWeight : 0,
+          marketSkill: spMeta ? spMeta.marketSkill : null,
+          mcBlendWeight: spWeights ? Number(clampNum(0.35 + 0.35 * (Number(spWeights[2]) - 0.10), 0.20, 0.50).toFixed(4)) : 0.35,
+          sampleGate: { minHoldout: 10, holdoutCount: spPassed ? spHoldCount : 0, passed: spPassed }
         };
       }
     }
@@ -908,20 +1029,31 @@
     calibration.bySport = bySport;
     calibration.sigmaBySport = sigmaBySport;
     const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
-    const gatePassed = evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30;
+    const gatePassed = meta
+      ? (meta.passed && evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE)
+      : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30);
     const probCalTemp = gatePassed && holdFit ? holdFit.temp : 1.0;
     const probCalBias = gatePassed && holdFit ? holdFit.bias : 0.0;
     calibration.probCal = createProbCalRecord({
       evaluationScope,
       target: CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
-      sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0, passed: gatePassed, uncertainty: uncertaintyDiag },
+      sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: meta ? meta.holdoutCount : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0), passed: gatePassed, uncertainty: uncertaintyDiag },
       temp: probCalTemp, bias: probCalBias,
       tempInSample: fit.temp, biasInSample: fit.bias,
       brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal, logLossCal: evalMetrics.logLossCal ?? null,
       brierInSample: metrics.brierCal, eceInSample: metrics.eceCal, logLossInSample: metrics.logLossCal ?? null,
       sampleCount: samples.length, espnCount, sourceLabel,
-      fitCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? fitSamples.length : samples.length,
-      holdoutCount: evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0,
+      fitCount: meta ? meta.fitCount : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? fitSamples.length : samples.length),
+      holdoutCount: meta ? meta.holdoutCount : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0),
+      ensembleWeights: metaWeights,
+      marketWeight: meta && Number.isFinite(Number(meta.marketWeight)) ? Number(meta.marketWeight) : null,
+      marketShrinkWeight: gatePassed && meta ? meta.marketShrinkWeight : 0,
+      marketSkill: meta ? meta.marketSkill : null,
+      mcBlendWeight: metaWeights ? Number(clampNum(0.35 + 0.35 * (Number(metaWeights[2]) - 0.10), 0.20, 0.50).toFixed(4)) : 0.35,
+      metaModel: meta ? {
+        lossMode: meta.lossMode, lambda: meta.lambda, splitRatio: meta.splitRatio,
+        marketSampleCount: meta.marketSampleCount, prior: priorWeights
+      } : null,
       bins: evalMetrics.bins
     });
     return { probCal: calibration.probCal, changed: true };
@@ -945,6 +1077,8 @@
     renderCalibrationKpis,
     isCalibrationRecordActive,
     getActiveCalibrationParams,
+    getActiveEnsembleWeights,
+    getMarketShrinkWeight,
     calibrateProbability,
     getCalibratedMarginSigma,
     computeCalibrationGateDiagnostics,

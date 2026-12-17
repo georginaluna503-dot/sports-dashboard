@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * app-ui.js — Dashboard Composition Root
  *
@@ -292,5 +293,6 @@
   }
   window.AppUiResearch?.init({ renderAll, logTerminal, downloadJsonFile, saveDataCache });
   window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });
+  window.QuantWorkerClient?.init({ getQE: () => QE, getEHO: () => EHO });
   initDashboardData(false);
 })();

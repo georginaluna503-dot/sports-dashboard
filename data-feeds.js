@@ -1,3 +1,4 @@
+// @ts-check
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(root);
@@ -1137,6 +1138,7 @@
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
       flushPendingIdbWrite();
+      try { flushClvArchive(); } catch (_) {}
       try {
         if (_host.oddsArchive && typeof _host.oddsArchive.flushArchive === "function") _host.oddsArchive.flushArchive();
       } catch (_) {}
@@ -1500,7 +1502,7 @@
       }
       snap.clv = computeSnapshotClv(snap);
       recorded++;
-      try { recordPointInTimeOddsSnapshot(g, nowMs).catch(() => {}); } catch (_) {}
+      try { recordPointInTimeOddsSnapshot(g, nowMs, { frozen, source: "ESPN Live Poll" }).catch(() => {}); } catch (_) {}
     }
     const snapEntries = Object.entries(state.pregameSnapshots);
     if (snapEntries.length > 400) {
@@ -1575,7 +1577,12 @@
    * 9. POINT-IN-TIME IDB SNAPSHOT STORE & RICH SUMMARY HARVEST
    * ─────────────────────────────────────────────────────────────── */
   const PIT_DB_NAME = "sports_dashboard_pit_v1";
-  const PIT_DB_VERSION = 1;
+  const PIT_DB_VERSION = 2;
+  const CLV_ARCHIVE_STORE = "clv_archive";
+  const CLV_ARCHIVE_MEMORY = [];
+  const CLV_ARCHIVE_MEMORY_IDS = new Set();
+  const CLV_ARCHIVE_MEMORY_MAX = 5000;
+  let _clvArchiveWriteChain = Promise.resolve(true);
   const PIT_MEMORY_FALLBACK = [];
   const PIT_SUMMARY_MEMORY = new Map();
   let _pitDbConn = null;
@@ -1597,7 +1604,15 @@
           }
           if (!db.objectStoreNames.contains("summary_metrics")) {
             const sStore = db.createObjectStore("summary_metrics", { keyPath: "eventId" });
-            sStore.createIndex("by_sport", "sport", { unique: false });
+            if (typeof sStore.createIndex === "function") sStore.createIndex("by_sport", "sport", { unique: false });
+          }
+          if (!db.objectStoreNames.contains(CLV_ARCHIVE_STORE)) {
+            const cStore = db.createObjectStore(CLV_ARCHIVE_STORE, { keyPath: "archiveId" });
+            if (typeof cStore.createIndex === "function") {
+              cStore.createIndex("by_event", "eventId", { unique: false });
+              cStore.createIndex("by_event_provider", ["eventId", "providerId"], { unique: false });
+              cStore.createIndex("by_event_time", ["eventId", "capturedAtMs"], { unique: false });
+            }
           }
         };
         req.onsuccess = (ev) => {
@@ -1617,6 +1632,204 @@
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
+  }
+
+  function clvArchiveId(row) {
+    return `${row.eventId}|${row.providerId}|${row.capturedAtMs}|${row.kind}`;
+  }
+  function normalizeClvArchiveRow(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const eventId = String(raw.eventId ?? "").trim();
+    const providerId = String(raw.providerId ?? raw.bookId ?? raw.providerName ?? "consensus").trim() || "consensus";
+    const capturedAtMs = finiteOpt(raw.capturedAtMs ?? raw.ts ?? raw.timestamp);
+    if (!eventId || capturedAtMs === null) return null;
+    const kind = String(raw.kind || (raw.frozen ? "close" : "tick")).toLowerCase() === "close" ? "close" : "tick";
+    const row = {
+      archiveId: String(raw.archiveId || ""),
+      eventId,
+      providerId,
+      providerName: String(raw.providerName || raw.bookName || providerId),
+      sport: String(raw.sport || "unknown"),
+      league: String(raw.league || ""),
+      matchup: String(raw.matchup || ""),
+      capturedAtMs,
+      kickoffMs: finiteOpt(raw.kickoffMs),
+      kind,
+      frozen: kind === "close" || raw.frozen === true,
+      isPreMatch: raw.isPreMatch !== false,
+      source: String(raw.source || "ESPN Live Poll"),
+      homeMl: finiteOpt(raw.homeMl),
+      awayMl: finiteOpt(raw.awayMl),
+      spread: finiteOpt(raw.spread),
+      total: finiteOpt(raw.total)
+    };
+    if (!row.archiveId) row.archiveId = clvArchiveId(row);
+    return row;
+  }
+  function rememberClvArchiveRow(row) {
+    if (!row || !row.archiveId || CLV_ARCHIVE_MEMORY_IDS.has(row.archiveId)) return false;
+    CLV_ARCHIVE_MEMORY.push(row);
+    CLV_ARCHIVE_MEMORY_IDS.add(row.archiveId);
+    while (CLV_ARCHIVE_MEMORY.length > CLV_ARCHIVE_MEMORY_MAX) {
+      const old = CLV_ARCHIVE_MEMORY.shift();
+      if (old) CLV_ARCHIVE_MEMORY_IDS.delete(old.archiveId);
+    }
+    return true;
+  }
+  function appendClvArchiveRows(rows) {
+    const unique = [];
+    const seen = new Set();
+    for (const raw of (Array.isArray(rows) ? rows : [])) {
+      const row = normalizeClvArchiveRow(raw);
+      if (!row || seen.has(row.archiveId)) continue;
+      seen.add(row.archiveId);
+      unique.push(row);
+      rememberClvArchiveRow(row);
+    }
+    if (!unique.length) return Promise.resolve(0);
+    _clvArchiveWriteChain = _clvArchiveWriteChain.then(async () => {
+      const db = await openPitDatabase();
+      if (!db) return unique.length;
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction([CLV_ARCHIVE_STORE], "readwrite");
+          const store = tx.objectStore(CLV_ARCHIVE_STORE);
+          for (const row of unique) store.put(row);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch (_) { resolve(); }
+      });
+      return unique.length;
+    }).catch(() => 0);
+    return _clvArchiveWriteChain;
+  }
+  function flushClvArchive() {
+    return _clvArchiveWriteChain.then(() => true).catch(() => false);
+  }
+  async function getClvArchiveRows(filter = {}) {
+    await flushClvArchive();
+    const f = filter && typeof filter === "object" ? filter : {};
+    const db = await openPitDatabase();
+    let rows = [];
+    if (db) {
+      rows = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction([CLV_ARCHIVE_STORE], "readonly");
+          const store = tx.objectStore(CLV_ARCHIVE_STORE);
+          const req = typeof store.getAll === "function" ? store.getAll() : null;
+          if (!req) { resolve([]); return; }
+          req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+          req.onerror = () => resolve([]);
+        } catch (_) { resolve([]); }
+      });
+    }
+    const byId = new Map();
+    for (const raw of [...rows, ...CLV_ARCHIVE_MEMORY]) {
+      const row = normalizeClvArchiveRow(raw);
+      if (row) byId.set(row.archiveId, row);
+    }
+    const eventId = f.eventId !== undefined && f.eventId !== null && f.eventId !== "" ? String(f.eventId) : null;
+    const providerId = f.providerId !== undefined && f.providerId !== null && f.providerId !== "" ? String(f.providerId) : null;
+    const kind = f.kind ? String(f.kind).toLowerCase() : null;
+    return Array.from(byId.values())
+      .filter(r => (!eventId || r.eventId === eventId) && (!providerId || r.providerId === providerId) && (!kind || r.kind === kind))
+      .sort((a, b) => a.capturedAtMs - b.capturedAtMs || String(a.archiveId).localeCompare(String(b.archiveId)));
+  }
+  async function exportClvArchive(format = "json") {
+    const rows = await getClvArchiveRows();
+    if (String(format || "json").toLowerCase() === "ndjson") {
+      return rows.map(r => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "");
+    }
+    return JSON.stringify(rows);
+  }
+  async function importClvArchive(text) {
+    const rawText = String(text ?? "").trim();
+    if (!rawText) return { imported: 0, skipped: 0, total: 0 };
+    let parsed = [];
+    let total = 0;
+    try {
+      const json = JSON.parse(rawText);
+      parsed = Array.isArray(json) ? json : (json && Array.isArray(json.rows) ? json.rows : []);
+      total = parsed.length;
+    } catch (_) {
+      const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      total = lines.length;
+      for (const line of lines) {
+        try {
+          const row = JSON.parse(line);
+          if (row && typeof row === "object") parsed.push(row);
+        } catch (_) {}
+      }
+    }
+    const unique = [];
+    const seen = new Set();
+    for (const raw of parsed) {
+      const row = normalizeClvArchiveRow(raw);
+      if (!row || seen.has(row.archiveId)) continue;
+      seen.add(row.archiveId);
+      unique.push(row);
+    }
+    if (unique.length) await appendClvArchiveRows(unique);
+    return { imported: unique.length, skipped: Math.max(0, total - unique.length), total };
+  }
+  function buildClvArchiveRows(eventObj, nowMs = Date.now(), options = {}) {
+    if (!eventObj || !eventObj.id) return [];
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const kickoffRaw = Number(eventObj.startTimestamp);
+    const kickoffMs = Number.isFinite(kickoffRaw) && kickoffRaw > 0
+      ? kickoffRaw
+      : (typeof eventObj.startTimestamp === "string" && Number.isFinite(Date.parse(eventObj.startTimestamp))
+        ? Date.parse(eventObj.startTimestamp)
+        : (eventObj.date && Number.isFinite(Date.parse(eventObj.date)) ? Date.parse(eventObj.date) : null));
+    const statusState = String(eventObj.statusState || "").toLowerCase();
+    const statusTxt = String(eventObj.status || "").toLowerCase();
+    const concluded = Boolean(eventObj.completed) || statusState === "post" || /\b(final|completed|full time)\b/.test(statusTxt);
+    const live = statusState === "in" || /\b(live|in progress|halftime|1st half|2nd half|ot)\b/.test(statusTxt);
+    const isPreMatch = !concluded && !live && (Number.isFinite(kickoffMs) ? now < kickoffMs : true);
+    const explicitClose = finiteOpt(eventObj.closeHomeMl) !== null || finiteOpt(eventObj.closeAwayMl) !== null || finiteOpt(eventObj.closeSpread) !== null || finiteOpt(eventObj.closeTotal) !== null;
+    const frozen = options.frozen === true || eventObj.frozen === true || concluded || explicitClose;
+    if (!frozen && !isPreMatch) return [];
+    const books = Array.isArray(eventObj.allOdds) && eventObj.allOdds.length ? eventObj.allOdds : [null];
+    const eventSource = String(options.source || eventObj.source || "ESPN Live Poll");
+    const rows = [];
+    for (const b of books) {
+      const book = b && typeof b === "object" ? b : {};
+      const providerId = String(book.providerId ?? book.provider?.id ?? book.bookId ?? book.providerName ?? book.provider?.name ?? book.book ?? "consensus").trim() || "consensus";
+      const providerName = String(book.providerName ?? book.provider?.name ?? book.name ?? providerId);
+      const pick = (keys) => {
+        for (const k of keys) {
+          let v = book;
+          for (const part of String(k).split(".")) v = v && typeof v === "object" ? v[part] : undefined;
+          const n = finiteOpt(v);
+          if (n !== null) return n;
+        }
+        return null;
+      };
+      const curHome = pick(["homeMl", "homeOdds", "homeTeamOdds.moneyLine"]);
+      const curAway = pick(["awayMl", "awayOdds", "awayTeamOdds.moneyLine"]);
+      const curSpread = pick(["spread", "homeSpread", "homeTeamOdds.spread", "homeTeamOdds.pointSpread.line"]);
+      const curTotal = pick(["overUnder", "total", "overUnderOdds.line"]);
+      const closeHome = pick(["closeHomeMl", "closeHomeOdds"]) ?? finiteOpt(eventObj.closeHomeMl) ?? curHome;
+      const closeAway = pick(["closeAwayMl", "closeAwayOdds"]) ?? finiteOpt(eventObj.closeAwayMl) ?? curAway;
+      const closeSpread = pick(["closeSpread", "closeHomeSpread"]) ?? finiteOpt(eventObj.closeSpread) ?? curSpread;
+      const closeTotal = pick(["closeTotal", "closeOverUnder"]) ?? finiteOpt(eventObj.closeTotal) ?? curTotal;
+      const homeMl = frozen ? closeHome : curHome;
+      const awayMl = frozen ? closeAway : curAway;
+      const spread = frozen ? closeSpread : curSpread;
+      const total = frozen ? closeTotal : curTotal;
+      if (homeMl === null && awayMl === null && spread === null && total === null) continue;
+      const kind = frozen ? "close" : "tick";
+      const row = normalizeClvArchiveRow({
+        eventId: String(eventObj.id), providerId, providerName,
+        sport: eventObj.sport || eventObj.league || "unknown", league: eventObj.league || "",
+        matchup: (eventObj.awayFull || eventObj.away || eventObj.homeFull || eventObj.home) ? `${eventObj.awayFull || eventObj.away || "AWAY"} @ ${eventObj.homeFull || eventObj.home || "HOME"}` : "",
+        capturedAtMs: now, kickoffMs, kind, frozen: kind === "close", isPreMatch,
+        source: String(book.source || eventSource), homeMl, awayMl, spread, total
+      });
+      if (row) rows.push(row);
+    }
+    return rows;
   }
 
   function resolveEventConsensusHotPath(eventObj) {
@@ -1646,7 +1859,7 @@
     };
   }
 
-  async function recordPointInTimeOddsSnapshot(eventObj, nowMs = Date.now()) {
+  async function recordPointInTimeOddsSnapshot(eventObj, nowMs = Date.now(), options = {}) {
     if (!eventObj || !eventObj.id) return null;
     const consensusView = resolveEventConsensusHotPath(eventObj);
     const consensus = consensusView.consensus;
@@ -1696,6 +1909,8 @@
       PIT_MEMORY_FALLBACK.push(snapshot);
       if (PIT_MEMORY_FALLBACK.length > 2500) PIT_MEMORY_FALLBACK.shift();
     }
+    const archiveRows = buildClvArchiveRows(eventObj, now, options);
+    if (archiveRows.length) { try { await appendClvArchiveRows(archiveRows); } catch (_) {} }
     const db = await openPitDatabase();
     if (!db) return snapshot;
     return new Promise((resolve) => {
@@ -2014,7 +2229,11 @@
       extractAdvancedSummaryFeatures,
       recordSummaryMetrics,
       getSummaryMetrics,
-      hydrateSummaryMetrics
+      hydrateSummaryMetrics,
+      getClvArchiveRows,
+      exportClvArchive,
+      importClvArchive,
+      flushClvArchive
     };
   }
 
@@ -2026,6 +2245,10 @@
     recordSummaryMetrics,
     getSummaryMetrics,
     hydrateSummaryMetrics,
+    getClvArchiveRows,
+    exportClvArchive,
+    importClvArchive,
+    flushClvArchive,
     recordClientOddsSnapshots,
     computeSnapshotClv,
     getClientClvSummary,

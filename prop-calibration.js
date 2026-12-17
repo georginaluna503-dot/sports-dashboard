@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * prop-calibration.js — Empirical Prop Copula & Held-Out Prop Calibration
  *
@@ -246,6 +247,7 @@
           sampleCount: spSamples.length,
           fitCount: spHoldout ? spFitSamples.length : spSamples.length,
           holdoutCount: spHoldout ? spEvalSamples.length : 0,
+          calibrationError: Number.isFinite(Number(spMet.eceCal)) ? Number(spMet.eceCal) : 0.05,
           evaluationScope: spHoldout ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
           sampleGate: { minTotal: 20, minFit: 1, minHoldoutEval: 10, totalCount: spSamples.length, fitCount: spHoldout ? spFitSamples.length : spSamples.length, holdoutCount: spHoldout ? spEvalSamples.length : 0, holdoutEvaluated: spHoldout ? spEvalSamples.length : 0, heldOut: spHoldout ? spEvalSamples.length : 0, passed: spPassed }
         };
@@ -259,6 +261,7 @@
       sampleCount: samples.length,
       fitCount: useHoldout ? fitSamples.length : samples.length,
       holdoutCount: useHoldout ? evalSamples.length : 0,
+      calibrationError: Number.isFinite(Number(metrics.eceCal)) ? Number(metrics.eceCal) : 0.05,
       sourceLabel: `Held-Out Props (${useHoldout ? evalSamples.length : 0} eval · ${useHoldout ? fitSamples.length : samples.length} fit · ${samples.length} total)`,
       evaluationScope: gatePassed ? "out-of-sample-per-player-chronological-holdout" : "in-sample-not-held-out",
       sampleGate: {
@@ -290,6 +293,19 @@
     return clampProb(1 / (1 + Math.exp(-(active.temp * safeLogit(p) + active.bias))));
   }
 
+  // Parameter-risk metadata for Kelly sizing. Thin or miscalibrated prop
+  // samples return a wider posterior SD through EngineBettingMath.resolvePosteriorSd.
+  function getPropCalibrationUncertainty(ratingStore, sportCat = null) {
+    const propCal = ratingStore?.calibration?.propCal;
+    const activeRec = (rec) => Boolean(rec && rec.sampleGate && rec.sampleGate.passed === true && /out-of-sample/.test(String(rec.evaluationScope || "")));
+    const sk = sportCat ? String(sportCat).toLowerCase() : null;
+    const sp = sk ? ratingStore?.calibration?.propBySport?.[sk] : null;
+    const rec = (sp && sp.sampleCount >= 20 && activeRec(sp)) ? sp : (propCal && activeRec(propCal) ? propCal : null);
+    const sampleSize = rec ? Math.max(0, Number(rec.holdoutCount || rec.sampleCount || 0)) : 0;
+    const ece = rec && Number.isFinite(Number(rec.calibrationError)) ? Number(rec.calibrationError) : (rec && Number.isFinite(Number(rec.eceCal)) ? Number(rec.eceCal) : (rec ? 0.05 : 0.12));
+    return { sampleSize, calibrationError: ece, baseSd: 0.04, applied: Boolean(rec), sport: rec && rec === sp ? sk : "global" };
+  }
+
   if (typeof globalThis !== "undefined") {
     globalThis.EmpiricalPropCorrelation = { computeEmpiricalPropCorrelation };
   }
@@ -297,6 +313,7 @@
     estimateEmpiricalLegCorrelation,
     computeEmpiricalPropCorrelation,
     runEspnPropCalibration,
-    calibratePropProbability
+    calibratePropProbability,
+    getPropCalibrationUncertainty
   };
 });

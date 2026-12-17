@@ -1041,6 +1041,10 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 </select>
                 <button id="btnSyncEspnArchive" type="button" class="rounded-full bg-[#A8C7FA] px-4 py-1.5 text-xs font-semibold text-[#062E6F] transition hover:bg-sky-300 disabled:opacity-50">Sync ESPN Archive</button>
                 <button id="btnExportOddsArchive" type="button" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25">Export Archive</button>
+                <button id="btnExportClvArchive" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25">Export CLV JSON</button>
+                <button id="btnExportClvArchiveNdjson" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25">Export CLV NDJSON</button>
+                <button id="btnImportClvArchive" type="button" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25">Import CLV</button>
+                <input id="clvArchiveFileInput" type="file" accept=".json,.ndjson,.jsonl,application/json,application/x-ndjson" class="hidden" aria-label="Import CLV archive file" />
               </div>
             </div>
             <div id="archiveSyncStatus" class="text-[11px] text-slate-400" role="status">Archive idle. Live polls append quotes automatically; use Sync ESPN Archive for historical ESPN backfill.</div>
@@ -1827,6 +1831,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 <script src="./market-integrity.js?v=1.25.0"></script>
 <script src="./engine-evaluation.js?v=1.25.0"></script>
 <script src="./quant-engine.js?v=1.25.0"></script>
+<script src="./quant-worker-client.js?v=1.25.0"></script>
 <script src="./espn-historical-odds.js?v=1.25.0"></script>
 <script src="./data-feeds.js?v=1.25.0"></script>
 <script src="./odds-archive.js?v=1.25.0"></script>

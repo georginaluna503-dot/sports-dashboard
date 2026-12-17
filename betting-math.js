@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * betting-math.js — Odds, De-Vig, EV, Kelly & Correlation Matrix Math (UMD)
  *
@@ -83,11 +84,27 @@
     const wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
   }
+  // Resolve posterior uncertainty from a plain SD (backward compatible) or from
+  // out-of-sample evidence: thin samples and high calibration error widen the SD.
+  function resolvePosteriorSd(posteriorSd = 0.04) {
+    if (posteriorSd && typeof posteriorSd === "object" && !Array.isArray(posteriorSd)) {
+      const baseRaw = Number(posteriorSd.baseSd);
+      const base = Number.isFinite(baseRaw) ? clamp(baseRaw, 0, 0.35) : 0.04;
+      const nRaw = Number(posteriorSd.sampleSize);
+      const n = Number.isFinite(nRaw) && nRaw > 0 ? nRaw : 0;
+      const calRaw = Number(posteriorSd.calibrationError);
+      const cal = Number.isFinite(calRaw) && calRaw >= 0 ? clamp(calRaw, 0, 0.25) : 0;
+      const sampleFactor = n > 0 ? Math.sqrt(1 + 20 / n) : 2.5;
+      const calFactor = 1 + cal * 4;
+      return clamp(base * sampleFactor * calFactor, 0, 0.35);
+    }
+    const sdRaw = Number(posteriorSd);
+    return Number.isFinite(sdRaw) ? clamp(sdRaw, 0, 0.35) : 0.04;
+  }
   // Shrink the model probability toward the market in proportion to model uncertainty.
   function shrinkProbabilityTowardMarket(prob, marketProb, posteriorSd = 0.04) {
     const p = clampProb(prob);
-    const sdRaw = Number(posteriorSd);
-    const sd = Number.isFinite(sdRaw) ? clamp(sdRaw, 0, 0.35) : 0.04;
+    const sd = resolvePosteriorSd(posteriorSd);
     const market = Number.isFinite(Number(marketProb)) && Number(marketProb) > 0 && Number(marketProb) < 1 ? clampProb(Number(marketProb)) : p;
     // Shrink toward the market in proportion to posterior uncertainty, then
     // size on that shrunk probability (no double penalty).
@@ -383,6 +400,7 @@
     noVigTwoWay,
     shinNoVig,
     blendLogitProbability,
+    resolvePosteriorSd,
     shrinkProbabilityTowardMarket,
     toPointsShare,
     expectedValue,

@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * prop-correlations.js — Empirical Prop Correlations (UMD)
  *
@@ -224,6 +225,73 @@
     return fallback;
   }
 
+  /**
+   * Generic cross-market empirical correlation for same-game legs (props,
+   * spreads, totals, team totals). Uses explicit seriesForLeg, playerStats
+   * keyedVals, or teamStats/teamEfficiency keyedVals, then shrinks toward the
+   * structural prior with n / (n + kappa).
+   */
+  function estimateCrossMarketCorrelation(a, b, deps = {}) {
+    const priorRaw = finite(deps.structuralPrior ?? deps.priorRho);
+    const prior = priorRaw === null ? 0 : Math.max(-0.95, Math.min(0.95, priorRaw));
+    const minShared = Math.max(3, Math.floor(finite(deps.minSharedGames ?? deps.minOverlap) ?? DEFAULT_MIN_OVERLAP));
+    const kappaRaw = finite(deps.shrinkageK ?? deps.shrink);
+    const kappa = Math.max(0, kappaRaw === null ? DEFAULT_SHRINK : kappaRaw);
+    const fallback = (nShared, source) => ({ rho: prior, empirical: false, nShared, source, rawRho: null });
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return fallback(0, "invalid_legs");
+    const seriesFor = typeof deps.seriesForLeg === "function" ? deps.seriesForLeg : null;
+    let seriesA = seriesFor ? seriesFor(a) : null;
+    let seriesB = seriesFor ? seriesFor(b) : null;
+    const ratingStore = deps.ratingStore || null;
+    const normKey = (v) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    if ((!seriesA || !seriesB) && ratingStore?.playerStats) {
+      const lookupPlayer = (leg) => {
+        if (!leg.player) return null;
+        const sport = String(leg.sport || "other").toLowerCase();
+        const pk = typeof deps.canonicalPlayerKey === "function" ? deps.canonicalPlayerKey(leg.player) : normKey(leg.player);
+        const ent = ratingStore.playerStats.get(`${sport}|${pk}`) || ratingStore.playerStats.get(pk);
+        const rawMk = leg.market || leg.stat || leg.statType || "";
+        const mk = typeof deps.normalizePlayerStatKey === "function" ? deps.normalizePlayerStatKey(rawMk, sport) : normKey(rawMk);
+        const st = ent?.stats?.[mk] || ent?.stats?.[rawMk] || null;
+        return st?.keyedVals || st?.keyedValues || st?.byGame || null;
+      };
+      if (!seriesA) seriesA = lookupPlayer(a);
+      if (!seriesB) seriesB = lookupPlayer(b);
+    }
+    if ((!seriesA || !seriesB) && ratingStore) {
+      const lookupTeam = (leg) => {
+        if (!leg.team || leg.player) return null;
+        const sport = String(leg.sport || "other").toLowerCase();
+        const tk = typeof deps.canonicalTeamKey === "function" ? deps.canonicalTeamKey(leg.team) : normKey(leg.team);
+        const rawMk = leg.market || leg.stat || leg.statType || "";
+        const mk = normKey(rawMk);
+        for (const map of [ratingStore.teamStats, ratingStore.teamEfficiency]) {
+          if (!map || typeof map.get !== "function") continue;
+          const ent = map.get(`${sport}|${tk}`) || map.get(tk);
+          const series = ent?.keyedVals?.[mk] || ent?.keyedVals?.[rawMk] || ent?.series?.[mk] || null;
+          if (series) return series;
+        }
+        return null;
+      };
+      if (!seriesA) seriesA = lookupTeam(a);
+      if (!seriesB) seriesB = lookupTeam(b);
+    }
+    if (!seriesA || !seriesB) return fallback(0, "no_series");
+    const ov = overlapPairs(seriesA, seriesB, minShared);
+    if (!ov) return fallback(0, "insufficient_overlap");
+    const r = pearson(ov.xs, ov.ys);
+    if (r === null) return fallback(ov.n, "degenerate_variance");
+    const w = ov.n / (ov.n + kappa);
+    return {
+      rho: Math.max(-0.95, Math.min(0.95, w * r + (1 - w) * prior)),
+      empirical: true, nShared: ov.n, rawRho: r, source: "keyedVals"
+    };
+  }
+
+  function createCrossMarketCorrelationResolver(deps = {}) {
+    return (a, b, opts = {}) => estimateCrossMarketCorrelation(a, b, { ...deps, ...opts });
+  }
+
   function correlationMatrix(markets, table, opts = {}) {
     const list = (Array.isArray(markets) ? markets : []).map(m => normMarket(m)).filter(Boolean);
     const unique = [...new Set(list)];
@@ -253,6 +321,7 @@
 
   return Object.freeze({
     estimateFromPlayerStats, estimateFromProps, estimatePropCorrelations,
+    estimateCrossMarketCorrelation, createCrossMarketCorrelationResolver,
     getPairCorrelation, correlationMatrix, pairKey, normMarket
   });
 });

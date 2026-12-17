@@ -61,9 +61,41 @@ the dashboard already reads:
 - Rating seeding: chronological seeding builds prior team features from
   same-sport past games in one pass, instead of rescanning all past games for
   each game.
+- Meta-learning: `fitEnsembleWeights` fits regularized log-loss/Brier-optimal
+  ensemble weights (softmax logit weights, L2 toward the prior). `fitMetaModel`
+  uses a chronological 60/40 split, fits weights plus temperature/bias on the
+  training slice, scores the holdout against the de-vigged market, and records a
+  rolling market skill score. When a sport underperforms the market, its active
+  record stores a `marketShrinkWeight` that increases the market weight in game
+  totals, analytic/Monte-Carlo blends, and outer matchup blends. Inactive or
+  in-sample records never change production weights.
+- Domain box-score features: basketball team box scores derive pace/possessions,
+  ORtg/DRtg, eFG%, TOV%, ORB%, and FTR. Football, soccer, and hockey derive
+  regression-to-the-mean proxies (yards per play/point, expected turnovers and
+  turnover luck, shot and shot-attempt shares, shooting/save percentages, PDO,
+  possession, faceoffs, pass accuracy). Player box scores derive two-stage
+  volume and rate stats (points per minute/per 36, usage proxy, yards per target,
+  catch rate, yards per carry/attempt, opportunity rate, goals per shot, per-90
+  rates). `getTeamEfficiencyAdj` applies bounded adjustments from these fields.
 - Kelly sizing: fractional Kelly with portfolio correlation and exposure cap.
   Quote age haircuts reduce expected edge; prop book count scales liquidity and
   the position cap. Both fields are passed from live matchup and prop rows.
+  Parameter-risk Kelly derives posterior SD from out-of-sample sample size and
+  calibration error for thin-sample leagues; numeric SD inputs stay compatible.
+  Cross-market correlation extends keyedVals shrinkage to spreads, totals, team
+  totals, and props with a structural-prior fallback. Matchup backtests include
+  deterministic moving-block bootstrap 95% CIs for ROI, CLV, and Sharpe.
+- Durable CLV archive: IndexedDB schema v2 adds an append-only `clv_archive`
+  store keyed by event/provider/capture time/kind with frozen closing lines and
+  no 1,500-row truncation. JSON and NDJSON export/import are available from the
+  Local Odds Archive panel.
+- Web Worker: `quant-worker.js` runs Dixon-Coles fits, Student-t copula trials,
+  portfolio Kelly, and walk-forward backtests off the main thread through
+  `quant-worker-client.js`, with a local fallback when Workers are unavailable.
+- Rate limits: ESPN fetches use per-endpoint throttling, exponential backoff
+  with jitter, `Retry-After`, and a 429/503 circuit breaker. Changed JavaScript
+  modules use `// @ts-check` and JSDoc; `jsconfig.json` enables editor/CI
+  checking for the worker modules with no build step.
 - Simulators: footballsim applies Dixon-Coles low-score weights with fixed model
   goal rates and late-game possession urgency; fbsimcore, basket-simulation,
   ZenGM (basketball, football, baseball, hockey, soccer), and the game Monte
@@ -104,10 +136,10 @@ the dashboard already reads:
 
 ## Evaluation protocol and gates
 
-- Matchup calibration: chronological 70/30 split when at least 20 fit games and
-  10 holdout games exist. Records are labelled `out-of-sample-chronological-holdout`
-  or `in-sample-not-held-out`. Production uses the holdout temperature when the
-  gate passes. Recency weights use the sample's latest timestamp (or
+- Matchup calibration: chronological 60/40 split when at least 20 fit games and
+  10 holdout games exist (minimum 30 total). Records are labelled `out-of-sample-chronological-holdout`
+  or `in-sample-not-held-out`. Production uses the holdout weights, temperature,
+  bias, and market shrink only when the gate passes. Recency weights use the sample's latest timestamp (or
   `asOfTimestamp`) so historical runs are deterministic and leak-free. Paired
   holdout Brier error uncertainty (SE, 95% CI, t-stat, 80%-power MDE) is
   attached to `sampleGate.uncertainty` as a diagnostic and does not relax or

@@ -1,0 +1,143 @@
+// @ts-check
+/* ═══════════════════════════════════════════════════════════════════════
+ * quant-worker-client.js — Main-Thread Client for quant-worker.js
+ *
+ * Developer Notes:
+ * - Uses a same-origin Web Worker when available and falls back to a local
+ *   synchronous call when Workers are blocked (tests, older browsers).
+ * - Never throws on bootstrap; callers get a rejected Promise or local result.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root) {
+  "use strict";
+
+  const DEFAULT_WORKER_URL = "./quant-worker.js?v=1.25.0";
+
+  /**
+   * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any }} [deps]
+   */
+  function createQuantWorkerClient(deps = {}) {
+    const WorkerCtor = deps.Worker || (root && root.Worker) || null;
+    const workerUrl = deps.workerUrl || DEFAULT_WORKER_URL;
+    const getQE = typeof deps.getQE === "function" ? deps.getQE : () => (root && root.QuantEngine) || null;
+    const getEHO = typeof deps.getEHO === "function" ? deps.getEHO : () => (root && root.EspnHistoricalOdds) || null;
+    let worker = null;
+    let seq = 0;
+    /** @type {Map<number, { resolve: (v: any) => void, reject: (e: any) => void }>} */
+    const pending = new Map();
+
+    function runLocal(task, payload = {}) {
+      const type = String(task || "").trim().toLowerCase();
+      const body = payload && typeof payload === "object" ? payload : {};
+      if (type === "ping") return { pong: true, worker: "quant-worker", localFallback: true };
+      if (type === "dixon-coles" || type === "dixoncoles") {
+        const qe = getQE();
+        if (!qe || typeof qe.fitDixonColesForSport !== "function") throw new Error("QuantEngine.fitDixonColesForSport is unavailable");
+        return qe.fitDixonColesForSport(body.sportCat, Array.isArray(body.games) ? body.games : [], body.opts || {});
+      }
+      if (type === "copula" || type === "student-t-copula" || type === "student_t_copula") {
+        const qe = getQE();
+        if (!qe || typeof qe.simulateCorrelatedPropsCopula !== "function") throw new Error("QuantEngine.simulateCorrelatedPropsCopula is unavailable");
+        const opts = body.opts && typeof body.opts === "object" ? body.opts : { trials: body.trials, df: body.df, seedKey: body.seedKey };
+        return qe.simulateCorrelatedPropsCopula(Array.isArray(body.legs) ? body.legs : [], opts);
+      }
+      if (type === "portfolio-kelly" || type === "portfolio") {
+        const qe = getQE();
+        if (!qe || typeof qe.solvePortfolioKelly !== "function") throw new Error("QuantEngine.solvePortfolioKelly is unavailable");
+        const mult = Number.isFinite(Number(body.mult)) ? Number(body.mult) : undefined;
+        const exposure = body.maxGrossExposure === null || body.maxGrossExposure === undefined ? null : Number(body.maxGrossExposure);
+        return qe.solvePortfolioKelly(Array.isArray(body.bets) ? body.bets : [], exposure, mult, body.options || null);
+      }
+      if (type === "walk-forward-backtest" || type === "backtest") {
+        const eho = getEHO();
+        if (!eho || typeof eho.runEspnWalkForwardBacktest !== "function") throw new Error("EspnHistoricalOdds.runEspnWalkForwardBacktest is unavailable");
+        if (body.hostState && typeof eho.configure === "function") eho.configure({ getState: () => body.hostState });
+        const minEdge = Number.isFinite(Number(body.minEdgePct)) ? Number(body.minEdgePct) : 2.0;
+        return eho.runEspnWalkForwardBacktest(Array.isArray(body.games) ? body.games : [], minEdge, body.options || {});
+      }
+      throw new Error(`Unknown quant worker task: ${type}`);
+    }
+
+    function ensureWorker() {
+      if (!WorkerCtor) return null;
+      if (worker) return worker;
+      try {
+        worker = new WorkerCtor(workerUrl);
+        worker.onmessage = (event) => {
+          const msg = event && event.data && typeof event.data === "object" ? event.data : {};
+          const id = msg.id;
+          if (id === undefined || id === null || !pending.has(id)) return;
+          const entry = pending.get(id);
+          pending.delete(id);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error(msg.error || "Quant worker task failed"));
+        };
+        worker.onerror = () => {
+          for (const entry of pending.values()) entry.reject(new Error("Quant worker failed"));
+          pending.clear();
+          try { worker && worker.terminate && worker.terminate(); } catch (_) {}
+          worker = null;
+        };
+      } catch (_) {
+        worker = null;
+        return null;
+      }
+      return worker;
+    }
+
+    /**
+     * @param {string} task
+     * @param {any} [payload]
+     * @returns {Promise<any>}
+     */
+    function request(task, payload = {}) {
+      return new Promise((resolve, reject) => {
+        const w = ensureWorker();
+        if (!w) {
+          try { resolve(runLocal(task, payload)); } catch (err) { reject(err); }
+          return;
+        }
+        const id = ++seq;
+        pending.set(id, { resolve, reject });
+        try {
+          w.postMessage({ id, task, payload });
+        } catch (err) {
+          pending.delete(id);
+          reject(err);
+        }
+      });
+    }
+
+    function terminate() {
+      for (const entry of pending.values()) entry.reject(new Error("Quant worker terminated"));
+      pending.clear();
+      try { worker && worker.terminate && worker.terminate(); } catch (_) {}
+      worker = null;
+    }
+
+    return {
+      available: Boolean(WorkerCtor),
+      workerUrl,
+      request,
+      runLocal,
+      dixonColes: (payload = {}) => request("dixon-coles", payload),
+      copula: (payload = {}) => request("copula", payload),
+      portfolioKelly: (payload = {}) => request("portfolio-kelly", payload),
+      walkForwardBacktest: (payload = {}) => request("walk-forward-backtest", payload),
+      terminate
+    };
+  }
+
+  function init(deps = {}) {
+    const client = createQuantWorkerClient(deps);
+    if (root) root.QuantWorker = client;
+    if (root && root.AppUI) root.AppUI.quantWorker = client;
+    return client;
+  }
+
+  const api = Object.freeze({ createQuantWorkerClient, init, DEFAULT_WORKER_URL });
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) {
+    root.QuantWorkerClient = api;
+    root.initQuantWorker = init;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);

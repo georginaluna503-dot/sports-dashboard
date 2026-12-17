@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * engine-simulation.js — Game Monte Carlo & Ensemble Simulation (UMD)
  *
@@ -38,6 +39,8 @@
     getEloState,
     getEmpiricalBinConfidence,
     getEmpiricalWeights,
+    getActiveEnsembleWeights,
+    getMarketShrinkWeight,
     getEngineVersion,
     getGlicko2State,
     getLeagueScoringBaseline,
@@ -385,8 +388,18 @@
       homeFull: gameObj?.homeFull || homeName, awayFull: gameObj?.awayFull || awayName,
       sport: gameObj?.sport || sportCat
     }, sportCat);
+    const marketShrinkWeight = typeof getMarketShrinkWeight === "function" ? getMarketShrinkWeight(ratingStore?.calibration, sportCat) : 0;
+    const metaForTotals = typeof getActiveEnsembleWeights === "function" ? getActiveEnsembleWeights(ratingStore?.calibration, sportCat) : null;
+    const fittedMktW = metaForTotals && metaForTotals.applied && Number.isFinite(Number(metaForTotals.marketWeight))
+      ? clamp(Number(metaForTotals.marketWeight), 0.25, 0.95) : null;
+    const liveMktW = fittedMktW !== null
+      ? clamp(fittedMktW + 0.08 + 0.18 * marketShrinkWeight, 0.55, 0.94)
+      : clamp(0.76 + 0.18 * marketShrinkWeight, 0.55, 0.94);
+    const preMktW = fittedMktW !== null
+      ? clamp(fittedMktW - 0.05 + 0.20 * marketShrinkWeight, 0.35, 0.90)
+      : clamp(0.55 + 0.20 * marketShrinkWeight, 0.35, 0.90);
     let projTotal = /^(basketball|football|baseball|hockey|soccer)$/.test(sportCat)
-      ? (hasLivePointTotal ? (0.76 * mktTotal + 0.24 * envTotal * sitMod.totalMult) : (0.55 * mktTotal + 0.45 * envTotal) * sitMod.totalMult)
+      ? (hasLivePointTotal ? (liveMktW * mktTotal + (1 - liveMktW) * envTotal * sitMod.totalMult) : (preMktW * mktTotal + (1 - preMktW) * envTotal) * sitMod.totalMult)
       : mktTotal;
     if (sportCat === "soccer") projTotal = clamp(projTotal, 1.4, 4.4);
 
@@ -406,7 +419,7 @@
       splitAdj, l10Adj, streakAdj, effAdj, eloProbHome, glickoProbHome, pH, pA, pythProbHome,
       injNetH, injNetA, outWeightH, outWeightA, treeFeats, lgbProbHome, spforgeAdj, spforgeLogitAdj,
       srsH, srsA, srsLogitAdj, staticSigma, baseSigma, rawOu, isRoundOrGamesOu,
-      hasLivePointTotal, mktTotal, envTotal, sitMod, projTotal, propSig, propMarginAdj,
+      hasLivePointTotal, mktTotal, envTotal, sitMod, projTotal, liveMktW, marketShrinkWeight, propSig, propMarginAdj,
       injMarginAdj, envMargin, spreadMargin
     };
   }
@@ -631,14 +644,14 @@
   function resolveBasketballModel({
     featH, featA, base, expectedMargin, isNeutral, restH, restA, hasLivePointTotal,
     mktTotal, envTotal, projTotal, leagueCode, simTrials, gameObj, awayName, homeName,
-    eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA
+    eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA, totalMarketWeight = 0.76
   }) {
     // Pace-adjusted Net Efficiency + basket-simulation + ZenGM + Pythagorean Log5
     const b2bPts = (restH <= 30 ? -1.8 : 0) - (restA <= 30 ? -1.8 : 0);
     const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + (isNeutral ? 0 : base.homeAdv) + b2bPts;
     const effSimMargin = 0.65 * expectedMargin + 0.35 * netEffMargin;
     const paceFactor = clamp(0.25 * (featH.atk + featH.def + featA.atk + featA.def), 0.90, 1.10);
-    const nextProjTotal = hasLivePointTotal ? (0.76 * mktTotal + 0.24 * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
+    const nextProjTotal = hasLivePointTotal ? (totalMarketWeight * mktTotal + (1 - totalMarketWeight) * (envTotal * (0.5 + 0.5 * paceFactor))) : (projTotal * paceFactor);
     const bSim = simulateBasketSim({
       featH, featA, leagueCode, projTotal: nextProjTotal, expectedMargin: effSimMargin, restH, restA,
       trials: simTrials,
@@ -940,7 +953,8 @@
       const bb = resolveBasketballModel({
         featH, featA, base, expectedMargin: lockedExpectedMargin, isNeutral, restH, restA,
         hasLivePointTotal, mktTotal, envTotal, projTotal, leagueCode, simTrials, gameObj,
-        awayName, homeName, eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA
+        awayName, homeName, eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA,
+        totalMarketWeight: teamCtx.liveMktW
       });
       sportModelProbHome = bb.sportModelProbHome;
       effSimMargin = bb.effSimMargin;
@@ -979,12 +993,16 @@
       trials: mcTrials,
       seedKey: `${gameObj?.id || ""}|${sportCat}|${awayName}@${homeName}`
     });
+    const metaShrinkW = typeof getMarketShrinkWeight === "function" ? getMarketShrinkWeight(ratingStore?.calibration, sportCat) : 0;
+    const activeMetaW = typeof getActiveEnsembleWeights === "function" ? getActiveEnsembleWeights(ratingStore?.calibration, sportCat) : null;
     if (mcGameSim) {
       // Soccer model blends use expected points share; other sports use win probability.
       const mcModelProb = sportCat === "soccer" && Number.isFinite(Number(mcGameSim.mcPointsShareHome))
         ? Number(mcGameSim.mcPointsShareHome)
         : mcGameSim.mcWinProbHome;
-      sportModelProbHome = blendLogitProbability(sportModelProbHome, mcModelProb, 0.35);
+      const metaMcWeight = activeMetaW && activeMetaW.applied ? Number(activeMetaW.mcBlendWeight) : 0.35;
+      const mcWeight = clamp((Number.isFinite(metaMcWeight) ? metaMcWeight : 0.35) * (1 - 0.35 * metaShrinkW), 0.15, 0.55);
+      sportModelProbHome = blendLogitProbability(sportModelProbHome, mcModelProb, mcWeight);
       if (sportCat === "soccer" && soccerModels) {
         soccerModels.mcHome = Number((Number(mcModelProb) * 100).toFixed(1));
         soccerModels.mcWinHome = Number((Number(mcGameSim.mcWinProbHome) * 100).toFixed(1));
@@ -998,14 +1016,23 @@
 
     const empW = getEmpiricalWeights();
     // Soccer uses an expected-points-share target. LGB win probability is
-    // converted to the same scale.
+    // converted to the same scale. When an out-of-sample meta model is active,
+    // use its fitted Elo/Glicko/Pythagorean weights instead of static priors.
     const soccerDrawForShare = sportCat === "soccer" && Number.isFinite(dcDrawProb) ? dcDrawProb : 0;
     const lgbShareHome = sportCat === "soccer" ? soccerPointsFromWin(lgbProbHome, soccerDrawForShare) : lgbProbHome;
-    const ratingComposite = clampProb(1 / (1 + Math.exp(-(empW.wElo * safeLogit(eloProbHome) + empW.wGlicko * safeLogit(glickoProbHome) + empW.wLgb * safeLogit(lgbShareHome)))));
+    const useMetaWeights = Boolean(activeMetaW && activeMetaW.applied && Array.isArray(activeMetaW.weights) && activeMetaW.weights.length >= 3);
+    const wElo = useMetaWeights ? activeMetaW.weights[0] : empW.wElo;
+    const wGlicko = useMetaWeights ? activeMetaW.weights[1] : empW.wGlicko;
+    const wThird = useMetaWeights ? activeMetaW.weights[2] : empW.wLgb;
+    const thirdShareHome = useMetaWeights
+      ? (sportCat === "soccer" ? soccerPointsFromWin(pythProbHome, soccerDrawForShare) : pythProbHome)
+      : lgbShareHome;
+    const ratingComposite = clampProb(1 / (1 + Math.exp(-(wElo * safeLogit(eloProbHome) + wGlicko * safeLogit(glickoProbHome) + wThird * safeLogit(thirdShareHome)))));
     const bb = computeBetBetterAdjustment({ sportCat, aNorm, hNorm, dcDrawProb, sportModelProbHome, baseSigma, srsH, srsA });
     const bbPredLogitAdj = bb.bbPredLogitAdj, bbModelUsed = bb.bbModelUsed;
 
     const outerW = getOuterBlendWeights(sportCat, Number.isFinite(parsedSpreadNum) || Number.isFinite(parsedBaseProb));
+    const effectiveBaseW = clamp(outerW.wBase + (1 - outerW.wBase) * 0.65 * metaShrinkW, outerW.wBase, 0.90);
     const modelWeightSum = Math.max(1e-6, outerW.wRating + outerW.wSport);
     const modelOnlyRaw = clampProb(1 / (1 + Math.exp(-((outerW.wRating / modelWeightSum) * safeLogit(ratingComposite) + (outerW.wSport / modelWeightSum) * safeLogit(sportModelProbHome) + 0.15 * srsLogitAdj + bbPredLogitAdj + sitMod.logitAdj))));
     const modelCalibrated = calibrateProbability(modelOnlyRaw, sportCat);
@@ -1013,7 +1040,7 @@
       ? (sportCat === "soccer" && baseProbIsWinProb ? soccerPointsFromTwoWay(effBaseProbHome, dcDrawProb) : effBaseProbHome)
       : null;
     const ensembleHome = baseForEnsemble !== null
-      ? clampProb(1 / (1 + Math.exp(-(outerW.wBase * safeLogit(baseForEnsemble) + (1 - outerW.wBase) * safeLogit(modelCalibrated)))))
+      ? clampProb(1 / (1 + Math.exp(-(effectiveBaseW * safeLogit(baseForEnsemble) + (1 - effectiveBaseW) * safeLogit(modelCalibrated)))))
       : modelCalibrated;
     const ensembleAway = clampProb(1 - ensembleHome);
 

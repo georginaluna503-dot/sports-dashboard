@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * engine-evaluation.js — Matchup & Golf Evaluation Pipeline (UMD)
  *   (prop evaluation lives in engine-props.js)
@@ -642,20 +643,29 @@
     const mlLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["moneyline", "ml", "market"]);
     const spreadLedgerAdj = lookupLedgerAdjustment(ledgerFeedback, g.sport, ["spread", "market"]);
     const simPosteriorSd = Number.isFinite(Number(sim.posteriorSd)) ? clamp(Number(sim.posteriorSd), 0.02, 0.20) : 0.035;
+    const calParams = _CAL && typeof _CAL.getActiveCalibrationParams === "function" ? _CAL.getActiveCalibrationParams(ratingStore?.calibration, g.sport) : null;
+    const calSportKey = String(g.sport || "").toLowerCase();
+    const calRec = ratingStore?.calibration?.bySport?.[calSportKey] || ratingStore?.calibration?.probCal || null;
+    const calErrRaw = Number(calRec?.eceCal ?? calRec?.calibrationError);
+    const calErr = Number.isFinite(calErrRaw) && calErrRaw >= 0 ? calErrRaw : 0.05;
+    const calSampleSize = Number(calParams?.holdoutCount || calParams?.count || 0);
+    const posteriorSdInput = calParams && calParams.applied && calSampleSize > 0
+      ? { baseSd: simPosteriorSd, sampleSize: calSampleSize, calibrationError: calErr }
+      : simPosteriorSd;
     const hasMlModel = mlRecProb !== null && Number.isFinite(mlRecProb);
-    const mlKellyRaw = (hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0;
-    const mlKelly = adjustKellyWithLedger(mlKellyRaw, mlRecProb, mlRecOdds, mlLedgerAdj, simPosteriorSd, mlNoVig);
+    const mlKellyRaw = (hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, posteriorSdInput, state.settings.kellyMult, mlNoVig).kellyPct : 0;
+    const mlKelly = adjustKellyWithLedger(mlKellyRaw, mlRecProb, mlRecOdds, mlLedgerAdj, posteriorSdInput, mlNoVig);
     const bestIsSpread = hasSpreadLine && (!hasMlLine || spEv > mlEv);
     const bestEdgePct = bestIsSpread
       ? ((spRecProb !== null && spRecNoVig !== null) ? (spRecProb - spRecNoVig) * 100 : -99)
       : ((hasMlLine && hasMlModel && mlNoVig !== null && Number.isFinite(mlNoVig)) ? (mlRecProb - mlNoVig) * 100 : -99);
     const bestEv = hasSpreadLine ? (hasMlLine ? Math.max(mlEv, spEv) : spEv) : (hasMlLine ? mlEv : -99);
     const bestLedgerAdj = bestIsSpread ? spreadLedgerAdj : mlLedgerAdj;
-    const spreadKellyRaw = (bestIsSpread && spRecProb !== null && spRecOdds !== null && Number.isFinite(Number(spRecOdds))) ? quantKellySizing(spRecProb, spRecOdds, simPosteriorSd, state.settings.kellyMult, spRecNoVig).kellyPct : 0;
+    const spreadKellyRaw = (bestIsSpread && spRecProb !== null && spRecOdds !== null && Number.isFinite(Number(spRecOdds))) ? quantKellySizing(spRecProb, spRecOdds, posteriorSdInput, state.settings.kellyMult, spRecNoVig).kellyPct : 0;
     const bestKellyRaw = bestIsSpread
       ? spreadKellyRaw
-      : ((hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, simPosteriorSd, state.settings.kellyMult, mlNoVig).kellyPct : 0);
-    const bestKelly = adjustKellyWithLedger(bestKellyRaw, bestIsSpread ? spRecProb : mlRecProb, bestIsSpread ? spRecOdds : mlRecOdds, bestLedgerAdj, simPosteriorSd, bestIsSpread ? spRecNoVig : mlNoVig);
+      : ((hasMlLine && hasMlModel && Number.isFinite(Number(mlRecOdds))) ? quantKellySizing(mlRecProb, mlRecOdds, posteriorSdInput, state.settings.kellyMult, mlNoVig).kellyPct : 0);
+    const bestKelly = adjustKellyWithLedger(bestKellyRaw, bestIsSpread ? spRecProb : mlRecProb, bestIsSpread ? spRecOdds : mlRecOdds, bestLedgerAdj, posteriorSdInput, bestIsSpread ? spRecNoVig : mlNoVig);
 
     const mlOverroundPct = hasMlLine ? Number(((impliedProb(effAwayMl) + impliedProb(effHomeMl) + (soccer3Way ? impliedProb(drawMlVal) : 0) - 1) * 100).toFixed(1)) : 0;
     const highVigWarning = hasMlLine && mlOverroundPct > 12;
@@ -729,7 +739,7 @@
       spreadConsensusMeta: spreadConsensus ? { synthetic: false, verifiedObserved: true, bookCount: spreadConsensus.bookCount, marketDispersionSd: spreadConsensus.marketDispersionSd, sourceQuoteAt: spreadConsensus.sourceQuoteAt ?? null, quoteSkewMs: spreadConsensus.quoteSkewMs ?? null, label: spreadConsensus.label, shortLabel: spreadConsensus.shortLabel } : null,
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
-      sim, posteriorSd: simPosteriorSd, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
+      sim, posteriorSd: simPosteriorSd, posteriorSdInput, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
       effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spModelHomeCov, spModelAwayCov, spMarketHomeCov, spMarketAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
@@ -803,7 +813,7 @@
         team: bestIsSpread ? m.spRecTeam : m.mlRecTeam,
         prob: bestIsSpread ? m.spRecProb : m.mlRecProb,
         odds: bestIsSpread ? m.spRecOdds : m.mlRecOdds,
-        ev: m.bestEv / 100, posteriorSd: Number.isFinite(Number(m.posteriorSd)) ? Number(m.posteriorSd) : 0.035,
+        ev: m.bestEv / 100, posteriorSd: m.posteriorSdInput ?? (Number.isFinite(Number(m.posteriorSd)) ? Number(m.posteriorSd) : 0.035),
         quoteAgeMin: m.quoteAgeMin,
         sizingEligible: true,
         liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(m.bookCount) || 1)))
