@@ -176,7 +176,7 @@
         enableBetBetter: true,
         enablePrizePicks: true,
         enableSbr: false,
-        sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
+        sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
         sbrProxyUrl: "",
         cacheTtlMin: 15,
         autoRefreshSec: 60,

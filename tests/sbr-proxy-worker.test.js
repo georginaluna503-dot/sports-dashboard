@@ -6,9 +6,9 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const WORKER_URL = pathToFileURL(path.join(__dirname, "..", "sbr-proxy-worker", "index.mjs")).href;
-const PRIMARY = "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
-const FALLBACK_1 = "https://www.oddstrader.com/odds-v2/odds-v2-service";
-const FALLBACK_2 = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+const PRIMARY = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+const FALLBACK_1 = "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service";
+const FALLBACK_2 = "https://www.oddstrader.com/odds-v2/odds-v2-service";
 
 let workerPromise = null;
 function loadWorker() {
@@ -45,17 +45,20 @@ test("Worker forwards {query} to the primary endpoint and returns JSON with CORS
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, init, body: JSON.parse(init.body) });
-    return jsonResponse({ data: { bestLines: [] } });
+    return jsonResponse({ data: { currentLines: [] } });
   };
-  const res = await worker.handleSbrProxy(post({ query: "query { bestLines }", endpoint: PRIMARY, fallbacks: [FALLBACK_1] }), fetchImpl);
+  const res = await worker.handleSbrProxy(post({ query: "query { currentLines }", endpoint: PRIMARY, fallbacks: [FALLBACK_1] }), fetchImpl);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("access-control-allow-origin"), "*");
   assert.match(res.headers.get("content-type") || "", /application\/json/);
-  assert.deepEqual(await res.json(), { data: { bestLines: [] } });
+  assert.deepEqual(await res.json(), { data: { currentLines: [] } });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, PRIMARY);
   assert.equal(calls[0].init.method, "POST");
-  assert.deepEqual(calls[0].body, { query: "query { bestLines }" });
+  assert.equal(calls[0].init.headers.origin, "https://www.bookmakersreview.com");
+  assert.equal(calls[0].init.headers["sec-fetch-mode"], "cors");
+  assert.match(calls[0].init.headers["user-agent"], /Mozilla\/5\.0/);
+  assert.deepEqual(calls[0].body, { query: "query { currentLines }" });
 });
 
 test("Worker fails over on HTTP errors, network errors, and GraphQL errors without data", async () => {
@@ -71,7 +74,7 @@ test("Worker fails over on HTTP errors, network errors, and GraphQL errors witho
     calls.push(url);
     return responses[calls.length - 1]();
   };
-  const fallback3 = "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service";
+  const fallback3 = "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service/odds-v2-service";
   const res = await worker.handleSbrProxy(
     post({ query: "query { events }", endpoint: PRIMARY, fallbacks: [FALLBACK_1, FALLBACK_2, fallback3] }),
     fetchImpl
@@ -106,7 +109,7 @@ test("Worker rejects requests with no allowed endpoint", async () => {
     return jsonResponse({ data: {} });
   };
   const res = await worker.handleSbrProxy(
-    post({ query: "query { events }", endpoint: "https://example.com/graphql", fallbacks: ["http://www.oddstrader.com/odds-v2/odds-v2-service"] }),
+    post({ query: "query { events }", endpoint: "https://example.com/graphql", fallbacks: ["http://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service"] }),
     fetchImpl
   );
   assert.equal(res.status, 400);

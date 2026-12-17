@@ -12,15 +12,14 @@
  * are skipped when a valid fallback remains.
  * ═══════════════════════════════════════════════════════════════════════ */
 
-const DEFAULT_ENDPOINT = "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+const DEFAULT_ENDPOINT = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
 const DEFAULT_FALLBACKS = [
-  "https://www.oddstrader.com/odds-v2/odds-v2-service",
-  "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
   "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service"
 ];
 const ALLOWED_HOST_SUFFIXES = [".bookmakersreview.com", ".oddstrader.com"];
 const MAX_BODY_CHARS = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 3000;
+const UPSTREAM_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
@@ -28,6 +27,31 @@ const CORS_HEADERS = {
   "access-control-allow-headers": "content-type",
   "access-control-max-age": "86400"
 };
+
+/**
+ * Upstream edges reject requests without browser-like fetch headers.
+ * @param {string} endpoint
+ */
+function upstreamHeaders(endpoint) {
+  const host = new URL(endpoint).hostname.toLowerCase();
+  const siteOrigin = host.endsWith(".bookmakersreview.com")
+    ? "https://www.bookmakersreview.com"
+    : "https://www.oddstrader.com";
+  return {
+    "content-type": "application/json",
+    accept: "application/json, text/plain, */*",
+    "accept-language": "en-US,en;q=0.9",
+    origin: siteOrigin,
+    referer: `${siteOrigin}/`,
+    "user-agent": UPSTREAM_USER_AGENT,
+    "sec-ch-ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "empty",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-site": "same-site"
+  };
+}
 
 /**
  * @param {any} body
@@ -101,7 +125,7 @@ async function forwardQuery(url, query, fetchImpl) {
   try {
     const res = await fetchImpl(url, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: upstreamHeaders(url),
       body: JSON.stringify({ query }),
       redirect: "manual",
       signal: controller.signal

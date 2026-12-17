@@ -14,27 +14,27 @@ const AWAY = "Los Angeles Lakers";
 
 function optionMaps() {
   return {
-    1: { 101: HOME, 102: AWAY },
-    2: { 201: "Over 224.5", 202: "Under 224.5" },
-    3: { 301: HOME, 302: AWAY }
+    83: { 101: HOME, 102: AWAY },
+    401: { 301: HOME, 302: AWAY },
+    402: { 201: "Over 224.5", 202: "Under 224.5" }
   };
 }
 
 function sampleLines() {
   const tim = String(QUOTE_MS) + ".000000";
   return [
-    { mtid: 1, eid: 9001, boid: 101, paid: 4, sequence: 1, ap: -150, pri: 1.6667, adj: 0, tim },
-    { mtid: 1, eid: 9001, boid: 102, paid: 4, sequence: 1, ap: 130, pri: 2.3, adj: 0, tim },
-    { mtid: 3, eid: 9001, boid: 301, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: -4.5, tim },
-    { mtid: 3, eid: 9001, boid: 302, paid: 4, sequence: 1, ap: -105, pri: 1.9524, adj: 4.5, tim },
-    { mtid: 2, eid: 9001, boid: 201, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
-    { mtid: 2, eid: 9001, boid: 202, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
-    { mtid: 1, eid: 9001, boid: 101, paid: 8, sequence: 1, ap: -145, pri: 1.6897, adj: 0, tim },
-    { mtid: 1, eid: 9001, boid: 102, paid: 8, sequence: 1, ap: 125, pri: 2.25, adj: 0, tim },
-    { mtid: 3, eid: 9001, boid: 301, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: -4.5, tim },
-    { mtid: 3, eid: 9001, boid: 302, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: 4.5, tim },
-    { mtid: 2, eid: 9001, boid: 201, paid: 8, sequence: 1, ap: -105, pri: 1.9524, adj: 223.5, tim },
-    { mtid: 2, eid: 9001, boid: 202, paid: 8, sequence: 1, ap: -115, pri: 1.8696, adj: 223.5, tim }
+    { mtid: 83, eid: 9001, boid: 101, paid: 4, sequence: 1, ap: -150, pri: 1.6667, adj: 0, tim },
+    { mtid: 83, eid: 9001, boid: 102, paid: 4, sequence: 1, ap: 130, pri: 2.3, adj: 0, tim },
+    { mtid: 401, eid: 9001, boid: 301, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: -4.5, tim },
+    { mtid: 401, eid: 9001, boid: 302, paid: 4, sequence: 1, ap: -105, pri: 1.9524, adj: 4.5, tim },
+    { mtid: 402, eid: 9001, boid: 201, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
+    { mtid: 402, eid: 9001, boid: 202, paid: 4, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
+    { mtid: 83, eid: 9001, boid: 101, paid: 8, sequence: 1, ap: -145, pri: 1.6897, adj: 0, tim },
+    { mtid: 83, eid: 9001, boid: 102, paid: 8, sequence: 1, ap: 125, pri: 2.25, adj: 0, tim },
+    { mtid: 401, eid: 9001, boid: 301, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: -4.5, tim },
+    { mtid: 401, eid: 9001, boid: 302, paid: 8, sequence: 1, ap: -108, pri: 1.9259, adj: 4.5, tim },
+    { mtid: 402, eid: 9001, boid: 201, paid: 8, sequence: 1, ap: -105, pri: 1.9524, adj: 223.5, tim },
+    { mtid: 402, eid: 9001, boid: 202, paid: 8, sequence: 1, ap: -115, pri: 1.8696, adj: 223.5, tim }
   ];
 }
 
@@ -69,23 +69,67 @@ function makeFetch(calls, opts = {}) {
       return respond({ events: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }], calendarEventsByEventGroup: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }] });
     }
     if (/sportsbooks\(/.test(q)) return respond({ sportsbooks: [{ sbid: 1, paid: 4, nam: "FanDuel" }, { sbid: 2, paid: 8, nam: "Pinnacle" }] });
-    if (/mtid: 1\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
-    if (/mtid: 3\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 301, nam: HOME, partid: 1 }, { boid: 302, nam: AWAY, partid: 2 }] });
-    if (/mtid: 2\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 201, nam: "Over 224.5", partid: 3 }, { boid: 202, nam: "Under 224.5", partid: 4 }] });
-    if (/bestLines\(/.test(q)) return respond({ bestLines: opts.lines || sampleLines() });
+    if (/mtid: 83\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
+    if (/mtid: 401\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 301, nam: HOME, partid: 1 }, { boid: 302, nam: AWAY, partid: 2 }] });
+    if (/mtid: 402\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 201, nam: "Over 224.5", partid: 3 }, { boid: 202, nam: "Under 224.5", partid: 4 }] });
+    if (/currentLines\(/.test(q)) return respond({ currentLines: opts.lines || sampleLines() });
     throw new Error("unexpected query " + q);
   };
 }
 
 test("query builders use inline literal arguments", () => {
   assert.equal(
-    SBR.buildBestLinesQuery([9001, 9002], [1, 2, 3], [4, 8]),
-    "query { bestLines(eid: [9001, 9002], mtid: [1, 2, 3], paid: [4, 8]) }"
+    SBR.buildCurrentLinesQuery([9001, 9002], [1, 2, 3], [4, 8]),
+    "query { currentLines(eid: [9001, 9002], mtid: [1, 2, 3], paid: [4, 8]) }"
   );
-  assert.match(SBR.buildBettingOptionsQuery(9001, 1), /bettingOptionsByEvent\(eid: 9001, mtid: 1\)/);
+  assert.match(SBR.buildBettingOptionsQuery(9001, 83), /bettingOptionsByEvent\(eid: 9001, mtid: 83\)/);
   assert.match(SBR.buildSportsbooksQuery(), /sportsbooks\(sitid: 5, did: 1, enabled: true\)/);
   assert.match(SBR.buildEventsQuery(1000, 2000, [5, 16], 50), /events\(dt: \{between: \[1000, 2000\]\}, lid: \[5, 16\], limit: 50\)/);
   assert.match(SBR.buildCalendarEventsQuery(12, 1000, 2000, 50), /calendarEventsByEventGroup\(egid: 12, dt: \{between: \[1000, 2000\]\}, limit: 50\)/);
+});
+
+test("live market IDs and default book IDs match the current SBR API", () => {
+  assert.deepEqual(SBR.LEAGUE_MARKET_IDS.NBA, { moneyline: 83, spread: 401, total: 402 });
+  assert.deepEqual(SBR.LEAGUE_MARKET_IDS.NHL, { moneyline: 125, spread: 411, total: 412 });
+  for (const id of [36, 123, 130, 131]) assert.ok(SBR.DEFAULT_PAIDS.includes(id));
+  assert.match(
+    SBR.buildCurrentLinesQuery([9001], [125, 411, 412], [123]),
+    /currentLines\(eid: \[9001\], mtid: \[125, 411, 412\], paid: \[123\]\)/
+  );
+});
+
+test("parseSbrBookRows returns complete rows for live-shaped currentLines", () => {
+  const tim = String(QUOTE_MS) + ".000000";
+  const paids = [8, 9, 10, 16, 28, 29, 36, 44, 82, 84, 123, 130, 131];
+  const lines = [];
+  for (const paid of paids) {
+    lines.push(
+      { mtid: 83, eid: 9001, boid: 101, paid, sequence: 1, ap: -150, pri: 1.6667, adj: 0, tim },
+      { mtid: 83, eid: 9001, boid: 102, paid, sequence: 1, ap: 130, pri: 2.3, adj: 0, tim },
+      { mtid: 401, eid: 9001, boid: 301, paid, sequence: 1, ap: -110, pri: 1.9091, adj: -4.5, tim },
+      { mtid: 401, eid: 9001, boid: 302, paid, sequence: 1, ap: -105, pri: 1.9524, adj: 4.5, tim },
+      { mtid: 402, eid: 9001, boid: 201, paid, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim },
+      { mtid: 402, eid: 9001, boid: 202, paid, sequence: 1, ap: -110, pri: 1.9091, adj: 224.5, tim }
+    );
+  }
+  const rows = SBR.parseSbrBookRows(lines, {
+    bookNames: { 8: "BetOnline" },
+    optionsByMtid: optionMaps(),
+    homeName: HOME,
+    awayName: AWAY,
+    nowMs: NOW
+  });
+  assert.equal(rows.length, paids.length);
+  for (const row of rows) {
+    assert.equal(row.homeMl, -150);
+    assert.equal(row.awayMl, 130);
+    assert.equal(row.spread, -4.5);
+    assert.equal(row.homeSpreadOdds, -110);
+    assert.equal(row.awaySpreadOdds, -105);
+    assert.equal(row.overUnder, 224.5);
+  }
+  assert.equal(rows.find(r => r.sbrPaid === 8).providerName, "BetOnline");
+  assert.equal(rows.find(r => r.sbrPaid === 123).providerName, "SBR Book #123");
 });
 
 test("parseSbrBookRows groups lines by book into ESPN-compatible rows", () => {
@@ -175,7 +219,7 @@ test("enrichGamesWithSbrOdds matches a game and merges SBR multi-book lines", as
   assert.equal(calls[0].url, "https://sbr.example/graphql");
   assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].body.query.includes("variables"), false);
-  assert.ok(calls.some(c => /bestLines\(eid: \[9001\], mtid: \[1, 2, 3\]/.test(c.body.query)));
+  assert.ok(calls.some(c => /currentLines\(eid: \[9001\], mtid: \[83, 401, 402\]/.test(c.body.query)));
   assert.ok(logs.some(l => l.tag === "PARSE" && /SBR multi-book odds/.test(l.msg)));
 });
 
@@ -183,7 +227,7 @@ test("enrichGamesWithSbrOdds ignores lines without an eid", async () => {
   SBR.resetSbrCaches();
   const calls = [];
   const game = gameFixture();
-  const orphan = { mtid: 1, boid: 101, paid: 20, sequence: 1, ap: -120, pri: 1.8333, adj: 0, tim: String(QUOTE_MS) + ".000000" };
+  const orphan = { mtid: 83, boid: 101, paid: 20, sequence: 1, ap: -120, pri: 1.8333, adj: 0, tim: String(QUOTE_MS) + ".000000" };
   const stats = await SBR.enrichGamesWithSbrOdds([game], {
     enableSbr: true,
     sbrEndpoint: "https://sbr.example/graphql",

@@ -22,7 +22,7 @@
       saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
     const defaultMcTrials = Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450;
-    const DEFAULT_SBR_ENDPOINT = (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+    const DEFAULT_SBR_ENDPOINT = (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
 
     function bindEvents() {
       syncDataSettingsForm();

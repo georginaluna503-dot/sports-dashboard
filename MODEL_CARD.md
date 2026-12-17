@@ -17,7 +17,7 @@ the dashboard already reads:
   stats, standings, injuries, lineups).
 - Optional SBR adapter (`sbr-odds.js`, off by default): when `enableSbr` is
   turned on, it reads the undocumented BookmakersReview / OddsTrader
-  `odds-v2-service` GraphQL multi-book `bestLines` feed, matches events to
+  `odds-v2-service` GraphQL multi-book `currentLines` feed, matches events to
   dashboard games by league and team names, appends the book rows to
   `game.allOdds` beside ESPN rows, and recomputes the synthetic consensus.
   Direct browser POSTs need CORS, so an optional Worker or CORS proxy URL
