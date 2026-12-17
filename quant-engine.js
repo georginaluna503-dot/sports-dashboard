@@ -822,7 +822,8 @@
     quantKellySizing, ratingStore, resolveGameTimeForProp, resolveGameTimestampForProp,
     runEnsembleSimulationForMatchup, runMcmcPropPosterior, runPropMonteCarlo, safeLogit, sampleStandardNormal,
     seededHash, SHARP_BOOK_RANK: _SM ? _SM.SHARP_BOOK_RANK : {},
-    shinNoVig, sigmoid, solvePortfolioKelly, spreadCoverProb, state, toPointsShare,
+    shinNoVig, sigmoid, solvePortfolioKelly, solvePortfolioKellyAsync, spreadCoverProb, state, toPointsShare,
+    simulateCorrelatedPropsCopula, simulateCorrelatedPropsCopulaAsync,
     applyTeammateUsageRedistribution, computeSyntheticPinnacleConsensus, expectedValueAsianQuarterLine,
     aggregateMultiBookProviders: getOptionalMultiBookConsensus,
     getLedgerExecutionFeedback,
@@ -855,8 +856,32 @@
    */
   async function fitDixonColesForSportAsync(sportCat, games = state.scores, opts = {}) {
     const worker = getQuantWorkerClient();
-    if (worker && typeof worker.dixonColes === "function") return worker.dixonColes({ sportCat, games: games || [], opts: opts || {} });
+    if (worker && typeof worker.dixonColes === "function") {
+      try {
+        return await worker.dixonColes({ sportCat, games: games || [], opts: opts || {} });
+      } catch (_) { /* fall back to the synchronous fit */ }
+    }
     return fitDixonColesForSport(sportCat, games, opts);
+  }
+  /**
+   * Refit soccer and hockey Dixon-Coles models off the main thread and store them.
+   * @param {string[]} [sports]
+   * @param {any[]} [games]
+   * @param {any} [opts]
+   * @returns {Promise<Record<string, any>>}
+   */
+  async function refreshDixonColesModelsAsync(sports = ["soccer", "hockey"], games = state.scores, opts = {}) {
+    /** @type {Record<string, any>} */
+    const fitted = {};
+    for (const sport of (Array.isArray(sports) ? sports : [])) {
+      if (sport !== "soccer" && sport !== "hockey") continue;
+      const model = await fitDixonColesForSportAsync(sport, games, opts);
+      if (!model) continue;
+      ratingStore.dcParams[sport] = model;
+      fitted[sport] = model;
+    }
+    if (Object.keys(fitted).length) _engineVersion++;
+    return fitted;
   }
   /**
    * @param {any[]} [legs]
@@ -864,7 +889,11 @@
    */
   async function simulateCorrelatedPropsCopulaAsync(legs = [], opts = {}) {
     const worker = getQuantWorkerClient();
-    if (worker && typeof worker.copula === "function") return worker.copula({ legs: legs || [], opts: opts || {} });
+    if (worker && typeof worker.copula === "function") {
+      try {
+        return await worker.copula({ legs: legs || [], opts: opts || {} });
+      } catch (_) { /* fall back to the synchronous copula */ }
+    }
     return simulateCorrelatedPropsCopula(legs, opts);
   }
   /**
@@ -876,7 +905,9 @@
   async function solvePortfolioKellyAsync(bets = [], maxGrossExposure = null, mult = state.settings.kellyMult, options = null) {
     const worker = getQuantWorkerClient();
     if (worker && typeof worker.portfolioKelly === "function") {
-      return worker.portfolioKelly({ bets: bets || [], maxGrossExposure, mult, options });
+      try {
+        return await worker.portfolioKelly({ bets: bets || [], maxGrossExposure, mult, options });
+      } catch (_) { /* fall back to the synchronous solver */ }
     }
     return solvePortfolioKelly(bets, maxGrossExposure, mult, options);
   }
@@ -893,7 +924,9 @@
         betLedger: state.betLedger || [], settings: state.settings || {}, dataSettings: state.dataSettings || {},
         filters: state.filters || {}, sportCat: state.sportCat || "all"
       };
-      return worker.walkForwardBacktest({ games: gamesList || [], minEdgePct, options: options || {}, hostState });
+      try {
+        return await worker.walkForwardBacktest({ games: gamesList || [], minEdgePct, options: options || {}, hostState });
+      } catch (_) { /* fall back to the synchronous backtest */ }
     }
     const eho = getOptionalEngineModule("EspnHistoricalOdds", "./espn-historical-odds.js");
     if (!eho || typeof eho.runEspnWalkForwardBacktest !== "function") throw new Error("EspnHistoricalOdds is unavailable");
@@ -1105,6 +1138,7 @@
     computeReliabilityBins,
     getEmpiricalBinConfidence,
     fitDixonColesForSportAsync,
+    refreshDixonColesModelsAsync,
     simulateCorrelatedPropsCopulaAsync,
     solvePortfolioKellyAsync,
     runWalkForwardBacktestAsync,
