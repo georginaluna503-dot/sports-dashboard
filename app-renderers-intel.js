@@ -355,7 +355,8 @@
           side, odds: side.includes("UNDER") ? (p.underOdds ?? p.oddsUnder) : (p.overOdds ?? p.oddsOver),
           projection: p.projection, hitProb: p.chosenProb ?? p.hitProb ?? p.bbWinProbabilityPct,
           recentVals: p.recentVals, context: p.contextMeta, sportsbook: p.sportsbook, bookCount: p.propBookCount,
-          evPct: p.evPct, weakEv: p.weakEv, empiricalCorrelation: p.empiricalCorrelation, gameId: p.gameId, league: p.league
+          evPct: p.evPct, weakEv: p.weakEv, empiricalCorrelation: p.empiricalCorrelation, gameId: p.gameId, league: p.league,
+          sgpCopula: p.sgpCopula
         });
       }
     }

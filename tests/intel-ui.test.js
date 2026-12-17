@@ -122,6 +122,31 @@ describe("Intelligence UI wiring & navigation", () => {
     assert.equal(state.intelSection, "explain");
   });
 
+  it("shows the same-game copula summary as group context in the prop attribution view", async () => {
+    const app = loadAppUi();
+    assert.equal(await waitReady(app), true);
+    const { sandbox } = app;
+    const state = sandbox.__QUANT_STATE__;
+    const copula = { gameId: "sgp-game-1", legCount: 3, jointWinProb: 0.41, independentProb: 0.3, copulaLiftPct: 36.7, copulaFamily: "STUDENT_T", trials: 1000 };
+    state.props = [
+      propFixture({ id: "sgp-prop-1", gameId: "sgp-game-1", sgpCopula: copula }),
+      propFixture({ id: "plain-prop-1", gameId: "other-game-1" })
+    ];
+    sandbox.AppUiIntel.showExplain("prop", "sgp-prop-1");
+    const html = app.getEl("intelExplainBox").innerHTML;
+    assert.match(html, /Same-game copula \(group context\)/, "prop attribution must label the copula as group context");
+    assert.match(html, /NEUTRAL/, "copula context must render as a neutral factor");
+    assert.match(html, /3 legs/);
+    assert.match(html, /Joint 41\.0% vs indep 30\.0%/);
+    assert.match(html, /Lift \+36\.7%/);
+    assert.match(html, /STUDENT_T/);
+    assert.match(html, /1000 trials/);
+    sandbox.AppUiIntel.showExplain("prop", "plain-prop-1");
+    const plainHtml = app.getEl("intelExplainBox").innerHTML;
+    assert.match(plainHtml, /Jayson Tatum/);
+    assert.ok(!/Same-game copula/i.test(plainHtml), "props without a copula summary must not show one");
+  });
+
   it("evaluates watchlist alerts on every render, not only on the Intelligence tab", async () => {
     const app = loadAppUi();
     assert.equal(await waitReady(app), true);
