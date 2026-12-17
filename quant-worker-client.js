@@ -27,7 +27,7 @@
 
     function runLocal(task, payload = {}) {
       const type = String(task || "").trim().toLowerCase();
-      const body = payload && typeof payload === "object" ? payload : {};
+      const body = /** @type {any} */ (payload && typeof payload === "object" ? payload : {});
       if (type === "ping") return { pong: true, worker: "quant-worker", localFallback: true };
       if (type === "dixon-coles" || type === "dixoncoles") {
         const qe = getQE();
@@ -57,6 +57,17 @@
       throw new Error(`Unknown quant worker task: ${type}`);
     }
 
+    function unwrapPortfolioEnvelope(result) {
+      if (!result || typeof result !== "object" || result.__quantPortfolioEnvelope !== true) return result;
+      const allocations = Array.isArray(result.allocations) ? result.allocations : [];
+      if (result.qpMeta && typeof result.qpMeta === "object") {
+        try {
+          Object.defineProperty(allocations, "qpMeta", { value: result.qpMeta, enumerable: false, configurable: true });
+        } catch (_) {}
+      }
+      return allocations;
+    }
+
     function ensureWorker() {
       if (!WorkerCtor) return null;
       if (worker) return worker;
@@ -68,7 +79,7 @@
           if (id === undefined || id === null || !pending.has(id)) return;
           const entry = pending.get(id);
           pending.delete(id);
-          if (msg.ok) entry.resolve(msg.result);
+          if (msg.ok) entry.resolve(unwrapPortfolioEnvelope(msg.result));
           else entry.reject(new Error(msg.error || "Quant worker task failed"));
         };
         worker.onerror = () => {
@@ -93,13 +104,13 @@
       return new Promise((resolve, reject) => {
         const w = ensureWorker();
         if (!w) {
-          try { resolve(runLocal(task, payload)); } catch (err) { reject(err); }
+          try { resolve(unwrapPortfolioEnvelope(runLocal(task, payload))); } catch (err) { reject(err); }
           return;
         }
         const id = ++seq;
         pending.set(id, { resolve, reject });
         try {
-          w.postMessage({ id, task, payload });
+          w.postMessage({ id, task, payload, wrapPortfolioMeta: /^portfolio/.test(String(task).trim().toLowerCase()) });
         } catch (err) {
           pending.delete(id);
           reject(err);
@@ -140,4 +151,4 @@
     root.QuantWorkerClient = api;
     root.initQuantWorker = init;
   }
-})(typeof globalThis !== "undefined" ? globalThis : this);
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this));

@@ -13,7 +13,7 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./betting-math.js"), require("./stats-utils.js"));
   else root.PropCorrelations = factory(root.EngineBettingMath, root.StatsUtils);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_BM, _SU) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(_BM, _SU) {
   "use strict";
   if (!_SU || typeof _SU.finite !== "function") throw new Error("prop-correlations.js requires stats-utils.js");
 
@@ -26,15 +26,20 @@
     return x <= y ? `${x}|${y}` : `${y}|${x}`;
   }
   const finite = _SU.finite;
+  /** @returns {Array<[string, any]>} */
   function entriesOf(v) {
     if (!v) return [];
-    if (v instanceof Map) return [...v.entries()];
-    if (Array.isArray(v)) return v.map((x, i) => [String(i), x]);
-    if (typeof v === "object") return Object.entries(v);
+    if (v instanceof Map) return [...v.entries()].map(([k, val]) => /** @type {[string, any]} */ ([String(k), val]));
+    if (Array.isArray(v)) return v.map((x, i) => /** @type {[string, any]} */ ([String(i), x]));
+    if (typeof v === "object") return Object.entries(v).map(([k, val]) => /** @type {[string, any]} */ ([k, val]));
     return [];
   }
   function overlapPairs(mapA, mapB, minOverlap) {
-    const a = new Map(entriesOf(mapA).map(([k, v]) => [String(k), finite(v)]).filter(([, v]) => v !== null));
+    const a = new Map();
+    for (const [k, v] of entriesOf(mapA)) {
+      const fv = finite(v);
+      if (fv !== null) a.set(String(k), fv);
+    }
     const xs = [], ys = [];
     for (const [k, vb] of entriesOf(mapB)) {
       if (vb === null || vb === undefined) continue;
@@ -183,7 +188,9 @@
     return out;
   }
 
-  function estimatePropCorrelations({ playerStats, props } = {}, opts = {}) {
+  /** @param {any} [args] @param {any} [opts] */
+  function estimatePropCorrelations(args = {}, opts = {}) {
+    const { playerStats, props } = args || {};
     const fromStats = playerStats ? estimateFromPlayerStats(playerStats, opts) : { pairs: [], byPair: {}, pairsCount: 0, usedPlayers: 0 };
     const fromProps = Array.isArray(props) && props.length ? estimateFromProps(props, opts) : { pairs: [], byPair: {}, pairsCount: 0, usedPlayers: 0 };
     const merged = new Map();

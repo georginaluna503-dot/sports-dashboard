@@ -13,7 +13,7 @@
   } else {
     root.EngineBettingMath = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   const _M = (typeof globalThis !== "undefined" && globalThis.EngineMath)
@@ -75,6 +75,11 @@
   function hasProbValue(v) {
     return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   }
+  /**
+   * @param {any} mktProb
+   * @param {any} modProb
+   * @param {any} [w]
+   */
   function blendLogitProbability(mktProb, modProb, w = 0.25) {
     const hasMkt = hasProbValue(mktProb), hasMod = hasProbValue(modProb);
     if (!hasMkt && !hasMod) return null;
@@ -86,6 +91,7 @@
   }
   // Resolve posterior uncertainty from a plain SD (backward compatible) or from
   // out-of-sample evidence: thin samples and high calibration error widen the SD.
+  /** @param {any} [posteriorSd] */
   function resolvePosteriorSd(posteriorSd = 0.04) {
     if (posteriorSd && typeof posteriorSd === "object" && !Array.isArray(posteriorSd)) {
       const baseRaw = Number(posteriorSd.baseSd);
@@ -130,6 +136,13 @@
     const b = dec - 1; if (b <= 0) return 0;
     const p = clampProb(Number(prob)); return Math.max(0, ((p * b - (1 - p)) / b) * (Number.isFinite(Number(mult)) && mult !== null && mult !== "" ? clamp(Number(mult), 0, 1) : 0.25));
   }
+  /**
+   * @param {any} prob
+   * @param {any} odds
+   * @param {any} [posteriorSd]
+   * @param {any} [mult]
+   * @param {any} [marketProb]
+   */
   function quantKellySizing(prob, odds, posteriorSd = 0.04, mult = 0.25, marketProb = null) {
     const dec = decimalFromAmerican(odds);
     if (!Number.isFinite(dec) || !hasProbValue(prob)) return { kellyPct: 0, pSizing: null, shrinkWeight: 0, marketProb: null };
@@ -379,7 +392,7 @@
     };
   }
 
-  function expectedValueAsianQuarterLine({ pFullWin = 0, pHalfWin = 0, pPush = 0, pHalfLoss = 0, pFullLoss = 0, odds } = {}) {
+  function expectedValueAsianQuarterLine({ pFullWin = 0, pHalfWin = 0, pPush = 0, pHalfLoss = 0, pFullLoss = 0, odds = null } = {}) {
     const dec = decimalFromAmerican(odds);
     if (!Number.isFinite(dec)) return null;
     const probs = [pFullWin, pHalfWin, pPush, pHalfLoss, pFullLoss].map(Number);

@@ -8,6 +8,7 @@
  * - Browser global: window.InstitutionalEngine. QuantEngine exposes the
  *   same object through a live getter.
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(
@@ -26,7 +27,7 @@
       root.ResearchAudit
     );
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(QE, MI, MG, FT, RA) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(QE, MI, MG, FT, RA) {
   "use strict";
 
   const VERSION = "1.0.0-institutional";
@@ -58,11 +59,8 @@
     return { ...DEFAULT_POLICY, advisoryCaps: { ...DEFAULT_POLICY.advisoryCaps } };
   }
 
-  function assessPortfolio(bets = [], options = {}) {
+  function buildPortfolioSolveArgs(bets, options) {
     const opts = isObject(options) ? options : {};
-    if (!capabilities.portfolioKelly) {
-      return { available: false, reason: "quant-engine-unavailable", allocations: [], policy: getPolicy() };
-    }
     const policy = getPolicy();
     const gross = opts.maxGrossExposure !== undefined ? finite(opts.maxGrossExposure) : policy.maxGrossExposure;
     const mult = opts.kellyMult !== undefined ? finite(opts.kellyMult)
@@ -73,17 +71,14 @@
     if (opts.ledgerFeedback) solveOpts.ledgerFeedback = opts.ledgerFeedback;
     if (opts.useLedgerFeedback === false) solveOpts.useLedgerFeedback = false;
     if (opts.bankroll !== undefined && finite(opts.bankroll) !== null && Number(opts.bankroll) > 0) solveOpts.bankroll = Number(opts.bankroll);
-    let allocations = [];
-    try {
-      allocations = QE.solvePortfolioKelly(
-        Array.isArray(bets) ? bets : [],
-        gross === null ? null : gross,
-        mult === null ? undefined : mult,
-        solveOpts
-      );
-    } catch (err) {
-      return { available: false, reason: "solver-error", error: String(err && err.message || err), allocations: [], policy };
-    }
+    return {
+      policy, solveOpts,
+      betsList: Array.isArray(bets) ? bets : [],
+      gross: gross === null ? null : gross,
+      mult: mult === null ? undefined : mult
+    };
+  }
+  function formatPortfolioResult(allocations, policy) {
     const meta = allocations && allocations.qpMeta ? allocations.qpMeta : {};
     const newExposurePct = allocations.reduce((sum, b) => sum + (Number(b && b.portfolioKellyPct) || 0), 0);
     return {
@@ -98,6 +93,36 @@
       allocations,
       meta: { ...meta }
     };
+  }
+  function assessPortfolio(bets = [], options = {}) {
+    if (!capabilities.portfolioKelly) {
+      return { available: false, reason: "quant-engine-unavailable", allocations: [], policy: getPolicy() };
+    }
+    const req = buildPortfolioSolveArgs(bets, options);
+    let allocations = [];
+    try {
+      allocations = QE.solvePortfolioKelly(req.betsList, req.gross, req.mult, req.solveOpts);
+    } catch (err) {
+      return { available: false, reason: "solver-error", error: String(err && err.message || err), allocations: [], policy: req.policy };
+    }
+    return formatPortfolioResult(allocations, req.policy);
+  }
+  async function assessPortfolioAsync(bets = [], options = {}) {
+    if (!capabilities.portfolioKelly) {
+      return { available: false, reason: "quant-engine-unavailable", allocations: [], policy: getPolicy() };
+    }
+    const req = buildPortfolioSolveArgs(bets, options);
+    let allocations = [];
+    try {
+      if (typeof QE.solvePortfolioKellyAsync === "function") {
+        allocations = await QE.solvePortfolioKellyAsync(req.betsList, req.gross, req.mult, req.solveOpts);
+      } else {
+        allocations = QE.solvePortfolioKelly(req.betsList, req.gross, req.mult, req.solveOpts);
+      }
+    } catch (err) {
+      return { available: false, reason: "solver-error", error: String(err && err.message || err), allocations: [], policy: req.policy };
+    }
+    return formatPortfolioResult(Array.isArray(allocations) ? allocations : [], req.policy);
   }
 
   function gameToQuotes(game, options) {
@@ -224,6 +249,7 @@
     capabilities,
     getPolicy,
     assessPortfolio,
+    assessPortfolioAsync,
     evaluateMarket,
     runShadowChallenge,
     verifyForwardLog,

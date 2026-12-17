@@ -5,10 +5,11 @@
   } else {
     root.DataFeeds = factory(root);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function (root) {
   "use strict";
   // observed-market-integrity-v1
 
+  /** @type {any} */
   let _host = {
     getState: () => ({ settings: {}, dataSettings: {}, filters: {}, scores: [], props: [], betLedger: [], futures: [], providers: [], pregameSnapshots: {}, betBetterFeeds: {} }),
     CACHE_KEY: "apexquant_espn_dashboard_v3",
@@ -35,12 +36,14 @@
     betBetterRankings: "cache", betBetterPredictions: "cache", pregameSnapshots: "cache",
     betLedger: "cache", backtestResults: "cache"
   };
+  /** @type {any} */
   const state = new Proxy({}, {
     get: (_, p) => _host.getState()[p],
     set: (_, p, v) => {
       const ownerName = OWNER_SETTERS[p];
       const owner = ownerName && _host.refreshStores?.[ownerName];
-      const setter = owner && owner[`set${p[0].toUpperCase()}${p.slice(1)}`];
+      const key = String(p);
+      const setter = owner && owner[`set${key[0].toUpperCase()}${key.slice(1)}`];
       if (typeof setter === "function") setter(v);
       else _host.getState()[p] = v;
       return true;
@@ -86,6 +89,7 @@
   const seedRatingsFromGames = (...a) => getQE().seedRatingsFromGames(...a);
   const runEspnCalibration = (...a) => getQE().runEspnCalibration(...a);
   const buildEvaluatedProps = (...a) => getQE().buildEvaluatedProps(...a);
+  /** @type {any} */
   const ratingStore = new Proxy({}, { get: (_, p) => getQE().ratingStore?.[p] });
   const BETBETTER_BASE = "https://betbetter.world";
   const getBetBetterBase = () => _host.BETBETTER_BASE || BETBETTER_BASE;
@@ -249,7 +253,9 @@
     return tokens.join(" ") || s;
   }
 
-  function formatBetBetterSelectionLabel({ player, market, lineDisplay, side, isBinary, line } = {}) {
+  /** @param {any} [opts] */
+  function formatBetBetterSelectionLabel(opts = {}) {
+    const { player, market, lineDisplay, side, isBinary, line } = opts || {};
     const pl = String(player || "").trim();
     const mk = cleanBetBetterMarketLabel(market) || "Prop";
     const ldRaw = (lineDisplay !== null && lineDisplay !== undefined && String(lineDisplay).trim() !== "") ? String(lineDisplay).trim() : (Number.isFinite(Number(line)) ? String(Number(line)) : "");
@@ -1582,6 +1588,7 @@
   const CLV_ARCHIVE_MEMORY = [];
   const CLV_ARCHIVE_MEMORY_IDS = new Set();
   const CLV_ARCHIVE_MEMORY_MAX = 5000;
+  /** @type {Promise<any>} */
   let _clvArchiveWriteChain = Promise.resolve(true);
   const PIT_MEMORY_FALLBACK = [];
   const PIT_SUMMARY_MEMORY = new Map();
@@ -1709,6 +1716,7 @@
   }
   async function getClvArchiveRows(filter = {}) {
     await flushClvArchive();
+    /** @type {any} */
     const f = filter && typeof filter === "object" ? filter : {};
     const db = await openPitDatabase();
     let rows = [];

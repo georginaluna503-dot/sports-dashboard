@@ -6,13 +6,14 @@
  * - Calls the supplied refresh function after first paint or when empty.
  * - Reads and writes refresh data only through the refresh store.
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
     root.AppUiHydrate = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createHydrateTools(ctx) {
@@ -45,6 +46,16 @@
       seedRatingsFromGames,
       state
     } = ctx;
+    const resolveQuantEngine = () => {
+      if (typeof window !== "undefined" && window && window.QuantEngine) return window.QuantEngine;
+      if (typeof globalThis !== "undefined" && globalThis.QuantEngine) return globalThis.QuantEngine;
+      return null;
+    };
+    async function prewarmDixonColesModels() {
+      const qe = resolveQuantEngine();
+      if (!qe || typeof qe.refreshDixonColesModelsAsync !== "function") return null;
+      try { return await qe.refreshDixonColesModelsAsync(["soccer", "hockey"], scoresStore.getScores()); } catch (_) { return null; }
+    }
 
     async function initDashboardData(forceRefresh = false, refreshFromEspn) {
       let hasCache = false;
@@ -146,6 +157,7 @@
       }
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
+      await prewarmDixonColesModels();
       runEspnCalibration({ log: false });
       const bookSel = document.getElementById("filterPropBook");
       if (bookSel) {

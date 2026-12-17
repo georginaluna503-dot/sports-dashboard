@@ -5,7 +5,7 @@
   } else {
     root.BacktestHarness = factory(root.QuantEngine, root.StatsUtils, root.BacktestReport);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (QE, SU, BR) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function (QE, SU, BR) {
   "use strict";
   // observed-market-integrity-v1
   const MI = typeof module === "object" && module.exports
@@ -274,6 +274,7 @@
       const phi = piHat / n;
       delta = Math.max(0, Math.min(1, phi / gamma));
     }
+    /** @type {number[][]} */
     const regularized = [];
     for (let i = 0; i < p; i++) {
       regularized[i] = [];

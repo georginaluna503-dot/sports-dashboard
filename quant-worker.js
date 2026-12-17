@@ -106,7 +106,7 @@
     }
 
     /**
-     * @param {{ id?: string | number, task?: string, type?: string, action?: string, payload?: any } | string} message
+     * @param {{ id?: string | number, task?: string, type?: string, action?: string, payload?: any, wrapPortfolioMeta?: boolean } | string} message
      */
     function handleMessage(message) {
       if (typeof message === "string") {
@@ -116,7 +116,16 @@
       const msg = message && typeof message === "object" ? message : {};
       const id = msg.id === undefined ? null : msg.id;
       try {
-        const result = run(msg.task || msg.type || msg.action || "", msg.payload || {});
+        const task = msg.task || msg.type || msg.action || "";
+        const result = run(task, msg.payload || {});
+        const allocations = /** @type {any} */ (result);
+        const qpMeta = allocations && allocations.qpMeta && typeof allocations.qpMeta === "object" ? allocations.qpMeta : null;
+        if (msg.wrapPortfolioMeta && Array.isArray(result) && /^portfolio/.test(String(task).trim().toLowerCase())) {
+          return {
+            id, ok: true,
+            result: { __quantPortfolioEnvelope: true, allocations: result, qpMeta }
+          };
+        }
         return { id, ok: true, result };
       } catch (err) {
         return { id, ok: false, error: err && err.message ? err.message : String(err) };
@@ -154,4 +163,4 @@
       };
     }
   }
-})(typeof globalThis !== "undefined" ? globalThis : this);
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this));

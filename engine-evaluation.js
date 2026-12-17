@@ -15,7 +15,7 @@
   } else {
     root.EngineEvaluation = factory(root.EngineGolf, root.EngineProps);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_GOLF, _PROPS) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(_GOLF, _PROPS) {
   "use strict";
   // observed-market-integrity-v1
   const MI = typeof module === "object" && module.exports
@@ -90,6 +90,7 @@
     sampleStandardNormal,
     seededHash,
     solvePortfolioKelly,
+    solvePortfolioKellyAsync,
     computeSyntheticPinnacleConsensus,
     aggregateMultiBookProviders,
     getLedgerExecutionFeedback,
@@ -795,7 +796,7 @@
     return { isDefaultList, cacheKey };
   }
 
-  function finalizeEvaluatedMatchups(evaluated) {
+  function prepareEvaluatedMatchups(evaluated) {
     for (const m of evaluated) {
       if (m.missingModelData) { m.mlSignal="PASS"; m.mlEv=m.spEv=m.bestEv=m.bestEdgePct=-99; m.bestKelly=m.singleKelly=m.mlKelly=0; m.actionable=false; }
       if (!m.sizingEligible) {
@@ -805,7 +806,9 @@
       }
       m.teamTotalSource="DERIVED_ESTIMATE_NOT_PRICED_MARKET";
     }
-    const mktPortInputs = evaluated.filter(m => m.sizingEligible && m.bestEv > 0 && m.bestKelly > 0).map(m => {
+  }
+  function buildMarketPortfolioInputs(evaluated) {
+    return evaluated.filter(m => m.sizingEligible && m.bestEv > 0 && m.bestKelly > 0).map(m => {
       const bestIsSpread = m.spRecLine !== null && m.spEv > m.mlEv;
       return {
         id: m.id, gameId: m.id, sport: m.sport, market: bestIsSpread ? "SPREAD" : "ML",
@@ -819,11 +822,39 @@
         liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(m.bookCount) || 1)))
       };
     });
-    const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
-    const mktPortOut = new Map(solvePortfolioKelly(mktPortInputs, 0.25, state.settings.kellyMult, { ledgerFeedback }).map(b => [b.id, b.portfolioKellyPct]));
+  }
+  function applyMarketPortfolioAllocations(evaluated, allocations) {
+    const mktPortOut = new Map((Array.isArray(allocations) ? allocations : []).map(b => [b.id, b.portfolioKellyPct]));
     for (const m of evaluated) {
       if (mktPortOut.has(m.id)) m.bestKelly = mktPortOut.get(m.id);
     }
+  }
+  function finalizeEvaluatedMatchups(evaluated, allocations = null) {
+    prepareEvaluatedMatchups(evaluated);
+    const mktPortInputs = buildMarketPortfolioInputs(evaluated);
+    const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
+    const resolved = Array.isArray(allocations)
+      ? allocations
+      : solvePortfolioKelly(mktPortInputs, 0.25, state.settings.kellyMult, { ledgerFeedback });
+    applyMarketPortfolioAllocations(evaluated, resolved);
+    return evaluated;
+  }
+  async function finalizeEvaluatedMatchupsAsync(evaluated) {
+    prepareEvaluatedMatchups(evaluated);
+    const mktPortInputs = buildMarketPortfolioInputs(evaluated);
+    let allocations = null;
+    if (mktPortInputs.length && typeof solvePortfolioKellyAsync === "function") {
+      try {
+        allocations = await solvePortfolioKellyAsync(mktPortInputs, 0.25, state.settings.kellyMult, {
+          ledgerFeedback: typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null
+        });
+      } catch (_) { allocations = null; }
+    }
+    if (!Array.isArray(allocations)) {
+      const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
+      allocations = solvePortfolioKelly(mktPortInputs, 0.25, state.settings.kellyMult, { ledgerFeedback });
+    }
+    applyMarketPortfolioAllocations(evaluated, allocations);
     return evaluated;
   }
 
@@ -907,7 +938,7 @@
       }
       await yieldMatchupEvaluation();
       if (generation !== _matchupJobSeq) return;
-      const rows = finalizeEvaluatedMatchups(evaluated);
+      const rows = await finalizeEvaluatedMatchupsAsync(evaluated);
       if (generation !== _matchupJobSeq) return;
       _matchupsEvalCache = { key: cacheKey, rows };
       notifyMatchupsEvalDone(generation, rows, cacheKey, false);
@@ -923,21 +954,16 @@
     const cal = ratingStore.calibration.probCal || {};
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const doneKey = isDefaultList ? cacheKey : "";
+    const force = Boolean(options && options.force);
+    if (!force && isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
+      const generation = ++_matchupJobSeq;
+      _matchupsEvalJob = null;
+      notifyMatchupsEvalDone(generation, _matchupsEvalCache.rows, doneKey, false);
+      return _matchupsEvalCache.rows;
+    }
     const active = (gamesList || []).filter(g => g && !isGameConcluded(g));
     const thresholdRaw = Number(options.threshold);
     const threshold = Number.isFinite(thresholdRaw) && thresholdRaw > 0 ? thresholdRaw : 80;
-    if (active.length <= threshold) {
-      const generation = ++_matchupJobSeq;
-      _matchupsEvalJob = null;
-      try {
-        const rows = evaluateAllMatchups(gamesList, options);
-        notifyMatchupsEvalDone(generation, rows, doneKey, false);
-        return rows;
-      } catch (err) {
-        if (generation === _matchupJobSeq) notifyMatchupsEvalDone(generation, _matchupsEvalCache.rows || [], doneKey, true);
-        throw err;
-      }
-    }
     const generation = ++_matchupJobSeq;
     _matchupsEvalJob = { key: cacheKey, generation, kind: "async" };
     const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
@@ -946,7 +972,7 @@
       let sliceStart = matchupNow();
       for (let i = 0; i < active.length; i++) {
         evaluated[i] = evaluateSingleMatchup(active[i]);
-        if (matchupNow() - sliceStart >= sliceBudgetMs) {
+        if (active.length > threshold && matchupNow() - sliceStart >= sliceBudgetMs) {
           await yieldMatchupEvaluation();
           if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
           sliceStart = matchupNow();
@@ -954,7 +980,7 @@
       }
       await yieldMatchupEvaluation();
       if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
-      const rows = finalizeEvaluatedMatchups(evaluated);
+      const rows = await finalizeEvaluatedMatchupsAsync(evaluated);
       if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
       if (isDefaultList && cacheKey) _matchupsEvalCache = { key: cacheKey, rows };
       notifyMatchupsEvalDone(generation, rows, doneKey, false);

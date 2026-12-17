@@ -5,13 +5,14 @@
  * - Binds ESPN dataset import/export, dashboard backup import/export and
  *   BetBetter JSON import/clear listeners.
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
     root.AppUiEventsIo = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createIoBindings(ctx) {

@@ -9,10 +9,11 @@
  * - Renderer stays read-only (app-renderers-intel.js); this module mutates
  *   state and calls renderAll().
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.AppUiIntel = factory();
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   let deps = { renderAll: () => {}, saveDataCache: () => {}, SPORT_CONFIG: {}, ALL_ESPN_LEAGUES: [] };
@@ -170,6 +171,7 @@
     return res;
   }
 
+  /** @type {any} */
   let _analyticsTimer = null;
   function noteArchiveActivity() {
     // Coalesce live-poll archive appends into at most one analytics refresh per minute.

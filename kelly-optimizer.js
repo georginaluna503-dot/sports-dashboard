@@ -44,6 +44,7 @@
     return total;
   }
   function clampProb(p) { return clamp(p, 0.01, 0.99); }
+  /** @param {any} [posteriorSd] */
   function resolvePosteriorSd(posteriorSd = 0.04) {
     if (posteriorSd && typeof posteriorSd === "object" && !Array.isArray(posteriorSd)) {
       const baseRaw = Number(posteriorSd.baseSd);
@@ -152,8 +153,40 @@
       return Number(rho.toFixed(4));
     }
 
-    function resolveLedgerAdjustment(bet, feedback) {
-      if (!feedback || typeof feedback.getHaircutFor !== "function" || !bet) return null;
+    const LEDGER_MARKET_ALIASES = Object.freeze({
+      moneyline: ["market", "ml", "moneyline-two-way", "moneyline-three-way"],
+      ml: ["market", "moneyline", "moneyline-two-way", "moneyline-three-way"],
+      spread: ["market", "spread"],
+      total: ["market", "total"],
+      market: ["moneyline", "ml", "spread", "total"],
+      "moneyline-two-way": ["market", "moneyline", "ml"],
+      "moneyline-three-way": ["market", "moneyline", "ml"]
+    });
+    function makeLedgerLookup(feedback) {
+      if (!feedback || typeof feedback !== "object") return null;
+      if (typeof feedback.getHaircutFor === "function") return (sport, market) => feedback.getHaircutFor(sport, market);
+      const adjustments = feedback.buckets;
+      if (!adjustments || typeof adjustments !== "object") return null;
+      return function(sport, market) {
+        const sp = String(sport || "all").toLowerCase();
+        const m = String(market || "all").toLowerCase();
+        const direct = adjustments[`${sp}::${m}`];
+        if (direct) return direct;
+        const candidates = LEDGER_MARKET_ALIASES[m] || [];
+        for (const alias of candidates) {
+          const hit = adjustments[`${sp}::${alias}`];
+          if (hit) return hit;
+        }
+        for (const key of [m, ...candidates]) {
+          const hit = adjustments[`all::${key}`];
+          if (hit) return hit;
+        }
+        return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+      };
+    }
+    function resolveLedgerAdjustment(bet, feedbackOrLookup) {
+      const lookup = typeof feedbackOrLookup === "function" ? feedbackOrLookup : makeLedgerLookup(feedbackOrLookup);
+      if (!lookup || !bet) return null;
       const sport = String(bet.sport || "all").toLowerCase();
       const isProp = Boolean(bet.player);
       const candidates = isProp
@@ -165,7 +198,7 @@
         const key = String(raw).toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        const adj = feedback.getHaircutFor(sport, key);
+        const adj = lookup(sport, key);
         if (adj && adj.status && adj.status !== "default") return adj;
       }
       return null;
@@ -218,8 +251,11 @@
         return halted;
       }
       const n = active.length;
-      const ledgerFeedback = options && options.ledgerFeedback && typeof options.ledgerFeedback.getHaircutFor === "function"
+      const ledgerFeedback = options && options.ledgerFeedback
+        && (typeof options.ledgerFeedback.getHaircutFor === "function"
+          || (options.ledgerFeedback.buckets && typeof options.ledgerFeedback.buckets === "object"))
         ? options.ledgerFeedback : null;
+      const ledgerLookup = makeLedgerLookup(ledgerFeedback);
       const mu = new Float64Array(n);
       const varArr = new Float64Array(n);
       const sdArr = new Float64Array(n);
@@ -244,7 +280,7 @@
         const liquidityScale = hasLiquidityScale && Number.isFinite(Number(active[i].liquidityScale))
           ? clamp(Number(active[i].liquidityScale), 0.25, 1.0) : 1.0;
         const rawMu = p * decB - (1 - p);
-        const ledgerAdj = resolveLedgerAdjustment(active[i], ledgerFeedback);
+        const ledgerAdj = resolveLedgerAdjustment(active[i], ledgerLookup);
         const edgeHaircut = ledgerAdj ? Math.max(0, Number(ledgerAdj.edgeHaircutProb) || 0) : 0;
         const dampRaw = ledgerAdj ? Number(ledgerAdj.kellyMultiplierDampener) : 1;
         const dampener = Number.isFinite(dampRaw) ? clamp(dampRaw, 0, 1) : 1;
@@ -642,4 +678,4 @@
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.KellyOptimizer = api;
-})(typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));
+})(/** @type {any} */ (typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null)));

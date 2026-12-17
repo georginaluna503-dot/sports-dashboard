@@ -23,7 +23,7 @@
   } else {
     root.QuantEngine = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   const _SM = (typeof globalThis !== "undefined" && globalThis.SportModels)
@@ -67,6 +67,7 @@
     || (typeof require === "function" ? require("./engine-evaluation.js") : null);
 
   // External host bindings (configured by dashboard; safe defaults for headless/Node tests)
+  /** @type {any} */
   let _host = {
     getState: () => ({
       scores: [], props: [], betBetterProps: [], betBetterPredictions: [],
@@ -84,6 +85,7 @@
   const defaultHostState = _host.getState();
   _host.getState = () => defaultHostState;
 
+  /** @type {any} */
   const state = new Proxy({}, {
     get(_, prop) { return _host.getState()[prop]; },
     set(_, prop, val) { _host.getState()[prop] = val; return true; }
@@ -301,7 +303,9 @@
     return typeof fn === "function" ? fn(providers) : null;
   }
   const hasFiniteScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  /** @param {any} [games] @param {any} [context] */
   function backtestDatasetSignature(games, context = {}) {
+    /** @type {any} */
     const ctx = context && typeof context === "object" ? context : {};
     const snaps = ctx.pregameSnapshots && typeof ctx.pregameSnapshots === "object" ? ctx.pregameSnapshots : {};
     const rows = (Array.isArray(games) ? games : [])
@@ -332,12 +336,7 @@
       })
       .filter(Boolean);
   }
-  function solvePortfolioKelly(bets = [], maxGrossExposure = null, mult = state.settings.kellyMult, optionsOrLedger = null) {
-    const opt = getKellyOptimizer();
-    if (!opt) return [];
-    if (maxGrossExposure === null || maxGrossExposure === undefined || maxGrossExposure === "") {
-      maxGrossExposure = getPortfolioRiskPolicy().maxGrossExposure;
-    }
+  function resolvePortfolioSolveOptions(optionsOrLedger = null) {
     let ledgerFeedback = null;
     let openPositions = null;
     let ledgerRows = state.betLedger;
@@ -356,9 +355,18 @@
       ledgerFeedback = getLedgerExecutionFeedback(state.betLedger);
     }
     if (!openPositions) openPositions = openPositionsFromLedger(ledgerRows);
+    /** @type {any} */
     const options = { ledgerFeedback, openPositions };
     if (bankroll !== undefined) options.bankroll = bankroll;
-    return opt.solvePortfolioKelly(bets, maxGrossExposure, mult, options);
+    return options;
+  }
+  function solvePortfolioKelly(bets = [], maxGrossExposure = null, mult = state.settings.kellyMult, optionsOrLedger = null) {
+    const opt = getKellyOptimizer();
+    if (!opt) return [];
+    if (maxGrossExposure === null || maxGrossExposure === undefined || maxGrossExposure === "") {
+      maxGrossExposure = getPortfolioRiskPolicy().maxGrossExposure;
+    }
+    return opt.solvePortfolioKelly(bets, maxGrossExposure, mult, resolvePortfolioSolveOptions(optionsOrLedger));
   }
 
   /* Calibration math is owned by calibration.js; these wrappers bind ratingStore. */
@@ -897,6 +905,30 @@
     return simulateCorrelatedPropsCopula(legs, opts);
   }
   /**
+   * Convert portfolio options to plain structured-clone-safe data.
+   * Ledger feedback methods are replaced by their serializable bucket map.
+   * @param {any} options
+   */
+  function cloneSafePortfolioOptions(options) {
+    if (!options || typeof options !== "object") return null;
+    /** @type {any} */
+    const clean = {};
+    if (Array.isArray(options.openPositions)) {
+      clean.openPositions = options.openPositions.map((p) => (p && typeof p === "object" ? { ...p } : p));
+    }
+    if (options.useLedgerFeedback === true || options.useLedgerFeedback === false) clean.useLedgerFeedback = options.useLedgerFeedback;
+    const fb = options.ledgerFeedback;
+    if (fb && typeof fb === "object") {
+      if (fb.buckets && typeof fb.buckets === "object") {
+        clean.ledgerFeedback = { buckets: fb.buckets, generatedAtMs: Number.isFinite(Number(fb.generatedAtMs)) ? Number(fb.generatedAtMs) : null };
+      } else if (typeof fb.getHaircutFor !== "function") {
+        clean.ledgerFeedback = fb;
+      }
+    }
+    if (typeof options.bankroll === "number" && Number.isFinite(options.bankroll)) clean.bankroll = options.bankroll;
+    return Object.keys(clean).length ? clean : null;
+  }
+  /**
    * @param {any[]} [bets]
    * @param {number|null} [maxGrossExposure]
    * @param {number} [mult]
@@ -906,7 +938,10 @@
     const worker = getQuantWorkerClient();
     if (worker && typeof worker.portfolioKelly === "function") {
       try {
-        return await worker.portfolioKelly({ bets: bets || [], maxGrossExposure, mult, options });
+        return await worker.portfolioKelly({
+          bets: bets || [], maxGrossExposure, mult,
+          options: cloneSafePortfolioOptions(resolvePortfolioSolveOptions(options))
+        });
       } catch (_) { /* fall back to the synchronous solver */ }
     }
     return solvePortfolioKelly(bets, maxGrossExposure, mult, options);

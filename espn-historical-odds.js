@@ -9,7 +9,7 @@
   } else {
     root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null, root.BacktestReport || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(QE, AA, BR) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(QE, AA, BR) {
   "use strict";
   const SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
 
@@ -31,9 +31,10 @@
     canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue,
     recordPlayerStatSample, buildTeamAndPropFeatureStore,
     evaluateAllProps, seedRatingsFromGames, runEspnCalibration, isGameConcluded,
-    backtestDatasetSignature
+    refreshDixonColesModelsAsync, backtestDatasetSignature
   } = QE;
 
+  /** @type {any} */
   let _host = {
     getState: () => ({
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
@@ -63,6 +64,7 @@
     }
   };
 
+  /** @type {any} */
   const state = new Proxy({}, {
     get(_, prop) { return _host.getState()[prop]; },
     set(_, prop, val) { _host.getState()[prop] = val; return true; }
@@ -229,6 +231,7 @@
                 }
                 if (!res.ok) {
                   const ra = res.headers.get("Retry-After");
+                  /** @type {any} */
                   const err = new Error(res.status === 429 && ra ? `Rate limited (retry in ${ra}s)` : `HTTP ${res.status}`);
                   err.httpStatus = res.status;
                   err.retryAfter = ra;
@@ -2365,7 +2368,10 @@
           passed: acc.games >= 30 && acc.bets >= 10
         },
         evaluationScope: "walk-forward-chronological",
-        leakageGuard: "predictions-before-outcome-update"
+        leakageGuard: "predictions-before-outcome-update",
+        roiFdrQValue: null, roiFdrSignificant: false,
+        clvFdrQValue: null, clvFdrSignificant: false,
+        brierFdrQValue: null, brierFdrSignificant: false
       };
     }).sort((a, b) => (b.games - a.games) || (b.bets - a.bets) || a.league.localeCompare(b.league));
     const hypotheses = [
@@ -2635,6 +2641,9 @@
         }
         state.scores = dedupeGamesList([...state.scores, ...fetched]);
         seedRatingsFromGames(state.scores);
+        if (typeof refreshDixonColesModelsAsync === "function") {
+          try { await refreshDixonColesModelsAsync(["soccer", "hockey"], state.scores); } catch (_) {}
+        }
         runEspnCalibration({ log: true });
       }
       setTerminalProgress(90, "Running zero-leakage walk-forward backtest...", true);

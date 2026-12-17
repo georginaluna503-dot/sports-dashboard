@@ -78,6 +78,29 @@ describe("Quant web worker", () => {
     assert.deepEqual(localRes, { sport: "soccer", games: 1 });
   });
 
+  it("preserves portfolio qpMeta across a structured-clone worker boundary", async () => {
+    const allocations = [{ id: "b1", portfolioKellyPct: 0.5 }];
+    Object.defineProperty(allocations, "qpMeta", {
+      value: { solver: "FISTA-ConvexQP-PSD", ledgerFeedbackApplied: true, openExposurePct: 1.25 },
+      enumerable: false
+    });
+    const QE = { solvePortfolioKelly: () => allocations };
+    let posted = null;
+    class CloneWorker {
+      postMessage(msg) {
+        posted = structuredClone(msg);
+        const res = WorkerCore.createQuantWorkerHandler({ QE }).handleMessage(posted);
+        this.onmessage({ data: structuredClone(res) });
+      }
+      terminate() {}
+    }
+    const client = WorkerClient.createQuantWorkerClient({ Worker: CloneWorker, getQE: () => QE });
+    const res = await client.portfolioKelly({ bets: [{ id: "b1" }], maxGrossExposure: 0.25, mult: 0.2, options: {} });
+    assert.equal(posted.wrapPortfolioMeta, true);
+    assert.equal(res[0].portfolioKellyPct, 0.5);
+    assert.deepEqual(res.qpMeta, { solver: "FISTA-ConvexQP-PSD", ledgerFeedbackApplied: true, openExposurePct: 1.25 });
+  });
+
   it("is wired into the shell with the aligned cache version", () => {
     const root = path.join(__dirname, "..");
     const html = fs.readFileSync(path.join(root, "index.html"), "utf8");

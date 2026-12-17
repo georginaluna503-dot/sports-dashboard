@@ -2,14 +2,38 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "commonjs",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "allowJs": true,
-    "checkJs": true,
+    "checkJs": false,
     "noEmit": true,
     "skipLibCheck": true,
     "maxNodeModuleJsDepth": 0
   },
   "include": [
+    "types/quant-globals.d.ts",
+    "app-renderers-lab.js",
+    "app-ui-events-io.js",
+    "app-ui-hydrate.js",
+    "app-ui-intel.js",
+    "app-ui-refresh.js",
+    "app-ui.js",
+    "backtest-harness.js",
+    "betting-math.js",
+    "calibration.js",
+    "data-feeds.js",
+    "engine-evaluation.js",
+    "engine-features.js",
+    "engine-props.js",
+    "engine-simulation.js",
+    "espn-historical-odds.js",
+    "institutional-engine.js",
+    "kelly-optimizer.js",
+    "ml-ratings.js",
+    "prop-calibration.js",
+    "prop-correlations.js",
+    "quant-engine.js",
+    "quant-worker-client.js",
     "quant-worker.js",
-    "quant-worker-client.js"
+    "sw.js"
   ]
 }

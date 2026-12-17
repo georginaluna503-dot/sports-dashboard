@@ -13,7 +13,7 @@
   } else {
     root.EngineSimulation = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createSimulation(ctx) {

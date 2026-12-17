@@ -15,7 +15,7 @@
   } else {
     root.MlRatings = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -154,6 +154,7 @@
     return finalTrees.length ? finalTrees : null;
   }
 
+  /** @param {any} [options] */
   function trainXGBoostModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.5, alphaReg = 0.25, gamma = 0.02, valSamples = null, options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     return trainBoostedEnsemble(samples, valSamples, {
@@ -163,6 +164,7 @@
     });
   }
 
+  /** @param {any} [options] */
   function trainLightGBMModel(samples = [], nEstimators = 28, lr = 0.08, lambdaReg = 1.2, valSamples = null, options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     return trainBoostedEnsemble(samples, valSamples, {
@@ -199,7 +201,7 @@
       valid.push({
         hK, aK, hG: Math.round(hG), aG: Math.round(aG),
         lg: String(g.league || g.leagueCode || "global").toLowerCase().trim() || "global",
-        ts: gTs, neutral: Boolean(g.neutralSite)
+        ts: gTs, neutral: Boolean(g.neutralSite), w: 1
       });
       teamSet.add(hK); teamSet.add(aK);
     }
@@ -408,7 +410,7 @@
    * Fit regularized log-loss/Brier-optimal ensemble weights on the logit scale.
    * Weights are softmax-parameterized and shrunk toward a prior with L2 penalty.
    * @param {Array<{components?: number[], probs?: number[], actual: number, weight?: number}>} samples
-   * @param {{prior?: number[], lambda?: number, lossMode?: string, iterations?: number, minSamples?: number}} [opts]
+   * @param {{prior?: number[], lambda?: number, lossMode?: string, loss?: string, iterations?: number, learningRate?: number, minSamples?: number}} [opts]
    * @returns {{weights: number[], prior: number[], sampleCount: number, iterations: number, loss: number|null, objective: string|null, lossMode: string, lambda: number}}
    */
   function fitEnsembleWeights(samples, opts = {}) {
@@ -495,7 +497,7 @@
    * Chronological 60/40 meta-model: fit weights, temperature and bias on the
    * training slice, then score holdout and rolling skill against the de-vigged market.
    * @param {Array<{components?: number[], probs?: number[], actual: number, weight?: number, marketProb?: number|null}>} samples
-   * @param {{prior?: number[], splitRatio?: number, minSamples?: number, minFit?: number, minHoldout?: number, minMarket?: number, lambda?: number, lossMode?: string}} [opts]
+   * @param {{prior?: number[], splitRatio?: number, minSamples?: number, minFit?: number, minHoldout?: number, minMarket?: number, lambda?: number, lossMode?: string, loss?: string, iterations?: number, learningRate?: number}} [opts]
    * @returns {any}
    */
   function fitMetaModel(samples, opts = {}) {

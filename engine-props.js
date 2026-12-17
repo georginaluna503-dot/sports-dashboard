@@ -15,7 +15,7 @@
   } else {
     root.EngineProps = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createPropEvaluation(ctx) {
@@ -55,6 +55,9 @@
     SHARP_BOOK_RANK,
     shinNoVig,
     solvePortfolioKelly,
+    solvePortfolioKellyAsync,
+    simulateCorrelatedPropsCopula,
+    simulateCorrelatedPropsCopulaAsync,
     applyTeammateUsageRedistribution,
     teamNamesMatch,
     normalizeInjuryStatus,
@@ -574,19 +577,23 @@
     };
   }
 
-  function applyPropPortfolioAndLineShopping(evaluated, ledgerFeedback = null) {
-    const portInputs = evaluated.filter(p => p.signal !== "PASS" && p.propKelly > 0).map(p => ({
+  function buildPropPortfolioInputs(evaluated) {
+    return evaluated.filter(p => p.signal !== "PASS" && p.propKelly > 0).map(p => ({
       id: p.id, gameId: p.gameId, sport: p.sport, market: p.market, player: p.player, team: p.team, type: "PROP",
       prob: p.chosenProb, odds: p.sideLean === "OVER" ? p.overOdds : p.underOdds,
       ev: p.evPct / 100, posteriorSd: p.posteriorSdInput ?? (Number.isFinite(Number(p.posteriorSd)) ? Number(p.posteriorSd) : 0.04),
       quoteAgeMin: p.quoteAgeMin,
       liquidityScale: Math.max(0.4, Math.min(1, 0.55 + 0.15 * (Number(p.propBookCount) || 1)))
     }));
-    const portOut = new Map(solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult, { ledgerFeedback }).map(b => [b.id, b.portfolioKellyPct]));
+  }
+  function applyPropPortfolioAllocations(evaluated, allocations) {
+    const portOut = new Map((Array.isArray(allocations) ? allocations : []).map(b => [b.id, b.portfolioKellyPct]));
     for (const p of evaluated) {
       // Keep the smaller of uncertainty-shrunk single-bet Kelly and portfolio Kelly.
       if (portOut.has(p.id)) p.propKelly = Number(Math.min(p.propKelly, portOut.get(p.id)).toFixed(2));
     }
+  }
+  function applyPropLineShopping(evaluated) {
     // Cross-book line shopping deltas (same player + market + line across books)
     const bookGroups = new Map();
     for (const p of evaluated) {
@@ -615,6 +622,87 @@
         p.lineShopDeltaCents = (myCents !== null && bestCents !== null && bestCents > myCents) ? Number((bestCents - myCents).toFixed(1)) : 0;
       }
     }
+  }
+  function applyPropPortfolioAndLineShopping(evaluated, ledgerFeedback = null, allocations = null) {
+    const portInputs = buildPropPortfolioInputs(evaluated);
+    const resolved = Array.isArray(allocations)
+      ? allocations
+      : solvePortfolioKelly(portInputs, 0.25, state.settings.kellyMult, { ledgerFeedback });
+    applyPropPortfolioAllocations(evaluated, resolved);
+    applyPropLineShopping(evaluated);
+  }
+  async function applyPropPortfolioAndLineShoppingAsync(evaluated, ledgerFeedback = null) {
+    const portInputs = buildPropPortfolioInputs(evaluated);
+    let allocations = null;
+    if (portInputs.length && typeof solvePortfolioKellyAsync === "function") {
+      try {
+        allocations = await solvePortfolioKellyAsync(portInputs, 0.25, state.settings.kellyMult, { ledgerFeedback });
+      } catch (_) { allocations = null; }
+    }
+    applyPropPortfolioAndLineShopping(evaluated, ledgerFeedback, Array.isArray(allocations) ? allocations : null);
+  }
+  function buildSameGameCopulaLeg(p) {
+    return {
+      line: p.line, projection: p.projection, sd: p.sd, market: p.market || "", sport: p.sport || "",
+      side: p.sideLean || "OVER", gameId: p.gameId, player: p.player || "", team: p.team || "",
+      dist: p.dist || "AUTO", rSpecific: p.rSpecific
+    };
+  }
+  function isSameGameCopulaEligible(p) {
+    return Boolean(p && p.gameId && !p.missingModelData && Number.isFinite(Number(p.line)) && Number.isFinite(Number(p.projection)) && p.signal !== "PASS");
+  }
+  async function attachSameGameCopula(evaluated, options = {}) {
+    const groups = new Map();
+    for (const p of evaluated) {
+      if (!isSameGameCopulaEligible(p)) continue;
+      const gid = String(p.gameId);
+      if (!groups.has(gid)) groups.set(gid, []);
+      const grp = groups.get(gid);
+      if (grp.length < 12) grp.push(p);
+    }
+    const maxGroupsRaw = Number(options.maxCopulaGroups);
+    const maxGroups = Number.isFinite(maxGroupsRaw) && maxGroupsRaw > 0 ? Math.min(24, Math.floor(maxGroupsRaw)) : 12;
+    const trialsRaw = Number(options.copulaTrials ?? state?.dataSettings?.copulaTrials);
+    const trials = Number.isFinite(trialsRaw) && trialsRaw > 0 ? Math.max(200, Math.min(4000, Math.floor(trialsRaw))) : 1000;
+    const summaries = {};
+    let handled = 0;
+    for (const [gameId, grp] of groups) {
+      if (grp.length < 2) continue;
+      if (handled >= maxGroups) break;
+      handled++;
+      const legs = grp.map(buildSameGameCopulaLeg);
+      let res = null;
+      try {
+        res = typeof simulateCorrelatedPropsCopulaAsync === "function"
+          ? await simulateCorrelatedPropsCopulaAsync(legs, { trials, df: 6, seedKey: `sgp:${gameId}` })
+          : (typeof simulateCorrelatedPropsCopula === "function"
+            ? simulateCorrelatedPropsCopula(legs, { trials, df: 6, seedKey: `sgp:${gameId}` })
+            : null);
+      } catch (_) { res = null; }
+      if (!res) continue;
+      const numOrNull = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null);
+      const summary = {
+        gameId, legCount: legs.length,
+        jointWinProb: numOrNull(res.jointWinProb), independentProb: numOrNull(res.independentProb), copulaLiftPct: numOrNull(res.copulaLiftPct),
+        copulaFamily: res.copulaFamily || null, df: res.df ?? null, correlationSource: res.correlationSource || null,
+        empiricalPairs: Number(res.empiricalPairs) || 0, totalPairs: Number(res.totalPairs) || 0,
+        trials, generatedAt: Date.now()
+      };
+      summaries[gameId] = summary;
+      for (const p of grp) p.sgpCopula = { ...summary };
+    }
+    return summaries;
+  }
+
+  function mergeCopulaSummaries(rows) {
+    const prev = state && state.sgpCopulaByGame && typeof state.sgpCopulaByGame === "object" ? state.sgpCopulaByGame : {};
+    let next = null;
+    for (const p of rows) {
+      if (!p || !p.sgpCopula || !p.gameId) continue;
+      if (!next) next = { ...prev };
+      next[String(p.gameId)] = { ...p.sgpCopula };
+    }
+    return next || prev;
   }
 
   function filterValidProps(rawProps) {
@@ -648,6 +736,7 @@
 
   async function buildEvaluatedPropsAsync(rawProps, options = {}) {
     const list = filterValidProps(rawProps);
+    if (!list.length) return [];
     const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
     const now = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
     const env = preparePropEvaluationContext(list);
@@ -663,7 +752,9 @@
       }
     }
     if (list.length > 250) await yieldPropEvaluation();
-    applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
+    if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
+    await attachSameGameCopula(evaluated, options);
+    await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
     return evaluated;
   }
 
@@ -677,10 +768,6 @@
     const bbRef = state.betBetterProps;
     const propsRaw = propsRef || [];
     const bbRaw = bbRef || [];
-    if (propsRaw.length + bbRaw.length <= 250) {
-      evaluateAllProps();
-      return { props: (state.props || []).length, betBetterProps: (state.betBetterProps || []).length };
-    }
     const props = await buildEvaluatedPropsAsync(propsRaw, options);
     if (props === null) return null;
     if (state.props !== propsRef) return null;
@@ -689,6 +776,7 @@
     if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
     state.props = props;
     state.betBetterProps = betBetterProps;
+    state.sgpCopulaByGame = mergeCopulaSummaries([...props, ...betBetterProps]);
     return { props: props.length, betBetterProps: betBetterProps.length };
   }
     return Object.freeze({

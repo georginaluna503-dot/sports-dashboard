@@ -3,13 +3,14 @@
  * Domain renderer split from app-renderers.js. Host access and shared helpers
  * come from renderer-core.js; app-renderers.js composes the public API.
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(require("./renderer-core.js"), require("./calibration.js"));
   } else {
     root.AppRenderersLab = factory(root.RendererCore, root.Calibration);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(core, calibration) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core, calibration) {
   "use strict";
   const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
   const _CAL = calibration;

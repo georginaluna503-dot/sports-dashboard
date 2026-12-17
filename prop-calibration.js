@@ -19,7 +19,7 @@
   } else {
     root.PropCalibration = factory(root.StatsUtils);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(_SU) {
   "use strict";
   if (!_SU || typeof _SU.clamp !== "function" || typeof _SU.clampProb !== "function" || typeof _SU.logit !== "function") {
     throw new Error("prop-calibration.js requires stats-utils.js (load stats-utils.js first)");

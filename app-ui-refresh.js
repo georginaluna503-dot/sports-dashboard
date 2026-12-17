@@ -7,13 +7,14 @@
  *   live in their own modules under window.AppUi* namespaces.
  * - Reads and writes refresh data only through the refresh store.
  * ═══════════════════════════════════════════════════════════════════════ */
+// @ts-check
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
     root.AppUiRefresh = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createRefreshTools(ctx) {
@@ -53,6 +54,16 @@
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+    const resolveQuantEngine = () => {
+      if (typeof window !== "undefined" && window && window.QuantEngine) return window.QuantEngine;
+      if (typeof globalThis !== "undefined" && globalThis.QuantEngine) return globalThis.QuantEngine;
+      return null;
+    };
+    async function prewarmDixonColesModels() {
+      const qe = resolveQuantEngine();
+      if (!qe || typeof qe.refreshDixonColesModelsAsync !== "function") return null;
+      try { return await qe.refreshDixonColesModelsAsync(["soccer", "hockey"], scoresStore.getScores()); } catch (_) { return null; }
+    }
 
     async function evaluatePropsForRefresh() {
       if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();
@@ -162,6 +173,7 @@
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         scoresStore.setLastUpdated(Date.now());
         seedRatingsFromGames(scoresStore.getScores());
+        await prewarmDixonColesModels();
         runEspnCalibration({ log: true });
         recordClientOddsSnapshots(scoresStore.getScores());
         const clvSum = getClientClvSummary();
@@ -223,6 +235,7 @@
         await evaluatePropsForRefresh();
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         seedRatingsFromGames(scoresStore.getScores());
+        await prewarmDixonColesModels();
         runEspnCalibration({ log: true });
         recordClientOddsSnapshots(scoresStore.getScores());
         if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();

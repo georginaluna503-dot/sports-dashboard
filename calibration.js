@@ -15,7 +15,7 @@
   } else {
     root.Calibration = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   const DEFAULT_SOURCE_LABEL = "Baseline";
@@ -677,7 +677,9 @@
     };
     const fitEdgeOn = (rows) => {
       if (!rows.length) return { edge: prior, logLoss: null, brier: null };
-      let bestEdge = prior, bestPenalized = Infinity, bestEval = null;
+      let bestEdge = prior, bestPenalized = Infinity;
+      /** @type {any} */
+      let bestEval = null;
       const scoreEdge = (edge) => {
         const ev = evalRows(rows, edge);
         // Small prior penalty keeps small samples near the prior serve edge.
@@ -692,6 +694,7 @@
       return { edge: bestEdge, logLoss: bestEval ? bestEval.logLoss : null, brier: bestEval ? bestEval.brier : null };
     };
 
+    /** @type {string} */
     let evaluationScope = EVALUATION_SCOPES.BASELINE;
     let fitCount = 0, holdoutCount = 0;
     let fitEdge = prior, fitLoss = null, fitBrier = null;
@@ -924,7 +927,9 @@
     const fitSamples = splitIdx >= 20 ? samples.slice(0, splitIdx) : [];
     const holdSamples = splitIdx >= 20 ? samples.slice(splitIdx) : [];
     const splitPassed = samples.length >= 30 && fitSamples.length >= 20 && holdSamples.length >= 10;
-    let evalMetrics = metrics, evaluationScope = EVALUATION_SCOPES.IN_SAMPLE, holdFit = null;
+    let evalMetrics = metrics, holdFit = null;
+    /** @type {string} */
+    let evaluationScope = EVALUATION_SCOPES.IN_SAMPLE;
     if (splitPassed) {
       if (meta) {
         if (meta.passed) {
@@ -973,7 +978,9 @@
         const spFit = fitCalibrationTemperature(spSamples);
         const spMet = computeReliabilityBins(spSamples, spFit.temp, spFit.bias, 10);
         let spTemp = spFit.temp, spBias = spFit.bias;
-        let spEval = spMet, spScope = EVALUATION_SCOPES.IN_SAMPLE;
+        let spEval = spMet;
+        /** @type {string} */
+        let spScope = EVALUATION_SCOPES.IN_SAMPLE;
         let spFitCount = spSamples.length, spHoldCount = 0, spPassed = false;
         if (spMeta) {
           spPassed = Boolean(spMeta.passed);
