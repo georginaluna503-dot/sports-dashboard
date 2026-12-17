@@ -1192,9 +1192,26 @@ describe("QuantEngine Regression Suite", () => {
       seedKey: "cache-test|Assists|4.5|basketball", market: "Assists"
     };
     const first = QE.runMcmcPropPosterior(input);
+    const firstOver = first.mcmcOverProb, firstMean = first.postMean;
     assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Repeated MCMC inputs must reuse the same result");
+    const mutatedMcmc = QE.runMcmcPropPosterior(input);
+    mutatedMcmc.mcmcOverProb = 0.123;
+    mutatedMcmc.postMean = -999;
+    const afterMcmcMutation = QE.runMcmcPropPosterior(input);
+    assert.equal(afterMcmcMutation.mcmcOverProb, firstOver, "Mutating an MCMC result must not poison the cache");
+    assert.equal(afterMcmcMutation.postMean, firstMean);
     const mcInput = { line: 1.5, projection: 1.8, sd: 0.9, sport: "hockey", dist: "POISSON", seedKey: "cache-test|Goals|1.5|hockey", market: "Goals", trials: 450 };
-    assert.deepEqual(QE.runPropMonteCarlo(mcInput), QE.runPropMonteCarlo(mcInput), "Repeated Monte Carlo inputs must reuse the same result");
+    const mcFirst = QE.runPropMonteCarlo(mcInput);
+    const mcOver = mcFirst.mcOverProb;
+    assert.deepEqual(QE.runPropMonteCarlo(mcInput), mcFirst, "Repeated Monte Carlo inputs must reuse the same result");
+    const mutatedMc = QE.runPropMonteCarlo(mcInput);
+    mutatedMc.mcOverProb = 0.777;
+    assert.equal(QE.runPropMonteCarlo(mcInput).mcOverProb, mcOver, "Mutating a Monte Carlo result must not poison the cache");
+    const cdfInput = { line: 4.5, projection: 5.2, sd: 2.1, market: "Assists", sport: "basketball", distOverride: "NEGBIN" };
+    const cdfFirst = QE.computePropOverUnderProb(cdfInput);
+    const cdfOver = cdfFirst.overProb;
+    cdfFirst.overProb = 0.111;
+    assert.equal(QE.computePropOverUnderProb(cdfInput).overProb, cdfOver, "Mutating a CDF result must not poison the cache");
     QE.resetEngine();
     assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Clearing caches must not change deterministic MCMC output");
   });

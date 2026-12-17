@@ -91,7 +91,7 @@
    * ─────────────────────────────────────────────────────────────── */
   const renderTools = window.AppUiRender.createRenderTools(wire({
     ALL_ESPN_LEAGUES, CAL, SPORT_CONFIG, buildScoreLookupIndex, cmpNullableNum, cmpNullableOdds,
-    escapeHtml, evaluateAllMatchups, evaluateAllMatchupsProgressive, getGameTimeMs, getSportEmoji, isGameLive, isGamePlayingSoon,
+    escapeHtml, evaluateAllMatchups, evaluateAllMatchupsProgressive, getGameTimeMs, isGameLive, isGamePlayingSoon,
     isPropGameConcluded, ratingStore, renderBetBetterPage, renderBetLedger, renderCalendarTab,
     renderCharts, renderDataSourcesTab, renderFuturesTab, renderGolfTab, renderLab,
     renderLiveScoresTab, renderMarketsTable, renderPropMarketPills, renderPropsTable,
@@ -150,7 +150,7 @@
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
     cacheStore, feedsStore, hydrateSettingsFromCache, hydrateSummaryMetrics, idbReadPayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
-    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames
+    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state
   }));
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({

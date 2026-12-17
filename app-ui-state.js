@@ -116,6 +116,8 @@
   function createInitialState() {
     return {
       activeTab: "markets",
+      propsEvalVersion: "props-eval-v2",
+      cachedPropsEvalVersion: null,
       intelSection: "market",
       intelExplain: null,
       intelAnalytics: null,

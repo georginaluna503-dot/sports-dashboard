@@ -47,8 +47,15 @@ describe("UI cleanup patch", () => {
     assert.ok((html.match(/aria-hidden="true" focusable="false"/g) || []).length >= 4, "decorative header SVGs need aria-hidden and focusable=false");
     assert.ok(html.includes("body.light-theme #dataTerminalPanel"), "light theme must style the terminal panel");
     assert.ok(html.includes("body.light-theme .bg-slate-950\\/90"), "light theme must cover bg-slate-950/90");
-    assert.ok(html.includes('id="sportEmojiBox"') && html.includes(">ALL</div>"), "sport badge must start with plain text");
+    assert.ok(!html.includes('id="sportEmojiBox"') && !html.includes(">ALL</div>"), "ALL badge must be removed from the header title");
     assert.ok(!html.includes("&times;") && !html.includes("&#9776;"), "old symbol entities must be removed");
+    assert.ok(html.includes("body.light-theme .text-violet-200") && html.includes("body.light-theme .text-cyan-300") && html.includes("body.light-theme .text-lime-300"), "light theme must override violet, cyan and lime accents");
+    assert.ok(html.includes("#headerActions:not(.open) > :not(#btnRefreshData)") && html.includes("aria-haspopup=\"true\""), "secondary header actions must collapse into a menu");
+    assert.ok(html.includes("canvas { max-width: 100%; }") && html.includes(".grid > * { min-width: 0; }"), "responsive chart and grid guards required");
+    assert.ok(html.includes("#leaguePills{flex-wrap:nowrap;min-width:0}"), "league filters must stay on one scrollable row");
+    assert.ok(html.includes('<section id="tab-golf" role="tabpanel" aria-label="Golf"'), "golf tab needs a tabpanel role");
+    const mobileSrc = fs.readFileSync(path.join(root, "app-ui-mobile.js"), "utf8");
+    assert.ok(!mobileSrc.includes('nav.addEventListener("keydown"'), "mobile module must not duplicate the tab keyboard handler");
   });
 
   it("keeps translated sport labels aligned after emoji removal", () => {

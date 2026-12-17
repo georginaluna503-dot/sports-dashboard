@@ -727,6 +727,8 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   dispatch(harness.getEl("btnRefreshData"), "click");
   const finished = await waitFor(() => harness.getEl("refreshBtnText").textContent === "Refresh ESPN" && !harness.getEl("btnRefreshData").disabled, 5000);
   assert.equal(finished, true, "Real refresh orchestrator must finish");
+  assert.ok(state.lastSyncTimings && Number.isFinite(state.lastSyncTimings.totalMs), "Refresh must record stage timings");
+  assert.ok(Number.isFinite(state.lastSyncTimings.evaluateMs) && Number.isFinite(state.lastSyncTimings.fetchMs) && Number.isFinite(state.lastSyncTimings.setupMs), "Stage timing must separate fetch, setup and prop evaluation");
 
   const urls = harness.fetchCalls.map(c => c.url);
   assert.ok(urls.some(u => u.includes("/events/777/competitions/777/odds?limit=")), "Refresh must call Core odds fetch");

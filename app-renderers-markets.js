@@ -80,8 +80,8 @@
         };
       }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
       mlTopEl.innerHTML = topMls.length ? topMls.map((x, idx) => `
-        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-sky-500/40 transition tabular-nums">
-          <div class="flex items-center gap-2.5 min-w-0">
+        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-sky-500/40 transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
             <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(x.league)}</span>
             <div class="min-w-0">
@@ -112,8 +112,8 @@
         };
       }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
       spTopEl.innerHTML = topSpreads.length ? topSpreads.map((x, idx) => `
-        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-indigo-500/40 transition tabular-nums">
-          <div class="flex items-center gap-2.5 min-w-0">
+        <div data-game-id="${escapeHtml(x.id)}" class="market-row flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 cursor-pointer hover:border-indigo-500/40 transition tabular-nums">
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
             <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">${escapeHtml(x.league)}</span>
             <div class="min-w-0">

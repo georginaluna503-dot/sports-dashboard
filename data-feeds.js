@@ -1157,6 +1157,7 @@
       }
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
+        propsEvalVersion: state.propsEvalVersion || "props-eval-v2",
         scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
         betBetterProps: state.betBetterProps.slice(0, 5000),
         betLedger: (state.betLedger || []).slice(),
@@ -1237,6 +1238,7 @@
       state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
       if (!state.scores.length) return false;
       state.lastUpdated = parsed.savedAt || Date.now();
+      state.cachedPropsEvalVersion = parsed.propsEvalVersion || null;
       state.dataSource = (parsed.dataSource || "Cached").replace(/\s*\(Cached\)$/, "") + " (Cached)";
       hydrateSettingsFromCache(parsed);
       if (Array.isArray(parsed.playerStats)) { ratingStore.playerStats.clear(); for (const kv of parsed.playerStats) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.playerStats.set(kv[0], kv[1]); rebuildSpforgeAgg(); }

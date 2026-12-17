@@ -50,6 +50,7 @@
     let isRefreshing = false;
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
+    const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
 
     async function evaluatePropsForRefresh() {
       if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();
@@ -89,17 +90,22 @@
       });
       renderProviderSyncBadge();
       try {
+        const tStart = nowMs();
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
+        const tBoards = nowMs();
 
         const gamesToEnrich = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
 
         setTerminalProgress(45, "Fetching Core v2 moneylines, spreads & propBets...", true);
         const liveProps = await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout);
+        const tOdds = nowMs();
 
         const { liveProviders, liveFutures } = await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
+        const tFeeds = nowMs();
         if (typeof hydrateSummaryMetrics === "function") {
           await hydrateSummaryMetrics(scoresStore.getScores());
         }
+        const tSummaries = nowMs();
         const coreBooksCount = liveProviders.length;
         const coreOddsGames = scoresStore.getScores().filter(g => Array.isArray(g.allOdds) && g.allOdds.length && /ESPN/i.test(String(g.source || ""))).length;
         providersStore.setProviderSyncEntry("espnCore", (coreBooksCount > 0 || coreOddsGames > 0 || liveProps.length > 0)
@@ -116,8 +122,11 @@
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
           propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         }
+        const tTrackedStart = nowMs();
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
+        const tTracked = nowMs();
         await evaluatePropsForRefresh();
+        const tEval = nowMs();
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         scoresStore.setLastUpdated(Date.now());
         seedRatingsFromGames(scoresStore.getScores());
@@ -128,6 +137,18 @@
         if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         saveDataCache();
         renderAll();
+        const tFinal = nowMs();
+        const r = (v) => Math.round(v);
+        const timings = {
+          fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), oddsMs: r(tOdds - tBoards),
+          feedsMs: r(tFeeds - tOdds), summariesMs: r(tSummaries - tFeeds), setupMs: r(tTrackedStart - tSummaries),
+          trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked),
+          finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart)
+        };
+        if (state) state.lastSyncTimings = timings;
+        if (typeof logTerminal === "function") {
+          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, odds ${timings.oddsMs}, feeds ${timings.feedsMs}, summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+        }
 
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events");

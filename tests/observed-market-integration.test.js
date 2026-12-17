@@ -31,10 +31,17 @@ function loadDataFeeds(customState = {}) {
     BETBETTER_SPORTS: [],
     SHORT_CACHE_TTL_MS: 30000,
     getQE: () => ({
+      ratingStore: {
+        playerStats: new Map(), injuries: new Map(), lineups: new Map(), teamEfficiency: new Map(),
+        elo: new Map(), glicko2: new Map(), teamStats: new Map(), propTeamSignals: new Map(), spforgeAgg: new Map(), betBetterSrs: new Map(),
+        calibration: { probCal: null, bySport: {}, sigmaBySport: {} }, dcParams: {}
+      },
       clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
       clampProb: (v) => Math.min(0.999, Math.max(0.001, Number(v) || 0)),
+      canonicalTeamKey: (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
       canonicalPlayerKey: (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
       normalizePlayerStatKey: (m) => String(m || "").toLowerCase(),
+      rebuildSpforgeAgg: () => {},
       parseAmericanOdds: (v, fallback) => {
         const n = Number(v);
         return Number.isFinite(n) && n !== 0 ? n : fallback;
@@ -45,7 +52,7 @@ function loadDataFeeds(customState = {}) {
       impliedProb: () => null,
       resetEngine: () => {}
     }),
-    getEHO: () => ({}),
+    getEHO: () => ({ extractEspnScoreNumber: (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; }, rebuildTeamInjuriesFromStore: () => {} }),
     log: () => {},
     renderProviderSyncBadge: () => {},
     renderAll: () => {},
@@ -98,6 +105,27 @@ test("durable ledger survives cache clear and loads when score cache is absent",
     assert.equal(state.scores.length, 0);
     assert.ok(storage.has("sports-dashboard-ledger-v1"));
   });
+});
+
+test("cache stores the prop evaluation schema version for hydration checks", async () => {
+  const { DF, state, storage } = loadDataFeeds({
+    propsEvalVersion: "props-eval-v2",
+    scores: [{ id: "g1", sport: "basketball", league: "NBA", away: "A", home: "B" }]
+  });
+  DF.saveDataCache();
+  await new Promise(r => setTimeout(r, 520));
+  const saved = JSON.parse(storage.get("test-cache"));
+  assert.equal(saved.propsEvalVersion, "props-eval-v2");
+  assert.equal(saved.scores.length, 1, "saved cache must keep its scored games");
+  state.cachedPropsEvalVersion = null;
+  const loaded = DF.loadDataCache();
+  assert.equal(loaded, true, "cache with a valid scored game must load");
+  assert.equal(state.cachedPropsEvalVersion, "props-eval-v2");
+  delete saved.propsEvalVersion;
+  storage.set("test-cache", JSON.stringify(saved));
+  state.cachedPropsEvalVersion = "props-eval-v2";
+  DF.loadDataCache();
+  assert.equal(state.cachedPropsEvalVersion, null, "legacy cache must force prop re-evaluation");
 });
 
 test("BetBetter source quote time is separate from local receipt time", () => {

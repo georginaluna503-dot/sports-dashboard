@@ -10,10 +10,34 @@
   const menuBtn = $("#btnHeaderMenu");
 
   if (menuBtn && actions) {
-    menuBtn.addEventListener("click", () => {
-      const open = actions.classList.toggle("open");
-      menuBtn.setAttribute("aria-expanded", String(open));
-    });
+    const setOpen = (open) => {
+      if (open) actions.classList.add("open"); else actions.classList.remove("open");
+      menuBtn.setAttribute("aria-expanded", String(Boolean(open)));
+    };
+    menuBtn.addEventListener("click", () => setOpen(!actions.classList.contains("open")));
+    if (typeof actions.addEventListener === "function") {
+      actions.addEventListener("click", (e) => {
+        const t = e && e.target;
+        const btn = t && typeof t.closest === "function" ? t.closest("button") : null;
+        if (btn) setOpen(false);
+      });
+    }
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("click", (e) => {
+        if (!actions.classList.contains("open")) return;
+        const t = e && e.target;
+        const insideMenu = t && typeof actions.contains === "function" && actions.contains(t);
+        const insideBtn = t && typeof menuBtn.contains === "function" && menuBtn.contains(t);
+        if (t === menuBtn || insideBtn || insideMenu) return;
+        setOpen(false);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e && e.key === "Escape" && actions.classList.contains("open")) {
+          setOpen(false);
+          if (typeof menuBtn.focus === "function") menuBtn.focus();
+        }
+      });
+    }
   }
 
   // On phones the tab bar lives in a sticky dock so it stays reachable while the header scrolls away.
@@ -42,12 +66,6 @@
       t.setAttribute("aria-selected", String(t.classList.contains("bg-slate-800"))));
     if (typeof MutationObserver === "function") new MutationObserver(sync).observe(nav, { attributes: true, subtree: true, attributeFilter: ["class"] });
     sync();
-    nav.addEventListener("keydown", (e) => {
-      const i = tabs.indexOf(document.activeElement);
-      if (i < 0) return;
-      const next = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
-      if (next !== undefined) { e.preventDefault(); tabs[next].focus(); }
-    });
   }
 
   const hints = {

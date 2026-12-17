@@ -26,7 +26,6 @@
       evaluateAllMatchups,
       evaluateAllMatchupsProgressive,
       getGameTimeMs,
-      getSportEmoji,
       isGameLive,
       isGamePlayingSoon,
       isPropGameConcluded,
@@ -93,8 +92,6 @@
     });
     ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources", "intel"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
 
-    const emojiEl = document.getElementById("sportEmojiBox");
-    if (emojiEl) emojiEl.textContent = getSportEmoji(state.sportCat);
     const mwEl = document.getElementById("inputModelWeight");
     if (mwEl) { mwEl.value = String(Math.round(state.settings.bbWeight * 100)); document.getElementById("lblModelWeight").textContent = `${mwEl.value}%`; }
     const kmEl = document.getElementById("inputKellyMult");

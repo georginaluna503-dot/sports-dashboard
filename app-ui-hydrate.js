@@ -42,7 +42,8 @@
       sanitizeCachedProp,
       sanitizeCachedBetBetterPrediction,
       scoresStore,
-      seedRatingsFromGames
+      seedRatingsFromGames,
+      state
     } = ctx;
 
     async function initDashboardData(forceRefresh = false, refreshFromEspn) {
@@ -92,6 +93,7 @@
             }
           }
           if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
+          if (state) state.cachedPropsEvalVersion = idbData.propsEvalVersion || null;
           scoresStore.setLastUpdated(idbData.savedAt || Date.now());
           scoresStore.setDataSource((idbData.dataSource || "IndexedDB").replace(/\s*\(IndexedDB\)$/, "") + " (IndexedDB)");
           if (Array.isArray(idbData.playerStats)) {
@@ -134,7 +136,9 @@
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
       if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
       const cachedProps = propsStore.getProps();
-      const needsPropEval = cachedProps.length > 0 && cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined);
+      const evalVersion = (state && state.propsEvalVersion) || "props-eval-v2";
+      const cachedEvalVersion = state ? state.cachedPropsEvalVersion : null;
+      const needsPropEval = cachedProps.length > 0 && (cachedEvalVersion !== evalVersion || cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined));
       if (needsPropEval) {
         if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
         else evaluateAllProps();

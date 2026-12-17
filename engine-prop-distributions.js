@@ -200,7 +200,7 @@
     const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
     const marketTag = String(market || "").trim().toLowerCase();
     const memoKey = `${dist}|${marketTag}|${sport}|${safeLine.toFixed(4)}|${safeProj.toFixed(4)}|${safeSd.toFixed(4)}|${rTag}`;
-    if (cdfMemoCache.has(memoKey)) return cdfMemoCache.get(memoKey);
+    if (cdfMemoCache.has(memoKey)) return { ...cdfMemoCache.get(memoKey) };
 
     let overProb, pushProb = 0, exact = null, exactPmfUsed = false, distributionUsed = dist;
     const isWholeLine = Math.abs(safeLine - Math.round(safeLine)) < 1e-9, kFloor = Math.floor(safeLine);
@@ -266,7 +266,7 @@
       pOverRaw: Number(pOverRaw.toFixed(8)), pUnderRaw: Number(pUnderRaw.toFixed(8)), pPush: Number(finalPush.toFixed(8)),
       pOverConditionalNoPush: clampedOver, pUnderConditionalNoPush: underProb
     };
-    cdfMemoCache.set(memoKey, res);
+    cdfMemoCache.set(memoKey, Object.freeze({ ...res }));
     return res;
   }
 
@@ -398,7 +398,7 @@
     const thinN = Math.max(1, Math.min(4, Math.round(Number(thin) || 1)));
     const obsKey = obs.map(v => Number(v).toFixed(6)).join(",");
     const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${seedKey}|${nChainCount}|${totalIter}|${burn}|${thinN}|${obsKey}`;
-    if (mcmcResultCache.has(cacheKey)) return mcmcResultCache.get(cacheKey);
+    if (mcmcResultCache.has(cacheKey)) return { ...mcmcResultCache.get(cacheKey) };
 
     const isPoissonLike = dist === "POISSON" || dist === "POISSON_BINOMIAL";
     const isNegBin = dist === "NEGBIN";
@@ -493,13 +493,13 @@
       ess,
       converged
     };
-    mcmcResultCache.set(cacheKey, result);
+    mcmcResultCache.set(cacheKey, Object.freeze({ ...result }));
     return result;
   }
 
   function runPropMonteCarlo({ line, projection, sd, sport, dist, market = "", seedKey, trials = 500 }) {
     const cacheKey = `${dist}|${sport}|${market}|${Number(line)}|${Number(projection)}|${Number(sd)}|${Number(trials)}|${seedKey}`;
-    if (mcResultCache.has(cacheKey)) return mcResultCache.get(cacheKey);
+    if (mcResultCache.has(cacheKey)) return { ...mcResultCache.get(cacheKey) };
     const rng = mulberry32(seededHash(seedKey + "|mc"));
     let overCount = 0, pushCount = 0, sumY = 0;
     const safeMean = Math.max(0.05, projection);
@@ -539,7 +539,7 @@
     }
     const denom = Math.max(1, trials - pushCount);
     const result = { mcOverProb: clampProb(overCount / denom), mcMean: sumY / trials, mcPushProb: Number((pushCount / trials).toFixed(4)) };
-    mcResultCache.set(cacheKey, result);
+    mcResultCache.set(cacheKey, Object.freeze({ ...result }));
     return result;
   }
 

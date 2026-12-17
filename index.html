@@ -40,6 +40,10 @@
       color: #E3E2E6;
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
+    canvas { max-width: 100%; }
+    .grid > * { min-width: 0; }
+    main code, main pre { overflow-wrap: anywhere; }
+    input, select, textarea { max-width: 100%; min-width: 0; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #0b1120; }
     ::-webkit-scrollbar-thumb { background: #2d3b55; border-radius: 9999px; }
@@ -206,6 +210,40 @@
     body.light-theme .border-amber-500\/40 {
       border-color: #dc2626 !important;
     }
+    /* Violet, cyan, lime and purple accents */
+    body.light-theme .text-violet-200,
+    body.light-theme .text-violet-300 { color: #5b21b6 !important; }
+    body.light-theme .bg-violet-500\/15,
+    body.light-theme .bg-violet-500\/20,
+    body.light-theme .bg-violet-500\/25,
+    body.light-theme .bg-violet-500\/30,
+    body.light-theme .bg-violet-950\/30 { background-color: #f5f3ff !important; }
+    body.light-theme .border-violet-400,
+    body.light-theme .border-violet-500\/30,
+    body.light-theme .border-violet-500\/40 { border-color: #7c3aed !important; }
+    body.light-theme .text-cyan-200,
+    body.light-theme .text-cyan-300,
+    body.light-theme .text-cyan-400 { color: #0e7490 !important; }
+    body.light-theme .bg-cyan-500\/15,
+    body.light-theme .bg-cyan-500\/20 { background-color: #ecfeff !important; }
+    body.light-theme .border-cyan-500\/30 { border-color: #0891b2 !important; }
+    body.light-theme .text-lime-300,
+    body.light-theme .text-lime-400 { color: #3f6212 !important; }
+    body.light-theme .border-lime-500\/30 { border-color: #65a30d !important; }
+    body.light-theme .text-fuchsia-300 { color: #a21caf !important; }
+    body.light-theme .bg-fuchsia-500\/20 { background-color: #fdf4ff !important; }
+    body.light-theme .ring-fuchsia-400\/40 { --tw-ring-color: rgba(192, 38, 211, 0.4) !important; }
+    body.light-theme .text-purple-200,
+    body.light-theme .text-purple-300 { color: #6b21a8 !important; }
+    body.light-theme .bg-purple-500\/15,
+    body.light-theme .bg-purple-500\/20,
+    body.light-theme .bg-purple-500\/25,
+    body.light-theme .bg-purple-500\/30 { background-color: #faf5ff !important; }
+    body.light-theme .border-purple-500,
+    body.light-theme .border-purple-500\/30,
+    body.light-theme .border-purple-500\/40 { border-color: #9333ea !important; }
+    body.light-theme :focus-visible { outline-color: #1d4ed8; }
+    body.light-theme #headerActions.open { background-color: #ffffff !important; border-color: rgba(0, 0, 0, 0.16) !important; }
     body.light-theme input,
     body.light-theme select,
     body.light-theme textarea {
@@ -226,9 +264,9 @@
     }
     :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
     /* Navigation & Intelligence polish */
-    .nav-tab { min-height: 32px; letter-spacing: 0.005em; }
+    .nav-tab { min-height: 36px; letter-spacing: 0.005em; }
     .nav-tab:hover { background-color: rgba(51, 65, 85, 0.55); }
-    .intel-subtab { min-height: 30px; }
+    .intel-subtab { min-height: 32px; }
     #mobileBottomNav { display: none; }
     .mobile-nav-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; border-radius: 0.5rem; font-size: 10px; font-weight: 600; color: #cbd5e1; }
     #mobileBottomNav [aria-current="page"] { color: #7dd3fc !important; background-color: rgba(56, 189, 248, 0.12); }
@@ -249,12 +287,21 @@
 <style id="ux-patch">
 /* Mobile layout, touch targets, readable text, contrast and focus (patch_dashboard.py) */
 :focus-visible{outline:2px solid #A8C7FA;outline-offset:2px}
-button,select,[role="tab"],summary{min-height:24px}
+button,select,[role="tab"],summary{min-height:32px}
+#btnHeaderMenu,#headerActions button,#headerActions select{min-height:40px}
 .text-\[9px\],.text-\[10px\],.text-\[11px\]{font-size:12px !important}
 html.dark .text-slate-500{color:#8a98ae}
 html.dark .bg-indigo-500{background-color:#4f46e5}
 #mobileTabDock{display:none}
-@media (min-width:640px){#btnHeaderMenu{display:none}}
+#leaguePills{flex-wrap:nowrap;min-width:0}
+#leaguePills > *{flex:0 0 auto;white-space:nowrap}
+header > div{position:relative}
+#btnHeaderMenu{display:inline-flex;order:3}
+#headerActions{order:2}
+#headerActions:not(.open) > :not(#btnRefreshData){display:none}
+#headerActions.open{position:absolute;top:calc(3.5rem + .25rem);right:.25rem;z-index:50;width:min(19rem,calc(100vw - 2rem));display:flex;flex-direction:column;align-items:stretch;gap:.5rem;padding:.75rem;border-radius:1rem;border:1px solid #44474E;background:#1E1F25;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+#headerActions.open > *{width:100%;justify-content:flex-start}
+body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 @media (pointer:coarse){
   button,select,[role="tab"],summary{min-height:44px}
   button,[role="tab"]{min-width:44px}
@@ -263,7 +310,6 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
 @media (max-width:639px){
   header.sticky{position:static}
   #mobileTabDock{display:block;position:sticky;top:0;z-index:30;background:rgba(25,26,32,.97);padding:6px 16px;border-bottom:1px solid #2F3139}
-  #headerActions:not(.open) > :not(#btnRefreshData){display:none}
   #leaguePills{flex-wrap:nowrap}
   #leaguePills > *{flex:0 0 auto;white-space:nowrap}
 }
@@ -276,7 +322,6 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
     <div class="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div id="sportEmojiBox" class="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-bold text-white shadow-lg shadow-sky-500/20" aria-label="Selected Sport">ALL</div>
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <h1 class="text-base font-bold tracking-tight text-white sm:text-lg">Sports Analytics</h1>
@@ -289,7 +334,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </div>
         </div>
 
-        <button id="btnHeaderMenu" type="button" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">Menu</button>
+        <button id="btnHeaderMenu" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">Menu</button>
         <div id="headerActions" class="flex flex-wrap items-center gap-2">
           <button id="btnToggleTheme" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white" aria-label="Toggle light or dark theme">
             <span id="themeToggleIcon" class="hidden" aria-hidden="true"></span>
@@ -542,7 +587,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
                 </select>
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               <button type="button" id="btnFilterPlayingSoon" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:border-amber-500/60 hover:text-amber-300 transition">Playing Soon (≤3h)</button>
               <select id="filterTeamOu" aria-label="Team and Game Total Over/Under filter" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
                 <option value="ALL">Total O/U: All</option>
@@ -603,24 +648,24 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </div>
 
           <!-- Top Probable Plays: Moneylines & Spreads -->
-          <div class="grid gap-4 lg:grid-cols-2">
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-              <div class="mb-3 flex items-center justify-between">
-                <div>
+          <div class="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
                   <h3 class="text-sm font-semibold text-white">Top Probable Moneyline Winners</h3>
                   <p class="text-[11px] text-slate-400">Highest model win probability across active matchups.</p>
                 </div>
-                <span class="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">Top 6</span>
+                <span class="shrink-0 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">Top 6</span>
               </div>
               <div id="topProbableMoneylinesBody" class="space-y-2 text-xs"></div>
             </div>
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-              <div class="mb-3 flex items-center justify-between">
-                <div>
+            <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
                   <h3 class="text-sm font-semibold text-white">Top Probable Spread Covers</h3>
                   <p class="text-[11px] text-slate-400">Highest model spread cover probability across active lines.</p>
                 </div>
-                <span class="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">Top 6</span>
+                <span class="shrink-0 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">Top 6</span>
               </div>
               <div id="topProbableSpreadsBody" class="space-y-2 text-xs"></div>
             </div>
@@ -629,23 +674,23 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <h3 class="text-sm font-semibold text-white">Matchup Probability Outlook: Win, Draw &amp; Most Probable Spread</h3>
             <p class="mb-3 text-xs text-slate-400">More probable match winner %, draw probability (in applicable sports), and most probable spread cover % per matchup.</p>
-            <div class="relative h-72">
+            <div class="relative h-72 w-full min-w-0 max-w-full overflow-hidden">
               <canvas id="chartProbOutcome"></canvas>
             </div>
           </div>
 
           <div class="grid gap-4 lg:grid-cols-2">
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+            <div class="min-w-0 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <h3 class="text-sm font-semibold text-white">Model vs. No-Vig Market Win Probability</h3>
               <p class="mb-3 text-xs text-slate-400">Comparing ensemble win probabilities against de-vigged ESPN sportsbook consensus.</p>
-              <div class="relative h-64">
+              <div class="relative h-64 w-full min-w-0 max-w-full overflow-hidden">
                 <canvas id="chartModelVsMarket"></canvas>
               </div>
             </div>
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+            <div class="min-w-0 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <h3 class="text-sm font-semibold text-white">Model Agreement by Sport</h3>
               <p class="mb-3 text-xs text-slate-400">Average model agreement % across active leagues.</p>
-              <div class="relative h-64">
+              <div class="relative h-64 w-full min-w-0 max-w-full overflow-hidden">
                 <canvas id="chartSportEdges"></canvas>
               </div>
             </div>
@@ -655,8 +700,8 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         <!-- TAB 2: PLAYER PROPS -->
         <section id="tab-props" role="tabpanel" aria-labelledby="navTab-props" tabindex="0" class="hidden space-y-5">
           <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap items-center gap-2">
+            <div class="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3">
+              <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <input id="searchProps" aria-label="Search player props" type="search" placeholder="Search player, team, league, stat, or book..." class="w-full sm:w-60 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
                 <select id="sortProps" aria-label="Sort player props" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
                   <option value="TIME_ASC" selected>Sort: Date &amp; Time (Earliest)</option>
@@ -830,10 +875,10 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
               </div>
             </div>
 
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4 lg:col-span-2">
+            <div class="min-w-0 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4 lg:col-span-2">
               <h3 class="text-sm font-semibold text-white">Calibration Reliability Diagram</h3>
               <p class="mb-3 text-xs text-slate-400">Predicted probability bins vs. empirical win rate (calibrated vs. actual).</p>
-              <div class="relative h-64">
+              <div class="relative h-64 w-full min-w-0 max-w-full overflow-hidden">
                 <canvas id="chartCalibration"></canvas>
                 <div id="calibrationSvgFallback" class="hidden h-64"></div>
               </div>
@@ -886,7 +931,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
             <div id="btWiderFdrSummary" class="text-[11px] leading-relaxed text-slate-400" role="status"></div>
             <div id="btRoiUncertainty" class="text-[11px] leading-relaxed text-sky-300/90" role="status"></div>
             <div class="grid gap-4 lg:grid-cols-3">
-              <div class="relative h-56 lg:col-span-2 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
+              <div class="relative h-56 min-w-0 max-w-full overflow-hidden rounded-xl border border-[#2F3139] bg-slate-950/50 p-3 lg:col-span-2">
                 <canvas id="chartBacktestEquity"></canvas>
               </div>
               <div class="overflow-x-auto rounded-xl border border-[#2F3139] bg-slate-950/50">
@@ -1138,24 +1183,24 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           </div>
 
           <!-- BetBetter Top Probable Moneylines & Spreads -->
-          <div id="bbTopProbableSection" class="grid gap-4 lg:grid-cols-2">
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-              <div class="mb-3 flex items-center justify-between">
-                <div>
+          <div id="bbTopProbableSection" class="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
                   <h3 class="text-sm font-semibold text-white">BetBetter Top Probable Moneylines</h3>
                   <p class="text-[11px] text-slate-400">Highest win probability across BetBetter matchups.</p>
                 </div>
-                <span class="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">Top 6</span>
+                <span class="shrink-0 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">Top 6</span>
               </div>
               <div id="bbTopProbableMoneylinesBody" class="space-y-2 text-xs"></div>
             </div>
-            <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-              <div class="mb-3 flex items-center justify-between">
-                <div>
+            <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
                   <h3 class="text-sm font-semibold text-white">BetBetter Top Probable Spreads</h3>
                   <p class="text-[11px] text-slate-400">Highest spread cover probability across BetBetter lines.</p>
                 </div>
-                <span class="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">Top 6</span>
+                <span class="shrink-0 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">Top 6</span>
               </div>
               <div id="bbTopProbableSpreadsBody" class="space-y-2 text-xs"></div>
             </div>
@@ -1165,7 +1210,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <h3 class="text-sm font-semibold text-white">BetBetter Matchup Probability Outlook: Win, Draw &amp; Most Probable Spread</h3>
             <p class="mb-3 text-xs text-slate-400">More probable match winner %, draw probability (in applicable sports), and most probable spread cover % across BetBetter matchups.</p>
-            <div class="relative h-72">
+            <div class="relative h-72 w-full min-w-0 max-w-full overflow-hidden">
               <canvas id="chartBbProbOutcome"></canvas>
             </div>
           </div>
@@ -1356,7 +1401,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
         </section>
 
         <!-- TAB: GOLF TOURNAMENTS & QUANT PROJECTIONS -->
-        <section id="tab-golf" class="hidden space-y-5">
+        <section id="tab-golf" role="tabpanel" aria-label="Golf" tabindex="0" class="hidden space-y-5">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#2F3139] pb-3">
               <div>
@@ -1467,7 +1512,7 @@ html.dark .bg-indigo-500{background-color:#4f46e5}
               </div>
               <p class="text-[10px] text-slate-500">Open exposure uses 1u = 1% bankroll. Advisory caps: single bet 3%, same game 5%, league 10%, book 15%. Drawdown throttle: 5% CAUTION (0.75x), 10% REDUCE (0.5x), 20% HALT (0x).</p>
             </div>
-            <div class="relative h-52 rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
+            <div class="relative h-52 min-w-0 max-w-full overflow-hidden rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
               <canvas id="chartLedgerEquity"></canvas>
               <div id="ledgerEquitySvgFallback" class="hidden h-full"></div>
             </div>
