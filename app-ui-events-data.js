@@ -22,6 +22,7 @@
       saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
     const defaultMcTrials = Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450;
+    const DEFAULT_SBR_ENDPOINT = (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
 
     function bindEvents() {
       syncDataSettingsForm();
@@ -35,6 +36,7 @@
           enableEspnStats: chkVal("dsEnableEspnStats"),
           enableBetBetter: chkVal("dsEnableBetBetter"),
           enablePrizePicks: chkVal("dsEnablePrizePicks"),
+          enableSbr: chkVal("dsEnableSbr"),
           cacheTtlMin: clamp(numVal("dsCacheTtlMin", 15), 1, 240),
           autoRefreshSec: clamp(numVal("dsAutoRefreshSec", 60), 15, 600),
           espnLookbackDays: clamp(numVal("dsLookbackDays", 3), 1, 7),
@@ -46,7 +48,9 @@
           strongHitRatePct: clamp(numVal("dsStrongHitPct", 60), 50, 90),
           mcTrials: clamp(numVal("dsMcTrials", defaultMcTrials), 100, 2000),
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
-          corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim()
+          corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim(),
+          sbrEndpoint: String(document.getElementById("dsSbrEndpoint")?.value || DEFAULT_SBR_ENDPOINT).trim() || DEFAULT_SBR_ENDPOINT,
+          sbrProxyUrl: String(document.getElementById("dsSbrProxyUrl")?.value || "").trim()
         });
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps();
@@ -58,9 +62,9 @@
 
       document.getElementById("btnResetDataSettings")?.addEventListener("click", () => {
         Object.assign(state.dataSettings, {
-          enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true,
+          enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 8,
-          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: ""
+          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: ""
         });
         syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();

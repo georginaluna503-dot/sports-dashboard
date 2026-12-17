@@ -136,7 +136,7 @@
     SPORT_CONFIG, fetchEspnEventOdds, fetchEspnGameSummaryWithFallback, fetchEspnPropBets,
     fetchJsonWithTimeout, isGameConcluded, isGameLive, logTerminal, mapWithConcurrency,
     parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore,
-    aggregateMultiBookProviders, recordSummaryMetrics
+    aggregateMultiBookProviders, recordSummaryMetrics, sbrOdds: window.SbrOdds
   }));
 
   const feedsSyncTools = window.AppUiSyncFeeds.createSyncFeedsTools(wire({

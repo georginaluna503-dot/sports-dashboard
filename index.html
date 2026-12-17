@@ -1565,6 +1565,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Common v3 (Player Stats)</span><input id="dsEnableEspnStats" type="checkbox" checked class="accent-sky-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>BetBetter Modeling API</span><input id="dsEnableBetBetter" type="checkbox" checked class="accent-violet-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>PrizePicks JSON Import</span><input id="dsEnablePrizePicks" type="checkbox" checked class="accent-purple-500" /></label>
+                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsbook Review (SBR) Odds</span><input id="dsEnableSbr" type="checkbox" class="accent-emerald-500" /></label>
               </div>
               <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="col-span-2 text-[11px] font-bold uppercase tracking-wider text-indigo-400">Sync &amp; Cache Parameters</div>
@@ -1583,6 +1584,8 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="block text-[11px] text-slate-400">MC Trials<input id="dsMcTrials" type="number" min="100" max="2000" step="50" value="450" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">BetBetter Base URL<input id="dsBetBetterUrl" type="url" value="https://betbetter.world" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">Optional CORS Proxy Prefix<input id="dsCorsProxyUrl" type="url" placeholder="https://corsproxy.io/?" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR GraphQL Endpoint<input id="dsSbrEndpoint" type="url" placeholder="https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL (optional)<input id="dsSbrProxyUrl" type="url" placeholder="https://sbr-proxy.example.workers.dev/" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
               </div>
             </div>
             <div id="dsSettingsFeedback" class="mt-2.5 text-[11px] text-slate-400">Dynamic settings active and persisted in IndexedDB.</div>
@@ -1833,6 +1836,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 <script src="./quant-engine.js?v=1.25.0"></script>
 <script src="./quant-worker-client.js?v=1.25.0"></script>
 <script src="./espn-historical-odds.js?v=1.25.0"></script>
+<script src="./sbr-odds.js?v=1.25.0"></script>
 <script src="./data-feeds.js?v=1.25.0"></script>
 <script src="./odds-archive.js?v=1.25.0"></script>
 <script src="./espn-archive-seed.js?v=1.25.0"></script>

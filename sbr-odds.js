@@ -1,0 +1,546 @@
+// @ts-check
+/* ═══════════════════════════════════════════════════════════════════════
+ * sbr-odds.js — Optional Sportsbook Review (BookmakersReview / OddsTrader)
+ * multi-book GraphQL odds adapter (UMD)
+ *
+ * Developer Notes:
+ * - Talks to the undocumented odds-v2-service GraphQL endpoint (no API key).
+ * - Disabled by default via dataSettings.enableSbr. When enabled, SBR rows
+ *   are merged into game.allOdds next to ESPN rows and oddsConsensus is
+ *   recomputed through the existing multi-book aggregator.
+ * - Direct browser POSTs need CORS on the upstream. Set sbrProxyUrl to a
+ *   Cloudflare Worker (or CORS proxy) that accepts a JSON POST
+ *   { query, endpoint, fallbacks }, forwards it to the GraphQL service and
+ *   returns the JSON response with CORS headers.
+ * - Every failure is non-fatal: ESPN odds are left untouched.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.SbrOdds = factory();
+  }
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function () {
+  "use strict";
+
+  const DEFAULT_ENDPOINT = "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+  const FALLBACK_ENDPOINTS = Object.freeze([
+    "https://www.oddstrader.com/odds-v2/odds-v2-service",
+    "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
+    "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service"
+  ]);
+  // Provider account ids in BookmakersReview's public catalog (sitid=5, did=1).
+  const DEFAULT_PAIDS = Object.freeze([3, 4, 5, 8, 9, 10, 15, 16, 18, 20, 22, 28, 29, 35, 38, 44, 54, 65, 82, 83, 84]);
+  const MARKET_IDS = Object.freeze({ moneyline: 1, total: 2, spread: 3 });
+  // League ids documented for the odds-v2 events query; extend with helpers.leagueIdMap.
+  const SPORT_LEAGUE_IDS = Object.freeze({ NBA: 5, NFL: 16, MLB: 3, NHL: 7 });
+  const OPTIONS_TTL_MS = 15 * 60 * 1000;
+  const CATALOG_TTL_MS = 60 * 60 * 1000;
+  const catalogCache = new Map();
+  const optionsCache = new Map();
+
+  function resetSbrCaches() {
+    catalogCache.clear();
+    optionsCache.clear();
+  }
+
+  function isHttpUrl(raw) {
+    try {
+      const u = new URL(String(raw || "").trim());
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch (_) { return false; }
+  }
+
+  function toFiniteNumber(v) {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(String(v).trim());
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function positiveIntList(vals) {
+    return (Array.isArray(vals) ? vals : []).map(Number).filter(v => Number.isInteger(v) && v > 0);
+  }
+
+  function intList(vals) {
+    return `[${positiveIntList(vals).join(", ")}]`;
+  }
+
+  function normalizeConfig(settings) {
+    const s = settings && typeof settings === "object" ? settings : {};
+    const paids = positiveIntList(s.sbrBookPaids);
+    const timeout = Number(s.requestTimeoutMs);
+    const egid = Number(s.sbrEventGroupId);
+    return {
+      enabled: Boolean(s.enableSbr),
+      endpoint: isHttpUrl(s.sbrEndpoint) ? String(s.sbrEndpoint).trim() : DEFAULT_ENDPOINT,
+      proxyUrl: isHttpUrl(s.sbrProxyUrl) ? String(s.sbrProxyUrl).trim() : "",
+      timeoutMs: Number.isFinite(timeout) && timeout > 0 ? Math.max(1500, Math.min(20000, timeout)) : 6500,
+      paids: paids.length ? paids : DEFAULT_PAIDS.slice(),
+      eventGroupId: Number.isInteger(egid) && egid > 0 ? egid : null
+    };
+  }
+
+  /* ── GraphQL query builders (literal args; the gateway rejects typed variables) ── */
+
+  function buildBestLinesQuery(eids, mtids = [1, 2, 3], paids = DEFAULT_PAIDS) {
+    const args = [`eid: ${intList(eids)}`];
+    const m = positiveIntList(mtids);
+    const p = positiveIntList(paids);
+    if (m.length) args.push(`mtid: ${intList(m)}`);
+    if (p.length) args.push(`paid: ${intList(p)}`);
+    return `query { bestLines(${args.join(", ")}) }`;
+  }
+
+  function buildBettingOptionsQuery(eid, mtid) {
+    return `query { bettingOptionsByEvent(eid: ${Math.trunc(Number(eid))}, mtid: ${Math.trunc(Number(mtid))}) { boid nam partid } }`;
+  }
+
+  function buildSportsbooksQuery(siteId = 5, domainId = 1) {
+    return `query { sportsbooks(sitid: ${Math.trunc(Number(siteId))}, did: ${Math.trunc(Number(domainId))}, enabled: true) { sbid paid nam } }`;
+  }
+
+  function buildEventsQuery(startMs, endMs, leagueIds, limit = 300) {
+    const lids = positiveIntList(leagueIds);
+    const lidArg = lids.length ? `, lid: ${intList(lids)}` : "";
+    return `query { events(dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}${lidArg}, limit: ${Math.trunc(Number(limit) || 300)}) { eid dt lid league { nam } } }`;
+  }
+
+  function buildCalendarEventsQuery(egid, startMs, endMs, limit = 300) {
+    return `query { calendarEventsByEventGroup(egid: ${Math.trunc(Number(egid))}, dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}, limit: ${Math.trunc(Number(limit) || 300)}) { eid dt lid league { nam } } }`;
+  }
+
+  /* ── HTTP transport ────────────────────────────────────────────────── */
+
+  async function requestGraphQL(config, query, options = {}) {
+    const fetchImpl = options.fetch || (typeof fetch === "function" ? fetch : null);
+    if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
+    const timeoutMs = Number(config.timeoutMs) || 6500;
+    const post = async (url, body) => {
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      if (typeof options.onRequest === "function") options.onRequest(url);
+      try {
+        const res = await fetchImpl(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "?"}`);
+        const json = await res.json();
+        if (!json || typeof json !== "object") throw new Error("invalid JSON response");
+        if (Array.isArray(json.errors) && json.errors.length && (json.data === null || json.data === undefined)) {
+          throw new Error(String(json.errors[0]?.message || "GraphQL error"));
+        }
+        return json;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    if (config.proxyUrl) {
+      const json = await post(config.proxyUrl, { query, endpoint: config.endpoint, fallbacks: FALLBACK_ENDPOINTS });
+      return json.data && typeof json.data === "object" ? json.data : {};
+    }
+    const endpoints = [config.endpoint, ...FALLBACK_ENDPOINTS.filter(u => u !== config.endpoint)];
+    let lastErr = null;
+    for (const url of endpoints) {
+      try {
+        const json = await post(url, { query });
+        if (typeof options.onEndpoint === "function") { try { options.onEndpoint(url); } catch (_) {} }
+        return json.data && typeof json.data === "object" ? json.data : {};
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error("SBR GraphQL request failed");
+  }
+
+  /* ── Line parsing ───────────────────────────────────────────────────── */
+
+  function americanFromDecimal(dec) {
+    const d = Number(dec);
+    if (!Number.isFinite(d) || d <= 1.01) return null;
+    return d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1));
+  }
+
+  function americanPrice(line) {
+    const ap = toFiniteNumber(line && line.ap);
+    if (ap !== null && ap !== 0 && Math.abs(ap) >= 100) return ap;
+    const pri = toFiniteNumber(line && line.pri);
+    if (pri !== null) return americanFromDecimal(pri);
+    return ap !== null && ap !== 0 ? ap : null;
+  }
+
+  function parseQuoteMs(rawTim, nowMs = Date.now()) {
+    if (rawTim === null || rawTim === undefined || rawTim === "") return null;
+    const n = toFiniteNumber(rawTim);
+    if (n === null || n <= 0) return null;
+    const ms = n < 1e11 ? n * 1000 : n; // seconds vs milliseconds
+    if (ms < 946684800000 || ms > nowMs + 7 * 86400000) return null;
+    return Math.trunc(ms);
+  }
+
+  function normalizeName(s) {
+    return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+
+  function nameTokens(s) {
+    return normalizeName(s).split(" ").filter(t => t.length > 1 && !["the", "fc", "cf", "sc", "afc", "club"].includes(t));
+  }
+
+  function teamMatchScore(selection, teamName) {
+    const sel = normalizeName(selection);
+    const team = normalizeName(teamName);
+    if (!sel || !team) return 0;
+    if (sel === team) return 1;
+    if (sel.includes(team) || team.includes(sel)) return 0.9;
+    const st = new Set(nameTokens(selection));
+    const tt = nameTokens(teamName);
+    if (!st.size || !tt.length) return 0;
+    return tt.filter(t => st.has(t)).length / tt.length;
+  }
+
+  function classifySelection(name, homeName, awayName) {
+    const raw = String(name || "").trim();
+    if (!raw) return "";
+    if (/^(draw|tie)$/i.test(raw) || /\bdraw\b/i.test(raw)) return "draw";
+    const hs = teamMatchScore(raw, homeName);
+    const as = teamMatchScore(raw, awayName);
+    const best = Math.max(hs, as);
+    if (best < 0.5) return "";
+    return hs >= as ? "home" : "away";
+  }
+
+  function classifyTotal(name) {
+    const s = String(name || "").trim();
+    if (/\bover\b/i.test(s)) return "over";
+    if (/\bunder\b/i.test(s)) return "under";
+    return "";
+  }
+
+  /**
+   * Convert raw SBR bestLines rows into ESPN-compatible book rows (one per paid).
+   * @param {any} linesInput
+   * @param {any} [opts]
+   */
+  function parseSbrBookRows(linesInput, opts = {}) {
+    let lines = linesInput;
+    if (typeof lines === "string") {
+      try { lines = JSON.parse(lines); } catch (_) { lines = []; }
+    }
+    const rawLines = (Array.isArray(lines) ? lines : []).filter(l => l && typeof l === "object");
+    const homeName = opts.homeName || "";
+    const awayName = opts.awayName || "";
+    const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    const bookNames = opts.bookNames || {};
+    const optionsByMtid = opts.optionsByMtid || {};
+    const sideByBoid = opts.sideByBoid || {};
+    const byPaid = new Map();
+    for (const line of rawLines) {
+      const paid = toFiniteNumber(line.paid);
+      if (paid === null) continue;
+      if (!byPaid.has(paid)) byPaid.set(paid, []);
+      byPaid.get(paid).push(line);
+    }
+    const rows = [];
+    for (const [paid, group] of byPaid.entries()) {
+      // Later sequence wins for duplicate selections by the same book.
+      const sorted = group.slice().sort((a, b) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
+      const row = {
+        providerId: `sbr:${paid}`,
+        providerName: bookNames[paid] || bookNames[String(paid)] || `SBR Book #${paid}`,
+        provider: "SBR",
+        sourceQuoteAt: null,
+        details: "",
+        spread: null,
+        overUnder: null,
+        homeMl: null,
+        awayMl: null,
+        drawMl: null,
+        homeSpreadOdds: null,
+        awaySpreadOdds: null,
+        openHomeMl: null,
+        openAwayMl: null,
+        openSpread: null,
+        openTotal: null,
+        closeHomeMl: null,
+        closeAwayMl: null,
+        closeSpread: null,
+        closeTotal: null,
+        sbrPaid: paid
+      };
+      let quoteMs = null;
+      for (const line of sorted) {
+        const mtid = toFiniteNumber(line.mtid);
+        const boid = toFiniteNumber(line.boid);
+        const price = americanPrice(line);
+        const adjRaw = line.adj !== undefined ? line.adj : (line.line !== undefined ? line.line : line.handicap);
+        const adj = toFiniteNumber(adjRaw);
+        const t = parseQuoteMs(line.tim, nowMs);
+        if (t !== null && (quoteMs === null || t > quoteMs)) quoteMs = t;
+        const mtidOptions = mtid !== null ? optionsByMtid[mtid] : null;
+        const optName = mtidOptions && boid !== null ? mtidOptions[boid] : "";
+        const presetSide = sideByBoid[mtid] && boid !== null ? sideByBoid[mtid][boid] : "";
+        if (mtid === MARKET_IDS.moneyline) {
+          const side = presetSide || classifySelection(optName, homeName, awayName);
+          if (!side || price === null) continue;
+          if (side === "home") row.homeMl = price;
+          else if (side === "away") row.awayMl = price;
+          else if (side === "draw") row.drawMl = price;
+        } else if (mtid === MARKET_IDS.spread) {
+          const side = presetSide || classifySelection(optName, homeName, awayName);
+          if (!side || adj === null) continue;
+          if (side === "home") { row.spread = adj; row.homeSpreadOdds = price; }
+          else if (side === "away") { if (row.spread === null) row.spread = -adj; row.awaySpreadOdds = price; }
+        } else if (mtid === MARKET_IDS.total) {
+          const side = presetSide || classifyTotal(optName);
+          if (!side || adj === null) continue;
+          if (row.overUnder === null) row.overUnder = adj;
+        }
+      }
+      if (row.homeMl === null && row.awayMl === null && row.spread === null && row.overUnder === null) continue;
+      row.sourceQuoteAt = quoteMs;
+      row.closeHomeMl = row.homeMl;
+      row.closeAwayMl = row.awayMl;
+      row.closeSpread = row.spread;
+      row.closeTotal = row.overUnder;
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  /**
+   * Merge SBR book rows into a game beside existing ESPN rows and refresh consensus.
+   * @param {any} game
+   * @param {any[]} sbrBooks
+   * @param {any} [opts]
+   */
+  function mergeBooksIntoGame(game, sbrBooks, opts = {}) {
+    if (!game || !Array.isArray(sbrBooks) || !sbrBooks.length) return 0;
+    const existing = (Array.isArray(game.allOdds) ? game.allOdds : [])
+      .filter(b => b && typeof b === "object" && !String(b.providerId || "").startsWith("sbr:"));
+    const merged = [...existing, ...sbrBooks];
+    game.allOdds = merged;
+    game.oddsUpdatedAt = Date.now();
+    // Keep ESPN as the primary quote when present; otherwise seed from SBR.
+    if (!existing.length) {
+      const primary = sbrBooks[0];
+      game.homeSpread = primary.spread !== null && primary.spread !== undefined ? primary.spread : (game.homeSpread ?? null);
+      game.overUnder = primary.overUnder !== null && primary.overUnder !== undefined ? primary.overUnder : (game.overUnder ?? null);
+      game.homeMl = primary.homeMl !== null && primary.homeMl !== undefined ? primary.homeMl : (game.homeMl ?? null);
+      game.awayMl = primary.awayMl !== null && primary.awayMl !== undefined ? primary.awayMl : (game.awayMl ?? null);
+      game.homeSpreadOdds = primary.homeSpreadOdds ?? game.homeSpreadOdds ?? null;
+      game.awaySpreadOdds = primary.awaySpreadOdds ?? game.awaySpreadOdds ?? null;
+      if (primary.providerName) game.bookName = primary.providerName;
+    }
+    if (typeof opts.aggregateMultiBookProviders === "function") {
+      const cons = opts.aggregateMultiBookProviders(merged);
+      if (cons) game.oddsConsensus = { ...cons, isSynthetic: true, sbrIncluded: true };
+    }
+    game.sbrOddsUpdatedAt = Date.now();
+    game.sbrBookCount = sbrBooks.length;
+    return 1;
+  }
+
+  /* ── Reference data (catalog + selection names) ─────────────────────── */
+
+  async function fetchBookCatalog(config, options = {}) {
+    const key = config.proxyUrl || config.endpoint;
+    const hit = catalogCache.get(key);
+    if (hit && Date.now() - hit.ts < CATALOG_TTL_MS) return hit.books;
+    const data = await requestGraphQL(config, buildSportsbooksQuery(options.siteId ?? 5, options.domainId ?? 1), options);
+    const list = Array.isArray(data.sportsbooks) ? data.sportsbooks : [];
+    const books = {};
+    for (const b of list) {
+      const paid = toFiniteNumber(b && b.paid);
+      if (paid === null || books[paid]) continue;
+      const name = String((b && (b.nam || b.name)) || "").trim();
+      books[paid] = name || `SBR Book #${paid}`;
+    }
+    catalogCache.set(key, { ts: Date.now(), books });
+    return books;
+  }
+
+  async function fetchEventOptions(config, eid, mtid, options = {}) {
+    const key = `${config.proxyUrl || config.endpoint}|${eid}|${mtid}`;
+    const hit = optionsCache.get(key);
+    if (hit && Date.now() - hit.ts < OPTIONS_TTL_MS) return hit.names;
+    const data = await requestGraphQL(config, buildBettingOptionsQuery(eid, mtid), options);
+    const list = Array.isArray(data.bettingOptionsByEvent) ? data.bettingOptionsByEvent : [];
+    const names = {};
+    for (const o of list) {
+      const boid = toFiniteNumber(o && o.boid);
+      if (boid === null) continue;
+      names[boid] = String((o && (o.nam || o.name)) || "").trim();
+    }
+    optionsCache.set(key, { ts: Date.now(), names });
+    return names;
+  }
+
+  /* ── Main enrichment entry point ───────────────────────────────────── */
+
+  /**
+   * Match SBR events to dashboard games and merge multi-book lines into them.
+   * @param {any[]} games
+   * @param {any} settings
+   * @param {any} [helpers]
+   */
+  async function enrichGamesWithSbrOdds(games, settings, helpers = {}) {
+    const config = normalizeConfig(settings);
+    const log = typeof helpers.log === "function" ? helpers.log : () => {};
+    const stats = { enabled: config.enabled, ok: true, requests: 0, events: 0, matched: 0, updated: 0, errors: 0 };
+    if (!config.enabled) { stats.skipped = "disabled"; return stats; }
+    const list = (Array.isArray(games) ? games : []).filter(g => g && typeof g === "object" && !g.completed &&
+      !(typeof helpers.isGameConcluded === "function" && helpers.isGameConcluded(g)));
+    if (!list.length) { stats.skipped = "no-games"; return stats; }
+    const reqOptions = {
+      fetch: helpers.fetch,
+      onRequest: () => { stats.requests += 1; }
+    };
+    try {
+      const leagueMap = { ...SPORT_LEAGUE_IDS, ...(helpers.leagueIdMap || {}) };
+      for (const k of Object.keys(leagueMap)) leagueMap[String(k).toUpperCase()] = Number(leagueMap[k]);
+      const gameTime = (g) => {
+        const ts = Number(g.startTimestamp);
+        if (Number.isFinite(ts) && ts > 0) return ts < 1e11 ? ts * 1000 : ts;
+        const parsed = Date.parse(String(g.date || ""));
+        return Number.isFinite(parsed) ? parsed : NaN;
+      };
+      const candidates = [];
+      for (const g of list) {
+        const keys = [g.league, g.espnLeague, g.sport].filter(Boolean).map(x => String(x).toUpperCase());
+        const lid = keys.map(k => leagueMap[k]).find(v => Number.isInteger(v) && v > 0);
+        const t = gameTime(g);
+        if (lid && Number.isFinite(t)) {
+          candidates.push({
+            game: g, lid, time: t,
+            homeName: String(g.homeFull || g.home || ""),
+            awayName: String(g.awayFull || g.away || "")
+          });
+        }
+      }
+      if (!candidates.length) { stats.skipped = "no-league-map"; return stats; }
+
+      const minT = Math.min(...candidates.map(c => c.time)) - 12 * 3600 * 1000;
+      const maxT = Math.max(...candidates.map(c => c.time)) + 12 * 3600 * 1000;
+      const eventQuery = config.eventGroupId
+        ? buildCalendarEventsQuery(config.eventGroupId, minT, maxT, 300)
+        : buildEventsQuery(minT, maxT, Array.from(new Set(candidates.map(c => c.lid))), 300);
+      const eventData = await requestGraphQL(config, eventQuery, reqOptions);
+      const rawEvents = Array.isArray(eventData.events)
+        ? eventData.events
+        : (Array.isArray(eventData.calendarEventsByEventGroup) ? eventData.calendarEventsByEventGroup : []);
+      const sbrEvents = rawEvents.map(ev => ({
+        eid: toFiniteNumber(ev && ev.eid),
+        dt: toFiniteNumber(ev && ev.dt),
+        lid: toFiniteNumber(ev && ev.lid)
+      })).filter(ev => ev.eid !== null);
+      stats.events = sbrEvents.length;
+      if (!sbrEvents.length) return stats;
+
+      // Catalog failures only change the display label (SBR Book #paid).
+      let bookNames = {};
+      try { bookNames = await fetchBookCatalog(config, reqOptions); } catch (err) { log("WARN", `SBR sportsbooks catalog skipped (${err.message}).`, "warn"); }
+
+      const matched = [];
+      const usedEvents = new Set();
+      for (const c of candidates) {
+        for (const ev of sbrEvents) {
+          if (usedEvents.has(ev.eid)) continue;
+          if (ev.lid !== null && ev.lid !== c.lid) continue;
+          if (ev.dt !== null && Math.abs(ev.dt - c.time) > 36 * 3600 * 1000) continue;
+          let opts1;
+          try { opts1 = await fetchEventOptions(config, ev.eid, MARKET_IDS.moneyline, reqOptions); } catch (_) { continue; }
+          const sideByBoid = /** @type {Record<number, any>} */ ({ 1: {} });
+          for (const [boid, name] of Object.entries(opts1)) {
+            const side = classifySelection(name, c.homeName, c.awayName);
+            if (side) sideByBoid[1][boid] = side;
+          }
+          const sides = Object.values(sideByBoid[1]);
+          if (!sides.includes("home") || !sides.includes("away")) continue;
+          usedEvents.add(ev.eid);
+          matched.push({ ...c, eid: ev.eid, sideByBoid, optionsByMtid: /** @type {Record<number, any>} */ ({ 1: {} }) });
+          break;
+        }
+      }
+      stats.matched = matched.length;
+      if (!matched.length) return stats;
+
+      const eids = matched.map(m => m.eid);
+      const linesData = await requestGraphQL(config, buildBestLinesQuery(eids, [1, 2, 3], config.paids), reqOptions);
+      let allLines = linesData.bestLines;
+      if (typeof allLines === "string") { try { allLines = JSON.parse(allLines); } catch (_) { allLines = []; } }
+      const lines = (Array.isArray(allLines) ? allLines : []).filter(l => l && typeof l === "object");
+
+      for (const m of matched) {
+        for (const mtid of [MARKET_IDS.spread, MARKET_IDS.total]) {
+          try {
+            const names = await fetchEventOptions(config, m.eid, mtid, reqOptions);
+            m.optionsByMtid[mtid] = names;
+            const sideMap = {};
+            for (const [boid, name] of Object.entries(names)) {
+              const side = mtid === MARKET_IDS.total
+                ? classifyTotal(name)
+                : classifySelection(name, m.homeName, m.awayName);
+              if (side) sideMap[boid] = side;
+            }
+            m.sideByBoid[mtid] = sideMap;
+          } catch (_) { /* missing names only drop that market for this game */ }
+        }
+      }
+
+      for (const m of matched) {
+        const eventLines = lines.filter(l => {
+          const eid = toFiniteNumber(l.eid);
+          return eid !== null && eid === m.eid;
+        });
+        const rows = parseSbrBookRows(eventLines, {
+          bookNames,
+          optionsByMtid: m.optionsByMtid,
+          sideByBoid: m.sideByBoid,
+          homeName: m.homeName,
+          awayName: m.awayName
+        });
+        if (!rows.length) continue;
+        if (mergeBooksIntoGame(m.game, rows, { aggregateMultiBookProviders: helpers.aggregateMultiBookProviders })) {
+          stats.updated += 1;
+        }
+      }
+      if (stats.updated > 0) {
+        log("PARSE", `SBR multi-book odds: ${stats.matched} matched, ${stats.updated} games updated (${stats.requests} requests).`);
+      }
+      return stats;
+    } catch (err) {
+      stats.ok = false;
+      stats.errors += 1;
+      stats.error = err && err.message ? err.message : String(err);
+      log("WARN", `SBR odds skipped (${stats.error}).`, "warn");
+      return stats;
+    }
+  }
+
+  return Object.freeze({
+    DEFAULT_ENDPOINT,
+    FALLBACK_ENDPOINTS,
+    DEFAULT_PAIDS,
+    MARKET_IDS,
+    SPORT_LEAGUE_IDS,
+    normalizeConfig,
+    buildBestLinesQuery,
+    buildBettingOptionsQuery,
+    buildSportsbooksQuery,
+    buildEventsQuery,
+    buildCalendarEventsQuery,
+    requestGraphQL,
+    americanFromDecimal,
+    americanPrice,
+    parseQuoteMs,
+    teamMatchScore,
+    classifySelection,
+    classifyTotal,
+    parseSbrBookRows,
+    mergeBooksIntoGame,
+    enrichGamesWithSbrOdds,
+    resetSbrCaches
+  });
+});

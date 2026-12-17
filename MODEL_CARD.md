@@ -15,6 +15,15 @@ the dashboard already reads:
 
 - ESPN public Site v2, Core v2, and Common v3 endpoints (scores, odds, props,
   stats, standings, injuries, lineups).
+- Optional SBR adapter (`sbr-odds.js`, off by default): when `enableSbr` is
+  turned on, it reads the undocumented BookmakersReview / OddsTrader
+  `odds-v2-service` GraphQL multi-book `bestLines` feed, matches events to
+  dashboard games by league and team names, appends the book rows to
+  `game.allOdds` beside ESPN rows, and recomputes the synthetic consensus.
+  Direct browser POSTs need CORS, so an optional Worker or CORS proxy URL
+  (`sbrProxyUrl`) is supported. `sbr-proxy-worker/` implements this contract
+  and forwards only to BookmakersReview / OddsTrader https hosts. Failures are
+  skipped without touching ESPN data.
 - BetBetter public feeds or manually imported BetBetter JSON.
 - PrizePicks projections imported by the user as JSON (file or paste).
 - User-entered bet ledger, local pregame odds snapshots, and IndexedDB cache.
@@ -360,10 +369,12 @@ the dashboard already reads:
 
 ## Hard limits
 
-With public ESPN, BetBetter, and PrizePicks data only, the dashboard cannot
-prove sharp-book CLV or true market consensus. It does not claim either. Any
-institutional approval is limited to the client-side analytics and paper-trading
-scope above.
+With public ESPN, BetBetter, PrizePicks, and the optional SBR data only, the
+dashboard cannot prove sharp-book CLV or true market consensus. It does not
+claim either. SBR is an undocumented internal endpoint with no SLA: it may
+block browser CORS requests or change without notice, and only mapped leagues
+(NBA, NFL, MLB, NHL) are queried. Any institutional approval is limited to the
+client-side analytics and paper-trading scope above.
 
 ## Versioning and compliance
 

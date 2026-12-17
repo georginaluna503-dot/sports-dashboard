@@ -31,7 +31,8 @@
       parseEspnTeamBoxStatsJson,
       settingsStore,
       aggregateMultiBookProviders,
-      recordSummaryMetrics
+      recordSummaryMetrics,
+      sbrOdds
     } = ctx;
 
     function selectGamesForOddsEnrichment(scoresList) {
@@ -107,6 +108,21 @@
         .catch(err => { logTerminal("WARN", `Box Score ${g.id} skipped (${err.message}).`, "warn"); return null; });
     }
 
+    async function mergeSbrOdds(games) {
+      const settings = settingsStore.getDataSettings() || {};
+      if (!settings.enableSbr || !sbrOdds || typeof sbrOdds.enrichGamesWithSbrOdds !== "function") return null;
+      try {
+        return await sbrOdds.enrichGamesWithSbrOdds(games, settings, {
+          aggregateMultiBookProviders,
+          isGameConcluded,
+          log: logTerminal
+        });
+      } catch (err) {
+        logTerminal("WARN", `SBR odds skipped (${err.message}).`, "warn");
+        return null;
+      }
+    }
+
     async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
       const liveProps = [];
       const settings = settingsStore.getDataSettings();
@@ -140,6 +156,7 @@
         ]);
         liveProps.push(...pb);
       });
+      await mergeSbrOdds(games);
       return liveProps;
     }
 
@@ -154,6 +171,7 @@
         const bookOdds = await fetchEspnEventOdds(g, cfg);
         if (applyPrimaryBookOdds(g, bookOdds)) updatedBooks++;
       });
+      await mergeSbrOdds(games);
       return updatedBooks;
     }
 
