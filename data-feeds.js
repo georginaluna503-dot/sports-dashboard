@@ -117,33 +117,37 @@
       const cached = shortJsonCache.get(url);
       if (Date.now() - cached.ts < ttlMs) return cached.data;
     }
-    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      logTerminal("REQ", `GET ${url}`);
-      if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
-      const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
-      const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
-      let res;
+    const withSlot = getEHO().runWithRequestSlot;
+    const runLimited = typeof withSlot === "function" ? withSlot : (fn) => fn();
+    logTerminal("REQ", `GET ${url}`);
+    const txt = await runLimited(async () => {
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        res = await fetch(url, { signal: ctrl.signal });
-        if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
-          res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+        if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
+        const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
+        const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
+        let res;
+        try {
+          res = await fetch(url, { signal: ctrl.signal });
+          if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
+            res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+          }
+        } catch (netErr) {
+          if (netErr?.name !== "AbortError" && proxy && !url.startsWith(proxy)) {
+            res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+          } else {
+            throw netErr;
+          }
         }
-      } catch (netErr) {
-        if (proxy && !url.startsWith(proxy)) {
-          res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
-        } else {
-          throw netErr;
-        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.text();
+      } finally {
+        clearTimeout(timer);
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const txt = await res.text();
-      if (shortJsonCache.size >= 200) { const ok = shortJsonCache.keys().next().value; if (ok !== undefined) shortJsonCache.delete(ok); }
-      shortJsonCache.set(url, { ts: Date.now(), data: txt });
-      return txt;
-    } finally {
-      clearTimeout(timer);
-    }
+    });
+    if (shortJsonCache.size >= 200) { const ok = shortJsonCache.keys().next().value; if (ok !== undefined) shortJsonCache.delete(ok); }
+    shortJsonCache.set(url, { ts: Date.now(), data: txt });
+    return txt;
   }
 
   function parseSimpleCsv(csvText = "") {

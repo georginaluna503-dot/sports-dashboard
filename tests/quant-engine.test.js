@@ -1971,3 +1971,116 @@ describe("Prop lines and market audit", () => {
     assert.equal(row.bestEdgePct, -99);
   });
 });
+
+describe("Shared request limiter", () => {
+  function loadLimiterEHO(fetchImpl, dataSettings = { maxConcurrency: 3, requestTimeoutMs: 500 }) {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    state.dataSettings = { ...state.dataSettings, ...dataSettings };
+    Object.assign(sandbox, {
+      fetch: fetchImpl, AbortController, URL, URLSearchParams: globalThis.URLSearchParams,
+      setTimeout, clearTimeout, encodeURIComponent
+    });
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({ getState: () => state, log: () => {} });
+    return { EHO, state };
+  }
+
+  it("caps active requests at maxConcurrency and records shared queue stats", async () => {
+    let active = 0, peak = 0;
+    const pending = [];
+    const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      let settled = false;
+      const finish = (fn, value) => { if (settled) return; settled = true; active -= 1; fn(value); };
+      const release = () => finish(resolve, { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ url: String(url) }) });
+      if (init?.signal?.aborted) {
+        finish(reject, Object.assign(new Error("aborted"), { name: "AbortError" }));
+        return;
+      }
+      pending.push({ release });
+      if (init?.signal) init.signal.addEventListener("abort", () => finish(reject, Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    });
+    const { EHO, state } = loadLimiterEHO(fetchImpl, { maxConcurrency: 3, requestTimeoutMs: 500 });
+    EHO.resetRequestLimiterStats();
+    const pendingCalls = Array.from({ length: 5 }, (_, i) => EHO.fetchJsonWithTimeout(`https://example.test/limiter/${i}`, 500));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(active, 3, "only maxConcurrency fetches may run together");
+    assert.equal(pending.length, 3);
+    let stats = EHO.getRequestLimiterStats();
+    assert.equal(stats.limit, 3);
+    assert.equal(stats.active, 3);
+    assert.equal(stats.queued, 2);
+    assert.equal(stats.peak, 3);
+    assert.equal(stats.requests, 3);
+    assert.equal(stats.maxQueue, 2);
+    while (pending.length) {
+      pending.shift().release();
+      await new Promise(r => setTimeout(r, 10));
+    }
+    const results = await Promise.all(pendingCalls);
+    assert.equal(results.length, 5);
+    assert.ok(results.every((r, i) => r.url === `https://example.test/limiter/${i}`));
+    assert.equal(peak, 3, "active fetch count must never exceed maxConcurrency");
+    stats = EHO.getRequestLimiterStats();
+    assert.equal(stats.active, 0);
+    assert.equal(stats.queued, 0);
+    assert.equal(stats.requests, 5);
+    state.dataSettings.maxConcurrency = 1;
+    assert.equal(EHO.getRequestLimiterStats().limit, 2, "limiter must clamp low maxConcurrency values");
+    state.dataSettings.maxConcurrency = -5;
+    assert.equal(EHO.getRequestLimiterStats().limit, 2, "negative maxConcurrency must clamp like scoreboard sync");
+    state.dataSettings.maxConcurrency = 0;
+    assert.equal(EHO.getRequestLimiterStats().limit, 8, "zero maxConcurrency must use the default limit");
+    state.dataSettings.maxConcurrency = 99;
+    assert.equal(EHO.getRequestLimiterStats().limit, 12, "limiter must clamp high maxConcurrency values");
+  });
+
+  it("releases limiter slots when a task rejects", async () => {
+    const { EHO } = loadLimiterEHO(async () => { throw new Error("unexpected fetch"); }, { maxConcurrency: 2, requestTimeoutMs: 200 });
+    EHO.resetRequestLimiterStats();
+    await assert.rejects(EHO.runWithRequestSlot(async () => { throw new Error("slot task failed"); }), /slot task failed/);
+    let stats = EHO.getRequestLimiterStats();
+    assert.equal(stats.active, 0, "a rejected task must release its limiter slot");
+    assert.equal(stats.queued, 0);
+    assert.equal(stats.requests, 1);
+    const value = await EHO.runWithRequestSlot(async () => 42);
+    assert.equal(value, 42, "the next request must acquire the released slot");
+    stats = EHO.getRequestLimiterStats();
+    assert.equal(stats.active, 0);
+    assert.equal(stats.requests, 2);
+  });
+
+  it("does not start a request timeout while the request waits in the shared queue", async () => {
+    const pending = [];
+    const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn, value) => { if (settled) return; settled = true; fn(value); };
+      if (init?.signal?.aborted) {
+        finish(reject, Object.assign(new Error("aborted"), { name: "AbortError" }));
+        return;
+      }
+      pending.push({ release: () => finish(resolve, { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ url: String(url) }) }) });
+      if (init?.signal) init.signal.addEventListener("abort", () => finish(reject, Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    });
+    const { EHO } = loadLimiterEHO(fetchImpl, { maxConcurrency: 2, requestTimeoutMs: 500 });
+    const p1 = EHO.fetchJsonWithTimeout("https://example.test/wait/1", 500);
+    const p2 = EHO.fetchJsonWithTimeout("https://example.test/wait/2", 500);
+    await new Promise(r => setTimeout(r, 10));
+    const queuedAt = Date.now();
+    const p3 = EHO.fetchJsonWithTimeout("https://example.test/wait/3", 45);
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(pending.length, 2, "third request must wait while both slots are busy");
+    const first = pending.shift(), second = pending.shift();
+    first.release();
+    second.release();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(pending.length, 1, "third request must start after earlier requests release slots");
+    assert.ok(Date.now() - queuedAt >= 80, "queued request must survive longer than its timeout while waiting");
+    pending.shift().release();
+    const r3 = await p3;
+    assert.equal(r3.url, "https://example.test/wait/3");
+    await Promise.all([p1, p2]);
+  });
+});

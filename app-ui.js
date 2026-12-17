@@ -155,9 +155,9 @@
 
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList,
-    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, hydrateSummaryMetrics, hydrateTools, logTerminal,
+    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
-    renderAll, renderProviderSyncBadge, runEspnCalibration, saveDataCache, scoreboardSyncTools,
+    renderAll, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools,
     scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
   }));
   const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;

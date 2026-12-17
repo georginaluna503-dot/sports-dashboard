@@ -27,6 +27,7 @@
       evaluateAllPropsAsync,
       feedsSyncTools,
       getClientClvSummary,
+      getRequestLimiterStats,
       hydrateSummaryMetrics,
       hydrateTools,
       logTerminal,
@@ -37,6 +38,7 @@
       refreshAllTrackedPlayers,
       renderAll,
       renderProviderSyncBadge,
+      resetRequestLimiterStats,
       runEspnCalibration,
       saveDataCache,
       scoreboardSyncTools,
@@ -95,15 +97,16 @@
         const tBoards = nowMs();
 
         const gamesToEnrich = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
+        if (typeof resetRequestLimiterStats === "function") resetRequestLimiterStats();
 
-        setTerminalProgress(45, "Fetching core odds, props & supplemental feeds in parallel...", true);
+        setTerminalProgress(45, `Fetching core odds, props & supplemental feeds (${dsConc} parallel requests)...`, true);
         const tStagesStart = nowMs();
         let oddsDurationMs = 0;
         let feedsDurationMs = 0;
         const oddsStage = (async () => {
           const stageStart = nowMs();
           try {
-            return await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout);
+            return await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout, dsConc);
           } finally {
             oddsDurationMs = nowMs() - stageStart;
           }
@@ -120,6 +123,9 @@
         const tStages = nowMs();
         if (oddsOutcome.status === "rejected") throw oddsOutcome.reason;
         if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
+        const limiterStats = typeof getRequestLimiterStats === "function"
+          ? getRequestLimiterStats()
+          : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
         const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
         if (typeof hydrateSummaryMetrics === "function") {
@@ -161,13 +167,14 @@
         const r = (v) => Math.round(v);
         const timings = {
           fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart),
-          oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), summariesMs: r(tSummaries - tStages),
+          oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
+          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages),
           setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart),
           evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart)
         };
         if (state) state.lastSyncTimings = timings;
         if (typeof logTerminal === "function") {
-          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
         }
 
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);

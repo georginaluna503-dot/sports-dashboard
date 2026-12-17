@@ -32,6 +32,7 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     const futures = [];
     const trackedCalls = [];
     const terminalLogs = [];
+    let limiterResets = 0;
     const state = { isRefreshing: false, lastSyncTimings: null };
 
     const ctx = {
@@ -52,13 +53,15 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
         }
       },
       getClientClvSummary: () => ({ totalGames: 0 }),
+      getRequestLimiterStats: () => ({ limit: 4, peak: 3, maxQueue: 2, requests: 17 }),
       hydrateSummaryMetrics: async () => events.push("hydrate"),
       hydrateTools: {},
       logTerminal: (tag, msg) => { terminalLogs.push({ tag, msg }); if (tag === "PERF") events.push("perf"); },
       oddsSyncTools: {
         selectGamesForOddsEnrichment: () => [{ id: "g1" }],
-        enrichGamesWithOddsAndProps: async () => {
+        enrichGamesWithOddsAndProps: async (games, dsTimeout, dsConc) => {
           started.odds = true;
+          events.push(`odds-start-${dsConc}`);
           events.push("odds-start");
           const value = await oddsGate;
           events.push("odds-end");
@@ -85,10 +88,11 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
       },
       renderAll: () => events.push("render"),
       renderProviderSyncBadge: () => {},
+      resetRequestLimiterStats: () => { limiterResets += 1; events.push("reset-limiter"); },
       runEspnCalibration: () => events.push("calibrate"),
       saveDataCache: () => events.push("save"),
       scoreboardSyncTools: {
-        fetchFullScoreboards: async () => ({ espnTargets: [], fetchedGames: [], dsConc: 4, dsTimeout: 1000 })
+        fetchFullScoreboards: async () => { events.push("scoreboard"); return { espnTargets: [], fetchedGames: [], dsConc: 4, dsTimeout: 1000 }; }
       },
       scoresStore: { getScores: () => [{ id: "g1" }], setLastUpdated: () => events.push("last-updated") },
       seedRatingsFromGames: () => events.push("seed"),
@@ -111,6 +115,9 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     await refreshPromise;
 
     assert.equal(bothStartedBeforeEitherFinished, true, "odds enrichment and supplemental feeds must run together");
+    assert.equal(limiterResets, 1, "shared request limiter stats must reset once before the parallel stages");
+    assert.ok(events.indexOf("scoreboard") < events.indexOf("reset-limiter") && events.indexOf("reset-limiter") < events.indexOf("odds-start-4"), "limiter reset must sit between scoreboards and parallel stages");
+    assert.equal(events.includes("feeds-start"), true);
     assert.ok(events.indexOf("hydrate") > events.indexOf("odds-end"), "summary hydration must wait for odds enrichment");
     assert.ok(events.indexOf("hydrate") > events.indexOf("feeds-end"), "summary hydration must wait for supplemental feeds");
     assert.ok(events.indexOf("setProps") > events.indexOf("hydrate"), "props merge must happen after both network stages");
@@ -126,6 +133,10 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     assert.ok(Number.isFinite(timings.oddsMs) && timings.oddsMs >= 0);
     assert.ok(Number.isFinite(timings.feedsMs) && timings.feedsMs >= 0);
     assert.ok(timings.parallelStagesMs <= timings.oddsMs + timings.feedsMs + 1, "parallel stage wall time must not exceed the sum of both stages");
+    assert.equal(timings.requestLimit, 4);
+    assert.equal(timings.requestPeak, 3);
+    assert.equal(timings.requestQueueMax, 2);
+    assert.equal(timings.requests, 17);
     assert.ok(Number.isFinite(timings.fetchMs) && Number.isFinite(timings.summariesMs) && Number.isFinite(timings.setupMs));
     assert.equal(tools.getIsRefreshing(), false);
 
@@ -146,6 +157,7 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     await failedRefresh;
     assert.equal(state.isRefreshing, false);
     assert.equal(tools.getIsRefreshing(), false);
+    assert.equal(limiterResets, 2, "each refresh must reset limiter stats before stages");
     assert.ok(terminalLogs.some(l => l.tag === "WARN" && String(l.msg).includes("odds stage failed")), "stage error must be logged");
     const afterFailure = events.slice(eventsBeforeFailure);
     assert.equal(afterFailure.some(e => e === "tracked" || e === "evaluate" || e === "render"), false, "failed refresh must skip merge, evaluation, and render");

@@ -730,8 +730,14 @@ test("real refresh orchestrator enriches games, writes unified consensus metadat
   assert.ok(state.lastSyncTimings && Number.isFinite(state.lastSyncTimings.totalMs), "Refresh must record stage timings");
   assert.ok(Number.isFinite(state.lastSyncTimings.evaluateMs) && Number.isFinite(state.lastSyncTimings.fetchMs) && Number.isFinite(state.lastSyncTimings.setupMs), "Stage timing must separate fetch, setup and prop evaluation");
   assert.ok(Number.isFinite(state.lastSyncTimings.parallelStagesMs) && Number.isFinite(state.lastSyncTimings.oddsMs) && Number.isFinite(state.lastSyncTimings.feedsMs), "Stage timing must record parallel odds and feeds stages");
+  assert.equal(state.lastSyncTimings.requestLimit, 4, "Shared request limiter must use the maxConcurrency setting");
+  assert.ok(state.lastSyncTimings.requestPeak >= 1 && state.lastSyncTimings.requestPeak <= 4, "Shared request peak must stay within maxConcurrency");
+  assert.ok(state.lastSyncTimings.requests > 0 && state.lastSyncTimings.requestQueueMax >= 0, "Refresh must record shared request limiter throughput");
 
   const urls = harness.fetchCalls.map(c => c.url);
+  const summaryUrlIdx = urls.findIndex(u => u.includes("summary?event=777"));
+  const oddsUrlIdx = urls.findIndex(u => u.includes("/events/777/competitions/777/odds?limit="));
+  assert.ok(summaryUrlIdx >= 0 && oddsUrlIdx >= 0 && summaryUrlIdx < oddsUrlIdx, "Game summary fetch must start before event odds fetch for overlap");
   assert.ok(urls.some(u => u.includes("/events/777/competitions/777/odds?limit=")), "Refresh must call Core odds fetch");
   assert.ok(urls.some(u => u.includes("summary?event=777")), "Refresh must call site summary");
   assert.ok(urls.some(u => u.includes("summary?event=888")), "Refresh must try site summary for completed game");

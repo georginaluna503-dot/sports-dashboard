@@ -90,6 +90,49 @@
   const inflightJsonRequests = new Map();
   const shortJsonCache = new LruMap(600);
   const SHORT_CACHE_TTL_MS = 30000;
+  const requestLimiter = { active: 0, peak: 0, maxQueue: 0, started: 0, queue: [] };
+  function getRequestConcurrencyLimit() {
+    const n = Math.floor(Number(state.dataSettings && state.dataSettings.maxConcurrency) || 8);
+    return Math.max(2, Math.min(12, n));
+  }
+  function pumpRequestQueue() {
+    while (requestLimiter.queue.length && requestLimiter.active < getRequestConcurrencyLimit()) {
+      const next = requestLimiter.queue.shift();
+      next();
+    }
+  }
+  function runWithRequestSlot(task) {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        requestLimiter.active += 1;
+        requestLimiter.started += 1;
+        if (requestLimiter.active > requestLimiter.peak) requestLimiter.peak = requestLimiter.active;
+        let p;
+        try { p = Promise.resolve(task()); } catch (err) { p = Promise.reject(err); }
+        p.then(
+          (value) => { requestLimiter.active -= 1; pumpRequestQueue(); resolve(value); },
+          (err) => { requestLimiter.active -= 1; pumpRequestQueue(); reject(err); }
+        );
+      };
+      if (requestLimiter.active < getRequestConcurrencyLimit() && !requestLimiter.queue.length) start();
+      else {
+        requestLimiter.queue.push(start);
+        if (requestLimiter.queue.length > requestLimiter.maxQueue) requestLimiter.maxQueue = requestLimiter.queue.length;
+        pumpRequestQueue();
+      }
+    });
+  }
+  function getRequestLimiterStats() {
+    return {
+      limit: getRequestConcurrencyLimit(), active: requestLimiter.active, queued: requestLimiter.queue.length,
+      maxQueue: requestLimiter.maxQueue, peak: requestLimiter.peak, requests: requestLimiter.started
+    };
+  }
+  function resetRequestLimiterStats() {
+    requestLimiter.peak = requestLimiter.active;
+    requestLimiter.maxQueue = requestLimiter.queue.length;
+    requestLimiter.started = 0;
+  }
   function resolveCacheTtlForUrl(url, fallbackTtlMs) {
     if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
     const u = String(url || "").toLowerCase();
@@ -114,58 +157,66 @@
       let lastErr = null;
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+          let retryDelayMs = null;
           try {
-            if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
-            const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
-            const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
-            let res;
-            try {
-              res = await fetch(url, { signal: ctrl.signal });
-              if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
-                res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+            return await runWithRequestSlot(async () => {
+              const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+              try {
+                if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
+                const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
+                const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
+                let res;
+                try {
+                  res = await fetch(url, { signal: ctrl.signal });
+                  if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
+                    res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+                  }
+                } catch (netErr) {
+                  if (netErr?.name !== "AbortError" && proxy && !url.startsWith(proxy)) {
+                    res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+                  } else {
+                    throw netErr;
+                  }
+                }
+                if (!res.ok) {
+                  const ra = res.headers.get("Retry-After");
+                  const err = new Error(res.status === 429 && ra ? `Rate limited (retry in ${ra}s)` : `HTTP ${res.status}`);
+                  err.httpStatus = res.status;
+                  err.retryAfter = ra;
+                  throw err;
+                }
+                const json = await res.json();
+                if (useCache) {
+                  if (shortJsonCache.size >= 250) {
+                    const oldestKey = shortJsonCache.keys().next().value;
+                    if (oldestKey !== undefined) shortJsonCache.delete(oldestKey);
+                  }
+                  shortJsonCache.set(url, { ts: Date.now(), data: json });
+                }
+                logTerminal("RES", `200 OK · ${url.split("?")[0].split("/").slice(-3).join("/")}`);
+                return json;
+              } finally {
+                clearTimeout(timer);
               }
-            } catch (netErr) {
-              if (netErr?.name !== "AbortError" && proxy && !url.startsWith(proxy)) {
-                res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
-              } else {
-                throw netErr;
-              }
-            }
-            if (!res.ok) {
-              const ra = res.headers.get("Retry-After");
-              const err = new Error(res.status === 429 && ra ? `Rate limited (retry in ${ra}s)` : `HTTP ${res.status}`);
-              if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
-                lastErr = err;
-                const retryMs = (res.status === 429 && ra && Number.isFinite(Number(ra))) ? Math.min(5000, Math.max(450, Number(ra) * 1000)) : 450;
-                await new Promise(r => setTimeout(r, retryMs));
-                continue;
-              }
-              throw err;
-            }
-            const json = await res.json();
-            if (useCache) {
-              if (shortJsonCache.size >= 250) {
-                const oldestKey = shortJsonCache.keys().next().value;
-                if (oldestKey !== undefined) shortJsonCache.delete(oldestKey);
-              }
-              shortJsonCache.set(url, { ts: Date.now(), data: json });
-            }
-            logTerminal("RES", `200 OK · ${url.split("?")[0].split("/").slice(-3).join("/")}`);
-            return json;
+            });
           } catch (err) {
             if (err && err.name === "AbortError") throw err;
             lastErr = err;
             const msg = String(err?.message || "");
-            const isCorsOrNet = err?.name === "TypeError" || /Failed to fetch|NetworkError|Load failed/i.test(msg);
-            const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
-            if (attempt === 0 && !/HTTP 4\d\d/.test(msg) && (!isCorsOrNet || hasProxy)) {
-              await new Promise(r => setTimeout(r, 400));
+            const status = Number(err?.httpStatus) || 0;
+            if (attempt === 0 && (status === 429 || status >= 500)) {
+              const ra = err?.retryAfter;
+              retryDelayMs = (status === 429 && ra && Number.isFinite(Number(ra))) ? Math.min(5000, Math.max(450, Number(ra) * 1000)) : 450;
+            } else {
+              const isCorsOrNet = err?.name === "TypeError" || /Failed to fetch|NetworkError|Load failed/i.test(msg);
+              const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
+              if (attempt === 0 && !/HTTP 4\d\d/.test(msg) && (!isCorsOrNet || hasProxy)) retryDelayMs = 400;
+            }
+            if (retryDelayMs !== null) {
+              await new Promise(r => setTimeout(r, retryDelayMs));
               continue;
             }
             throw err;
-          } finally {
-            clearTimeout(timer);
           }
         }
         throw lastErr || new Error("Fetch failed");
@@ -272,7 +323,7 @@
     return null;
   }
 
-  const espnRefCache = new LruMap(2000);
+  const espnRefCache = new LruMap(4000);
   const REF_CACHE_TTL_MS = 10 * 60 * 1000;
   function toHttpsUrl(u = "") { return String(u || "").replace(/^http:\/\//i, "https://"); }
   function isValidHttpUrl(u = "") {
@@ -292,10 +343,6 @@
     }
     try {
       const data = await fetchJsonWithTimeout(rawUrl, timeoutMs);
-      if (espnRefCache.size >= 400) {
-        const oldestRef = espnRefCache.keys().next().value;
-        if (oldestRef !== undefined) espnRefCache.delete(oldestRef);
-      }
       espnRefCache.set(rawUrl, { ts: Date.now(), data });
       return data;
     } catch (_) { return null; }
@@ -2561,6 +2608,9 @@
     espnRefCache,
     shortJsonCache,
     fetchJsonWithTimeout,
+    runWithRequestSlot,
+    getRequestLimiterStats,
+    resetRequestLimiterStats,
     mapWithConcurrency,
     fetchEspnPaginated,
     fetchEspnProviders,

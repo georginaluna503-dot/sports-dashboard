@@ -78,14 +78,47 @@
       return true;
     }
 
-    async function enrichGamesWithOddsAndProps(games, dsTimeout) {
+    function loadGameSummary(g, cfg, dsTimeout) {
+      let summaryRequest;
+      try {
+        summaryRequest = typeof fetchEspnGameSummaryWithFallback === "function"
+          ? fetchEspnGameSummaryWithFallback(g, cfg, dsTimeout)
+          : fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/summary?event=${g.id}`, dsTimeout);
+      } catch (err) {
+        summaryRequest = Promise.reject(err);
+      }
+      return Promise.resolve(summaryRequest)
+        .then(async sumJson => {
+          const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
+          if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
+          const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
+          if (typeof recordSummaryMetrics === "function" && sumJson) {
+            try {
+              const feats = await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport);
+              // Rich inputs are only attached to completed games; upcoming games
+              // must use prior completed games, never their own summary.
+              if (feats && g.completed) g.advancedSummary = feats;
+            } catch (_) {}
+          }
+          if (count > 0 || injCount > 0 || lineupCount > 0) {
+            logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);
+          }
+        })
+        .catch(err => { logTerminal("WARN", `Box Score ${g.id} skipped (${err.message}).`, "warn"); return null; });
+    }
+
+    async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
       const liveProps = [];
-      await mapWithConcurrency(games, 6, async (g) => {
+      const settings = settingsStore.getDataSettings();
+      const requested = Number(concurrency ?? settings.maxConcurrency);
+      const poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6));
+      await mapWithConcurrency(games, poolSize, async (g) => {
         const cfg = {
           sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport,
           league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(),
           label: g.league
         };
+        const summaryPromise = loadGameSummary(g, cfg, dsTimeout);
         const bookOdds = await fetchEspnEventOdds(g, cfg);
         const discoveredPids = [];
         if (bookOdds.length) {
@@ -95,25 +128,8 @@
         const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
         const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
         const [pb] = await Promise.all([
-          settingsStore.getDataSettings().enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
-          (typeof fetchEspnGameSummaryWithFallback === "function" ? fetchEspnGameSummaryWithFallback(g, cfg, dsTimeout) : fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/summary?event=${g.id}`, dsTimeout))
-            .then(async sumJson => {
-              const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
-              if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
-              const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
-              if (typeof recordSummaryMetrics === "function" && sumJson) {
-                try {
-                  const feats = await recordSummaryMetrics(g.espnEventId || g.id, sumJson, g.sport);
-                  // Rich inputs are only attached to completed games; upcoming games
-                  // must use prior completed games, never their own summary.
-                  if (feats && g.completed) g.advancedSummary = feats;
-                } catch (_) {}
-              }
-              if (count > 0 || injCount > 0 || lineupCount > 0) {
-                logTerminal("PARSE", `Summary ${g.away}@${g.home}: ${count} stats, ${injCount} injuries, ${lineupCount} starters.`);
-              }
-            })
-            .catch(err => logTerminal("WARN", `Box Score ${g.id} skipped (${err.message}).`, "warn"))
+          settings.enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
+          summaryPromise
         ]);
         liveProps.push(...pb);
       });
