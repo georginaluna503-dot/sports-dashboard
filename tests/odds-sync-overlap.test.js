@@ -109,6 +109,22 @@ test("odds enrichment overlaps each game summary fetch with event odds and waits
   assert.ok(events.indexOf("props-start") < events.indexOf("summary-end"), "prop fetch must start while the summary fetch is still pending");
 });
 
+test("games with no event odds skip fallback prop provider requests and still load the summary", async () => {
+  const events = [];
+  const { ctx } = makeContext({
+    fetchEspnGameSummaryWithFallback: async () => { events.push("summary"); return {}; },
+    fetchEspnEventOdds: async () => { events.push("odds"); return []; },
+    fetchEspnPropBets: async () => { events.push("props"); return [{ id: "should-not-load" }]; }
+  });
+  const tools = createOddsSyncTools(ctx);
+  const game = { id: "g_no_odds", sport: "basketball", league: "NBA", away: "LAL", home: "BOS" };
+  const props = await tools.enrichGamesWithOddsAndProps([game], 1000, 2);
+  assert.deepEqual(props, []);
+  assert.ok(events.includes("summary"), "summary must still load when odds are absent");
+  assert.ok(!events.includes("props"), "prop providers must not be queried without discovered event odds");
+  assert.equal(game.allOdds, undefined);
+});
+
 test("summary fetch failure logs a warning and keeps event odds and prop rows", async () => {
   const events = [];
   const prop = { id: "p2", player: "B", market: "Rebounds", line: 7, sportsbook: "ESPN BET" };

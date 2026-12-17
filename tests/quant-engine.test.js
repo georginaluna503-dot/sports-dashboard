@@ -1794,6 +1794,7 @@ describe("Prop lines and market audit", () => {
     const props = await EHO.fetchEspnPropBets(game, { sport: "basketball", league: "nba", label: "NBA" }, ["100"]);
     assert.equal(props.length, 3, "Pair and duplicate rows must collapse to one row per market");
     assert.equal(fetched.filter(u => u.includes("/propBets")).length, 1);
+    assert.ok(fetched.find(u => u.includes("/propBets")).includes("limit=1000"), "prop pages must use the larger page size");
     const total = props.find(p => p.market === "Total Points");
     assert.equal(total.overOdds, -113);
     assert.equal(total.underOdds, -105);
@@ -2050,6 +2051,40 @@ describe("Shared request limiter", () => {
     stats = EHO.getRequestLimiterStats();
     assert.equal(stats.active, 0);
     assert.equal(stats.requests, 2);
+  });
+
+  it("resolves each provider id once across leagues and concurrent calls", async () => {
+    const detailCalls = [];
+    const fetchImpl = async (rawUrl) => {
+      const u = String(rawUrl);
+      const ok = (data) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => data });
+      if (/\/providers\?/.test(u)) {
+        const origin = u.match(/^(https:\/\/sports\.core\.api\.espn\.com\/v2\/sports\/[^/]+\/leagues\/[^/]+)/)[1];
+        return ok({ count: 2, pageCount: 1, items: [
+          { $ref: `${origin}/providers/100?lang=en&region=us` },
+          { $ref: `${origin}/providers/58?lang=en&region=us` }
+        ] });
+      }
+      const m = u.match(/\/providers\/(\d+)/);
+      if (m) {
+        detailCalls.push(m[1]);
+        await new Promise(r => setTimeout(r, 5));
+        return ok({ id: m[1], name: m[1] === "100" ? "Draft Kings" : "ESPN BET" });
+      }
+      throw new Error(`Unexpected fetch ${u}`);
+    };
+    const { EHO } = loadLimiterEHO(fetchImpl, { maxConcurrency: 8, requestTimeoutMs: 500 });
+    const [nba, nfl, nhl] = await Promise.all([
+      EHO.fetchEspnProviders("basketball", { sport: "basketball", league: "nba", label: "NBA" }),
+      EHO.fetchEspnProviders("football", { sport: "football", league: "nfl", label: "NFL" }),
+      EHO.fetchEspnProviders("hockey", { sport: "hockey", league: "nhl", label: "NHL" })
+    ]);
+    assert.equal(nba.length, 2);
+    assert.equal(nfl.length, 2);
+    assert.equal(nhl.length, 2);
+    assert.equal(nba[0].name, "Draft Kings");
+    assert.equal(nhl[1].name, "ESPN BET");
+    assert.deepEqual(detailCalls.sort(), ["100", "58"], "each provider detail must be fetched once across all leagues");
   });
 
   it("does not start a request timeout while the request waits in the shared queue", async () => {

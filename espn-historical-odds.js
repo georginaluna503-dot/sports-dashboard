@@ -264,6 +264,7 @@
 
   const ESPN_PAGE_LIMIT = 50;
   const ESPN_CORE_PER_PAGE = 100;
+  const ESPN_PROP_PER_PAGE = 1000;
   const ESPN_SCOREBOARD_LIMIT = 200;
 
   async function fetchEspnProviders(sportCat, cfg) {
@@ -273,7 +274,7 @@
         ESPN_PAGE_LIMIT, 6000, 4
       );
       if (!items.length) return [];
-      const resolvedList = await mapWithConcurrency(items, 8, (it) => resolveEspnRef(it));
+      const resolvedList = await mapWithConcurrency(items, 8, (it) => resolveProviderRef(it));
       const out = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i], resolved = resolvedList[i];
@@ -325,9 +326,32 @@
 
   const espnRefCache = new LruMap(4000);
   const REF_CACHE_TTL_MS = 10 * 60 * 1000;
+  const providerDetailCache = new Map();
+  const providerDetailInflight = new Map();
   function toHttpsUrl(u = "") { return String(u || "").replace(/^http:\/\//i, "https://"); }
   function isValidHttpUrl(u = "") {
     try { const p = new URL(String(u)); return p.protocol === "https:" || p.protocol === "http:"; } catch (_) { return false; }
+  }
+  function providerRefId(refObj) {
+    const raw = typeof refObj === "string" ? refObj : (refObj?.$ref || "");
+    const m = String(raw).match(/\/providers\/(\d+)(?:\?|$)/);
+    return String(refObj?.id || (m ? m[1] : "")).trim();
+  }
+  async function resolveProviderRef(refObj, timeoutMs = 5000) {
+    if (!refObj) return null;
+    if (!refObj.$ref || refObj.name || refObj.displayName) return resolveEspnRef(refObj, timeoutMs);
+    const id = providerRefId(refObj);
+    if (!id) return resolveEspnRef(refObj, timeoutMs);
+    if (providerDetailCache.has(id)) return providerDetailCache.get(id);
+    if (providerDetailInflight.has(id)) return providerDetailInflight.get(id);
+    const pending = resolveEspnRef(refObj, timeoutMs)
+      .then(data => {
+        if (data && (data.name || data.displayName)) providerDetailCache.set(id, data);
+        return data;
+      })
+      .finally(() => { providerDetailInflight.delete(id); });
+    providerDetailInflight.set(id, pending);
+    return pending;
   }
   async function resolveEspnRef(refObj, timeoutMs = 5000) {
     if (!refObj) return null;
@@ -389,7 +413,7 @@
       );
       const parsed = await mapWithConcurrency(allItems, 8, async (rawItem) => {
         const o = (rawItem.$ref && !rawItem.provider) ? (await resolveEspnRef(rawItem) || rawItem) : rawItem;
-        const provObj = await resolveEspnRef(o.provider);
+        const provObj = await resolveProviderRef(o.provider);
         const pid = String(provObj?.id || o.provider?.id || o.provider?.$ref?.split("/").pop()?.split("?")[0] || "");
         const pname = provObj?.name || provObj?.displayName || o.provider?.name || (pid === "58" ? "ESPN BET" : pid === "100" ? "Caesars" : `Book #${pid || "?"}`);
         const openHomeMl = parseOddsSortable(o.moneyline?.home?.open?.odds ?? o.homeTeamOdds?.open?.moneyLine?.american);
@@ -655,12 +679,12 @@
       const providerName = matchedBook?.providerName || matchedBook?.name || PROP_PROVIDER_NAMES[pid] || `Book #${pid}`;
       try {
         const { firstJson, items, pageCount } = await fetchEspnPaginated(
-          (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/events/${game.espnEventId || game.id}/competitions/${game.espnCompId || game.espnEventId || game.id}/odds/${pid}/propBets?limit=${ESPN_CORE_PER_PAGE}&page=${pg}&lang=en&region=us`,
+          (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/events/${game.espnEventId || game.id}/competitions/${game.espnCompId || game.espnEventId || game.id}/odds/${pid}/propBets?limit=${ESPN_PROP_PER_PAGE}&page=${pg}&lang=en&region=us`,
           ESPN_PAGE_LIMIT, 7000, 5
         );
         if (!items.length) return [];
         logTerminal("PARSE", `Provider ${pid} (${providerName}): ${firstJson?.count || items.length} propBets (${pageCount}p) for ${game.away}@${game.home}.`);
-        const details = await mapWithConcurrency(items, 16, (item) => (item && item.$ref) ? resolveEspnRef(item) : item);
+        const details = await mapWithConcurrency(items, 4, (item) => (item && item.$ref) ? resolveEspnRef(item) : item);
         // Core v2 returns flat-priced props. Over/Under sides are adjacent items with
         // identical athlete, market and target, without a side field: first is Over,
         // second is Under. Group them before parsing so one line keeps both prices.
@@ -680,7 +704,7 @@
             grp.items.push(it);
           }
         }
-        const parsedPage = await mapWithConcurrency(groups, 16, (grp) =>
+        const parsedPage = await mapWithConcurrency(groups, 4, (grp) =>
           parseEspnPropBetDetail(grp.items[0], game, cfg, pid, providerName, grp.idx, { underItem: grp.items[1] || null })
         );
         const valid = parsedPage.filter(Boolean);
@@ -724,7 +748,7 @@
         );
         if (!items.length) continue;
         const parsedMarkets = [];
-        await mapWithConcurrency(items.slice(0, 15), 5, async (mktItem) => {
+        await mapWithConcurrency(items.slice(0, 15), 3, async (mktItem) => {
           const mkt = (mktItem.$ref && !mktItem.name) ? (await resolveEspnRef(mktItem) || mktItem) : mktItem;
           const mktName = mkt.name || mkt.displayName || `${cfg.label} Futures`;
           const futuresArr = Array.isArray(mkt.futures) ? mkt.futures : [];
@@ -732,7 +756,7 @@
           const provObj = bookObj?.provider ? await resolveEspnRef(bookObj.provider) : null;
           const bookName = provObj?.name || bookObj?.provider?.name || "ESPN BET";
           const entriesRaw = Array.isArray(bookObj?.books) ? bookObj.books : (Array.isArray(mkt.books) ? mkt.books : []);
-          const resolvedEntities = await mapWithConcurrency(entriesRaw, 12, (b) => resolveEspnRef(b.team || b.athlete));
+          const resolvedEntities = await mapWithConcurrency(entriesRaw, 3, (b) => resolveEspnRef(b.team || b.athlete));
           const rawList = [];
           for (let bi = 0; bi < entriesRaw.length; bi++) {
             const b = entriesRaw[bi], entity = resolvedEntities[bi];

@@ -127,8 +127,11 @@
         }
         const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
         const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
+        const propsRequest = settings.enableEspnCore && discoveredUnique.length
+          ? fetchEspnPropBets(g, cfg, pidOrder)
+          : Promise.resolve([]);
         const [pb] = await Promise.all([
-          settings.enableEspnCore ? fetchEspnPropBets(g, cfg, pidOrder) : Promise.resolve([]),
+          propsRequest,
           summaryPromise
         ]);
         liveProps.push(...pb);
