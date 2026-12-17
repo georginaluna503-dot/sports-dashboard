@@ -404,6 +404,11 @@
   }
 
   async function fetchEspnEventOdds(game, cfg, options = {}) {
+    const emitMeta = (meta) => {
+      if (options && typeof options.onMeta === "function") {
+        try { options.onMeta(meta); } catch (_) {}
+      }
+    };
     try {
       const evId = game.espnEventId || game.id;
       const compId = game.espnCompId || evId;
@@ -482,9 +487,11 @@
       if (parsed.length) {
         logTerminal("PARSE", `Core v2 Odds ${game.away}@${game.home}: ${parsed.length} sportsbook lines.`);
       }
+      emitMeta({ rawCount: allItems.length, parsedCount: parsed.length, failed: false });
       return parsed;
     } catch (err) {
       logTerminal("WARN", `Core v2 Odds ${game.id} skipped (${err.message}).`, "warn");
+      emitMeta({ rawCount: 0, parsedCount: 0, failed: true });
       if (options && typeof options.onError === "function") {
         try { options.onError(err, game); } catch (_) {}
       }

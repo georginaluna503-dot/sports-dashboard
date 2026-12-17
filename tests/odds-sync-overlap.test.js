@@ -125,6 +125,24 @@ test("games with no event odds skip fallback prop provider requests and still lo
   assert.equal(game.allOdds, undefined);
 });
 
+test("event odds failure still tries fallback prop providers", async () => {
+  const seenPids = [];
+  const prop = { id: "p_fallback", player: "C", market: "Assists", line: 5, sportsbook: "DraftKings" };
+  const { ctx } = makeContext({
+    fetchEspnGameSummaryWithFallback: async () => ({}),
+    fetchEspnEventOdds: async (g, cfg, options) => {
+      if (options?.onMeta) options.onMeta({ rawCount: 0, parsedCount: 0, failed: true });
+      return [];
+    },
+    fetchEspnPropBets: async (g, cfg, pids) => { seenPids.push(...pids); return [prop]; }
+  });
+  const tools = createOddsSyncTools(ctx);
+  const game = { id: "g_odds_fail", sport: "basketball", league: "NBA", away: "LAL", home: "BOS" };
+  const props = await tools.enrichGamesWithOddsAndProps([game], 1000, 2);
+  assert.deepEqual(seenPids, ["100", "58", "41"], "odds network failure must keep the old fallback prop lookup");
+  assert.deepEqual(props.map(p => p.id), ["p_fallback"]);
+});
+
 test("summary fetch failure logs a warning and keeps event odds and prop rows", async () => {
   const events = [];
   const prop = { id: "p2", player: "B", market: "Rebounds", line: 7, sportsbook: "ESPN BET" };

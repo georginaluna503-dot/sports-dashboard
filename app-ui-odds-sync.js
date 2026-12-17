@@ -119,7 +119,8 @@
           label: g.league
         };
         const summaryPromise = loadGameSummary(g, cfg, dsTimeout);
-        const bookOdds = await fetchEspnEventOdds(g, cfg);
+        const oddsMeta = { rawCount: 0, parsedCount: 0, failed: false };
+        const bookOdds = await fetchEspnEventOdds(g, cfg, { onMeta: meta => Object.assign(oddsMeta, meta) });
         const discoveredPids = [];
         if (bookOdds.length) {
           for (const b of bookOdds) if (b.providerId) discoveredPids.push(b.providerId);
@@ -127,7 +128,10 @@
         }
         const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
         const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
-        const propsRequest = settings.enableEspnCore && discoveredUnique.length
+        // Only skip fallback prop providers when event odds succeeded with zero raw items.
+        // A failed or unparsed odds response must still try the fallback providers.
+        const noEventOdds = discoveredUnique.length === 0 && !oddsMeta.failed && Number(oddsMeta.rawCount || 0) === 0 && Number(oddsMeta.parsedCount || 0) === 0;
+        const propsRequest = settings.enableEspnCore && !noEventOdds
           ? fetchEspnPropBets(g, cfg, pidOrder)
           : Promise.resolve([]);
         const [pb] = await Promise.all([
