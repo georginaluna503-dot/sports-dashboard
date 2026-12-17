@@ -183,6 +183,24 @@
       factors.push(factor("Empirical leg correlation", corr === null ? "neutral" : (Math.abs(corr) >= 0.15 ? "positive" : "neutral"),
         `Correlated-leg r=${corr === null ? "—" : corr.toFixed(2)} applied by the prop distribution model`, corr));
     }
+    const copula = x.sgpCopula && typeof x.sgpCopula === "object" ? x.sgpCopula : null;
+    if (copula) {
+      const legs = finite(copula.legCount);
+      const joint = finite(copula.jointWinProb);
+      const indep = finite(copula.independentProb);
+      const lift = finite(copula.copulaLiftPct);
+      const family = String(copula.copulaFamily || "copula");
+      const trials = finite(copula.trials);
+      const summary = [
+        `${legs === null ? "—" : legs} legs`,
+        `Joint ${probPct(joint)} vs indep ${probPct(indep)}`,
+        ...(lift === null ? [] : [`Lift ${pct(lift)}`]),
+        family,
+        `${trials === null ? 0 : trials} trials`
+      ].join(" · ");
+      factors.push(factor("Same-game copula (group context)", "neutral",
+        `Same-game group · ${summary} — shared group context, not a per-pick edge`, legs));
+    }
     if (recent.length) {
       factors.push(factor("Recent sample", recent.length >= 5 ? "positive" : "negative",
         `${recent.length} recent value${recent.length === 1 ? "" : "s"} · mean ${meanOf(recent).toFixed(2)} · range ${Math.min(...recent)}–${Math.max(...recent)}`, recent.length));

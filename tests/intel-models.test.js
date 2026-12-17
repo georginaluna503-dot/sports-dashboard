@@ -230,6 +230,30 @@ describe("Intelligence modules — governance, live edge, attribution & props", 
     assert.ok(prop.factors.length >= 2);
   });
 
+  it("reports the same-game copula summary as group-level prop context", () => {
+    const base = { player: "Anfernee Simons", market: "Points", line: 27.5, side: "OVER", odds: -110, projection: 29.1, hitProb: 0.58 };
+    const withCopula = PA.explainPropPick({
+      ...base,
+      sgpCopula: { gameId: "sgp-1", legCount: 3, jointWinProb: 0.41, independentProb: 0.3, copulaLiftPct: 36.7, copulaFamily: "STUDENT_T", trials: 1000 }
+    });
+    const copulaFactor = withCopula.factors.find(f => /same-game copula/i.test(f.label));
+    assert.ok(copulaFactor, "same-game prop attribution must include a copula factor");
+    assert.equal(copulaFactor.impact, "neutral", "copula is group-level context, not a per-pick edge");
+    assert.match(copulaFactor.label, /group context/i);
+    assert.match(copulaFactor.detail, /3 legs/);
+    assert.match(copulaFactor.detail, /Joint 41\.0% vs indep 30\.0%/);
+    assert.match(copulaFactor.detail, /Lift \+36\.7%/);
+    assert.match(copulaFactor.detail, /STUDENT_T/);
+    assert.match(copulaFactor.detail, /1000 trials/);
+    const plain = PA.explainPropPick(base);
+    assert.equal(plain.factors.some(f => /same-game copula/i.test(f.label)), false, "props without a copula summary must not get a copula factor");
+    const partial = PA.explainPropPick({ ...base, sgpCopula: { legCount: 2 } });
+    const partialFactor = partial.factors.find(f => /same-game copula/i.test(f.label));
+    assert.ok(partialFactor);
+    assert.ok(!/NaN|undefined/.test(partialFactor.detail), "missing copula fields must not produce invalid text");
+    assert.match(partialFactor.detail, /Joint — vs indep —/);
+  });
+
   it("builds watchlist alerts for line moves, live games and stale quotes without storage", () => {
     const snap = WA.snapshotGame({ id: "g1", home: "BOS", away: "LAL", homeFull: "Boston Celtics", awayFull: "Los Angeles Lakers", league: "NBA", homeMl: -150, awayMl: 130, homeSpread: -4.5, overUnder: 225.5 });
     assert.equal(snap.kind, "game");
