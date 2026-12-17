@@ -317,13 +317,34 @@
     };
   }
 
+  function snapshotHost() {
+    return QE && typeof QE.getHostConfig === "function" ? QE.getHostConfig() : null;
+  }
+  function snapshotEngine() {
+    return QE && typeof QE.snapshotEngineState === "function" ? QE.snapshotEngineState() : null;
+  }
+  function restoreHost(priorHost, priorEngine) {
+    if (!QE) return;
+    try {
+      if (priorHost && typeof QE.configure === "function") QE.configure(priorHost);
+      if (priorEngine && typeof QE.restoreEngineState === "function") { QE.restoreEngineState(priorEngine); return; }
+      if (typeof QE.resetEngine === "function") QE.resetEngine();
+      const live = priorHost && typeof priorHost.getState === "function" ? priorHost.getState() : null;
+      if (live && typeof QE.prepareEngine === "function" && Array.isArray(live.scores) && live.scores.length) {
+        try {
+          QE.prepareEngine({ scores: live.scores, props: live.props || [], standings: live.standings || [], reset: true, recalibrate: false });
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   /**
    * Walk-forward matchup & closing-line backtest.
    * Each entry in `historicalGames` has:
    *   { id, sport, league, homeTeam, awayTeam, homeScore, awayScore,
    *     openHomeOdds, openAwayOdds, closeHomeOdds, closeAwayOdds, dateMs }
    */
-  function runMatchupBacktest(historicalGames, opts = {}) {
+  function runMatchupBacktestInternal(historicalGames, opts = {}) {
     const evThreshold = Number.isFinite(opts.evThreshold) ? opts.evThreshold : 0.015;
     const sorted = [...(historicalGames || [])].sort((a, b) => Number(a.dateMs ?? a.startTimestamp ?? 0) - Number(b.dateMs ?? b.startTimestamp ?? 0));
     if (!sorted.length) {
@@ -340,6 +361,7 @@
         marketBaseline: { brier: null, logLoss: null, ece: null, games: 0, note: "De-vigged ESPN closing odds; no in-sample fit" },
         sampleGate: { minGames: 200, minBets: 100, games: 0, bets: 0, powerGate: null, passed: false },
         separateBacktests: null, leagueWeightFit: null, leagueReliability: { leagues: [] },
+        evaluatedGames: [],
         warnings: ["No completed games with valid open and close odds."]
       };
     }
@@ -372,6 +394,7 @@
     const pairedModelPreds = [];
     const pairedOutcomes = [];
     const separateRows = [];
+    const evaluatedGames = [];
     let skippedClose = 0;
     let bets = 0;
     let clvBets = 0;
@@ -444,6 +467,10 @@
         } catch (_) {}
       }
       separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose });
+      evaluatedGames.push({
+        id: g.id ?? null, sport: g.sport || "", league: String(g.league || "").toUpperCase(),
+        startTimestamp: gDateMs, homeWon, modelHomeProb: pModel, marketHomeProb: pClose
+      });
 
       modelPreds.push(pModel);
       outcomes.push(homeWon);
@@ -568,9 +595,21 @@
       leagueWeightFit,
       leagueReliability,
       modelWeightUsed: modelWeight,
+      evaluatedGames,
       mcBets,
       warnings
     };
+  }
+
+  function runMatchupBacktest(historicalGames, opts = {}) {
+    const priorHost = snapshotHost();
+    const priorEngine = snapshotEngine();
+    try {
+      return runMatchupBacktestInternal(historicalGames, opts);
+    } finally {
+      const currentHost = snapshotHost();
+      if (priorHost && currentHost && currentHost.getState !== priorHost.getState) restoreHost(priorHost, priorEngine);
+    }
   }
 
   /**
@@ -1094,8 +1133,14 @@
         settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
         dataSettings: { mcTrials: 250, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 }
       };
-      if (typeof QE.configure === "function") QE.configure({ getState: () => calState });
-      cal = QE.prepareEngine({ scores: games, props, reset: true, recalibrate: true, log: false });
+      const priorHost = snapshotHost();
+      const priorEngine = snapshotEngine();
+      try {
+        if (typeof QE.configure === "function") QE.configure({ getState: () => calState });
+        cal = QE.prepareEngine({ scores: games, props, reset: true, recalibrate: true, log: false });
+      } finally {
+        restoreHost(priorHost, priorEngine);
+      }
     }
     const result = {
       source: customData.source || "ESPN", matchups: matchupRes, props: propRes,

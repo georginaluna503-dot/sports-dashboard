@@ -250,12 +250,33 @@
         status: "active_feedback"
       };
     }
+    const marketAliases = {
+      moneyline: ["market", "ml", "moneyline-two-way", "moneyline-three-way"],
+      ml: ["market", "moneyline", "moneyline-two-way", "moneyline-three-way"],
+      spread: ["market", "spread"],
+      total: ["market", "total"],
+      market: ["moneyline", "ml", "spread", "total"],
+      "moneyline-two-way": ["market", "moneyline", "ml"],
+      "moneyline-three-way": ["market", "moneyline", "ml"]
+    };
     return {
       generatedAtMs: Date.now(),
       buckets: adjustments,
       getHaircutFor(sport, market) {
-        const k = `${String(sport || "all").toLowerCase()}::${String(market || "all").toLowerCase()}`;
-        return adjustments[k] || { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+        const sp = String(sport || "all").toLowerCase();
+        const m = String(market || "all").toLowerCase();
+        const direct = adjustments[`${sp}::${m}`];
+        if (direct) return direct;
+        const candidates = marketAliases[m] || [];
+        for (const alias of candidates) {
+          const hit = adjustments[`${sp}::${alias}`];
+          if (hit) return hit;
+        }
+        for (const key of [m, ...candidates]) {
+          const hit = adjustments[`all::${key}`];
+          if (hit) return hit;
+        }
+        return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
       }
     };
   }
@@ -270,16 +291,20 @@
       getState, ratingStore, isGameConcluded, impliedProb,
       canonicalPlayerKey, canonicalPropMarketKey, renderAll, logTerminal
     } = _host;
+    const recoveredWalIds = listWalEntries().map(e => e.id);
     recoverLedgerWal();
     const state = getState();
     if (!Array.isArray(state.betLedger) || !state.betLedger.length) return 0;
+    const defaultStake = (b) => {
+      const raw = b.stakeUnits;
+      return raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : 1;
+    };
     const scoreById = new Map((state.scores || []).map(g => [String(g.id), g]));
     const plans = [];
     for (const b of state.betLedger) {
       if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
       if (b.odds === null || b.odds === undefined || b.odds === "" ||
-          !Number.isFinite(Number(b.odds)) || Math.abs(Number(b.odds)) < 100 ||
-          !Number.isFinite(Number(b.stakeUnits)) || Number(b.stakeUnits) <= 0)
+          !Number.isFinite(Number(b.odds)) || Math.abs(Number(b.odds)) < 100)
         continue;
       if (b.type === "MARKET" && b.gameId) {
         const g = scoreById.get(String(b.gameId));
@@ -293,7 +318,7 @@
         else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : (threeWay ? "LOSS" : "PUSH"));
         else if (side === "DRAW") outcome = hs === as ? "WIN" : "LOSS";
         if (outcome) {
-          const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
+          const stake = defaultStake(b);
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
           const patch = {
             status: outcome,
@@ -326,12 +351,14 @@
         const kvVal = (evId && stObj?.keyedVals && Object.prototype.hasOwnProperty.call(stObj.keyedVals, evId)) ? stObj.keyedVals[evId] : undefined;
         const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
         const matched = Array.isArray(samples) ? samples.find(s => evId && String(s?.sampleKey || "").startsWith(`${evId}|`)) : null;
-        const actual = Number(kvVal !== undefined ? kvVal : (matched?.value ?? matched?.v));
+        const rawActual = kvVal !== undefined ? kvVal : (matched?.value ?? matched?.v);
+        if (rawActual === null || rawActual === undefined || rawActual === "" || typeof rawActual === "boolean") continue;
+        const actual = Number(rawActual);
         if (Number.isFinite(actual)) {
           const line = Number(b.line);
           const side = String(b.side || "OVER").toUpperCase();
           const outcome = actual === line ? "PUSH" : (side === "OVER" ? (actual > line ? "WIN" : "LOSS") : (actual < line ? "WIN" : "LOSS"));
-          const stake = Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1;
+          const stake = defaultStake(b);
           const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
           plans.push({
             bet: b,
@@ -346,7 +373,13 @@
         }
       }
     }
-    if (!plans.length) return 0;
+    if (!plans.length) {
+      if (recoveredWalIds.length) {
+        const saved = persistLedgerCache();
+        if (saved) for (const id of recoveredWalIds) clearWalEntry(id);
+      }
+      return 0;
+    }
     const walIds = [];
     for (const { bet, patch } of plans) {
       if (bet.id !== undefined && bet.id !== null) {
@@ -356,7 +389,7 @@
       Object.assign(bet, patch);
     }
     const saved = persistLedgerCache();
-    if (saved) for (const id of walIds) clearWalEntry(id);
+    if (saved) for (const id of [...recoveredWalIds, ...walIds]) clearWalEntry(id);
     renderAll();
     logTerminal("LEDGER", `Auto-graded ${plans.length} completed picks against ESPN final scores.`);
     return plans.length;

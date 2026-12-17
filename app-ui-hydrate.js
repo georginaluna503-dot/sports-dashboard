@@ -68,6 +68,7 @@
           feedsStore.setTeamHistory((idbData.teamHistory && typeof idbData.teamHistory === "object") ? idbData.teamHistory : {});
           feedsStore.setLeagueStats((idbData.leagueStats && typeof idbData.leagueStats === "object") ? idbData.leagueStats : {});
           feedsStore.setNews(Array.isArray(idbData.news) ? idbData.news : []);
+          feedsStore.setSlowFeedCache((idbData.slowFeedCache && typeof idbData.slowFeedCache === "object") ? idbData.slowFeedCache : {});
           if (idbData.calibration && typeof idbData.calibration === "object") {
             if (idbData.calibration.probCal) ratingStore.calibration.probCal = idbData.calibration.probCal;
             if (idbData.calibration.bySport) ratingStore.calibration.bySport = idbData.calibration.bySport;

@@ -136,7 +136,9 @@
   function resolveCacheTtlForUrl(url, fallbackTtlMs) {
     if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
     const u = String(url || "").toLowerCase();
-    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return 1800000;
+    const userTtlMin = Number(state.dataSettings?.cacheTtlMin);
+    const slowTtl = Number.isFinite(userTtlMin) && userTtlMin > 0 ? Math.min(1800000, userTtlMin * 60000) : 1800000;
+    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return slowTtl;
     if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
     if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
     if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
@@ -186,13 +188,11 @@
                   throw err;
                 }
                 const json = await res.json();
-                if (useCache) {
-                  if (shortJsonCache.size >= 250) {
-                    const oldestKey = shortJsonCache.keys().next().value;
-                    if (oldestKey !== undefined) shortJsonCache.delete(oldestKey);
-                  }
-                  shortJsonCache.set(url, { ts: Date.now(), data: json });
+                if (shortJsonCache.size >= 250) {
+                  const oldestKey = shortJsonCache.keys().next().value;
+                  if (oldestKey !== undefined) shortJsonCache.delete(oldestKey);
                 }
+                shortJsonCache.set(url, { ts: Date.now(), data: json });
                 logTerminal("RES", `200 OK · ${url.split("?")[0].split("/").slice(-3).join("/")}`);
                 return json;
               } finally {
@@ -243,7 +243,7 @@
     return results;
   }
 
-  async function fetchEspnPaginated(buildUrlFn, maxPages = ESPN_PAGE_LIMIT, timeoutMs = 6500, concurrency = 4) {
+  async function fetchEspnPaginated(buildUrlFn, maxPages = ESPN_PAGE_LIMIT, timeoutMs = 6500, concurrency = 4, strict = false) {
     const firstJson = await fetchJsonWithTimeout(buildUrlFn(1), timeoutMs);
     const firstItems = Array.isArray(firstJson?.items) ? firstJson.items : [];
     const pageCount = Math.min(maxPages, Math.max(1, Number(firstJson?.pageCount || 1)));
@@ -253,7 +253,7 @@
     const pages = [];
     for (let p = 2; p <= pageCount; p++) pages.push(p);
     const restJsons = await mapWithConcurrency(pages, concurrency, (pg) =>
-      fetchJsonWithTimeout(buildUrlFn(pg), timeoutMs).catch(() => null)
+      strict ? fetchJsonWithTimeout(buildUrlFn(pg), timeoutMs) : fetchJsonWithTimeout(buildUrlFn(pg), timeoutMs).catch(() => null)
     );
     const allItems = [...firstItems];
     for (const j of restJsons) {
@@ -267,13 +267,13 @@
   const ESPN_PROP_PER_PAGE = 1000;
   const ESPN_SCOREBOARD_LIMIT = 200;
 
-  async function fetchEspnProviders(sportCat, cfg) {
+  async function fetchEspnProviders(sportCat, cfg, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
     try {
       const { items } = await fetchEspnPaginated(
         (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/providers?limit=${ESPN_CORE_PER_PAGE}&page=${pg}`,
-        ESPN_PAGE_LIMIT, 6000, 4
+        ESPN_PAGE_LIMIT, 6000, 4, true
       );
-      if (!items.length) return [];
       const resolvedList = await mapWithConcurrency(items, 8, (it) => resolveProviderRef(it));
       const out = [];
       for (let i = 0; i < items.length; i++) {
@@ -283,10 +283,10 @@
         if (id && name) out.push({ id, name, sport: sportCat, league: cfg.label });
       }
       if (out.length) logTerminal("PARSE", `${cfg.label} Core v2 Providers: ${out.length} books loaded.`);
-      return out;
+      return wantResult ? { ok: true, data: out } : out;
     } catch (err) {
       logTerminal("WARN", `${cfg.label} Providers (${err.message}).`, "warn");
-      return [];
+      return wantResult ? { ok: false, data: [] } : [];
     }
   }
 
@@ -745,14 +745,17 @@
     return perProvider.flat().slice(0, 5000);
   }
 
-  async function fetchEspnFutures(sportCat, cfg) {
+  async function fetchEspnFutures(sportCat, cfg, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
     const year = new Date().getFullYear();
+    let sawSuccess = false, hadError = false;
     for (const yr of [year, year - 1]) {
       try {
         const { items } = await fetchEspnPaginated(
           (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/seasons/${yr}/futures?limit=${ESPN_CORE_PER_PAGE}&page=${pg}`,
-          ESPN_PAGE_LIMIT, 6500, 4
+          ESPN_PAGE_LIMIT, 6500, 4, true
         );
+        sawSuccess = true;
         if (!items.length) continue;
         const parsedMarkets = [];
         await mapWithConcurrency(items.slice(0, 15), 3, async (mktItem) => {
@@ -788,10 +791,11 @@
         });
         if (parsedMarkets.length) {
           logTerminal("PARSE", `${cfg.label} Futures (${yr}): ${parsedMarkets.length} markets parsed.`);
-          return parsedMarkets;
+          return wantResult ? { ok: true, data: parsedMarkets } : parsedMarkets;
         }
-      } catch (_) {}
+      } catch (_) { hadError = true; }
     }
+    if (wantResult) return { ok: sawSuccess && !hadError, data: [] };
     return [];
   }
 
@@ -880,15 +884,25 @@
     return tournaments;
   }
 
-  async function fetchEspnStandings(sportCat, cfg) {
+  async function fetchEspnStandings(sportCat, cfg, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
     try {
       const curYr = new Date().getFullYear();
-      let json = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/v2/sports/${cfg.sport}/${cfg.league}/standings`, 6000).catch(() => null);
-      if (!json || (!json.standings && !(json.children && json.children.length))) {
-        json = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/v2/sports/${cfg.sport}/${cfg.league}/standings?season=${curYr}`, 6000).catch(() => null)
-          || await fetchJsonWithTimeout(`https://site.api.espn.com/apis/v2/sports/${cfg.sport}/${cfg.league}/standings?season=${curYr - 1}`, 6000).catch(() => null);
+      const base = `https://site.api.espn.com/apis/v2/sports/${cfg.sport}/${cfg.league}/standings`;
+      const urls = [base, `${base}?season=${curYr}`, `${base}?season=${curYr - 1}`];
+      let json = null, sawOk = false, hadError = false, usable = false;
+      for (const url of urls) {
+        try {
+          const candidate = await fetchJsonWithTimeout(url, 6000);
+          sawOk = true;
+          if (candidate && (candidate.standings || (candidate.children && candidate.children.length))) {
+            json = candidate; usable = true; break;
+          }
+          if (!json) json = candidate;
+        } catch (_) { hadError = true; }
       }
-      if (!json) return [];
+      if (!sawOk || (!usable && hadError)) return wantResult ? { ok: false, data: [] } : [];
+      if (!json) return wantResult ? { ok: true, data: [] } : [];
       const rows = [];
       const walkChildren = (node, groupName = "") => {
         if (!node) return;
@@ -958,9 +972,9 @@
         for (const ch of (node.children || [])) walkChildren(ch, ch.name || groupName);
       };
       walkChildren(json);
-      return rows;
+      return wantResult ? { ok: true, data: rows } : rows;
     } catch (_) {
-      return [];
+      return wantResult ? { ok: false, data: [] } : [];
     }
   }
 
@@ -1919,10 +1933,14 @@
 
       const modelOnlyH = clampProb(1 / (1 + Math.exp(-(0.42 * safeLogit(eloProbH) + 0.43 * safeLogit(glickoProbH) + 0.15 * safeLogit(pythProbH)))));
       const snap = state.pregameSnapshots?.[g.id];
-      const hasValidMl = Boolean((g.hasRealMl || snap) && Number.isFinite(Number(g.homeMl)) && Number.isFinite(Number(g.awayMl)) && g.homeMl !== 0 && g.awayMl !== 0);
-      let [nvAway, nvHome] = hasValidMl ? noVigTwoWay(g.awayMl, g.homeMl) : [0.5, 0.5];
+      const snapOpenHome = snap && Number.isFinite(Number(snap.openHomeMl)) && Number(snap.openHomeMl) !== 0 ? Number(snap.openHomeMl) : null;
+      const snapOpenAway = snap && Number.isFinite(Number(snap.openAwayMl)) && Number(snap.openAwayMl) !== 0 ? Number(snap.openAwayMl) : null;
+      const evalHomeMl = snapOpenHome !== null && snapOpenAway !== null ? snapOpenHome : g.homeMl;
+      const evalAwayMl = snapOpenHome !== null && snapOpenAway !== null ? snapOpenAway : g.awayMl;
+      const hasValidMl = Boolean((g.hasRealMl || snap) && Number.isFinite(Number(evalHomeMl)) && Number.isFinite(Number(evalAwayMl)) && evalHomeMl !== 0 && evalAwayMl !== 0);
+      let [nvAway, nvHome] = hasValidMl ? noVigTwoWay(evalAwayMl, evalHomeMl) : [0.5, 0.5];
       if (hasValidMl) {
-        const emp = empiricalDeVig(g, [g.awayMl, g.homeMl]);
+        const emp = empiricalDeVig(g, [evalAwayMl, evalHomeMl]);
         if (emp) { nvAway = clampProb(emp.probs[0]); nvHome = clampProb(emp.probs[1]); }
       }
       const blendedH = hasValidMl ? blendLogitProbability(nvHome, modelOnlyH, state.settings.bbWeight) : modelOnlyH;
@@ -1970,17 +1988,17 @@
       }
       logLossSum += -(actualH * Math.log(blendedH) + (1 - actualH) * Math.log(1 - blendedH));
 
-      // Evaluate simulated +EV bet against closing ESPN moneyline
+      // Evaluate simulated +EV bet at the taken (open snapshot) price, then CLV vs close.
       if (hasValidMl && hSt.n >= 1 && aSt.n >= 1) {
         const refNvHome = (snap && snap.closeAwayMl && snap.closeHomeMl) ? noVigTwoWay(snap.closeAwayMl, snap.closeHomeMl)[1] : nvHome;
         const refNvAway = 1 - refNvHome;
-        const evH = expectedValue(blendedH, g.homeMl) * 100;
-        const evA = expectedValue(1 - blendedH, g.awayMl) * 100;
+        const evH = expectedValue(blendedH, evalHomeMl) * 100;
+        const evA = expectedValue(1 - blendedH, evalAwayMl) * 100;
         const pickHome = evH >= evA;
         const pickEv = pickHome ? evH : evA;
         const pickProb = pickHome ? blendedH : (1 - blendedH);
-        const pickOdds = pickHome ? g.homeMl : g.awayMl;
-        const pickNv = pickHome ? refNvHome : refNvAway;
+        const pickOdds = pickHome ? evalHomeMl : evalAwayMl;
+        const pickNv = pickHome ? nvHome : nvAway;
         const edgePct = (pickProb - pickNv) * 100;
 
         if (pickEv > 0 && edgePct >= minEdge) {
@@ -2001,9 +2019,8 @@
           kellyBankroll *= (1 + kFrac * uPnl);
           if (snap && snap.closeHomeMl && snap.closeAwayMl) {
             // CLV = fair probability at the close minus fair probability at the
-            // price actually taken. Using open-vs-close alone would label line
-            // movement as CLV even when the bet was placed at a later price.
-            const [takenNvA, takenNvH] = noVigTwoWay(g.awayMl, g.homeMl);
+            // taken snapshot price (open when present).
+            const [takenNvA, takenNvH] = noVigTwoWay(evalAwayMl, evalHomeMl);
             const closeNv = pickHome ? refNvHome : refNvAway;
             const takenNv = pickHome ? takenNvH : takenNvA;
             if (Number.isFinite(closeNv) && Number.isFinite(takenNv)) {
@@ -2314,11 +2331,7 @@
           altitude: calcBucket(sitStats.altitude),
           qbInjury: calcBucket(sitStats.qbInjury)
         };
-        if (ratingStore && ratingStore.situationalScales) {
-          if (res.weather.bets >= 5) ratingStore.situationalScales.weather = res.weather.recommendedScale;
-          if (res.altitude.bets >= 5) ratingStore.situationalScales.altitude = res.altitude.recommendedScale;
-          if (res.qbInjury.bets >= 5) ratingStore.situationalScales.qbInjury = res.qbInjury.recommendedScale;
-        }
+        // Shadow recommendation only. Never write backtest scales into live state.
         return res;
       })(),
       bySport: Array.from(bySport.values()).sort((a, b) => b.bets - a.bets),
@@ -2572,23 +2585,26 @@
     }
   }
 
-  async function fetchEspnTeamHistory(sportCat, cfg, teamId, timeoutMs = 5500) {
-    if (!teamId) return null;
+  async function fetchEspnTeamHistory(sportCat, cfg, teamId, timeoutMs = 5500, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
+    if (!teamId) return wantResult ? { ok: false, data: null } : null;
     try {
       const json = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/teams/${teamId}/history`, timeoutMs);
-      return json || null;
+      return wantResult ? { ok: true, data: json || null } : (json || null);
     } catch (_) {
-      return null;
+      return wantResult ? { ok: false, data: null } : null;
     }
   }
 
-  async function fetchEspnLeagueStatistics(cfg, season = null, timeoutMs = 5500) {
+  async function fetchEspnLeagueStatistics(cfg, season = null, timeoutMs = 5500, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
     const q = season ? `?season=${encodeURIComponent(season)}` : "";
     try {
       const json = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/statistics${q}`, timeoutMs);
-      return json?.stats?.categories || json?.statistics?.categories || json?.categories || [];
+      const data = json?.stats?.categories || json?.statistics?.categories || json?.categories || [];
+      return wantResult ? { ok: true, data } : data;
     } catch (_) {
-      return [];
+      return wantResult ? { ok: false, data: [] } : [];
     }
   }
 
@@ -2608,11 +2624,12 @@
     return [];
   }
 
-  async function fetchEspnNowNews(limit = 20, timeoutMs = 5500) {
+  async function fetchEspnNowNews(limit = 20, timeoutMs = 5500, options = {}) {
+    const wantResult = Boolean(options && options.result === true);
     try {
       const json = await fetchJsonWithTimeout(`https://now.core.api.espn.com/v1/sports/news?limit=${limit}`, timeoutMs);
       const items = json?.feed || json?.articles || [];
-      return items.slice(0, limit).map(it => ({
+      const data = items.slice(0, limit).map(it => ({
         id: String(it.id || it.dataSourceIdentifier || Math.random()),
         headline: it.headline || it.title || "ESPN Update",
         description: it.description || "",
@@ -2620,8 +2637,9 @@
         link: it.links?.web?.href || "",
         category: it.categories?.[0]?.description || it.categories?.[0]?.sportId || "Sports"
       }));
+      return wantResult ? { ok: true, data } : data;
     } catch (_) {
-      return [];
+      return wantResult ? { ok: false, data: [] } : [];
     }
   }
 

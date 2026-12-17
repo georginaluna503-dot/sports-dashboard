@@ -132,16 +132,22 @@
           await hydrateSummaryMetrics(scoresStore.getScores());
         }
         const tSummaries = nowMs();
-        const coreBooksCount = liveProviders.length;
+        const coreBooksCount = liveProviders.length || providersStore.getProviders().length;
         const coreOddsGames = scoresStore.getScores().filter(g => Array.isArray(g.allOdds) && g.allOdds.length && /ESPN/i.test(String(g.source || ""))).length;
         providersStore.setProviderSyncEntry("espnCore", (coreBooksCount > 0 || coreOddsGames > 0 || liveProps.length > 0)
           ? { status: "ok", detail: `${coreBooksCount}B · ${liveProps.length}P` }
           : { status: "warn", detail: "0 lines" });
         const sportCat = settingsStore.getSportCat();
-        if (liveProviders.length) providersStore.setProviders(dedupeProvidersList([...liveProviders, ...(sportCat !== "all" ? providersStore.getProviders() : [])]));
+        if (liveProviders.length) {
+          if (typeof providersStore.mergeProviders === "function") providersStore.mergeProviders(liveProviders, sportCat);
+          else providersStore.setProviders(dedupeProvidersList([...liveProviders, ...(sportCat !== "all" ? providersStore.getProviders() : [])]));
+        }
         if (liveFutures.length) {
-          const preservedFutures = sportCat !== "all" ? providersStore.getFutures().filter(f => f.sport !== sportCat) : [];
-          providersStore.setFutures(dedupeFuturesList([...liveFutures, ...preservedFutures]));
+          if (typeof providersStore.mergeFutures === "function") providersStore.mergeFutures(liveFutures, sportCat);
+          else {
+            const preservedFutures = sportCat !== "all" ? providersStore.getFutures().filter(f => f.sport !== sportCat) : [];
+            providersStore.setFutures(dedupeFuturesList([...liveFutures, ...preservedFutures]));
+          }
         }
         renderProviderSyncBadge();
 

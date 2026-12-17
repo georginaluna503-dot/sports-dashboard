@@ -36,12 +36,6 @@
     logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus
   } = statusTools;
 
-  const refreshStore = window.AppUiRefreshStore.createRefreshStore(wire({ state }));
-  const {
-    scores: scoresStore, props: propsStore, providers: providersStore, feeds: feedsStore,
-    cache: cacheStore, autoRefresh: autoRefreshStore, settings: settingsStore
-  } = refreshStore;
-
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;
   const CAL = window.Calibration;
@@ -74,6 +68,12 @@
     saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
+
+  const refreshStore = window.AppUiRefreshStore.createRefreshStore(wire({ state, dedupeProvidersList, dedupeFuturesList }));
+  const {
+    scores: scoresStore, props: propsStore, providers: providersStore, feeds: feedsStore,
+    cache: cacheStore, autoRefresh: autoRefreshStore, settings: settingsStore
+  } = refreshStore;
 
   const {
     isGameLive, isGamePlayingSoon, renderMarketsTable, renderPropMarketPills, renderPropsTable,
@@ -139,11 +139,11 @@
   }));
 
   const feedsSyncTools = window.AppUiSyncFeeds.createSyncFeedsTools(wire({
-    SPORT_CONFIG, canonicalTeamKey, dedupePropsList, fetchBetBetterFeeds, fetchEspnFutures,
+    SPORT_CONFIG, canonicalTeamKey, dedupeFuturesList, dedupePropsList, dedupeProvidersList, fetchBetBetterFeeds, fetchEspnFutures,
     fetchEspnGameSummaryWithFallback, fetchEspnLeagueStatistics, fetchEspnNowNews, fetchEspnProviders,
     fetchEspnStandings, fetchEspnTeamHistory, fetchJsonWithTimeout, fetchPrizePicksLiveViaProxy,
     feedsStore, logTerminal, mapWithConcurrency, parseEspnBoxScoreJson, parseEspnLeagueInjuriesJson,
-    parseEspnTeamBoxStatsJson, propsStore, scoresStore, settingsStore, recordSummaryMetrics
+    parseEspnTeamBoxStatsJson, propsStore, providersStore, renderAll, saveDataCache, scoresStore, settingsStore, recordSummaryMetrics
   }));
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({

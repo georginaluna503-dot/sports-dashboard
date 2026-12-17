@@ -235,6 +235,35 @@ the dashboard already reads:
   changes and cleared only after the durable ledger mirror save succeeds.
   Pending entries replay at startup through `recoverLedgerWal`.
 
+## Institutional engine facade and hardening
+
+- `institutional-engine.js` composes the existing modules as `window.InstitutionalEngine`
+  (also exposed by `QuantEngine.InstitutionalEngine`): `assessPortfolio`,
+  `evaluateMarket`, `runShadowChallenge`, `verifyForwardLog`, `buildForwardAudit`
+  and `verifyBundle`. It is loaded by `index.html` and listed in the service-worker
+  shell. It does not copy pricing math or change production blend weights.
+- Same-game Kelly caps now subtract open positions in the same sport and game
+  before sizing new bets. `getPortfolioRiskPolicy()` publishes the solver caps
+  (25% gross, 12% game, 8% single, 4.5% illiquid prop) and advisory Ledger caps
+  (3% single, 5% game, 10% league, 15% book) together.
+- Backtests restore the live QuantEngine host and rating-store state after
+  running, keep situational calibration as a shadow recommendation only, and
+  compute walk-forward CLV from the snapshot open price taken versus the
+  snapshot close. Backtest output now carries `evaluatedGames` rows for
+  governance.
+- Ledger auto-grade leaves missing statistics open, treats a missing stake as 1u,
+  clears recovered WAL entries after a successful persist, and matches UI MARKET
+  rows through shared market aliases. Market-integrity guards reject incomplete
+  tuples, implausible high-hold quotes and incoherent single-book sets. Shadow
+  governance requires paired model and market probabilities, enforces `eceMax`
+  directly and returns null p-values for degenerate samples. Forward logs allow
+  one decision per event and market.
+- Slow-feed cache freshness is tracked per league (`providers`, `futures`,
+  `standings`, `leagueStats`, `injuries`) and per team (`teamHistory`), with a
+  scalar stamp for `news`. Successful empty results are cached; failed fetches
+  keep old data and old stamps. Slow HTTP cache TTL is clamped to
+  `cacheTtlMin`, and `useCache=false` refreshes the cached copy.
+
 ## Intelligence, governance and data-pipeline upgrades (v1.24.0)
 
 - Book leadership scoring (`archive-analytics.js`) uses observed archive

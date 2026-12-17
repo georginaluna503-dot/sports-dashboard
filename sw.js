@@ -55,6 +55,7 @@ const SHELL_ASSETS = [
   "./prosumer-visuals.js",
   "./dashboard-i18n.js",
   "./ledger-controller.js",
+  "./institutional-engine.js?v=1.25.0",
   "./app-ui-state.js?v=1.25.0",
   "./app-ui-status.js",
   "./app-ui-live.js?v=1.25.0",

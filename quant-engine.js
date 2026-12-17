@@ -94,6 +94,7 @@
   function configure(opts = {}) {
     if (opts && typeof opts === "object") _host = { ..._host, ...opts };
   }
+  function getHostConfig() { return { ..._host }; }
 
   function canonicalTeamKey(name = "") {
     return String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
@@ -241,11 +242,17 @@
   function getPortfolioRiskPolicy() {
     const opt = getKellyOptimizer();
     const mod = _kellyOptModule;
-    const capRaw = Number(opt?.DEFAULT_MAX_GROSS_EXPOSURE ?? mod?.DEFAULT_MAX_GROSS_EXPOSURE);
-    const haltRaw = Number(opt?.HALT_RESIDUAL_THRESHOLD ?? mod?.HALT_RESIDUAL_THRESHOLD);
+    const pick = (key, fallback) => {
+      const raw = Number(opt?.[key] ?? mod?.[key]);
+      return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
+    };
     return {
-      maxGrossExposure: Number.isFinite(capRaw) && capRaw > 0 ? capRaw : 0.25,
-      haltResidualThreshold: Number.isFinite(haltRaw) && haltRaw >= 0 ? haltRaw : 0.001
+      maxGrossExposure: pick("DEFAULT_MAX_GROSS_EXPOSURE", 0.25) || 0.25,
+      haltResidualThreshold: pick("HALT_RESIDUAL_THRESHOLD", 0.001),
+      maxGameExposure: pick("DEFAULT_MAX_GAME_EXPOSURE", 0.12),
+      maxSingleBet: pick("DEFAULT_MAX_SINGLE_BET", 0.08),
+      maxIlliquidPropBet: pick("DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE", 0.045),
+      advisoryCaps: { ...(mod?.ADVISORY_CAPS || { singleBet: 0.03, sameGame: 0.05, league: 0.10, book: 0.15 }) }
     };
   }
   function normalizeOpenPosition(entry) {
@@ -306,7 +313,10 @@
       .filter(b => b && typeof b === "object" && String(b.status || "OPEN").toUpperCase() === "OPEN")
       .map(b => {
         const normalized = normalizeOpenPosition(b);
-        return normalized ? { id: b.id, gameId: b.gameId, stakeFraction: normalized.stakeFraction } : null;
+        if (!normalized) return null;
+        const out = { id: b.id, gameId: b.gameId, stakeFraction: normalized.stakeFraction };
+        if (b.sport) out.sport = String(b.sport).toLowerCase();
+        return out;
       })
       .filter(Boolean);
   }
@@ -585,6 +595,59 @@
     };
   }
 
+  function cloneEngineValue(v) {
+    if (v === null || typeof v !== "object") return v;
+    if (typeof structuredClone === "function") { try { return structuredClone(v); } catch (_) {} }
+    try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; }
+  }
+  function cloneEngineMap(m) {
+    return new Map([...m.entries()].map(([k, v]) => [k, cloneEngineValue(v)]));
+  }
+  function snapshotEngineState() {
+    return {
+      elo: cloneEngineMap(ratingStore.elo), glicko2: cloneEngineMap(ratingStore.glicko2),
+      processedGames: new Set(ratingStore.processedGames), calibration: cloneEngineValue(ratingStore.calibration),
+      lgbSamples: cloneEngineValue(ratingStore.lgbSamples), lgbTrees: cloneEngineValue(ratingStore.lgbTrees),
+      xgbTrees: cloneEngineValue(ratingStore.xgbTrees), gbdtValidation: cloneEngineValue(ratingStore.gbdtValidation),
+      dcParams: cloneEngineValue(ratingStore.dcParams), teamStats: cloneEngineMap(ratingStore.teamStats),
+      propTeamSignals: cloneEngineMap(ratingStore.propTeamSignals), playerStats: cloneEngineMap(ratingStore.playerStats),
+      spforgeAgg: cloneEngineMap(ratingStore.spforgeAgg), betBetterSrs: cloneEngineMap(ratingStore.betBetterSrs),
+      standingsMap: cloneEngineMap(ratingStore.standingsMap), injuries: cloneEngineMap(ratingStore.injuries),
+      teamInjuries: cloneEngineMap(ratingStore.teamInjuries), lineups: cloneEngineMap(ratingStore.lineups),
+      teamEfficiency: cloneEngineMap(ratingStore.teamEfficiency), espnPredictor: cloneEngineMap(ratingStore.espnPredictor),
+      situationalScales: cloneEngineValue(ratingStore.situationalScales)
+    };
+  }
+  function restoreEngineState(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return false;
+    const restoreMap = (target, source) => {
+      if (!(source instanceof Map)) return;
+      target.clear();
+      for (const [k, v] of source) target.set(k, cloneEngineValue(v));
+    };
+    restoreMap(ratingStore.elo, snapshot.elo); restoreMap(ratingStore.glicko2, snapshot.glicko2);
+    ratingStore.processedGames.clear();
+    for (const id of (snapshot.processedGames || [])) ratingStore.processedGames.add(id);
+    ratingStore.calibration = cloneEngineValue(snapshot.calibration) || _CAL.createDefaultCalibration();
+    ratingStore.lgbSamples = cloneEngineValue(snapshot.lgbSamples) || [];
+    ratingStore.lgbTrees = cloneEngineValue(snapshot.lgbTrees);
+    ratingStore.xgbTrees = cloneEngineValue(snapshot.xgbTrees);
+    ratingStore.gbdtValidation = cloneEngineValue(snapshot.gbdtValidation);
+    ratingStore.dcParams = cloneEngineValue(snapshot.dcParams) || {};
+    restoreMap(ratingStore.teamStats, snapshot.teamStats); restoreMap(ratingStore.propTeamSignals, snapshot.propTeamSignals);
+    restoreMap(ratingStore.playerStats, snapshot.playerStats); restoreMap(ratingStore.spforgeAgg, snapshot.spforgeAgg);
+    restoreMap(ratingStore.betBetterSrs, snapshot.betBetterSrs); restoreMap(ratingStore.standingsMap, snapshot.standingsMap);
+    restoreMap(ratingStore.injuries, snapshot.injuries); restoreMap(ratingStore.teamInjuries, snapshot.teamInjuries);
+    restoreMap(ratingStore.lineups, snapshot.lineups); restoreMap(ratingStore.teamEfficiency, snapshot.teamEfficiency);
+    restoreMap(ratingStore.espnPredictor, snapshot.espnPredictor);
+    ratingStore.situationalScales = cloneEngineValue(snapshot.situationalScales) || { weather: 1.0, altitude: 1.0, qbInjury: 1.0 };
+    if (_evalModule && typeof _evalModule.resetCaches === "function") _evalModule.resetCaches();
+    if (_MATH && typeof _MATH.clearCaches === "function") _MATH.clearCaches();
+    if (_propsModule && typeof _propsModule.clearCaches === "function") _propsModule.clearCaches();
+    matchupSimCache.clear();
+    _engineVersion++;
+    return true;
+  }
   function prepareEngine({ scores = null, props = null, recalibrate = true, reset = false, log = false } = {}) {
     if (reset) resetEngine();
     else matchupSimCache.clear();
@@ -857,6 +920,11 @@
     getPortfolioRiskPolicy,
     normalizeOpenPosition,
     configure,
+    getHostConfig,
+    get InstitutionalEngine() {
+      return (typeof globalThis !== "undefined" && globalThis.InstitutionalEngine)
+        || (typeof window !== "undefined" && window.InstitutionalEngine) || null;
+    },
     InDashboardUpgrades: InDashboardUpgradesBridge,
     evalExactDiscretePropLine,
     radicalInverse,
@@ -958,6 +1026,8 @@
     seedRatingsFromGames,
     runEnsembleSimulationForMatchup,
     resetEngine,
+    snapshotEngineState,
+    restoreEngineState,
     prepareEngine,
     buildScoreLookupIndex,
     findGameInIndex,

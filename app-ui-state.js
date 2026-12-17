@@ -156,6 +156,7 @@
       teamHistory: {},
       leagueStats: {},
       news: [],
+      slowFeedCache: {},
       selectedGolfTournamentId: null,
       calendarDateFilter: "ALL",
       calendarStatusFilter: "ALL",

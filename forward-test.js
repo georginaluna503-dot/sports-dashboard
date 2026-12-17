@@ -164,8 +164,8 @@
       const existing = verifyLog(log);
       if (!existing.chainValid) return { added: false, reason: "existing-log-invalid", errors: existing.errors };
     }
-    const key = `${f.eventId}|${f.market}|${f.side}`;
-    if (log.records.some(r => `${r.eventId}|${r.market}|${r.side}` === key)) return { added: false, reason: "duplicate-game-decision" };
+    const key = `${f.eventId}|${f.market}`;
+    if (log.records.some(r => `${r.eventId}|${r.market}` === key)) return { added: false, reason: "duplicate-game-decision" };
     const record = {
       ...f,
       params: { ...(f.params || {}) },
@@ -182,7 +182,7 @@
     const frozenParams = opts.params || (log && log.paramsFrozen) || {};
     const seenBatchKeys = new Set();
     for (const c of (Array.isArray(candidates) ? candidates : [])) {
-      const batchKey = `${c && c.eventId !== undefined && c.eventId !== null ? c.eventId : ""}|${MARKET}|${String((c && c.side) || "HOME").toUpperCase()}`;
+      const batchKey = `${c && c.eventId !== undefined && c.eventId !== null ? c.eventId : ""}|${MARKET}`;
       if (seenBatchKeys.has(batchKey)) { out.skipped.push({ eventId: c && c.eventId, reason: "duplicate-game-decision" }); continue; }
       seenBatchKeys.add(batchKey);
       const freeze = createFreeze(c, { now: opts.now, params: frozenParams });
@@ -267,7 +267,8 @@
     }
     const brierDiffs = [], llDiffs = [];
     let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
-    let homeWins = 0, n = 0;
+    let n = 0;
+    const homeWinByEvent = new Map();
     for (const s of settled) {
       const r = s.record, y = s.outcome;
       const mp = SU.clampProb(r.modelProbability);
@@ -276,8 +277,15 @@
       modelLogLoss += SU.logLoss(y, mp); marketLogLoss += SU.logLoss(y, marketP);
       brierDiffs.push(SU.brier(y, marketP) - SU.brier(y, mp));
       llDiffs.push(SU.logLoss(y, marketP) - SU.logLoss(y, mp));
-      homeWins += y === 1 ? 1 : 0; n++;
+      const eventKey = String(r.eventId);
+      if (!homeWinByEvent.has(eventKey)) {
+        const hs = SU.finite(s.game && s.game.homeScore);
+        const as = SU.finite(s.game && s.game.awayScore);
+        homeWinByEvent.set(eventKey, hs !== null && as !== null && hs > as ? 1 : 0);
+      }
+      n++;
     }
+    const homeWins = [...homeWinByEvent.values()].reduce((sum, v) => sum + v, 0);
     const brierImprovement = SU.pairedDiffCi(brierDiffs);
     const logLossImprovement = SU.pairedDiffCi(llDiffs);
     const brierSd = brierImprovement.n > 1 && brierImprovement.se !== null ? brierImprovement.se * Math.sqrt(brierImprovement.n) : null;

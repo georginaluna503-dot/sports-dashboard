@@ -30,7 +30,7 @@
   const OWNER_SETTERS = {
     scores: "scores", props: "props", providers: "providers", futures: "providers",
     golfTournaments: "scores", standings: "feeds", teamHistory: "feeds", leagueStats: "feeds",
-    news: "feeds", dataSource: "scores", lastUpdated: "scores", betBetterProps: "props",
+    news: "feeds", slowFeedCache: "feeds", dataSource: "scores", lastUpdated: "scores", betBetterProps: "props",
     betBetterRankings: "cache", betBetterPredictions: "cache", pregameSnapshots: "cache",
     betLedger: "cache", backtestResults: "cache"
   };
@@ -94,7 +94,9 @@
   function resolveCacheTtlForUrl(url, fallbackTtlMs) {
     if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
     const u = String(url || "").toLowerCase();
-    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return 1800000;
+    const userTtlMin = Number(state.dataSettings?.cacheTtlMin);
+    const slowTtl = Number.isFinite(userTtlMin) && userTtlMin > 0 ? Math.min(1800000, userTtlMin * 60000) : 1800000;
+    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return slowTtl;
     if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
     if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
     if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
@@ -1165,10 +1167,11 @@
         scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
         betBetterProps: state.betBetterProps.slice(0, 5000),
         betLedger: (state.betLedger || []).slice(),
-        providers: state.providers.slice(0, 50), futures: state.futures.slice(0, 30),
+        providers: (state.providers || []).slice(), futures: (state.futures || []).slice(),
         golfTournaments: (state.golfTournaments || []).slice(0, 12),
-        standings: (state.standings || []).slice(0, 400),
-        news: (state.news || []).slice(0, 20),
+        standings: (state.standings || []).slice(),
+        news: (state.news || []).slice(),
+        slowFeedCache: state.slowFeedCache || {},
         betBetterRankings: (state.betBetterRankings || []).slice(0, 500),
         betBetterPredictions: (state.betBetterPredictions || []).slice(0, 500),
         playerStats: Array.from(ratingStore.playerStats.entries()).slice(0, 2500),
@@ -1261,6 +1264,7 @@
       if (Array.isArray(parsed.golfTournaments)) state.golfTournaments = parsed.golfTournaments;
       if (Array.isArray(parsed.standings)) state.standings = parsed.standings;
       if (Array.isArray(parsed.news)) state.news = parsed.news;
+      if (parsed.slowFeedCache && typeof parsed.slowFeedCache === "object") state.slowFeedCache = parsed.slowFeedCache;
       if (Array.isArray(parsed.betBetterRankings)) {
         state.betBetterRankings = parsed.betBetterRankings;
         for (const r of state.betBetterRankings) {
@@ -1319,7 +1323,7 @@
     state.scores = []; state.props = []; state.betBetterProps = [];
     state.betLedger = retainedLedger;
     state.providers = []; state.futures = [];
-    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.marketSteamHistory = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
+    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.slowFeedCache = {}; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.marketSteamHistory = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
     _host.resetUiState();
     logTerminal("CACHE", "Client-side cache cleared. Fetching live ESPN data...", "warn");
     _host.initDashboardData(true);

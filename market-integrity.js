@@ -43,8 +43,8 @@
       const probs = raw.map(probability);
       if (probs.some(p => p === null || !(p > 0))) continue;
       const impliedSum = probs.reduce((a, b) => a + b, 0);
-      // Reject corrupted or un-synchronized negative-hold lines.
-      if (impliedSum < 1 - minHold) continue;
+      // Reject corrupted high-hold tuples and un-synchronized negative-hold lines.
+      if (!(impliedSum > 0.5 && impliedSum < 1.5) || impliedSum < 1 - minHold) continue;
       clean.push(q);
     }
     return clean;
@@ -60,8 +60,11 @@
     return Math.pow(0.5, ageSec / halfLife);
   }
 
-  function selectBestExecutableLine(quotes, side = "HOME", maxAgeMs = 120000, now = Date.now()) {
+  function selectBestExecutableLine(quotes, side = "HOME", maxAgeMs = 120000, now = Date.now(), minHold = 0.005) {
     const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const minHoldRaw = Number(minHold);
+    const minHoldVal = Number.isFinite(minHoldRaw) && minHoldRaw >= 0 ? Math.min(0.05, minHoldRaw) : 0.005;
+    const minImplied = 1 - minHoldVal;
     const ageRaw = Number(maxAgeMs);
     const maxAge = maxAgeMs !== null && maxAgeMs !== undefined && maxAgeMs !== "" &&
       Number.isFinite(ageRaw) && ageRaw >= 0 ? ageRaw : 120000;
@@ -77,13 +80,16 @@
       const ts = timestamp(q.sourceQuoteAt);
       if (ts === null || ts > nowMs || nowMs - ts > maxAge) continue;
       const raw = Array.isArray(q.odds) ? q.odds : [];
+      if (raw.length < 2 || raw.length > 3) continue;
+      const probs = raw.map(probability);
+      if (probs.some(p => p === null || !(p > 0))) continue;
+      const impliedSum = probs.reduce((a, b) => a + b, 0);
+      if (!(impliedSum > 0.5 && impliedSum < 1.5) || impliedSum < minImplied) continue;
       let targetIdx;
       if (sideKey === "HOME") targetIdx = 0;
       else if (sideKey === "DRAW") { if (raw.length < 3) continue; targetIdx = 1; }
       else targetIdx = raw.length >= 3 ? 2 : 1;
-      if (raw.length <= targetIdx) continue;
-      const prob = probability(raw[targetIdx]);
-      if (prob === null || !(prob > 0)) continue;
+      const prob = probs[targetIdx];
       const decimalOdds = 1 / prob;
       if (!Number.isFinite(decimalOdds)) continue;
       if (!best || decimalOdds > best.decimalOdds) {
@@ -103,12 +109,14 @@
 
   function validateMarketCoherence(books) {
     const list = Array.isArray(books) ? books.filter(b => b && typeof b === "object") : [];
-    if (list.length < 2) return { isCoherent: true };
+    if (list.length < 2) return { isCoherent: false, reason: "Insufficient complete synchronized books", syntheticOverround: null };
+    const marketKeys = new Set(list.map(b => String(b.marketKey ?? "").trim()).filter(Boolean));
+    if (marketKeys.size > 1) return { isCoherent: false, reason: "Mixed market keys", syntheticOverround: null };
     const outcomeCount = list.reduce((max, b) => {
       const len = Array.isArray(b.odds) ? b.odds.length : 0;
       return len > max ? len : max;
     }, 0);
-    if (outcomeCount < 2) return { isCoherent: true };
+    if (outcomeCount < 2) return { isCoherent: false, reason: "Insufficient complete synchronized books", syntheticOverround: null };
     const bestDec = new Array(outcomeCount).fill(0);
     let validBooks = 0;
     for (const b of list) {
@@ -128,7 +136,11 @@
       }
     }
     if (validBooks < 2 || bestDec.some(d => !Number.isFinite(d) || d <= 1)) {
-      return { isCoherent: true };
+      return {
+        isCoherent: false,
+        reason: "Insufficient complete synchronized books",
+        syntheticOverround: null
+      };
     }
     const syntheticOverround = bestDec.reduce((sum, d) => sum + 1 / d, 0);
     if (syntheticOverround < 0.985) {

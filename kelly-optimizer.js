@@ -7,6 +7,9 @@
   const DEFAULT_MAX_GROSS_EXPOSURE = 0.25;
   const HALT_RESIDUAL_THRESHOLD = 0.001;
   const DEFAULT_MAX_GAME_EXPOSURE = 0.12;
+  const DEFAULT_MAX_SINGLE_BET = 0.08;
+  const DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE = 0.045;
+  const ADVISORY_CAPS = Object.freeze({ singleBet: 0.03, sameGame: 0.05, league: 0.10, book: 0.15 });
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
   function normalizeOpenPosition(op) {
     if (!op || typeof op !== "object") return null;
@@ -25,7 +28,11 @@
     const hasAnyStake = [fracRaw, pctRaw, unitsRaw].some(v => v !== null && v !== undefined && v !== "");
     // The Ledger renders a missing stake as 1.00u; keep sizing consistent.
     if (!hasAnyStake) stake = 0.01;
-    return Number.isFinite(stake) && stake > 0 ? { stakeFraction: stake } : null;
+    if (!(Number.isFinite(stake) && stake > 0)) return null;
+    const out = { stakeFraction: stake };
+    if (op.gameId !== undefined && op.gameId !== null && op.gameId !== "") out.gameId = String(op.gameId);
+    if (op.sport !== undefined && op.sport !== null && op.sport !== "") out.sport = String(op.sport).toLowerCase();
+    return out;
   }
   function sumOpenExposure(openPositions) {
     let total = 0;
@@ -145,7 +152,14 @@
       // INSTITUTIONAL: Open-position-aware gross exposure adjustment.
       // Existing open positions consume the gross cap before new bets are sized.
       const openPositions = Array.isArray(options?.openPositions) ? options.openPositions : [];
-      const openExposure = sumOpenExposure(openPositions);
+      const openEntries = [];
+      let openExposure = 0;
+      for (const raw of openPositions) {
+        const norm = normalizeOpenPosition(raw);
+        if (!norm) continue;
+        openEntries.push({ raw, norm });
+        openExposure += norm.stakeFraction;
+      }
       const effectiveMaxGrossExposure = Math.max(0, maxGrossExposure - openExposure);
       if (effectiveMaxGrossExposure <= HALT_RESIDUAL_THRESHOLD) {
         const halted = active.map(b => ({
@@ -209,7 +223,7 @@
         const impactPenalty = (1 / liquidityScale - 1) * 0.15;
         varArr[i] = (p * (1 - p) * Math.pow(decB + 1, 2) + Math.pow(active[i].posteriorSd === undefined ? 0.04 : active[i].posteriorSd, 2) * decB * decB) * (1 + impactPenalty);
         sdArr[i] = Math.sqrt(varArr[i]);
-        const capLimit = isPropBet && hasLiquidityScale ? 0.045 * liquidityScale : 0.08;
+        const capLimit = isPropBet && hasLiquidityScale ? DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE * liquidityScale : DEFAULT_MAX_SINGLE_BET;
         fMax[i] = clamp(((mu[i] / Math.max(1e-6, varArr[i])) * mult * dampener), 0, capLimit);
       }
       const corr = (i, j) => (i === j ? 1.0 : estimateBetCorrelation(active[i], active[j]));
@@ -226,6 +240,25 @@
         const gk = gameKey(active[i]);
         if (!gameBuckets.has(gk)) gameBuckets.set(gk, []);
         gameBuckets.get(gk).push(i);
+      }
+      // Open positions in the same game consume that game's cap before new sizing.
+      const gameCaps = new Map();
+      const openGameExposurePct = {};
+      for (const [gk, bucket] of gameBuckets) {
+        const sample = active[bucket[0]];
+        let openGame = 0;
+        for (const { raw, norm } of openEntries) {
+          const gid = raw.gameId ?? norm.gameId;
+          if (gid === undefined || gid === null || gid === "") continue;
+          if (String(gid) !== String(sample.gameId)) continue;
+          const opSport = raw.sport ?? norm.sport;
+          if (opSport && sample.sport && String(opSport).toLowerCase() !== sportKey(sample)) continue;
+          openGame += norm.stakeFraction;
+        }
+        const cap = Math.max(0, Math.min(effectiveMaxGrossExposure, DEFAULT_MAX_GAME_EXPOSURE - openGame));
+        gameCaps.set(gk, cap);
+        if (openGame > 0) openGameExposurePct[String(sample.gameId)] = Number((openGame * 100).toFixed(4));
+        for (const i of bucket) if (cap <= 0) fMax[i] = 0;
       }
 
       const psdBlocks = [];
@@ -347,7 +380,8 @@
           f[i] = clamp(z[i], 0, fMax[i]);
         }
         for (let b = 0; b < psdBlocks.length; b++) {
-          projectCappedSimplex(z, psdBlocks[b].bucket, fMax, maxGameExposure, f);
+          const bucketCap = gameCaps.get(gameKey(active[psdBlocks[b].bucket[0]])) ?? maxGameExposure;
+          projectCappedSimplex(z, psdBlocks[b].bucket, fMax, bucketCap, f);
         }
         const clamped = new Array(n).fill(0);
         projectCappedSimplex(f, allIndices, fMax, effectiveMaxGrossExposure, clamped);
@@ -377,11 +411,12 @@
       // Final invariant: never let a game cluster exceed its cap after the
       // global capped-simplex projection. Scaling down preserves the gross cap.
       let gameCapScaled = 0;
-      for (const bucket of gameBuckets.values()) {
+      for (const [gk, bucket] of gameBuckets) {
+        const bucketCap = gameCaps.get(gk) ?? maxGameExposure;
         let gameTotal = 0;
         for (const i of bucket) gameTotal += f[i];
-        if (gameTotal > maxGameExposure && gameTotal > 0) {
-          const scale = maxGameExposure / gameTotal;
+        if (gameTotal > bucketCap && gameTotal > 0) {
+          const scale = bucketCap / gameTotal;
           for (const i of bucket) f[i] *= scale;
           gameCapScaled++;
         }
@@ -443,6 +478,7 @@
           openExposurePct: Number((openExposure * 100).toFixed(4)),
           effectiveMaxGrossExposurePct: Number((effectiveMaxGrossExposure * 100).toFixed(4)),
           maxGameExposurePct: Number((maxGameExposure * 100).toFixed(4)),
+          openGameExposurePct,
           gameCapScaled,
           allocationHalted: false,
           unknownQuoteAgePolicy: "maximum-existing-haircut",
@@ -461,7 +497,10 @@
       sumOpenExposure,
       DEFAULT_MAX_GROSS_EXPOSURE,
       HALT_RESIDUAL_THRESHOLD,
-      DEFAULT_MAX_GAME_EXPOSURE
+      DEFAULT_MAX_GAME_EXPOSURE,
+      DEFAULT_MAX_SINGLE_BET,
+      DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE,
+      ADVISORY_CAPS
     };
   }
 
@@ -551,6 +590,9 @@
     DEFAULT_MAX_GROSS_EXPOSURE,
     HALT_RESIDUAL_THRESHOLD,
     DEFAULT_MAX_GAME_EXPOSURE,
+    DEFAULT_MAX_SINGLE_BET,
+    DEFAULT_MAX_ILLIQUID_PROP_EXPOSURE,
+    ADVISORY_CAPS,
     normalizeOpenPosition,
     sumOpenExposure
   };

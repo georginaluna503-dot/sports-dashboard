@@ -149,12 +149,13 @@
     }
     const ci = SU.pairedDiffCi(diffs);
     if (!ci.n) return { n: 0, meanImprovement: null, se: null, tStat: null, pValue: null, ci95: [null, null] };
+    const degenerate = ci.n < 2 || ci.se === null || ci.se <= 0 || ci.pValue === null;
     return {
       n: ci.n,
       meanImprovement: ci.mean === null ? null : Number(ci.mean.toFixed(5)),
       se: ci.se === null ? null : Number(ci.se.toFixed(5)),
-      tStat: ci.tStat === null ? null : Number(ci.tStat.toFixed(3)),
-      pValue: ci.pValue === null ? (ci.n && ci.mean > 0 ? 0 : 1) : Number(ci.pValue.toFixed(5)),
+      tStat: degenerate || ci.tStat === null ? null : Number(ci.tStat.toFixed(3)),
+      pValue: degenerate ? null : Number(ci.pValue.toFixed(5)),
       ci95: ci.ci95.map(v => v === null ? null : Number(v.toFixed(5)))
     };
   }
@@ -176,7 +177,9 @@
 
   function runShadowChallenge(input, options = {}) {
     const opts = options && typeof options === "object" ? options : {};
-    const rows = normalizeRows(input);
+    const normalizedRows = normalizeRows(input);
+    // A shadow challenge needs paired model and market probabilities on every row.
+    const rows = normalizedRows.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
     const alpha = Number.isFinite(Number(opts.alpha)) ? Math.min(0.5, Math.max(0.001, Number(opts.alpha))) : 0.10;
     const eceMax = Number.isFinite(Number(opts.eceMax)) ? Number(opts.eceMax) : 0.06;
     const candidates = Array.isArray(opts.candidates) && opts.candidates.length ? opts.candidates : DEFAULT_CANDIDATES;
@@ -197,7 +200,7 @@
         if (!(r.metrics.logLoss < incumbentRes.metrics.logLoss)) gate.reasons.push("holdout log-loss did not beat incumbent");
         if (!(r.paired.meanImprovement > 0)) gate.reasons.push("paired log-loss improvement is not positive");
         if (r.qValue === null || r.qValue > alpha) gate.reasons.push(`FDR q=${r.qValue === null ? "n/a" : r.qValue} > ${alpha}`);
-        const eceLimit = Math.max(eceMax, (incumbentRes.metrics.ece ?? 0) + 0.01);
+        const eceLimit = eceMax;
         if (r.metrics.ece === null || r.metrics.ece > eceLimit) gate.reasons.push(`holdout ECE ${r.metrics.ece} > ${eceLimit.toFixed(4)}`);
         gate.passed = gate.reasons.length === 0;
       }
@@ -224,6 +227,7 @@
       generatedAt: Date.now(),
       method: "chronological-70-30-holdout-shadow-no-auto-promotion",
       totalRows: rows.length,
+      skippedUnpairedRows: normalizedRows.length - rows.length,
       trainRows: split.train.length,
       holdoutRows: split.holdout.length,
       alpha,
@@ -237,7 +241,8 @@
 
   function rowsFromBacktest(bt) {
     if (!bt || typeof bt !== "object") return [];
-    const src = Array.isArray(bt.evaluatedGames) ? bt.evaluatedGames : [];
+    const src = Array.isArray(bt.evaluatedGames) ? bt.evaluatedGames
+      : (Array.isArray(bt.evaluatedRows) ? bt.evaluatedRows : []);
     return normalizeRows(src);
   }
 
