@@ -23,7 +23,8 @@
     } = ctx;
 
     let _termLogSeq = 0;
-    let _termRafId = null;
+    let _termRenderScheduled = false;
+    let _termLastRenderAt = 0;
     let _lastRenderedTermSeq = 0;
 
     function renderProviderSyncBadge() {
@@ -103,10 +104,14 @@
       const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
       state.terminalLogs.push({ seq: ++_termLogSeq, ts, tag, message, level });
       if (state.terminalLogs.length > 200) state.terminalLogs.shift();
-      if (!_termRafId && typeof requestAnimationFrame === "function") {
-        _termRafId = requestAnimationFrame(() => { _termRafId = null; renderTerminal(); });
-      } else if (typeof requestAnimationFrame !== "function") {
-        renderTerminal();
+      if (_termRenderScheduled) return;
+      _termRenderScheduled = true;
+      const run = () => { _termRenderScheduled = false; _termLastRenderAt = Date.now(); renderTerminal(); };
+      if (typeof setTimeout === "function") {
+        const delay = Math.max(0, 100 - (Date.now() - _termLastRenderAt));
+        setTimeout(run, delay);
+      } else {
+        run();
       }
     }
     function setTerminalProgress(pct, label = "", active = true) {

@@ -230,6 +230,10 @@ describe("Institutional wiring suite", () => {
     assert.ok(after.projection > before.projection, "Usage boost must raise the projection");
     assert.equal(after.scratchedTeammates, 1);
     assert.equal(after.contextMeta.usageRedistributionPct, after.teammateUsageBoostPct);
+    const aliasProp = { ...prop, id: "pr1_alias", team: "Boston Celtics" };
+    const aliasEval = QE.buildEvaluatedProps([aliasProp])[0];
+    assert.equal(aliasEval.scratchedTeammates, 1, "An abbreviation injury team must match the full prop team name");
+    assert.equal(aliasEval.teammateUsageBoostPct, after.teammateUsageBoostPct);
   });
 
   it("records odds history and detects steam moves during evaluation", () => {

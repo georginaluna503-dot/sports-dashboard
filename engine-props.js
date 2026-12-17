@@ -149,12 +149,85 @@
         sharpAnchorMap.set(k, { rank, nvOver: 0.5 * (pwr + shn), book: p.sportsbook });
       }
     }
-    return { useFullSim, scoreIdx, outByTeam, propBookCounts, sharpAnchorMap };
+    const teammateInjuries = [];
+    if (ratingStore.injuries.size > 0) {
+      for (const [injPk, injObj] of ratingStore.injuries.entries()) {
+        const w = typeof normalizeInjuryStatus === "function" ? normalizeInjuryStatus(injObj?.statusCode || injObj?.status || "").weight : 0;
+        if (!(w > 0)) continue;
+        const injTeam = injObj?.team || "";
+        teammateInjuries.push({ pk: injPk, playerKey: canonicalPlayerKey(injObj?.player || ""), w, teamRaw: injTeam, teamKey: canonicalTeamKey(injTeam) });
+      }
+    }
+    return {
+      useFullSim, scoreIdx, outByTeam, propBookCounts, sharpAnchorMap, teammateInjuries,
+      teammateTeamCache: new Map(), sitModCache: new Map(), profileCache: new Map(),
+      leagueBaselineCache: new Map(), teamFeatureCache: new Map(), gameTimeCache: new Map()
+    };
+  }
+
+  function getCachedTeammateUse(env, projection, p, resolvedTeam, pkSelf) {
+    const baseProj = Number(projection);
+    if (!Number.isFinite(baseProj) || baseProj <= 0 || !env.teammateInjuries || !env.teammateInjuries.length) {
+      return { adjustedProjection: baseProj, usageBoostPct: 0, scratchedTeammates: 0 };
+    }
+    const teamStr = String(resolvedTeam || "");
+    const tk = canonicalTeamKey(teamStr);
+    if (!tk) return { adjustedProjection: baseProj, usageBoostPct: 0, scratchedTeammates: 0 };
+    let list = env.teammateTeamCache.get(teamStr);
+    if (!list) {
+      list = [];
+      for (const it of env.teammateInjuries) {
+        if (it.teamKey === tk || (typeof teamNamesMatch === "function" && teamNamesMatch(it.teamRaw, teamStr))) list.push(it);
+      }
+      env.teammateTeamCache.set(teamStr, list);
+    }
+    if (!list.length) return { adjustedProjection: baseProj, usageBoostPct: 0, scratchedTeammates: 0 };
+    let missingShare = 0, scratchedTeammates = 0;
+    for (const it of list) {
+      if (it.pk === pkSelf || (it.playerKey && it.playerKey === pkSelf)) continue;
+      scratchedTeammates++;
+      missingShare += 0.045 * it.w;
+    }
+    const usageBoostPct = clamp(missingShare * 0.65, 0, 0.18);
+    const isEfficiencyStat = /pct|percent|%|average|avg\b|era|whip/i.test(String(p.market || ""));
+    const adjustedProjection = isEfficiencyStat ? baseProj : Number((baseProj * (1 + usageBoostPct)).toFixed(3));
+    return { adjustedProjection, usageBoostPct: Number((usageBoostPct * 100).toFixed(2)), scratchedTeammates };
+  }
+
+  function getCachedLeagueBaseline(env, sport, league) {
+    const key = `${sport || ""}|${league || ""}`;
+    if (env.leagueBaselineCache.has(key)) return env.leagueBaselineCache.get(key);
+    const val = getLeagueScoringBaseline(sport, league);
+    env.leagueBaselineCache.set(key, val);
+    return val;
+  }
+
+  function getCachedTeamFeature(env, sport, teamName, league) {
+    const key = `${sport || ""}|${teamName || ""}|${league || ""}`;
+    if (env.teamFeatureCache.has(key)) return env.teamFeatureCache.get(key);
+    const val = teamName ? getTeamFeature(sport, teamName, league) : null;
+    env.teamFeatureCache.set(key, val);
+    return val;
+  }
+
+  function getCachedSituationalModifiers(env, game, sport) {
+    const key = `${game.id || game.espnEventId || `${game.away || ""}@${game.home || ""}`}|${sport || ""}`;
+    if (env.sitModCache.has(key)) return env.sitModCache.get(key);
+    const val = computeSituationalModifiers(game, sport);
+    env.sitModCache.set(key, val);
+    return val;
   }
 
   function resolvePropRowContext(p, env) {
     const periodScale = getPropPeriodScale(p.market);
-    const profile = scaleProfileForPeriod(getPlayerStatProfile(p.player, p.market, p.sport), periodScale), line = Number(p.line);
+    const profileKey = `${p.player || ""}|${p.market || ""}|${p.sport || ""}|${periodScale}`;
+    let profile;
+    if (env.profileCache.has(profileKey)) profile = env.profileCache.get(profileKey);
+    else {
+      profile = scaleProfileForPeriod(getPlayerStatProfile(p.player, p.market, p.sport), periodScale);
+      env.profileCache.set(profileKey, profile);
+    }
+    const line = Number(p.line);
     const hasProfile = Boolean(profile && profile.count >= 2);
     let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = null, hitRateUnderPct = null;
     const cv = getStatDispersionCV(p.market, p.sport);
@@ -195,9 +268,9 @@
       const aKeyG = canonicalTeamKey(matchedGame.awayFull || matchedGame.away);
       isHomePlayer = tkProp && (tkProp === hKeyG || tkProp === canonicalTeamKey(matchedGame.home));
       oppTeamName = isHomePlayer ? (matchedGame.awayFull || matchedGame.away) : (matchedGame.homeFull || matchedGame.home);
-      const oppFeat = oppTeamName ? getTeamFeature(p.sport, oppTeamName, p.league) : null;
+      const oppFeat = oppTeamName ? getCachedTeamFeature(env, p.sport, oppTeamName, p.league) : null;
       if (oppFeat && oppFeat.games >= 2) oppDefMult = clamp(1 + 0.35 * (oppFeat.def - 1), 0.88, 1.12);
-      const lgAvg2 = getLeagueScoringBaseline(p.sport, p.league).avg * 2;
+      const lgAvg2 = getCachedLeagueBaseline(env, p.sport, p.league).avg * 2;
       if (Number.isFinite(Number(matchedGame.overUnder)) && matchedGame.overUnder > 0 && lgAvg2 > 0) {
         paceMult = clamp(1 + 0.20 * ((Number(matchedGame.overUnder) / lgAvg2) - 1), 0.92, 1.08);
       }
@@ -206,7 +279,7 @@
     const absSpread = Math.abs(Number(matchedGame?.homeSpread) || 0);
     const isCountingStat = /point|pts|assist|ast|pass|rush|rec|yard|goal|shot|pra/i.test(String(p.market || ""));
     const blowoutMult = (absSpread >= 12.5 && isCountingStat && /^(basketball|football)$/.test(p.sport || "")) ? 0.965 : 1.0;
-    const propSit = matchedGame ? computeSituationalModifiers(matchedGame, p.sport) : { totalMult: 1.0, passMult: 1.0 };
+    const propSit = matchedGame ? getCachedSituationalModifiers(env, matchedGame, p.sport) : { totalMult: 1.0, passMult: 1.0 };
     const isPassOrRec = /pass|rec|comp|att|td/i.test(String(p.market || ""));
     const sitPropMult = isCountingStat ? (propSit.totalMult * (isPassOrRec ? propSit.passMult : 1.0)) : 1.0;
     const contextMult = isOut ? 1.0 : clamp(oppDefMult * paceMult * homeMult * starterMult * injMult * usageShock * blowoutMult * sitPropMult, 0.75, 1.25);
@@ -217,7 +290,7 @@
       const bbProjNum = hasFiniteValue(p.bbProjection) ? Number(p.bbProjection) : NaN;
       projection = Number((Number.isFinite(bbProjNum) && bbProjNum > 0 ? (0.70 * rawBayes + 0.30 * bbProjNum) : rawBayes).toFixed(2));
       if (typeof applyTeammateUsageRedistribution === "function") {
-        teammateUse = applyTeammateUsageRedistribution({ projection, player: p.player, team: resolvedTeam, sport: p.sport, market: p.market });
+        teammateUse = getCachedTeammateUse(env, projection, p, resolvedTeam, pk);
         projection = Number(Number(teammateUse.adjustedProjection).toFixed(2));
       }
       const priorSd = Math.max(0.4, Math.abs(line) * cv);
@@ -250,7 +323,7 @@
       const altShift = p.oddsType === "goblin" ? 1.035 : (p.oddsType === "demon" ? 0.965 : 1.0);
       projection = hasFiniteValue(p.bbProjection) ? Number(Number(p.bbProjection).toFixed(2)) : Number((line * altShift).toFixed(2));
       if (typeof applyTeammateUsageRedistribution === "function") {
-        teammateUse = applyTeammateUsageRedistribution({ projection, player: p.player, team: resolvedTeam, sport: p.sport, market: p.market });
+        teammateUse = getCachedTeammateUse(env, projection, p, resolvedTeam, pk);
         projection = Number(Number(teammateUse.adjustedProjection).toFixed(2));
       }
       sd = Math.max(0.45, Math.abs(line) * cv);
@@ -263,13 +336,25 @@
         hitRateUnderPct = Number(((1 - baseP) * 100).toFixed(1));
       }
     }
+    let resolvedStartTs = Number(p.startTimestamp) > 0 ? Number(p.startTimestamp) : 0;
+    if (matchedGame && !resolvedStartTs && Number(matchedGame.startTimestamp) > 0) resolvedStartTs = Number(matchedGame.startTimestamp);
+    const gameTimeKey = matchedGame
+      ? `g|${matchedGame.id || matchedGame.espnEventId || `${matchedGame.away || ""}@${matchedGame.home || ""}`}|${p.sport || ""}`
+      : `p|${p.startTimestamp || 0}|${p.date || ""}|${p.gameDateTime || ""}|${p.matchup || ""}|${resolvedTeam || ""}|${p.sport || ""}`;
+    let gameTime;
+    if (env.gameTimeCache.has(gameTimeKey)) gameTime = env.gameTimeCache.get(gameTimeKey);
+    else {
+      gameTime = resolveGameTimeForProp({ ...p, team: resolvedTeam }, env.scoreIdx);
+      env.gameTimeCache.set(gameTimeKey, gameTime);
+    }
+    if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
       profile, line, hasProfile,
       projection, sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
       quoteAgeMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
-      homeMult, starterMult, contextMult
+      homeMult, starterMult, contextMult, gameTime, resolvedStartTs
     };
   }
 
@@ -463,10 +548,10 @@
       : (row.profile ? `n=${row.profile.count}` : "Market Prior");
 
     const pWithTeam = row.resolvedTeam !== p.team ? { ...p, team: row.resolvedTeam } : p;
-    const resolvedStartTs = Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx);
+    const resolvedStartTs = row.resolvedStartTs || (Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx));
     const hasModelData = !missingModelData;
     return {
-      ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
+      ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
       hasModelProjection: Boolean(row.hasProfile || hasExternalProjection),
       projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,

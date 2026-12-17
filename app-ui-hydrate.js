@@ -133,8 +133,12 @@
       }
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
       if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
-      if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
-      else evaluateAllProps();
+      const cachedProps = propsStore.getProps();
+      const needsPropEval = cachedProps.length > 0 && cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined);
+      if (needsPropEval) {
+        if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
+        else evaluateAllProps();
+      }
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
       runEspnCalibration({ log: false });

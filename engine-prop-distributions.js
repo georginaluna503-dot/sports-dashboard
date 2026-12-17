@@ -141,6 +141,18 @@
     studentTQuantile
   } = ctx;
   const cdfMemoCache = new LruMap(8000);
+  const mcmcResultCache = new LruMap(4096);
+  const mcResultCache = new LruMap(4096);
+  const LANCZOS_COEFFS = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function logGammaFast(z) {
+    const nz = Number(z);
+    if (nz < 0.5) return Math.log(Math.PI) - Math.log(Math.max(1e-16, Math.abs(Math.sin(Math.PI * nz)))) - logGammaFast(1 - nz);
+    const z1 = nz - 1;
+    let x = LANCZOS_COEFFS[0];
+    for (let i = 1; i < LANCZOS_COEFFS.length; i++) x += LANCZOS_COEFFS[i] / (z1 + i);
+    const t = z1 + 7.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z1 + 0.5) * Math.log(t) - t + Math.log(x);
+  }
 
   const PROP_DIST_EXPLICIT = new Map(Object.entries({
     goals: "POISSON", home_runs: "POISSON", aces: "POISSON", touchdowns: "POISSON",
@@ -384,33 +396,52 @@
     const totalIter = Math.max(320, Math.min(1200, Math.round(Number(iterations) || 640)));
     const burn = Math.max(80, Math.min(totalIter - 40, Math.round(Number(burnIn) || 160)));
     const thinN = Math.max(1, Math.min(4, Math.round(Number(thin) || 1)));
+    const obsKey = obs.map(v => Number(v).toFixed(6)).join(",");
+    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${seedKey}|${nChainCount}|${totalIter}|${burn}|${thinN}|${obsKey}`;
+    if (mcmcResultCache.has(cacheKey)) return mcmcResultCache.get(cacheKey);
+
+    const isPoissonLike = dist === "POISSON" || dist === "POISSON_BINOMIAL";
+    const isNegBin = dist === "NEGBIN";
+    const isLogNormal = dist === "LOGNORMAL";
+    const obsNum = obs.map(v => Math.max(0, Number(v)));
+    const obsInt = (isPoissonLike || isNegBin) ? obsNum.map(y => Math.round(y)) : null;
+    const obsLgInt = (isPoissonLike || isNegBin) ? obsInt.map(k => logGammaFast(k + 1)) : null;
+    const obsLogY = isLogNormal ? obsNum.map(y => Math.log(Math.max(0.05, y))) : null;
+    const obsVar = Math.max(0.15, obsSd * obsSd);
+    const guardNegTheta = /k\/d/i.test(seedKey);
 
     const runChain = (initTheta, salt) => {
       const rng = mulberry32(seededHash(seedKey + salt));
       let theta = Math.max(0.05, initTheta);
-      const obsVar = Math.max(0.15, obsSd * obsSd);
       const logPost = (th) => {
-        if (th <= 0 && !/k\/d/i.test(seedKey)) return -1e9;
+        if (th <= 0 && !guardNegTheta) return -1e9;
         const safeTh = Math.max(0.05, th);
-        let lp = -0.5 * Math.pow((th - priorMean) / priorSd, 2);
-        for (let i = 0; i < obs.length; i++) {
-          const y = Math.max(0, obs[i]);
-          if (dist === "POISSON" || dist === "POISSON_BINOMIAL") {
-            const k = Math.round(y);
-            lp += k * Math.log(safeTh) - safeTh - logGamma(k + 1);
-          } else if (dist === "NEGBIN") {
-            const k = Math.round(y);
+        const priorD = (th - priorMean) / priorSd;
+        let lp = -0.5 * priorD * priorD;
+        if (isPoissonLike) {
+          const logTh = Math.log(safeTh);
+          for (let i = 0; i < obsInt.length; i++) lp += obsInt[i] * logTh - safeTh - obsLgInt[i];
+        } else if (isNegBin) {
+          for (let i = 0; i < obsInt.length; i++) {
+            const k = obsInt[i];
             const vNB = Math.max(safeTh * 1.15, obsVar);
             const rNB = Math.max(0.05, (safeTh * safeTh) / (vNB - safeTh));
             const pNB = rNB / (rNB + safeTh);
-            lp += (logGamma(k + rNB) - logGamma(k + 1) - logGamma(rNB)) + rNB * Math.log(pNB) + k * Math.log(1 - pNB);
-          } else if (dist === "LOGNORMAL") {
-            const yPos = Math.max(0.05, y);
-            const sig2 = Math.log(1 + obsVar / (safeTh * safeTh));
-            const muL = Math.log(safeTh) - 0.5 * sig2;
-            lp -= 0.5 * Math.pow(Math.log(yPos) - muL, 2) / sig2 + Math.log(yPos) + 0.5 * Math.log(sig2);
-          } else {
-            lp -= 0.5 * Math.pow((obs[i] - th) / obsSd, 2);
+            lp += (logGammaFast(k + rNB) - obsLgInt[i] - logGammaFast(rNB)) + rNB * Math.log(pNB) + k * Math.log(1 - pNB);
+          }
+        } else if (isLogNormal) {
+          const sig2 = Math.log(1 + obsVar / (safeTh * safeTh));
+          const muL = Math.log(safeTh) - 0.5 * sig2;
+          const inv2sig2 = 0.5 / sig2;
+          const halfLogSig2 = 0.5 * Math.log(sig2);
+          for (let i = 0; i < obsLogY.length; i++) {
+            const d = obsLogY[i] - muL;
+            lp -= d * d * inv2sig2 + obsLogY[i] + halfLogSig2;
+          }
+        } else {
+          for (let i = 0; i < obs.length; i++) {
+            const d = (obs[i] - th) / obsSd;
+            lp -= 0.5 * d * d;
           }
         }
         return lp;
@@ -453,7 +484,7 @@
     const totalDraws = allDraws.length;
     const totalOver = chains.reduce((s, c) => s + c.overHits, 0);
     const totalPush = chains.reduce((s, c) => s + c.pushHits, 0);
-    return {
+    const result = {
       postMean: totalDraws ? allDraws.reduce((a, b) => a + b, 0) / totalDraws : bayesMean,
       ciLow: draws[Math.floor(draws.length * 0.05)] ?? bayesMean,
       ciHigh: draws[Math.floor(draws.length * 0.95)] ?? bayesMean,
@@ -462,9 +493,13 @@
       ess,
       converged
     };
+    mcmcResultCache.set(cacheKey, result);
+    return result;
   }
 
   function runPropMonteCarlo({ line, projection, sd, sport, dist, market = "", seedKey, trials = 500 }) {
+    const cacheKey = `${dist}|${sport}|${market}|${Number(line)}|${Number(projection)}|${Number(sd)}|${Number(trials)}|${seedKey}`;
+    if (mcResultCache.has(cacheKey)) return mcResultCache.get(cacheKey);
     const rng = mulberry32(seededHash(seedKey + "|mc"));
     let overCount = 0, pushCount = 0, sumY = 0;
     const safeMean = Math.max(0.05, projection);
@@ -503,7 +538,9 @@
       else if (isDiscrete && isWholeLine && y === roundedLine) pushCount++;
     }
     const denom = Math.max(1, trials - pushCount);
-    return { mcOverProb: clampProb(overCount / denom), mcMean: sumY / trials, mcPushProb: Number((pushCount / trials).toFixed(4)) };
+    const result = { mcOverProb: clampProb(overCount / denom), mcMean: sumY / trials, mcPushProb: Number((pushCount / trials).toFixed(4)) };
+    mcResultCache.set(cacheKey, result);
+    return result;
   }
 
   function estimateEmpiricalLegCorrelationV8(a, b, structuralPrior) {
@@ -632,7 +669,7 @@
       };
     }
 
-    function clearCaches() { cdfMemoCache.clear(); }
+    function clearCaches() { cdfMemoCache.clear(); mcmcResultCache.clear(); mcResultCache.clear(); }
     return Object.freeze({
       selectPropDistribution,
       applyTeammateUsageRedistribution,

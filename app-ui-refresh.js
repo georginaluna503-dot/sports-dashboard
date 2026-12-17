@@ -96,15 +96,6 @@
         setTerminalProgress(45, "Fetching Core v2 moneylines, spreads & propBets...", true);
         const liveProps = await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout);
 
-        if (liveProps.length > 0 || fetchedGames.length > 0) {
-          const sportCat = settingsStore.getSportCat();
-          if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
-            propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
-          }
-          await evaluatePropsForRefresh();
-          renderAll();
-        }
-
         const { liveProviders, liveFutures } = await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
         if (typeof hydrateSummaryMetrics === "function") {
           await hydrateSummaryMetrics(scoresStore.getScores());

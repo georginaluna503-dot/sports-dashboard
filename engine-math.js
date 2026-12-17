@@ -28,6 +28,7 @@
     [Symbol.iterator]() { return this.map[Symbol.iterator](); }
   }
   const logGammaCache = new LruMap(6000);
+  const teamNamesMatchCache = new LruMap(4096);
 
   function seededHash(str = "") {
     let h = 2166136261 >>> 0;
@@ -269,21 +270,32 @@
     WPG: "Winnipeg Jets", WSH: "Washington Nationals|Washington Capitals"
   });
   function teamNamesMatch(a, b) {
+    const sa = String(a || ""), sb = String(b || "");
+    const cacheKey = `${sa}\u0000${sb}`;
+    const cached = teamNamesMatchCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     const norm = (name) => String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
-    const ka = norm(a), kb = norm(b);
-    if (!ka || !kb) return false;
-    if (ka === kb) return true;
-    const aliasMatches = (abbrRaw, fullKey) => {
-      const abbr = String(abbrRaw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const list = TEAM_ALIASES[abbr];
-      return Boolean(list) && list.split("|").some(n => norm(n) === fullKey);
-    };
-    if (aliasMatches(a, kb) || aliasMatches(b, ka)) return true;
-    if (ka.length >= 3 && kb.length >= 3 && (ka.startsWith(kb) || kb.startsWith(ka))) return true;
-    const initials = (name) => String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "")
-      .split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
-    const ia = initials(a), ib = initials(b);
-    return (ia.length >= 2 && ia === kb) || (ib.length >= 2 && ib === ka);
+    const ka = norm(sa), kb = norm(sb);
+    let result = false;
+    if (!ka || !kb) result = false;
+    else if (ka === kb) result = true;
+    else {
+      const aliasMatches = (abbrRaw, fullKey) => {
+        const abbr = String(abbrRaw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const list = TEAM_ALIASES[abbr];
+        return Boolean(list) && list.split("|").some(n => norm(n) === fullKey);
+      };
+      if (aliasMatches(sa, kb) || aliasMatches(sb, ka)) result = true;
+      else if (ka.length >= 3 && kb.length >= 3 && (ka.startsWith(kb) || kb.startsWith(ka))) result = true;
+      else {
+        const initials = (name) => String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "")
+          .split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
+        const ia = initials(sa), ib = initials(sb);
+        result = (ia.length >= 2 && ia === kb) || (ib.length >= 2 && ib === ka);
+      }
+    }
+    teamNamesMatchCache.set(cacheKey, result);
+    return result;
   }
   function normalizeInjuryStatus(statusCode = "") {
     const s = String(statusCode || "").trim().toUpperCase();
@@ -293,7 +305,7 @@
     return { weight: 0, tier: "NONE" };
   }
 
-  function clearCaches() { logGammaCache.clear(); }
+  function clearCaches() { logGammaCache.clear(); teamNamesMatchCache.clear(); }
 
   return Object.freeze({
     LruMap,

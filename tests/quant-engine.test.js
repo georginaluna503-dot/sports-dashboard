@@ -1184,6 +1184,21 @@ describe("QuantEngine Regression Suite", () => {
     assert.notEqual(pb.mcmcOverProb, pbQuarters.mcmcOverProb, "Different markets must produce different exact-DP probabilities");
   });
 
+  it("caches deterministic MCMC and Monte Carlo results and keeps them stable after reset", () => {
+    const { QE } = loadQuantEngine();
+    const input = {
+      line: 4.5, bayesMean: 5.2, sd: 2.1, dist: "NEGBIN",
+      recentVals: [4, 5, 3, 6, 7, 2, 5, 4], sport: "basketball",
+      seedKey: "cache-test|Assists|4.5|basketball", market: "Assists"
+    };
+    const first = QE.runMcmcPropPosterior(input);
+    assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Repeated MCMC inputs must reuse the same result");
+    const mcInput = { line: 1.5, projection: 1.8, sd: 0.9, sport: "hockey", dist: "POISSON", seedKey: "cache-test|Goals|1.5|hockey", market: "Goals", trials: 450 };
+    assert.deepEqual(QE.runPropMonteCarlo(mcInput), QE.runPropMonteCarlo(mcInput), "Repeated Monte Carlo inputs must reuse the same result");
+    QE.resetEngine();
+    assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Clearing caches must not change deterministic MCMC output");
+  });
+
   it("adds ROI/CLV standard errors, t-stats, and 95% confidence intervals to matchup backtests", () => {
     const { sandbox, root } = loadQuantEngine();
     vm.runInContext(fs.readFileSync(path.join(root, "backtest-harness.js"), "utf8"), sandbox);
