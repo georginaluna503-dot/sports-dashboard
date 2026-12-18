@@ -169,7 +169,7 @@ function mapRunRow(r) {
   return {
     id: r.id, startedAt: Number(r.started_at) || 0, finishedAt: Number(r.finished_at) || 0,
     oddsCount: Number(r.odds_count) || 0, sharpCount: Number(r.sharp_count) || 0,
-    errors: r.errors || "", ok: Boolean(r.ok)
+    errors: r.errors || "", warnings: r.warnings || "", ok: Boolean(r.ok)
   };
 }
 
@@ -417,17 +417,17 @@ export function createD1Store(db) {
     },
     async recordRun(run) {
       const res = await db.prepare(
-        "INSERT INTO collector_runs (started_at, finished_at, odds_count, sharp_count, errors, ok) VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO collector_runs (started_at, finished_at, odds_count, sharp_count, errors, warnings, ok) VALUES (?, ?, ?, ?, ?, ?, ?)"
       ).bind(
         Number(run.startedAt) || 0, Number(run.finishedAt) || 0,
         Number(run.oddsCount) || 0, Number(run.sharpCount) || 0,
-        String(run.errors || ""), run.ok ? 1 : 0
+        String(run.errors || ""), String(run.warnings || ""), run.ok ? 1 : 0
       ).run();
       return { ...run, id: res?.meta?.last_row_id ?? null };
     },
     async getLatestRun() {
       const row = await db.prepare(
-        "SELECT id, started_at, finished_at, odds_count, sharp_count, errors, ok FROM collector_runs ORDER BY id DESC LIMIT 1"
+        "SELECT id, started_at, finished_at, odds_count, sharp_count, errors, warnings, ok FROM collector_runs ORDER BY id DESC LIMIT 1"
       ).first();
       return mapRunRow(row);
     },

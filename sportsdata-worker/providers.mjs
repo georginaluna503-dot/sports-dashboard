@@ -29,6 +29,15 @@ export const DEFAULT_ESPN_LEAGUES = Object.freeze([
   { sport: "soccer", league: "uefa.champions", label: "UCL" }
 ]);
 
+// Workers Free allows 50 external subrequests per invocation, and redirects
+// also count. Keep the planned fetch calls low (20) so one run stays inside
+// the limit and leaves room for D1 queries.
+export const DEFAULT_MAX_FETCH_REQUESTS = 20;
+export const DEFAULT_ESPN_MAX_LEAGUES_PER_RUN = 3;
+export const DEFAULT_PINNACLE_MAX_SPORTS = 5;
+export const DEFAULT_PINNACLE_MAX_MATCHUPS = 14;
+const ESPN_ROTATION_WINDOW_MS = 5 * 60 * 1000;
+
 const DEFAULT_PINNACLE_SPORT_RE = /basketball|baseball|football|soccer|hockey|tennis|mma|mixed martial|boxing/i;
 
 export function clampInt(value, min, max, fallback) {
@@ -96,6 +105,23 @@ export function parseEspnLeagues(raw) {
     });
   }
   return out.length ? out : DEFAULT_ESPN_LEAGUES.slice();
+}
+
+export function requestBudget(env = {}) {
+  return clampInt(env?.MAX_FETCH_REQUESTS, 4, 200, DEFAULT_MAX_FETCH_REQUESTS);
+}
+
+// ESPN runs every fifth minute. Rotate a small league window per run so all
+// configured leagues are covered over a few runs without exceeding the budget.
+export function planEspnLeagueRun(env = {}, nowMs = Date.now()) {
+  const leagues = parseEspnLeagues(env?.ESPN_LEAGUES);
+  const cap = clampInt(env?.ESPN_MAX_LEAGUES_PER_RUN, 1, 50, DEFAULT_ESPN_MAX_LEAGUES_PER_RUN);
+  if (leagues.length <= cap) return leagues.slice();
+  const windowIndex = Math.floor((Number(nowMs) || 0) / ESPN_ROTATION_WINDOW_MS);
+  const start = ((windowIndex * cap) % leagues.length + leagues.length) % leagues.length;
+  const out = [];
+  for (let i = 0; i < cap; i++) out.push(leagues[(start + i) % leagues.length]);
+  return out;
 }
 
 export async function fetchJson(fetchImpl, url, options = {}) {
@@ -360,90 +386,121 @@ export function parseEspnScoreboard(json, cfg, nowMs) {
   return rows;
 }
 
-export async function collectEspnOdds({ env = {}, fetchImpl, nowMs }) {
+function isEspnBlockError(err) {
+  if (!err) return false;
+  const msg = String(err.message || err);
+  return Number(err.status) === 403 || /HTTP 403\b|HTML challenge or block page|non-JSON response \(blocked or challenge page\)/i.test(msg);
+}
+
+export async function collectEspnOdds({ env = {}, fetchImpl, nowMs, leagues, maxRequests }) {
   const base = String(env.ESPN_SITE_BASE_URL || "https://site.web.api.espn.com").replace(/\/+$/, "");
-  const leagues = parseEspnLeagues(env.ESPN_LEAGUES);
+  const budget = Number.isFinite(Number(maxRequests))
+    ? Math.max(0, Math.min(50, Math.round(Number(maxRequests))))
+    : clampInt(env.ESPN_MAX_LEAGUES_PER_RUN, 1, 50, DEFAULT_ESPN_MAX_LEAGUES_PER_RUN);
+  const planned = Array.isArray(leagues) ? leagues : planEspnLeagueRun(env, nowMs);
+  const selected = planned.slice(0, budget);
   const timeoutMs = clampInt(env.PROVIDER_TIMEOUT_MS, 2000, 20000, 8000);
   const errors = [];
+  const warnings = [];
   let requests = 0;
-  const results = await mapLimit(leagues, 4, async (cfg) => {
+  const results = await mapLimit(selected, 4, async (cfg) => {
     requests++;
     const url = `${base}/apis/site/v2/sports/${encodeURIComponent(cfg.sport)}/${encodeURIComponent(cfg.league)}/scoreboard`;
     try {
       const json = await fetchJson(fetchImpl, url, { timeoutMs });
       return parseEspnScoreboard(json, cfg, nowMs);
     } catch (err) {
-      errors.push(`ESPN ${cfg.label || cfg.league}: ${err?.message || err}`);
+      const msg = String(err?.message || err);
+      // ESPN can block Worker egress with HTTP 403 or an HTML challenge page.
+      // Treat that as a non-fatal warning so the run still saves other data.
+      if (isEspnBlockError(err)) warnings.push(`ESPN ${cfg.label || cfg.league}: ${msg}`);
+      else errors.push(`ESPN ${cfg.label || cfg.league}: ${msg}`);
       return [];
     }
   });
-  return { rows: results.flat(), errors: errors.slice(0, 8), requests };
+  return { rows: results.flat(), errors: errors.slice(0, 8), warnings: warnings.slice(0, 8), requests };
 }
 
-export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs }) {
+export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequests }) {
   const base = String(env.PINNACLE_BASE_URL || PINNACLE_BASE_URL).replace(/\/+$/, "");
   const headers = { ...PINNACLE_HEADERS };
   if (env.PINNACLE_API_KEY) headers["x-api-key"] = String(env.PINNACLE_API_KEY);
   const timeoutMs = clampInt(env.PROVIDER_TIMEOUT_MS, 2000, 20000, 8000);
-  const maxSports = clampInt(env.PINNACLE_MAX_SPORTS, 1, 10, 5);
-  const maxMatchups = clampInt(env.PINNACLE_MAX_MATCHUPS, 1, 40, 16);
+  const maxSports = clampInt(env.PINNACLE_MAX_SPORTS, 1, 10, DEFAULT_PINNACLE_MAX_SPORTS);
+  const maxMatchups = clampInt(env.PINNACLE_MAX_MATCHUPS, 1, 40, DEFAULT_PINNACLE_MAX_MATCHUPS);
   const lookaheadHours = clampInt(env.SHARP_LOOKAHEAD_HOURS, 1, 336, 168);
+  const budget = Number.isFinite(Number(maxRequests))
+    ? Math.max(0, Math.min(200, Math.round(Number(maxRequests))))
+    : requestBudget(env);
   const errors = [];
+  const warnings = [];
+  const rows = [];
   let requests = 0;
 
-  requests++;
-  let sportsJson;
-  try {
-    sportsJson = await fetchJson(fetchImpl, `${base}/sports`, { headers, timeoutMs });
-  } catch (err) {
-    return { rows: [], errors: [`Pinnacle sports: ${err?.message || err}`], requests };
+  if (budget < 3) {
+    return { rows, errors, warnings: ["Pinnacle skipped: request budget too small"], requests };
   }
-  const sports = Array.isArray(sportsJson) ? sportsJson : [];
-  const wantedIds = parseList(env.PINNACLE_SPORT_IDS).map(Number).filter(Number.isFinite);
-  const wantedNames = parseList(env.PINNACLE_SPORTS).map(s => s.toLowerCase());
-  const selectedSports = sports.filter(s => {
-    const name = String(s?.name || "");
-    if (/table tennis/i.test(name)) return false;
-    if (wantedIds.length) return wantedIds.includes(Number(s?.id));
-    if (wantedNames.length) return wantedNames.some(n => name.toLowerCase().includes(n));
-    return DEFAULT_PINNACLE_SPORT_RE.test(name);
-  }).slice(0, maxSports);
 
-  const candidates = [];
-  await mapLimit(selectedSports, 3, async (sport) => {
+  try {
     requests++;
+    let sportsJson;
     try {
-      const matchups = await fetchJson(fetchImpl, `${base}/sports/${encodeURIComponent(sport.id)}/matchups`, { headers, timeoutMs });
-      if (!Array.isArray(matchups)) return;
-      for (const m of matchups) {
-        if (!m || m.id === undefined || m.id === null) continue;
-        if (m.hasMarkets === false || m.isLive === true) continue;
-        const type = String(m.type || "").toLowerCase();
-        if (type && type !== "matchup") continue;
-        const startMs = Date.parse(String(m.startTime || ""));
-        if (!Number.isFinite(startMs) || startMs <= nowMs || startMs > nowMs + lookaheadHours * 3600000) continue;
-        if (!findParticipant(m, "home") || !findParticipant(m, "away")) continue;
-        candidates.push({ ...m, _sportName: sport.name || "" });
+      sportsJson = await fetchJson(fetchImpl, `${base}/sports`, { headers, timeoutMs });
+    } catch (err) {
+      return { rows, errors: [`Pinnacle sports: ${err?.message || err}`], warnings, requests };
+    }
+    const sports = Array.isArray(sportsJson) ? sportsJson : [];
+    const wantedIds = parseList(env.PINNACLE_SPORT_IDS).map(Number).filter(Number.isFinite);
+    const wantedNames = parseList(env.PINNACLE_SPORTS).map(s => s.toLowerCase());
+    const selectedSports = sports.filter(s => {
+      const name = String(s?.name || "");
+      if (/table tennis/i.test(name)) return false;
+      if (wantedIds.length) return wantedIds.includes(Number(s?.id));
+      if (wantedNames.length) return wantedNames.some(n => name.toLowerCase().includes(n));
+      return DEFAULT_PINNACLE_SPORT_RE.test(name);
+    }).slice(0, maxSports);
+    // Reserve one request for a market call after the sport matchup calls.
+    const allowedSports = Math.max(0, Math.min(selectedSports.length, budget - requests - 1));
+    if (allowedSports === 0) return { rows, errors, warnings, requests };
+
+    const candidates = [];
+    await mapLimit(selectedSports.slice(0, allowedSports), 3, async (sport) => {
+      requests++;
+      try {
+        const matchups = await fetchJson(fetchImpl, `${base}/sports/${encodeURIComponent(sport.id)}/matchups`, { headers, timeoutMs });
+        if (!Array.isArray(matchups)) return;
+        for (const m of matchups) {
+          if (!m || m.id === undefined || m.id === null) continue;
+          if (m.hasMarkets === false || m.isLive === true) continue;
+          const type = String(m.type || "").toLowerCase();
+          if (type && type !== "matchup") continue;
+          const startMs = Date.parse(String(m.startTime || ""));
+          if (!Number.isFinite(startMs) || startMs <= nowMs || startMs > nowMs + lookaheadHours * 3600000) continue;
+          if (!findParticipant(m, "home") || !findParticipant(m, "away")) continue;
+          candidates.push({ ...m, _sportName: sport.name || "" });
+        }
+      } catch (err) {
+        if (errors.length < 8) errors.push(`Pinnacle ${sport.name || sport.id} matchups: ${err?.message || err}`);
       }
-    } catch (err) {
-      errors.push(`Pinnacle ${sport.name || sport.id} matchups: ${err?.message || err}`);
-    }
-  });
+    });
 
-  candidates.sort((a, b) => Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
-  const selected = candidates.slice(0, maxMatchups);
-  const rows = [];
-  await mapLimit(selected, 3, async (matchup) => {
-    requests++;
-    try {
-      const markets = await fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`, { headers, timeoutMs });
-      const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName });
-      if (row) rows.push(row);
-    } catch (err) {
-      if (errors.length < 8) errors.push(`Pinnacle markets ${matchup.id}: ${err?.message || err}`);
-    }
-  });
-  return { rows, errors: errors.slice(0, 8), requests };
+    candidates.sort((a, b) => Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
+    const marketBudget = Math.max(0, budget - requests);
+    const selected = candidates.slice(0, Math.min(maxMatchups, marketBudget));
+    await mapLimit(selected, 3, async (matchup) => {
+      requests++;
+      try {
+        const markets = await fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`, { headers, timeoutMs });
+        const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName });
+        if (row) rows.push(row);
+      } catch (err) {
+        if (errors.length < 8) errors.push(`Pinnacle markets ${matchup.id}: ${err?.message || err}`);
+      }
+    });
+  } catch (err) {
+    if (errors.length < 8) errors.push(`Pinnacle collector: ${err?.message || err}`);
+  }
+  return { rows, errors: errors.slice(0, 8), warnings: warnings.slice(0, 8), requests };
 }
 
 function noVigProbs(awayMl, homeMl, drawMl) {

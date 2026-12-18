@@ -91,6 +91,12 @@ test("worker provider constants keep sportsdata-mcp Pinnacle flow", async () => 
   assert.ok(P.DEFAULT_ESPN_LEAGUES.some(l => l.sport === "basketball" && l.league === "nba"));
   assert.equal(P.parseEspnLeagues("basketball/nba:NBA,hockey/nhl").length, 2);
   assert.equal(P.parseEspnLeagues("bad").length, P.DEFAULT_ESPN_LEAGUES.length);
+  assert.equal(P.DEFAULT_MAX_FETCH_REQUESTS, 20);
+  assert.equal(P.DEFAULT_ESPN_MAX_LEAGUES_PER_RUN, 3);
+  assert.equal(P.DEFAULT_PINNACLE_MAX_SPORTS, 5);
+  assert.equal(P.DEFAULT_PINNACLE_MAX_MATCHUPS, 14);
+  assert.equal(P.requestBudget({ MAX_FETCH_REQUESTS: "9" }), 9);
+  assert.equal(P.requestBudget({ MAX_FETCH_REQUESTS: "1" }), 4);
 });
 
 test("parseAmericanPrice and parseLine handle odds and lines", async () => {
@@ -240,9 +246,11 @@ test("memory store dedupes, filters, records runs and prunes", async () => {
   assert.equal(await store.saveOddsSnapshots([odds]), 1);
   assert.equal(await store.saveOddsSnapshots([odds]), 0);
   assert.equal((await store.getOddsSnapshots({ providerId: "58" })).length, 1);
-  const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 1, sharpCount: 1, errors: "", ok: true });
+  const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 1, sharpCount: 1, errors: "", warnings: "ESPN NBA: HTTP 403", ok: true });
   assert.equal(run.id, 1);
+  assert.equal(run.warnings, "ESPN NBA: HTTP 403");
   assert.equal((await store.getLatestRun()).ok, true);
+  assert.equal((await store.getLatestRun()).warnings, "ESPN NBA: HTTP 403");
   assert.ok(await store.prune(NOW + 1) >= 2);
   assert.equal((await store.getSharpSnapshots({})).length, 0);
 });
@@ -265,7 +273,7 @@ test("D1 store binds snapshot rows, maps rows and prunes", async () => {
         },
         async first() {
           calls.push(stmt);
-          return { id: 4, started_at: NOW, finished_at: NOW + 1, odds_count: 2, sharp_count: 1, errors: "", ok: 1 };
+          return { id: 4, started_at: NOW, finished_at: NOW + 1, odds_count: 2, sharp_count: 1, errors: "", warnings: "ESPN NBA: HTTP 403", ok: 1 };
         },
         async run() {
           calls.push(stmt);
@@ -300,11 +308,20 @@ test("D1 store binds snapshot rows, maps rows and prunes", async () => {
   const oddsRows = await store.getOddsSnapshots({ sinceMs: 0, eventKey: "espn:1" });
   assert.equal(oddsRows[0].providerName, "ESPN BET");
   assert.equal(oddsRows[0].isPregame, true);
-  const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 2, sharpCount: 1, errors: "", ok: true });
+  const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 2, sharpCount: 1, errors: "", warnings: "ESPN NBA: HTTP 403", ok: true });
   assert.equal(run.id, 7);
+  assert.equal(run.warnings, "ESPN NBA: HTTP 403");
+  const insertCall = calls.find(c => /INSERT INTO collector_runs/.test(c.sql));
+  assert.match(insertCall.sql, /errors, warnings, ok\)/);
+  assert.equal(insertCall.args.length, 7);
+  assert.equal(insertCall.args[4], "");
+  assert.equal(insertCall.args[5], "ESPN NBA: HTTP 403");
+  assert.equal(insertCall.args[6], 1);
   const latest = await store.getLatestRun();
   assert.equal(latest.ok, true);
+  assert.equal(latest.warnings, "ESPN NBA: HTTP 403");
   assert.equal(latest.sharpCount, 1);
+  assert.ok(calls.some(c => /SELECT id[\s\S]*warnings[\s\S]*FROM collector_runs ORDER BY id DESC/.test(c.sql)));
   assert.ok(await store.prune(NOW - 1000) >= 3);
   assert.ok(calls.some(c => /DELETE FROM sharp_snapshots/.test(c.sql)));
   assert.ok(calls.some(c => /ORDER BY captured_at DESC/.test(c.sql) && c.args[c.args.length - 1] === 5));
@@ -327,6 +344,7 @@ test("collectOnce runs ESPN and Pinnacle collectors with provider headers", asyn
   assert.equal(res.sharpCount, 1);
   assert.equal(res.requests, 4);
   assert.deepEqual(res.errors, []);
+  assert.deepEqual(res.warnings, []);
   const pinCalls = calls.filter(c => c.url.includes("pinnacle.test"));
   assert.equal(pinCalls.length, 3);
   for (const c of pinCalls) {
@@ -363,6 +381,7 @@ test("collectOnce keeps ESPN and old sharp snapshots when Pinnacle returns an HT
   assert.equal(res.sharpCount, 0);
   assert.ok(res.errors.some(e => /Pinnacle sports/.test(e)));
   assert.ok(res.errors.some(e => /non-JSON|HTML challenge/i.test(e)));
+  assert.deepEqual(res.warnings, []);
   const sharp = await store.getSharpSnapshots({});
   assert.equal(sharp.length, 1);
   assert.equal(sharp[0].eventKey, "pinnacle:old");
@@ -376,13 +395,188 @@ test("collectOnce keeps ESPN and old sharp snapshots when Pinnacle returns an HT
 
 test("collectOnce records errors without throwing when all providers fail", async () => {
   const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const store = S.createMemoryStore();
   const fetchImpl = async () => htmlResponse("<html>blocked</html>", 403);
-  const res = await W.collectOnce({ ESPN_LEAGUES: "basketball/nba", PINNACLE_BASE_URL: "https://pinnacle.test/0.1" }, { fetchImpl, nowMs: NOW });
+  const res = await W.collectOnce({ ESPN_LEAGUES: "basketball/nba", PINNACLE_BASE_URL: "https://pinnacle.test/0.1" }, { store, fetchImpl, nowMs: NOW });
   assert.equal(res.ok, false);
   assert.equal(res.partial, false);
   assert.equal(res.oddsCount, 0);
   assert.equal(res.sharpCount, 0);
-  assert.ok(res.errors.length >= 2);
+  assert.ok(res.errors.some(e => /Pinnacle sports/.test(e) && /403/.test(e)));
+  assert.ok(res.warnings.some(e => /ESPN NBA/.test(e) && /403/.test(e)));
+  assert.equal(res.errors.some(e => /ESPN NBA/.test(e)), false);
+  const latest = await store.getLatestRun();
+  assert.equal(latest.ok, false);
+  assert.match(latest.errors, /Pinnacle sports/);
+  assert.match(latest.warnings, /ESPN NBA/);
+});
+
+test("ESPN 403 blocks are non-fatal and keep Pinnacle rows", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const store = S.createMemoryStore();
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes("espn.test")) return htmlResponse("<!DOCTYPE html><html><body>Access Denied</body></html>", 403);
+    if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
+    if (u.endsWith("/sports/4/matchups")) return jsonResponse([matchupFixture()]);
+    if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
+    return jsonResponse({ error: "unexpected url" }, 404);
+  };
+  const env = {
+    PINNACLE_BASE_URL: "https://pinnacle.test/0.1",
+    ESPN_SITE_BASE_URL: "https://espn.test",
+    ESPN_LEAGUES: "basketball/nba,hockey/nhl"
+  };
+  const res = await W.collectOnce(env, { store, fetchImpl, nowMs: NOW });
+  assert.equal(res.ok, true);
+  assert.equal(res.partial, false);
+  assert.equal(res.oddsCount, 0);
+  assert.equal(res.sharpCount, 1);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.warnings.length, 2);
+  assert.ok(res.warnings.every(w => /ESPN (NBA|NHL): HTTP 403/.test(w)));
+  const latest = await store.getLatestRun();
+  assert.equal(latest.ok, true);
+  assert.match(latest.warnings, /ESPN NBA/);
+  assert.match(latest.warnings, /ESPN NHL/);
+  assert.equal((await store.getSharpSnapshots({})).length, 1);
+  const health = await W.handleRequest(new Request("https://worker.test/v1/health"), env, { store, nowMs: NOW });
+  const hb = await health.json();
+  assert.equal(hb.lastRun.ok, true);
+  assert.match(hb.lastRun.warnings, /ESPN NBA/);
+});
+
+function richCollectFetch(calls) {
+  return async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.includes("espn.test")) {
+      const m = u.match(/sports\/([^/]+)\/([^/]+)\/scoreboard/);
+      const league = m ? `${m[1]}-${m[2]}` : "x";
+      return jsonResponse({ events: [espnEventFixture({ event: { id: `4019-${league}` } })] });
+    }
+    if (u.includes("/sports") && !u.includes("/matchups")) {
+      return jsonResponse([
+        { id: 1, name: "Basketball" },
+        { id: 2, name: "Baseball" },
+        { id: 3, name: "Soccer" },
+        { id: 4, name: "Football" },
+        { id: 5, name: "Hockey" }
+      ]);
+    }
+    const mm = u.match(/\/sports\/(\d+)\/matchups$/);
+    if (mm) {
+      const sid = Number(mm[1]);
+      return jsonResponse([1, 2, 3, 4].map(i => matchupFixture({ id: sid * 100 + i })));
+    }
+    if (/\/matchups\/\d+\/markets\/related\/straight$/.test(u)) return jsonResponse(marketsFixture());
+    return jsonResponse({ error: "unexpected url" }, 404);
+  };
+}
+
+test("one collectOnce run stays within MAX_FETCH_REQUESTS", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const env = {
+    PINNACLE_BASE_URL: "https://pinnacle.test/0.1",
+    ESPN_SITE_BASE_URL: "https://espn.test",
+    MAX_FETCH_REQUESTS: "9"
+  };
+  const calls = [];
+  const res = await W.collectOnce(env, { store: S.createMemoryStore(), fetchImpl: richCollectFetch(calls), nowMs: NOW });
+  assert.ok(calls.length <= 9, `expected <= 9 fetches, got ${calls.length}`);
+  assert.equal(res.requests, calls.length);
+  assert.equal(calls.filter(u => u.includes("espn.test")).length, 3);
+  assert.equal(calls.filter(u => u.includes("pinnacle.test")).length, 6);
+  assert.equal(res.oddsCount, 3);
+  assert.equal(res.sharpCount, 1);
+  assert.equal(res.ok, true);
+  assert.equal(res.warnings.length, 0);
+
+  const pinCalls = [];
+  const pinRes = await W.collectOnce(
+    { PINNACLE_BASE_URL: "https://pinnacle.test/0.1", MAX_FETCH_REQUESTS: "20" },
+    { store: S.createMemoryStore(), fetchImpl: richCollectFetch(pinCalls), nowMs: NOW, includeOdds: false }
+  );
+  assert.equal(pinCalls.length, 20);
+  assert.equal(pinRes.requests, 20);
+  assert.equal(pinRes.sharpCount, 14);
+  assert.equal(pinRes.ok, true);
+
+  const c4 = [];
+  const res4 = await W.collectOnce(
+    { ...env, MAX_FETCH_REQUESTS: "4" },
+    { store: S.createMemoryStore(), fetchImpl: richCollectFetch(c4), nowMs: NOW }
+  );
+  assert.ok(c4.length <= 4);
+  assert.equal(res4.requests, c4.length);
+  assert.equal(c4.filter(u => u.includes("espn.test")).length, 1);
+  assert.equal(c4.filter(u => u.includes("pinnacle.test")).length, 3);
+  assert.equal(res4.oddsCount, 1);
+  assert.equal(res4.sharpCount, 1);
+});
+
+test("ESPN league rotation covers all configured leagues across runs", async () => {
+  const P = await importWorker("providers.mjs");
+  const env = {
+    ESPN_LEAGUES: "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions"
+  };
+  const key = l => `${l.sport}/${l.league}`;
+  const windows = [0, 1, 2].map(i => P.planEspnLeagueRun(env, NOW + i * 5 * 60000).map(key));
+  assert.ok(windows.every(w => w.length === 3));
+  assert.equal(new Set(windows.flat()).size, 9);
+  assert.deepEqual(P.planEspnLeagueRun(env, NOW + 3 * 5 * 60000).map(key), windows[0]);
+  const small = { ESPN_LEAGUES: env.ESPN_LEAGUES, ESPN_MAX_LEAGUES_PER_RUN: "2" };
+  const covered = new Set();
+  for (let i = 0; i < 5; i++) {
+    for (const l of P.planEspnLeagueRun(small, NOW + i * 5 * 60000).map(key)) covered.add(l);
+  }
+  assert.equal(covered.size, 9);
+});
+
+test("collectOnce keeps partial Pinnacle rows when one market fails", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
+    if (u.endsWith("/sports/4/matchups")) return jsonResponse([matchupFixture({ id: 77 }), matchupFixture({ id: 88 })]);
+    if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
+    if (u.includes("/matchups/88/markets/related/straight")) return htmlResponse("<html>error</html>", 500);
+    return jsonResponse({}, 404);
+  };
+  const store = S.createMemoryStore();
+  const env = { PINNACLE_BASE_URL: "https://pinnacle.test/0.1", MAX_FETCH_REQUESTS: "6" };
+  const res = await W.collectOnce(env, { store, fetchImpl, nowMs: NOW, includeOdds: false });
+  assert.equal(res.ok, false);
+  assert.equal(res.partial, true);
+  assert.equal(res.oddsCount, 0);
+  assert.equal(res.sharpCount, 1);
+  assert.ok(res.errors.some(e => /Pinnacle markets 88/.test(e)));
+  assert.equal((await store.getSharpSnapshots({})).length, 1);
+});
+
+test("collectOnce keeps ESPN rows when the Pinnacle fetch throws", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const store = S.createMemoryStore();
+  const fetchImpl = async (url) => {
+    if (String(url).includes("espn.test")) return jsonResponse({ events: [espnEventFixture()] });
+    throw new Error("network down");
+  };
+  const env = {
+    PINNACLE_BASE_URL: "https://pinnacle.test/0.1",
+    ESPN_SITE_BASE_URL: "https://espn.test",
+    ESPN_LEAGUES: "basketball/nba"
+  };
+  const res = await W.collectOnce(env, { store, fetchImpl, nowMs: NOW });
+  assert.equal(res.ok, false);
+  assert.equal(res.partial, true);
+  assert.equal(res.oddsCount, 1);
+  assert.equal(res.sharpCount, 0);
+  assert.ok(res.errors.some(e => /Pinnacle sports.*network down/.test(e)));
 });
 
 test("handleRequest serves health, feeds, history, odds, auth and options", async () => {
@@ -606,4 +800,7 @@ test("minute cron runs sharp each minute and ESPN only every fifth minute", asyn
   assert.ok(calls10.some(c => c.url.includes("espn.test")));
   const wrangler = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
   assert.match(wrangler, /"crons":\s*\["\* \* \* \* \*"\]/);
+  assert.match(wrangler, /"MAX_FETCH_REQUESTS":\s*"20"/);
+  assert.match(wrangler, /"ESPN_MAX_LEAGUES_PER_RUN":\s*"3"/);
+  assert.match(wrangler, /"PINNACLE_MAX_MATCHUPS":\s*"14"/);
 });

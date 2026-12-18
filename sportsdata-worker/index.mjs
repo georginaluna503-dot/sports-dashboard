@@ -22,7 +22,7 @@
 
 import {
   buildOddsFeed, buildOddsFeedFromRows, buildSharpFeed, buildSharpFeedFromRows, clampInt,
-  collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues
+  collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues, planEspnLeagueRun, requestBudget
 } from "./providers.mjs";
 import { createD1Store, createMemoryStore } from "./store.mjs";
 
@@ -82,6 +82,7 @@ export async function collectOnce(env = {}, deps = {}) {
   const includeOdds = deps.includeOdds !== false;
   const includeSharp = deps.includeSharp !== false;
   const errors = [];
+  const warnings = [];
   let oddsRows = [];
   let sharpRows = [];
   let requests = 0;
@@ -89,16 +90,33 @@ export async function collectOnce(env = {}, deps = {}) {
   if (!fetchImpl) {
     errors.push("fetch is unavailable");
   } else {
+    // Split one invocation's fetch budget between ESPN and Pinnacle so the run
+    // stays inside the Workers Free limit (50 external subrequests; redirects
+    // also count). Pinnacle keeps at least 3 calls when it is enabled.
+    const totalBudget = requestBudget(env);
+    const plannedLeagues = includeOdds ? planEspnLeagueRun(env, nowMs) : [];
+    const pinnacleReserve = includeSharp ? 3 : 0;
+    const espnBudget = Math.min(plannedLeagues.length, totalBudget, Math.max(0, totalBudget - pinnacleReserve));
+    const pinnacleBudget = Math.max(0, totalBudget - espnBudget);
     const tasks = [];
-    if (includeOdds) tasks.push(collectEspnOdds({ env, fetchImpl, nowMs }).then(r => ({ kind: "odds", r })));
-    if (includeSharp) tasks.push(collectPinnacleSharp({ env, fetchImpl, nowMs }).then(r => ({ kind: "sharp", r })));
+    if (includeOdds && espnBudget > 0) {
+      tasks.push(collectEspnOdds({
+        env, fetchImpl, nowMs, maxRequests: espnBudget,
+        leagues: plannedLeagues.slice(0, espnBudget)
+      }).then(r => ({ kind: "odds", r })));
+    }
+    if (includeSharp) {
+      tasks.push(collectPinnacleSharp({ env, fetchImpl, nowMs, maxRequests: pinnacleBudget }).then(r => ({ kind: "sharp", r })));
+    }
     for (const settled of await Promise.allSettled(tasks)) {
       if (settled.status === "fulfilled") {
         const { kind, r } = settled.value;
-        if (kind === "odds") oddsRows = r.rows;
-        else sharpRows = r.rows;
-        errors.push(...r.errors);
-        requests += r.requests;
+        const rows = Array.isArray(r?.rows) ? r.rows : [];
+        if (kind === "odds") oddsRows = oddsRows.concat(rows);
+        else sharpRows = sharpRows.concat(rows);
+        if (Array.isArray(r?.errors)) errors.push(...r.errors);
+        if (Array.isArray(r?.warnings)) warnings.push(...r.warnings);
+        requests += Number(r?.requests) || 0;
       } else {
         errors.push(`collector: ${settled.reason?.message || settled.reason}`);
       }
@@ -119,6 +137,7 @@ export async function collectOnce(env = {}, deps = {}) {
     oddsCount: savedOdds,
     sharpCount: savedSharp,
     errors: errors.slice(0, 12).join("; ").slice(0, 2000),
+    warnings: warnings.slice(0, 12).join("; ").slice(0, 2000),
     ok: errors.length === 0
   };
   try { await store.recordRun(run); } catch (err) { errors.push(`store run log: ${err?.message || err}`); }
@@ -131,7 +150,8 @@ export async function collectOnce(env = {}, deps = {}) {
     oddsCount: savedOdds,
     sharpCount: savedSharp,
     requests,
-    errors
+    errors,
+    warnings
   };
 }
 

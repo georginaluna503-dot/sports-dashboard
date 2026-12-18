@@ -373,14 +373,21 @@ the dashboard already reads:
 
 - `sportsdata-worker/` is an optional Cloudflare Worker. It ports the Pinnacle
   Arcadia guest API flow from `sportsdata-mcp` (same `/sports` → matchups →
-  straight markets path and headers) to Workers JavaScript, adds a scheduled
-  pregame ESPN odds collector (`*/5 * * * *`), and stores snapshots in D1 with
-  14-day retention by default. `POST /v1/collect` requires `COLLECTOR_TOKEN`.
+  straight markets path and headers) to Workers JavaScript, adds an every-minute
+  cron that collects pregame ESPN odds every fifth minute, and stores snapshots
+  in D1 with 14-day retention by default. `POST /v1/collect` requires
+  `COLLECTOR_TOKEN`.
+- Each Worker run caps provider fetches to stay inside Workers Free subrequest
+  limits: `MAX_FETCH_REQUESTS` defaults to 20 external fetches, ESPN fetches up
+  to `ESPN_MAX_LEAGUES_PER_RUN` (default 3) leagues per run and rotates through
+  the configured list, and Pinnacle uses the remaining budget. Partial rows are
+  kept when a provider fails. ESPN HTTP 403 blocks are recorded as non-fatal
+  `warnings`; Pinnacle challenge pages and other failures are recorded in
+  `errors`, and rows from the other provider are still saved. The feed does not
+  pretend a failed feed is current.
 - Pinnacle prices are normalized to American odds. Only period 0 moneyline,
   spread and total markets are used; alternate lines and team totals are
-  ignored. If Pinnacle returns an HTML challenge or non-JSON page, the Worker
-  records the provider error, keeps ESPN odds collection, and keeps old
-  snapshots. It does not pretend a failed feed is current.
+  ignored.
 - The browser adds `game.sharpBenchmark` metadata from `/v1/sharp-feed` and
   records Pinnacle opening/latest/closing lines in the local CLV snapshot and
   archive. A Pinnacle row is added to `game.allOdds` only when the quote is

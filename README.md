@@ -54,13 +54,13 @@ npx playwright test
 
 ## Optional Cloudflare Worker
 
-`sportsdata-worker/` ports the Pinnacle Arcadia guest flow from `sportsdata-mcp` to Workers JavaScript. It runs every minute (`* * * * *`): Pinnacle straight markets refresh every minute and pregame ESPN odds refresh every fifth minute. It serves `/v1/sharp-feed` for browser CLV. To enable it, deploy the Worker, apply the D1 migration, set `COLLECTOR_TOKEN`, and paste the Worker URL in **Data Providers → Sharp Feed Worker URL**. Leave the URL empty to keep browser-only mode.
+`sportsdata-worker/` ports the Pinnacle Arcadia guest flow from `sportsdata-mcp` to Workers JavaScript. It runs every minute (`* * * * *`): Pinnacle straight markets refresh every minute and pregame ESPN odds refresh every fifth minute. Each run caps provider fetches to stay inside Workers Free subrequest limits (`MAX_FETCH_REQUESTS=20`; ESPN rotates 3 leagues per run; Pinnacle caps sports and matchups). ESPN HTTP 403 blocks are non-fatal warnings, and partial rows from the other provider are kept. It serves `/v1/sharp-feed` for browser CLV. To enable it, deploy the Worker, apply the D1 migrations, set `COLLECTOR_TOKEN`, and paste the Worker URL in **Data Providers → Sharp Feed Worker URL**. Leave the URL empty to keep browser-only mode.
 
 ## Known Limits
 
 - Odds archive collection runs in the browser while a tab is open. An optional Cloudflare Worker (`sportsdata-worker/`) adds a scheduled odds collector and a Pinnacle sharp benchmark feed stored in D1. The browser keeps its polling and IndexedDB CLV archive as the fallback when the Worker URL is empty or the feed fails.
 - Without a configured and reachable sharp feed, there is no live Pinnacle or exchange benchmark. Multi-book consensus uses observed public quotes and a synthetic sharp-weighted estimate, and single-book or stale quotes are marked weak. A Pinnacle quote becomes an executable book row only when it is fresh, pregame and not live.
-- Pinnacle can block automated requests with a Cloudflare challenge. The Worker detects non-JSON challenge pages, reports the provider error, and keeps ESPN collection and older snapshots. See [sportsdata-worker/README.md](sportsdata-worker/README.md) for deployment limits.
+- Pinnacle can block automated requests with a Cloudflare challenge. The Worker detects non-JSON challenge pages, reports the provider error, and keeps ESPN collection and older snapshots. ESPN 403 blocks are recorded as non-fatal warnings. See [sportsdata-worker/README.md](sportsdata-worker/README.md) for deployment limits.
 - `app-ui-research.js` keeps the committed calibration report in memory. The report covers 16 leagues, mostly with small samples. League-specific tuning, lineup/starter features and a server ledger are later work.
 - Input feeds are public and can change shape or rate-limit requests. Use the Data Providers tab to configure optional proxies and SBR Worker settings.
 
