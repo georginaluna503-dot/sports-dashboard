@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, marketDisplay) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, pctText, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
   const getMarketDisplay = () => marketDisplay || (typeof window !== "undefined" && window.MarketDisplay) || (typeof globalThis !== "undefined" && globalThis.MarketDisplay) || null;
   let _marketsRenderToken = 0;
 
@@ -67,11 +67,10 @@
 
   function renderPortfolioRiskStrip() {
     const text = formatPortfolioRiskSummary(getPortfolioRiskSummary());
-    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    set("portfolioOpenExposure", text.openText);
-    set("portfolioResidualCap", text.residualText);
-    set("portfolioBacktestDsr", text.dsrText);
-    set("portfolioSlippage", text.slippageText);
+    setText("portfolioOpenExposure", text.openText);
+    setText("portfolioResidualCap", text.residualText);
+    setText("portfolioBacktestDsr", text.dsrText);
+    setText("portfolioSlippage", text.slippageText);
   }
 
   function renderMarketsTable(rows) {
@@ -89,9 +88,6 @@
       if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
       return;
     }
-    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
-    const numOrNull = (v) => hasNum(v) ? Number(v) : null;
-    const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
     const mlView = (m) => {
       const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
       const home = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? rec);

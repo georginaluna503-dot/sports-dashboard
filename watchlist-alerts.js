@@ -21,7 +21,7 @@
   const MAX_ALERTS = 120;
 
   const finite = SU.finite;
-  function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
+  const validOdds = SU.validOdds;
   function tsOf(v) {
     if (typeof v === "number" && Number.isFinite(v) && v > 0) return v < 1e12 ? v * 1000 : v;
     if (typeof v === "string" && v.trim()) {

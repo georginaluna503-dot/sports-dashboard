@@ -28,12 +28,12 @@
 
   // Shared helpers live in stats-utils.js.
   const finite = _SU.finite;
-  const validOdds = (v) => { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; };
+  const validOdds = _SU.validOdds;
   const clamp = _SU.clamp;
   function normKey(v) {
     return String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   }
-  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU.impliedProb(n); };
+  const implied = _SU.validImpliedProb;
   function standardNoVig(oddsArr) {
     if (!Array.isArray(oddsArr) || oddsArr.length < 2) return null;
     if (_BM && typeof _BM.noVigMultiWay === "function") {

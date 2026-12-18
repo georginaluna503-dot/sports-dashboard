@@ -29,9 +29,9 @@
   const logit = _SU.logit;
   function pct(v, digits = 1) { return v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(digits)}%`; }
   function probPct(v, digits = 1) { return v === null ? "—" : `${(v * 100).toFixed(digits)}%`; }
-  function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
+  const validOdds = _SU.validOdds;
   function fmtOdds(o) { const n = finite(o); return n === null ? "—" : (n > 0 ? `+${n}` : `${n}`); }
-  const implied = (o) => { const n = validOdds(o); if (n === null) return null; return _SU.impliedProb(n); };
+  const implied = _SU.validImpliedProb;
   function evPct(prob, odds) {
     const o = validOdds(odds); if (prob === null || o === null) return null;
     const dec = _SU.decimalFromAmerican(o);

@@ -11,6 +11,8 @@
   const MI = typeof module === "object" && module.exports
     ? require("./market-integrity.js")
     : (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null;
+  const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+    || (typeof require === "function" ? require("./engine-math.js") : null);
 
   function toDecimal(american) {
     const a = Number(american);
@@ -23,9 +25,7 @@
     return a > 0 ? 100 / (a + 100) : Math.abs(a) / (Math.abs(a) + 100);
   }
 
-  function clamp(v, lo, hi) {
-    return Math.max(lo, Math.min(hi, v));
-  }
+  const clamp = SU.clamp;
 
   // Scoring helpers delegate to stats-utils.js so backtest-report.js,
   // backtest-harness.js and espn-historical-odds.js share one definition.
@@ -46,12 +46,7 @@
     return SU.ece(preds, outcomes, numBins);
   }
 
-  function normalCdf(z) {
-    const t = 1 / (1 + 0.2316419 * Math.abs(z));
-    const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
-    const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-    return z >= 0 ? 1 - p : p;
-  }
+  const normalCdf = SU.normalCdfPrecise;
   function normalInv(p) {
     if (!(p > 0 && p < 1)) return NaN;
     const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
@@ -304,13 +299,7 @@
     const stdErr = sd / Math.sqrt(n);
     if (!(stdErr > 1e-12)) return { stdErr: 0, tStat: null, pValue: null, ci95: [Number(mean.toFixed(4)), Number(mean.toFixed(4))] };
     const tStat = mean / stdErr;
-    const cdfNorm = (z) => {
-      const t = 1 / (1 + 0.2316419 * Math.abs(z));
-      const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
-      const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-      return z >= 0 ? 1 - p : p;
-    };
-    const pTwo = Math.max(0, Math.min(1, 2 * (1 - cdfNorm(Math.abs(tStat)))));
+    const pTwo = Math.max(0, Math.min(1, 2 * (1 - SU.normalCdfPrecise(Math.abs(tStat)))));
     return {
       stdErr: Number(stdErr.toFixed(4)),
       tStat: Number(tStat.toFixed(2)),
@@ -319,15 +308,7 @@
     };
   }
 
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function () {
-      a = (a + 0x6D2B79F5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
+  const mulberry32 = _MATH.mulberry32;
   function blockBootstrapCi(values, statFn, opts = {}) {
     const arr = (Array.isArray(values) ? values : []).filter(Number.isFinite);
     const n = arr.length;

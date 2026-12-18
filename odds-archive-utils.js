@@ -26,15 +26,23 @@
   const SOURCE_SCOREBOARD_ARCHIVE = "ESPN Scoreboard Archive";
   const DEFAULT_RETENTION = Object.freeze({ maxAgeDays: 180, maxRecords: 5000 });
 
+  let _statsUtils = null;
+  function getStatsUtils() {
+    if (!_statsUtils) _statsUtils = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof require === "function" ? require("./stats-utils.js") : null);
+    return _statsUtils;
+  }
   function finiteNumber(v) {
+    const su = getStatsUtils();
+    if (su && typeof su.finite === "function") return su.finite(v);
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   }
-
   function validOdds(v) {
+    const su = getStatsUtils();
+    if (su && typeof su.validOdds === "function") return su.validOdds(v);
     const n = finiteNumber(v);
-    return n !== null && n !== 0 && Math.abs(n) >= 100 ? n : null;
+    return n !== null && Math.abs(n) >= 100 ? n : null;
   }
 
   function parseTimestamp(v) {

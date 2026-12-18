@@ -17,9 +17,26 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
+  const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+    || (typeof require === "function" ? require("./engine-math.js") : null);
+
+  function lookupLedgerAdjustment(feedback, sport, marketCandidates) {
+    if (!feedback || typeof feedback.getHaircutFor !== "function") return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+    const sp = String(sport || "all").toLowerCase();
+    const seen = new Set();
+    for (const raw of (marketCandidates || [])) {
+      if (raw === null || raw === undefined || raw === "") continue;
+      const c = String(raw).toLowerCase();
+      if (seen.has(c)) continue;
+      seen.add(c);
+      const adj = feedback.getHaircutFor(sp, c);
+      if (adj && adj.status && adj.status !== "default") return adj;
+    }
+    return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
+  }
 
   function createPropEvaluation(ctx) {
-  const hasFiniteValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  const hasFiniteValue = _MATH.hasNum;
   const {
     DEFAULT_MC_TRIALS,
     resolveMcTrialBudget,
@@ -361,21 +378,6 @@
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
       homeMult, starterMult, contextMult, gameTime, resolvedStartTs
     };
-  }
-
-  function lookupLedgerAdjustment(feedback, sport, marketCandidates) {
-    if (!feedback || typeof feedback.getHaircutFor !== "function") return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
-    const sp = String(sport || "all").toLowerCase();
-    const seen = new Set();
-    for (const raw of (marketCandidates || [])) {
-      if (raw === null || raw === undefined || raw === "") continue;
-      const c = String(raw).toLowerCase();
-      if (seen.has(c)) continue;
-      seen.add(c);
-      const adj = feedback.getHaircutFor(sp, c);
-      if (adj && adj.status && adj.status !== "default") return adj;
-    }
-    return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
   }
 
   function adjustKellyWithLedger(rawKellyPct, prob, odds, adj, posteriorSd = 0.04, marketProb = null) {
@@ -750,15 +752,6 @@
     return evaluated;
   }
 
-  function yieldPropEvaluation() {
-    return new Promise(resolve => {
-      // scheduler.yield() can resolve without yielding in some embedded Chromium
-      // builds. A clamped timer is a real macrotask yield and keeps the UI responsive.
-      if (typeof setTimeout === "function") { setTimeout(resolve, 0); return; }
-      resolve();
-    });
-  }
-
   async function buildEvaluatedPropsAsync(rawProps, options = {}) {
     const list = filterValidProps(rawProps);
     if (!list.length) return [];
@@ -771,12 +764,12 @@
     for (let i = 0; i < list.length; i++) {
       evaluated[i] = evaluateSingleProp(list[i], env);
       if (now() - sliceStart >= sliceBudgetMs) {
-        await yieldPropEvaluation();
+        await _MATH.yieldToMain();
         if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
         sliceStart = now();
       }
     }
-    if (list.length > 250) await yieldPropEvaluation();
+    if (list.length > 250) await _MATH.yieldToMain();
     if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
     await attachSameGameCopula(evaluated, options);
     await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
@@ -813,5 +806,5 @@
     });
   }
 
-  return Object.freeze({ createPropEvaluation });
+  return Object.freeze({ createPropEvaluation, lookupLedgerAdjustment });
 });

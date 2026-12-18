@@ -5,13 +5,15 @@
     try { archiveAnalytics = require("./archive-analytics.js"); } catch (_) { archiveAnalytics = null; }
     let backtestReport = null;
     try { backtestReport = require("./backtest-report.js"); } catch (_) { backtestReport = null; }
-    module.exports = factory(require("./quant-engine.js"), archiveAnalytics, backtestReport);
+    let statsUtils = null;
+    try { statsUtils = require("./stats-utils.js"); } catch (_) { statsUtils = null; }
+    module.exports = factory(require("./quant-engine.js"), archiveAnalytics, backtestReport, statsUtils);
   } else {
-    root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null, root.BacktestReport || null);
+    root.EspnHistoricalOdds = factory(root.QuantEngine, root.ArchiveAnalytics || null, root.BacktestReport || null, root.StatsUtils || null);
   }
-})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(QE, AA, BR) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(QE, AA, BR, _SU) {
   "use strict";
-  const SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
+  const SU = _SU || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
 
   function empiricalDeVig(game, oddsArr) {
     if (!AA || typeof AA.empiricalNoVig !== "function" || typeof AA.getActiveProfile !== "function") return null;
@@ -26,7 +28,7 @@
   }
 
   const {
-    LruMap, clamp, clampProb, safeLogit, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability,
+    LruMap, clamp, clampProb, safeLogit, normalCdfPrecise, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability,
     expectedValue, kellyFraction, decimalFromAmerican, getSportHfa, glicko2Step,
     canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue,
     recordPlayerStatSample, buildTeamAndPropFeatureStore,
@@ -137,14 +139,16 @@
     requestLimiter.started = 0;
   }
   function resolveCacheTtlForUrl(url, fallbackTtlMs) {
+    if (SU && typeof SU.resolveCacheTtlForUrl === "function") return SU.resolveCacheTtlForUrl(url, fallbackTtlMs, state.dataSettings, SHORT_CACHE_TTL_MS);
+    // Standalone fallback when stats-utils.js is not loaded in the sandbox.
     if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
     const u = String(url || "").toLowerCase();
-    const userTtlMin = Number(state.dataSettings?.cacheTtlMin);
-    const slowTtl = Number.isFinite(userTtlMin) && userTtlMin > 0 ? Math.min(1800000, userTtlMin * 60000) : 1800000;
-    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return slowTtl;
-    if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
-    if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
-    if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
+    const ttlMin = Number(state.dataSettings && state.dataSettings.cacheTtlMin);
+    const slowTtl = Number.isFinite(ttlMin) && ttlMin > 0 ? Math.min(1800000, ttlMin * 60000) : 1800000;
+    if (/\/injuries|\/standings|\/teams/.test(u)) return slowTtl;
+    if (/\/gamelog|\/athlete|\/roster/.test(u)) return 600000;
+    if (/\/odds|prizepicks|betbetter/.test(u)) return 90000;
+    if (/\/scoreboard|\/summary/.test(u)) return 25000;
     return fallbackTtlMs || SHORT_CACHE_TTL_MS;
   }
 
@@ -2355,13 +2359,7 @@
       if (sd <= 1e-9) return { tStat: null, pValue: null, stdErr: 0, ci95: [Number(mean.toFixed(4)), Number(mean.toFixed(4))] };
       const stdErr = sd / Math.sqrt(m);
       const tStat = mean / stdErr;
-      const cdfNorm = (z) => {
-        const t = 1 / (1 + 0.2316419 * Math.abs(z));
-        const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
-        const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-        return z >= 0 ? 1 - p : p;
-      };
-      const pVal = Math.max(0, Math.min(1, 2 * (1 - cdfNorm(Math.abs(tStat)))));
+      const pVal = Math.max(0, Math.min(1, 2 * (1 - normalCdfPrecise(Math.abs(tStat)))));
       return {
         tStat: Number(tStat.toFixed(2)),
         pValue: Number(pVal.toFixed(4)),

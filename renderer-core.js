@@ -64,6 +64,22 @@
   const getAllEspnLeagues = (...a) => _host.getAllEspnLeagues(...a);
   const getSportConfig = (...a) => _host.getSportConfig(...a);
 
+  // Shared renderer value, formatting and DOM helpers
+  const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  const numOrNull = (v) => hasNum(v) ? Number(v) : null;
+  const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
+  const cmpNumDir = (a, b, dir = 1) => {
+    const an = hasNum(a) ? Number(a) : null, bn = hasNum(b) ? Number(b) : null;
+    if (an === null && bn === null) return 0;
+    if (an === null) return 1;
+    if (bn === null) return -1;
+    return dir * (an - bn);
+  };
+  const getEl = (id) => (typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null);
+  const escapeHtmlStrict = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const setText = (id, txt) => { const el = getEl(id); if (el) el.textContent = txt; };
+  const setHtml = (id, html) => { const el = getEl(id); if (el) el.innerHTML = html; };
+
   // Dynamic proxies into QuantEngine & EspnHistoricalOdds
   const clamp = (...a) => getQE().clamp(...a);
   const clampProb = (...a) => getQE().clampProb(...a);
@@ -348,6 +364,14 @@
     getQE,
     getEHO,
     escapeHtml,
+    hasNum,
+    getEl,
+    escapeHtmlStrict,
+    numOrNull,
+    pctText,
+    cmpNumDir,
+    setText,
+    setHtml,
     fmtGameDateTime,
     fmtOdds,
     fmtSpread,

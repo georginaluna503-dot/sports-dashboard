@@ -20,6 +20,10 @@
     || (typeof window !== "undefined" && window.EngineMath)
     || (typeof require === "function" ? require("./engine-math.js") : null);
   const { clamp, clampProb, safeLogit } = _M;
+  const _KO = (typeof globalThis !== "undefined" && globalThis.KellyOptimizer)
+    || (typeof window !== "undefined" && window.KellyOptimizer)
+    || (typeof require === "function" ? require("./kelly-optimizer.js") : null);
+  const resolvePosteriorSd = _KO.resolvePosteriorSd;
 
   /* Betting Math */
   function parseAmericanOdds(raw, fallback = -110) {
@@ -88,24 +92,6 @@
     const pM = clampProb(Number(mktProb)), pMod = clampProb(Number(modProb));
     const wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
-  }
-  // Resolve posterior uncertainty from a plain SD (backward compatible) or from
-  // out-of-sample evidence: thin samples and high calibration error widen the SD.
-  /** @param {any} [posteriorSd] */
-  function resolvePosteriorSd(posteriorSd = 0.04) {
-    if (posteriorSd && typeof posteriorSd === "object" && !Array.isArray(posteriorSd)) {
-      const baseRaw = Number(posteriorSd.baseSd);
-      const base = Number.isFinite(baseRaw) ? clamp(baseRaw, 0, 0.35) : 0.04;
-      const nRaw = Number(posteriorSd.sampleSize);
-      const n = Number.isFinite(nRaw) && nRaw > 0 ? nRaw : 0;
-      const calRaw = Number(posteriorSd.calibrationError);
-      const cal = Number.isFinite(calRaw) && calRaw >= 0 ? clamp(calRaw, 0, 0.25) : 0;
-      const sampleFactor = n > 0 ? Math.sqrt(1 + 20 / n) : 2.5;
-      const calFactor = 1 + cal * 4;
-      return clamp(base * sampleFactor * calFactor, 0, 0.35);
-    }
-    const sdRaw = Number(posteriorSd);
-    return Number.isFinite(sdRaw) ? clamp(sdRaw, 0, 0.35) : 0.04;
   }
   // Shrink the model probability toward the market in proportion to model uncertainty.
   function shrinkProbabilityTowardMarket(prob, marketProb, posteriorSd = 0.04) {

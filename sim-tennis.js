@@ -15,12 +15,15 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function(_SPORT_MODELS) {
   "use strict";
 
+  const _engineMath = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+    || (typeof window !== "undefined" && window.EngineMath)
+    || (typeof require === "function" ? require("./engine-math.js") : null);
   const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const FALLBACK_TOUR_PRIORS = Object.freeze({
     atp: { hard: { baseServePoint: 0.648, serveEdge: 0.070, gamesPerSet: 9.85, holdRate: 0.815 } },
     wta: { hard: { baseServePoint: 0.578, serveEdge: 0.052, gamesPerSet: 9.15, holdRate: 0.665 } }
   });
-  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
+  const clampProb = _engineMath.clampProb;
 
   function tennisPointToGameProb(p) {
     const q = 1 - p, p2 = p * p, q2 = q * q;

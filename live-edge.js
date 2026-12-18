@@ -17,7 +17,7 @@
 
   const finite = _SU.finite;
   const clampProb = _SU.clampProb;
-  function validOdds(v) { const n = finite(v); return n !== null && Math.abs(n) >= 100 ? n : null; }
+  const validOdds = _SU.validOdds;
   function normProb(v) {
     const n = finite(v);
     if (n === null) return null;

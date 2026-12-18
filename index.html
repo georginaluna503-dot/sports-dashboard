@@ -115,8 +115,20 @@
     body.light-theme .bg-slate-900\/95,
     body.light-theme #dataTerminalPanel {
       background-color: #ffffff !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
       color: #000000 !important;
     }
+    body.light-theme #terminalOutput {
+      background-color: #ffffff !important;
+      color: #000000 !important;
+    }
+    body.light-theme #terminalLiveDot { background-color: #15803d !important; }
+    body.light-theme #terminalProgressWrap .terminal-progress-track { background-color: #cbd5e1 !important; box-shadow: inset 0 0 0 1px #64748b; }
+    body.light-theme #terminalProgressBar {
+      background-image: linear-gradient(to right, #0369a1, #4338ca, #15803d) !important;
+    }
+    body.light-theme #terminalCacheFooter { background-color: #f9fafb !important; }
+    body.light-theme #cacheSizeBadge { background-color: #e5e7eb !important; color: #111827 !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
     body.light-theme .bg-slate-800,
     body.light-theme .bg-slate-800\/40,
     body.light-theme .bg-slate-800\/60,
@@ -174,7 +186,7 @@
     body.light-theme .text-emerald-200,
     body.light-theme .text-emerald-300,
     body.light-theme .text-emerald-400 {
-      color: #15803d !important;
+      color: #166534 !important;
     }
     body.light-theme .bg-emerald-500\/15,
     body.light-theme .bg-emerald-500\/20,
@@ -192,23 +204,28 @@
     /* Red accents */
     body.light-theme .text-rose-200,
     body.light-theme .text-rose-300,
-    body.light-theme .text-rose-400,
-    body.light-theme .text-amber-300,
-    body.light-theme .text-amber-400 {
-      color: #dc2626 !important;
+    body.light-theme .text-rose-400 {
+      color: #b91c1c !important;
     }
+    body.light-theme .bg-rose-500\/10,
     body.light-theme .bg-rose-500\/15,
-    body.light-theme .bg-rose-500\/20,
-    body.light-theme .bg-amber-500\/5,
-    body.light-theme .bg-amber-500\/15,
-    body.light-theme .bg-amber-500\/20 {
+    body.light-theme .bg-rose-500\/20 {
       background-color: #fef2f2 !important;
     }
-    body.light-theme .border-rose-500\/40,
+    body.light-theme .border-rose-500\/40 { border-color: #b91c1c !important; }
+    /* Amber accents stay distinct from red warnings */
+    body.light-theme .text-amber-300,
+    body.light-theme .text-amber-400 { color: #b45309 !important; }
+    body.light-theme .bg-amber-500\/5,
+    body.light-theme .bg-amber-500\/10,
+    body.light-theme .bg-amber-500\/15,
+    body.light-theme .bg-amber-500\/20 {
+      background-color: #fffbeb !important;
+    }
     body.light-theme .border-amber-500\/15,
     body.light-theme .border-amber-500\/25,
     body.light-theme .border-amber-500\/40 {
-      border-color: #dc2626 !important;
+      border-color: #b45309 !important;
     }
     /* Violet, cyan, lime and purple accents */
     body.light-theme .text-violet-200,
@@ -243,6 +260,20 @@
     body.light-theme .border-purple-500\/30,
     body.light-theme .border-purple-500\/40 { border-color: #9333ea !important; }
     body.light-theme :focus-visible { outline-color: #1d4ed8; }
+    body.light-theme ::selection,
+    body.light-theme *::selection {
+      background-color: rgba(37, 99, 235, 0.22) !important;
+      color: #111827 !important;
+    }
+    body.light-theme { scrollbar-color: #64748b #f1f5f9; scrollbar-width: thin; }
+    body.light-theme ::-webkit-scrollbar-track { background: #f1f5f9; }
+    body.light-theme ::-webkit-scrollbar-thumb { background: #64748b; }
+    body.light-theme ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    body.light-theme .hover\:bg-slate-700:hover { background-color: #d1d5db !important; }
+    body.light-theme .hover\:bg-slate-800:hover,
+    body.light-theme .hover\:bg-slate-900:hover { background-color: #e5e7eb !important; }
+    body.light-theme .hover\:text-white:hover,
+    body.light-theme .hover\:text-slate-200:hover { color: #111827 !important; }
     body.light-theme #headerActions.open { background-color: #ffffff !important; border-color: rgba(0, 0, 0, 0.16) !important; }
     body.light-theme input,
     body.light-theme select,
@@ -1703,7 +1734,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             <span id="terminalProgressLabel" class="truncate text-sky-300">Syncing feeds...</span>
             <span id="terminalProgressPct" class="text-slate-300 tabular-nums">0%</span>
           </div>
-          <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div class="terminal-progress-track h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div id="terminalProgressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-all duration-150"></div>
           </div>
         </div>

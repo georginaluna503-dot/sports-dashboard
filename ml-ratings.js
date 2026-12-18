@@ -18,11 +18,20 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  let _engineMath = null;
+  function getEngineMath() {
+    if (!_engineMath) {
+      _engineMath = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+        || (typeof window !== "undefined" && window.EngineMath)
+        || (typeof require === "function" ? require("./engine-math.js") : null);
+    }
+    return _engineMath;
+  }
+  function clamp(v, lo, hi) { return getEngineMath().clamp(v, lo, hi); }
   function softOutcome(v) { const n = Number(v); return Number.isFinite(n) ? clamp(n, 0, 1) : 0; }
-  function sigmoid(z) { if (z > 35) return 1 - 1e-15; if (z < -35) return 1e-15; return 1 / (1 + Math.exp(-z)); }
-  function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
-  function safeLogit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  function sigmoid(z) { return getEngineMath().sigmoid(z); }
+  function clampProb(p) { return getEngineMath().clampProb(p); }
+  function safeLogit(p) { return getEngineMath().safeLogit(p); }
 
   function glicko2Step(player, opp, score) {
     const SCALE = 173.7178, TAU = 0.5;

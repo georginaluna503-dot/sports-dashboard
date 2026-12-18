@@ -113,9 +113,16 @@
   }
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function hasNum(v) { return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)); }
   function sigmoid(z) { if (z > 35) return 1 - 1e-15; if (z < -35) return 1e-15; return 1 / (1 + Math.exp(-z)); }
   function clampProb(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
   function safeLogit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  function normalCdfPrecise(z) {
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
+    const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return z >= 0 ? 1 - p : p;
+  }
   function erf(x) {
     const s = x < 0 ? -1 : 1, ax = Math.abs(x), t = 1 / (1 + 0.3275911 * ax);
     return s * (1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax));
@@ -307,6 +314,15 @@
 
   function clearCaches() { logGammaCache.clear(); teamNamesMatchCache.clear(); }
 
+  function yieldToMain() {
+    return new Promise(resolve => {
+      // scheduler.yield() can resolve without yielding in some embedded Chromium
+      // builds. A clamped timer is a real macrotask yield and keeps the UI responsive.
+      if (typeof setTimeout === "function") { setTimeout(resolve, 0); return; }
+      resolve();
+    });
+  }
+
   return Object.freeze({
     LruMap,
     seededHash,
@@ -317,9 +333,11 @@
     sampleNegBin,
     poissonBinomialPMF,
     clamp,
+    hasNum,
     sigmoid,
     clampProb,
     safeLogit,
+    normalCdfPrecise,
     normalCDF,
     probit,
     logGamma,
@@ -332,6 +350,7 @@
     studentTQuantile,
     teamNamesMatch,
     normalizeInjuryStatus,
-    clearCaches
+    clearCaches,
+    yieldToMain
   });
 });

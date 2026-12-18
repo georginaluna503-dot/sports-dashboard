@@ -18,6 +18,16 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
+  let _engineMath = null;
+  function getEngineMath() {
+    if (!_engineMath) {
+      _engineMath = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+        || (typeof window !== "undefined" && window.EngineMath)
+        || (typeof require === "function" ? require("./engine-math.js") : null);
+    }
+    return _engineMath;
+  }
+
   const DEFAULT_SOURCE_LABEL = "Baseline";
   const DEFAULT_TENNIS_SERVE_EDGE = 0.07;
   const TENNIS_SERVE_EDGE_MIN = 0.02;
@@ -46,8 +56,8 @@
     [CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE]: "Home win | Soccer points share"
   });
 
-  function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function clampProbability(p) { return Number.isFinite(p) ? Math.min(0.9985, Math.max(0.0015, p)) : 0.5; }
+  function clampNum(v, lo, hi) { return getEngineMath().clamp(v, lo, hi); }
+  function clampProbability(p) { return getEngineMath().clampProb(p); }
   function logitProbability(p) { const c = clampProbability(p); return Math.log(c / (1 - c)); }
 
   function getScopeInfo(scope) {
@@ -559,7 +569,7 @@
     const grandSlam = {};
     let setScoreCount = 0, oddsMatchCount = 0, grandSlamMatches = 0, grandSlamObservedBestOf5 = 0;
     for (const g of games) {
-      const hasScoreRaw = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+      const hasScoreRaw = getEngineMath().hasNum;
       if (!hasScoreRaw(g.homeScore) || !hasScoreRaw(g.awayScore)) continue;
       const hs = Number(g.homeScore), as = Number(g.awayScore);
       if (!Number.isFinite(hs) || !Number.isFinite(as) || hs === as) continue;
@@ -835,7 +845,7 @@
       ledgerByGame.get(key).push(entry);
     }
 
-    const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const hasScoreValue = getEngineMath().hasNum;
     const allCompleted = dedupeGamesList(scores || []).filter(
       g => isGameConcluded(g) && hasScoreValue(g.homeScore) && hasScoreValue(g.awayScore)
     );

@@ -16,7 +16,7 @@
   else root.AppRenderersIntel = factory(root.RendererCore);
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml } = core || {};
+  const { getState, getQE, escapeHtml, setText, setHtml } = core || {};
   const g = (name) => {
     try {
       if (typeof globalThis !== "undefined" && globalThis[name]) return globalThis[name];
@@ -28,8 +28,6 @@
   const num = (v) => { if (v === null || v === undefined || v === "" || typeof v === "boolean") return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
   const fmtPct = (v, digits = 1, signed = false) => { const n = num(v); if (n === null) return "—"; return `${signed && n >= 0 ? "+" : ""}${n.toFixed(digits)}%`; };
   const fmtProb = (v, digits = 1) => { const n = num(v); return n === null ? "—" : `${(n * 100).toFixed(digits)}%`; };
-  const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-  const setHtml = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
   const badge = (txt, tone) => {
     const cls = tone === "good" ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
       : tone === "bad" ? "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30"

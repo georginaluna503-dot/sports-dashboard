@@ -19,7 +19,21 @@
     2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042
   ];
 
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  // EngineMath loads after StatsUtils in the browser, so resolve it lazily.
+  let _engineMath = null;
+  function getEngineMath() {
+    if (!_engineMath) {
+      _engineMath = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+        || (typeof window !== "undefined" && window.EngineMath)
+        || (typeof require === "function" ? require("./engine-math.js") : null);
+    }
+    return _engineMath;
+  }
+
+  function clamp(v, lo, hi) {
+    const math = getEngineMath();
+    return math ? math.clamp(v, lo, hi) : (v < lo ? lo : v > hi ? hi : v);
+  }
 
   /** Coerce to a finite number. Null, undefined, empty string and booleans become null. */
   function finite(v) {
@@ -28,12 +42,22 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  function hasNum(v) {
+    const math = getEngineMath();
+    if (math) return math.hasNum(v);
+    return v != null && v !== "" && Number.isFinite(Number(v));
+  }
+
   function clampProb(p, lo = 0.0015, hi = 0.9985) {
     const n = finite(p);
     return n === null ? 0.5 : clamp(n, lo, hi);
   }
 
-  function logit(p) { const c = clampProb(p); return Math.log(c / (1 - c)); }
+  function logit(p) {
+    const c = clampProb(p);
+    const math = getEngineMath();
+    return math ? math.safeLogit(c) : Math.log(c / (1 - c));
+  }
   function sigmoid(z) {
     const n = finite(z);
     if (n === null) return 0.5;
@@ -51,6 +75,28 @@
   function validAmericanOdds(odds) {
     const n = finite(odds);
     return n !== null && n !== 0 && Math.abs(n) >= 100;
+  }
+
+  function validOdds(v) {
+    const n = finite(v);
+    return n !== null && Math.abs(n) >= 100 ? n : null;
+  }
+
+  function validImpliedProb(odds) {
+    const n = validOdds(odds);
+    return n === null ? null : impliedProb(n);
+  }
+
+  function resolveCacheTtlForUrl(url, fallbackTtlMs, dataSettings, shortTtlMs = 30000) {
+    if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== shortTtlMs) return fallbackTtlMs;
+    const u = String(url || "").toLowerCase();
+    const userTtlMin = Number(dataSettings?.cacheTtlMin);
+    const slowTtl = Number.isFinite(userTtlMin) && userTtlMin > 0 ? Math.min(1800000, userTtlMin * 60000) : 1800000;
+    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return slowTtl;
+    if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
+    if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
+    if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
+    return fallbackTtlMs || shortTtlMs;
   }
 
   function decimalFromAmerican(odds) {
@@ -142,6 +188,15 @@
     const x = finite(z);
     if (x === null) return 0.5;
     return 0.5 * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x)));
+  }
+
+  /** Abramowitz-Stegun normal CDF used by t-test p-values in backtest modules. */
+  function normalCdfPrecise(z) {
+    const math = getEngineMath();
+    if (math && typeof math.normalCdfPrecise === "function") return math.normalCdfPrecise(z);
+    const az = Math.abs(z), t = 1 / (1 + 0.2316419 * az);
+    const p = 0.3989422804014327 * Math.exp(-0.5 * z * z) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return z >= 0 ? 1 - p : p;
   }
 
   function normalInv(p) {
@@ -254,9 +309,9 @@
   }
 
   return Object.freeze({
-    Z95, T95, clamp, finite, clampProb, logit, sigmoid, normKey,
-    impliedProb, validAmericanOdds, decimalFromAmerican, americanFromProb, blendLogit,
+    Z95, T95, clamp, finite, hasNum, clampProb, logit, sigmoid, normKey,
+    impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,
-    normalCdf, normalInv, signedPct, pairedDiffCi, powerGate, rps3, seededRng, percentile
+    normalCdf, normalCdfPrecise, normalInv, signedPct, pairedDiffCi, powerGate, rps3, seededRng, percentile
   });
 });

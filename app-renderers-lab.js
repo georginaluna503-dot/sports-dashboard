@@ -12,7 +12,7 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
   const _CAL = calibration;
   const auditVerifyCache = new WeakMap();
   let _nodeAuditApi = null;
@@ -193,7 +193,7 @@
     const risk = getPortfolioRiskSummary(bt);
     const riskText = formatPortfolioRiskSummary(risk);
     const staleSuffix = risk.stale ? " · STALE" : "";
-    const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    const setTxt = setText;
     setTxt("btOpenExposure", riskText.openText);
     setTxt("btGamesBets", backtestPending && !hasBt
       ? "Updating..."
@@ -515,7 +515,7 @@
         flags: ["Odds archive module not loaded"]
       };
     }
-    const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    const set = setText;
     set("archiveHealthScore", `${health.score}/100 · ${health.grade} (${health.status})`);
     set("archiveHealthCoverage", `${health.gamesWithMl}/${health.games} ML · ${health.gamesWithSpread} spread · ${health.gamesWithTotal} O/U`);
     set("archiveHealthFreshness", `${Number(health.freshQuotePct || 0).toFixed(0)}% fresh${(health.staleBooks + health.booksMissingTimestamp) ? ` · ${health.staleBooks} stale / ${health.booksMissingTimestamp} no-ts` : ""}`);
@@ -594,8 +594,6 @@
     if (state.activeTab !== "markets" && state.activeTab !== "lab") return;
     try {
     if (state.activeTab === "markets") {
-    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
-    const numOrNull = (v) => hasNum(v) ? Number(v) : null;
     const probSlice = markets.slice(0, 10);
     const probLabels = probSlice.map(m => `${m.away}@${m.home}`);
     const mlProbsFor = (m) => {

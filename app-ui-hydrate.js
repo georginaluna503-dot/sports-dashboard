@@ -16,6 +16,12 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
+  async function prewarmDixonColesModelsForScores(scores = []) {
+    const qe = (typeof window !== "undefined" && window.QuantEngine) || (typeof globalThis !== "undefined" && globalThis.QuantEngine) || null;
+    if (!qe || typeof qe.refreshDixonColesModelsAsync !== "function") return null;
+    try { return await qe.refreshDixonColesModelsAsync(["soccer", "hockey"], Array.isArray(scores) ? scores : []); } catch (_) { return null; }
+  }
+
   function createHydrateTools(ctx) {
     const {
       buildTeamAndPropFeatureStore,
@@ -46,16 +52,7 @@
       seedRatingsFromGames,
       state
     } = ctx;
-    const resolveQuantEngine = () => {
-      if (typeof window !== "undefined" && window && window.QuantEngine) return window.QuantEngine;
-      if (typeof globalThis !== "undefined" && globalThis.QuantEngine) return globalThis.QuantEngine;
-      return null;
-    };
-    async function prewarmDixonColesModels() {
-      const qe = resolveQuantEngine();
-      if (!qe || typeof qe.refreshDixonColesModelsAsync !== "function") return null;
-      try { return await qe.refreshDixonColesModelsAsync(["soccer", "hockey"], scoresStore.getScores()); } catch (_) { return null; }
-    }
+    async function prewarmDixonColesModels() { return prewarmDixonColesModelsForScores(scoresStore.getScores()); }
 
     async function initDashboardData(forceRefresh = false, refreshFromEspn) {
       let hasCache = false;
@@ -176,8 +173,8 @@
       refreshFromEspn();
     }
 
-    return Object.freeze({ initDashboardData });
+    return Object.freeze({ initDashboardData, prewarmDixonColesModels });
   }
 
-  return Object.freeze({ createHydrateTools });
+  return Object.freeze({ createHydrateTools, prewarmDixonColesModelsForScores });
 });

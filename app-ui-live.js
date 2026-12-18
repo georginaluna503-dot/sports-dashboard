@@ -74,7 +74,7 @@
         });
         if (fresh.length) {
           const byId = new Map(scoresStore.getScores().map(g => [g.id, g]));
-          const hasSpread = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+          const hasSpread = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
           const hasTotal = (v) => hasSpread(v) && Number(v) > 0;
           for (const fg of fresh) {
             const prev = byId.get(fg.id);

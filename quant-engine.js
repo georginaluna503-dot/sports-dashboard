@@ -99,24 +99,10 @@
   }
   function getHostConfig() { return { ..._host }; }
 
-  function canonicalTeamKey(name = "") {
-    return String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
-  }
-  function normalizeTeamKey(name = "") { return canonicalTeamKey(name); }
-  function getStatDispersionCV(market = "", sport = "") {
-    const m = String(market || "").toLowerCase();
-    const sc = String(sport || "").toLowerCase();
-    if (/quarters with|double-double|triple-double/.test(m)) return 0.65;
-    if (/points|pts|pra/.test(m) && !/3|three|kicking/.test(m)) return sc === "hockey" ? 0.55 : 0.24;
-    if (/rebounds|assists|reb|ast|pass|tackle|dribble|clearance/.test(m)) return 0.34;
-    if (/passing\s*yards/.test(m)) return 0.22;
-    if (/rushing\s*yards|receiving\s*yards/.test(m)) return 0.42;
-    if (/strikeouts|shots|saves|threes|3-pt|3pm|dunk/.test(m)) return 0.48;
-    if (/goals|home\s*runs|touchdowns|td/.test(m)) return 0.72;
-    if (/kill|k\/d|punch/.test(m)) return sc === "esports" ? 0.31 : 0.27;
-    if (/fantasy/.test(m)) return 0.26;
-    return 0.30;
-  }
+  // Sport-specific key and dispersion helpers are owned by SportModels.
+  function canonicalTeamKey(name = "") { return _SM.canonicalTeamKey(name); }
+  function normalizeTeamKey(name = "") { return _SM.normalizeTeamKey(name); }
+  function getStatDispersionCV(market = "", sport = "") { return _SM.getStatDispersionCV(market, sport); }
 
   const {
     seededHash, mulberry32, sampleStandardNormal, samplePoisson, sampleGamma, sampleNegBin, poissonBinomialPMF
@@ -140,7 +126,7 @@
   };
 
   const {
-    clamp, sigmoid, clampProb, safeLogit, normalCDF, probit, logGamma, poissonPMF, poissonCDF,
+    clamp, sigmoid, clampProb, safeLogit, normalCDF, normalCdfPrecise, probit, logGamma, poissonPMF, poissonCDF,
     negBinPMF, negBinomialCDF, logNormalCDF, choleskyDecompose
   } = _MATH;
   function teamsMatchFuzzy(a, b) {
@@ -302,7 +288,7 @@
     }
     return typeof fn === "function" ? fn(providers) : null;
   }
-  const hasFiniteScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+  const hasFiniteScoreValue = _MATH.hasNum;
   /** @param {any} [games] @param {any} [context] */
   function backtestDatasetSignature(games, context = {}) {
     /** @type {any} */
@@ -1124,6 +1110,7 @@
     normalizeBoundedThreeWay: _CAL.normalizeBoundedThreeWay,
     safeLogit,
     normalCDF,
+    normalCdfPrecise,
     probit,
     logGamma,
     poissonPMF,

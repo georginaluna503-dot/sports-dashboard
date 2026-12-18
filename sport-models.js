@@ -15,6 +15,16 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
+  let _engineMath = null;
+  function getEngineMath() {
+    if (!_engineMath) {
+      _engineMath = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+        || (typeof window !== "undefined" && window.EngineMath)
+        || (typeof require === "function" ? require("./engine-math.js") : null);
+    }
+    return _engineMath;
+  }
+
   const DEFAULT_MC_TRIALS = 450;
 
   const SPORT_MODELS = Object.freeze({
@@ -139,30 +149,10 @@
     return 0.30;
   }
 
-  function seededHash(str = "") {
-    let h = 2166136261 >>> 0;
-    const s = String(str);
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
-  }
-
-  function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function() {
-      a |= 0; a = (a + 0x6D2B79F5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  function sampleStandardNormal(rng) {
-    const u1 = Math.max(1e-7, rng()), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  }
+  // Deterministic PRNG primitives are owned by EngineMath.
+  function seededHash(str = "") { return getEngineMath().seededHash(str); }
+  function mulberry32(seed) { return getEngineMath().mulberry32(seed); }
+  function sampleStandardNormal(rng) { return getEngineMath().sampleStandardNormal(rng); }
 
   return {
     DEFAULT_MC_TRIALS,

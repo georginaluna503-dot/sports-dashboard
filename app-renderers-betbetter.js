@@ -11,19 +11,9 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, cmpNumDir, pctText, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge, setText } = core;
 
   let chartBbProbOutcome = null;
-  const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
-  const numOrNull = (v) => hasNum(v) ? Number(v) : null;
-  const cmpNumDir = (a, b, dir = 1) => {
-    const an = hasNum(a) ? Number(a) : null, bn = hasNum(b) ? Number(b) : null;
-    if (an === null && bn === null) return 0;
-    if (an === null) return 1;
-    if (bn === null) return -1;
-    return dir * (an - bn);
-  };
-  const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
   const bbDisplayPlayer = (p) => {
     const player = String(p?.player || "").trim();
     if (player) return player;
@@ -604,7 +594,7 @@
       }
     }
     document.getElementById("bbKpiSrs").textContent = String(srsRows.length);
-    const setPillTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    const setPillTxt = (id, v) => setText(id, String(v));
     setPillTxt("bbPillCountGames", gameRows.length);
     setPillTxt("bbPillCountProps", propRows.length);
     setPillTxt("bbPillCountSrs", srsRows.length);
@@ -646,7 +636,6 @@
     const propsBody = document.getElementById("betBetterPropsBody");
     if (propsBody) {
       propsBody.innerHTML = propRows.length ? propRows.map(p => {
-        const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
         const hasChosenProb = hasNum(p.chosenProb);
         const safeChosenProb = hasChosenProb ? Number(p.chosenProb) : null;
         const hasBbWin = hasNum(p.bbWinProbabilityPct) && !p.espnCalibrated;

@@ -15,6 +15,9 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
+  const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+    || (typeof require === "function" ? require("./engine-math.js") : null);
+
   function createFeatures(ctx) {
   const {
     state,
@@ -363,7 +366,7 @@
     ratingStore.standingsMap.clear();
     for (const st of (standings || [])) {
       if (!st || !st.sport) continue;
-      const hasStandingValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+      const hasStandingValue = _MATH.hasNum;
       const gp = (Number(st.wins) || 0) + (Number(st.losses) || 0) + (Number(st.ties) || 0);
       const hasWinPct = hasStandingValue(st.winPct);
       const wp = hasWinPct ? (Number(st.winPct) > 1 ? Number(st.winPct) / 100 : Number(st.winPct)) : NaN;
@@ -386,7 +389,7 @@
       }
     }
     const stats = new Map(), marketSeries = new Map(), nowMs = Date.now();
-    const hasScoreValue = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const hasScoreValue = _MATH.hasNum;
     const firstFinite = (...vals) => { for (const v of vals) { if (hasScoreValue(v)) return Number(v); } return NaN; };
     const addMarketSeries = (tk, sport, gameId, homeSpread, total) => {
       if (!Number.isFinite(homeSpread) && !Number.isFinite(total)) return;

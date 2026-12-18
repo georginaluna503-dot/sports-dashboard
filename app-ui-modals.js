@@ -105,7 +105,7 @@
     const simForModal = evaluateAllMatchups([g])[0];
     const sitFlags = simForModal?.sim?.situational?.flags || [];
     const sitBox = sitFlags.length ? `<div class="mb-3 rounded-xl border border-cyan-500/30 bg-slate-950/70 px-3 py-2 text-[11px] text-cyan-200"><span class="font-bold uppercase tracking-wider text-cyan-400">Situational Modifiers:</span> ${sitFlags.map(f => `<span class="ml-1.5 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold">${escapeHtml(f)}</span>`).join("")} (Total ${simForModal.sim.situational.totalMult}x)</div>` : "";
-    const isFiniteNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const isFiniteNum = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
     const pctOrDash = (v) => isFiniteNum(v) ? `${(Number(v) * 100).toFixed(1)}%` : "—";
     const mcModal = simForModal?.sim?.mcGameSim;
     const mcDrawFallback = mcModal && isFiniteNum(mcModal.mcDrawProb) ? Number(mcModal.mcDrawProb) : 0;
@@ -170,7 +170,7 @@
   }
   const openPropModalById = (propId) => {
     const prop = findPropByIdAnyStore(propId); if (!prop) return;
-    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const hasNum = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
     const hasModelData = !prop.missingModelData;
     const projTxt = hasModelData && hasNum(prop.projection) ? Number(prop.projection).toFixed(2) : "—";
     const sdTxt = hasModelData && hasNum(prop.sd) ? prop.sd : "—";

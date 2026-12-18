@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, escapeHtml, fmtOdds, getChartThemeColors, applyChartTheme, getPortfolioRiskSummary, formatPortfolioRiskSummary, getPortfolioRiskView } = core;
+  const { getState, escapeHtml, hasNum, setText, fmtOdds, getChartThemeColors, applyChartTheme, getPortfolioRiskSummary, formatPortfolioRiskSummary, getPortfolioRiskView } = core;
 
   let chartLedgerEquity = null;
 
@@ -32,7 +32,7 @@
 
   function renderLedgerRiskCards() {
     const text = formatPortfolioRiskSummary(getPortfolioRiskSummary());
-    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    const set = setText;
     set("ledgerOpenExposure", text.openText);
     set("ledgerResidualCap", text.residualText);
     set("ledgerBacktestDsr", text.dsrText);
@@ -42,7 +42,7 @@
   function renderRiskView() {
     const view = getPortfolioRiskView();
     const _state = getState() || {};
-    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    const set = setText;
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     const _settledBets = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase()));
     const _settled = _settledBets.length;
@@ -109,7 +109,7 @@
     const tbody = document.getElementById("ledgerTableBody");
     if (!tbody) return;
 
-    const isNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const isNum = hasNum;
     let wins = 0, losses = 0, pushes = 0, settledStake = 0, netUnits = 0, evSum = 0, evCnt = 0, clvSum = 0, clvCnt = 0;
     const eqLabels = ["Start"], eqUnits = [0];
     const unitReturns = [], clvValues = [];
@@ -155,7 +155,7 @@
       const _clvBandTxt = _clvCi && _clvCi.mean !== null
         ? (_clvCi.halfWidth !== null ? `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% ±${_clvCi.halfWidth.toFixed(2)}% (n=${_clvCi.n})` : `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% (n=1, no CI)`)
         : "—";
-      const _setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      const _setTxt = setText;
       _setTxt("ledgerRoiBand", _roiBandTxt);
       _setTxt("ledgerClvBand", _clvBandTxt);
       _setTxt("ledgerSampleGate", _gate ? `${_gate.text}${_gate.passed ? "" : " · treat ROI/CLV as provisional"}` : "—");

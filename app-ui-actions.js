@@ -7,11 +7,11 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./import-export.js"));
   } else {
-    root.AppUiActions = factory();
+    root.AppUiActions = factory(root.ImportExportUtils);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(importExport) {
   "use strict";
 
   function createActionTools(ctx) {
@@ -20,17 +20,7 @@
       scoresStore,
       state
     } = ctx;
-  function downloadJsonFile(filename, payload) {
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  const downloadJsonFile = (filename, payload) => importExport.downloadJsonFile(filename, payload);
 
   function mergeImportedGamesIntoScores(games = []) {
     const byId = new Map();

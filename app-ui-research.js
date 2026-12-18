@@ -6,10 +6,11 @@
   else root.AppUiResearch = factory(root.ForwardTest, root.ResearchAudit);
 })(typeof globalThis !== "undefined" ? globalThis : this, function(FT, RA) {
   "use strict";
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const _rc = () => (typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null);
+  const esc = (s) => _rc().escapeHtmlStrict(s);
   const num = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d));
   const pct = (v, d = 1, signed = false) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : `${signed && Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(d)}%`);
-  const el = (id) => (typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null);
+  const el = (id) => _rc().getEl(id);
   const setHtml = (id, html) => { const e = el(id); if (e && "innerHTML" in e) e.innerHTML = html; };
   const setTxt = (id, t) => { const e = el(id); if (e) e.textContent = t; };
   let deps = { renderAll: () => {}, logTerminal: () => {}, downloadJsonFile: null, saveDataCache: () => {} };

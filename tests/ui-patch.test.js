@@ -46,6 +46,12 @@ describe("UI cleanup patch", () => {
     }
     assert.ok((html.match(/aria-hidden="true" focusable="false"/g) || []).length >= 4, "decorative header SVGs need aria-hidden and focusable=false");
     assert.ok(html.includes("body.light-theme #dataTerminalPanel"), "light theme must style the terminal panel");
+    assert.ok(html.includes("body.light-theme #terminalOutput"), "light theme must style the terminal log area");
+    assert.ok(html.includes("body.light-theme #terminalProgressWrap .terminal-progress-track"), "light theme must keep the terminal progress track visible");
+    assert.ok(html.includes("body.light-theme #terminalProgressBar"), "light theme must darken the terminal progress bar");
+    assert.ok(html.includes("body.light-theme .hover\\:bg-slate-800:hover") && html.includes("body.light-theme .hover\\:text-white:hover"), "light theme hover controls must stay readable");
+    assert.ok(html.includes("body.light-theme ::-webkit-scrollbar-track") && html.includes("body.light-theme ::selection"), "light theme needs readable scrollbars and selected log text");
+    assert.ok(html.includes("body.light-theme .text-amber-300") && html.includes("body.light-theme .bg-amber-500\\/20"), "light theme must keep amber cache tags distinct from red warnings");
     assert.ok(html.includes("body.light-theme .bg-slate-950\\/90"), "light theme must cover bg-slate-950/90");
     assert.ok(!html.includes('id="sportEmojiBox"') && !html.includes(">ALL</div>"), "ALL badge must be removed from the header title");
     assert.ok(!html.includes("&times;") && !html.includes("&#9776;"), "old symbol entities must be removed");

@@ -97,14 +97,17 @@
   const getBetBetterSports = () => Array.isArray(_host.BETBETTER_SPORTS) ? _host.BETBETTER_SPORTS : [];
   const SHORT_CACHE_TTL_MS = 30000;
   function resolveCacheTtlForUrl(url, fallbackTtlMs) {
+    const SU = root.StatsUtils || (typeof require === "function" ? require("./stats-utils.js") : null);
+    if (SU && typeof SU.resolveCacheTtlForUrl === "function") return SU.resolveCacheTtlForUrl(url, fallbackTtlMs, state.dataSettings, SHORT_CACHE_TTL_MS);
+    // Standalone fallback when stats-utils.js is not loaded in the sandbox.
     if (Number.isFinite(fallbackTtlMs) && fallbackTtlMs !== SHORT_CACHE_TTL_MS) return fallbackTtlMs;
     const u = String(url || "").toLowerCase();
-    const userTtlMin = Number(state.dataSettings?.cacheTtlMin);
-    const slowTtl = Number.isFinite(userTtlMin) && userTtlMin > 0 ? Math.min(1800000, userTtlMin * 60000) : 1800000;
-    if (u.includes("/injuries") || u.includes("/standings") || u.includes("/teams")) return slowTtl;
-    if (u.includes("/gamelog") || u.includes("/athlete") || u.includes("/roster")) return 600000;
-    if (u.includes("/odds") || u.includes("prizepicks") || u.includes("betbetter")) return 90000;
-    if (u.includes("/scoreboard") || u.includes("/summary")) return 25000;
+    const ttlMin = Number(state.dataSettings && state.dataSettings.cacheTtlMin);
+    const slowTtl = Number.isFinite(ttlMin) && ttlMin > 0 ? Math.min(1800000, ttlMin * 60000) : 1800000;
+    if (/\/injuries|\/standings|\/teams/.test(u)) return slowTtl;
+    if (/\/gamelog|\/athlete|\/roster/.test(u)) return 600000;
+    if (/\/odds|prizepicks|betbetter/.test(u)) return 90000;
+    if (/\/scoreboard|\/summary/.test(u)) return 25000;
     return fallbackTtlMs || SHORT_CACHE_TTL_MS;
   }
   const shortJsonCache = new Map();

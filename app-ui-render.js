@@ -124,7 +124,7 @@
     // Evaluate watchlist alerts and dispatch notifications on every dashboard render,
     // not only when the Intelligence tab is open.
     try { window.AppUiIntel?.syncWatchlistAlerts?.(); } catch (_) {}
-    const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    const hasNum = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
     const mlProbVal = (m) => {
       const pH = hasNum(m.mlHomeProb) ? Number(m.mlHomeProb) : (hasNum(m.mlRecProb) ? Number(m.mlRecProb) : null);
       const pA = hasNum(m.mlAwayProb) ? Number(m.mlAwayProb) : (hasNum(m.mlRecProb) ? 1 - Number(m.mlRecProb) : null);

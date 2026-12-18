@@ -54,16 +54,12 @@
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
-    const resolveQuantEngine = () => {
-      if (typeof window !== "undefined" && window && window.QuantEngine) return window.QuantEngine;
-      if (typeof globalThis !== "undefined" && globalThis.QuantEngine) return globalThis.QuantEngine;
+    const prewarmDixonColesModels = () => {
+      if (hydrateTools && typeof hydrateTools.prewarmDixonColesModels === "function") return hydrateTools.prewarmDixonColesModels();
+      const hydrate = (typeof globalThis !== "undefined" && globalThis.AppUiHydrate) || (typeof require === "function" ? require("./app-ui-hydrate.js") : null);
+      if (hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function") return hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores());
       return null;
     };
-    async function prewarmDixonColesModels() {
-      const qe = resolveQuantEngine();
-      if (!qe || typeof qe.refreshDixonColesModelsAsync !== "function") return null;
-      try { return await qe.refreshDixonColesModelsAsync(["soccer", "hockey"], scoresStore.getScores()); } catch (_) { return null; }
-    }
 
     async function evaluatePropsForRefresh() {
       if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();

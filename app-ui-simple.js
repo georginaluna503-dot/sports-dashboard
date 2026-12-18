@@ -20,7 +20,8 @@
     "body.simple-view #mobileBottomNav { grid-template-columns: repeat(4, minmax(0, 1fr)); }"
   ].join(" ");
 
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+  const _rc = () => (typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null);
+  const esc = (v) => _rc().escapeHtmlStrict(v);
   const num = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
   const pct = (v, d = 1) => (num(v) === null ? "—" : `${(num(v) * 100).toFixed(d)}%`);
   const signedPct = (v) => (num(v) === null ? "—" : `${num(v) >= 0 ? "+" : ""}${num(v).toFixed(1)}%`);
@@ -32,7 +33,7 @@
   const getState = () => {
     try { return (typeof window !== "undefined" && window.__QUANT_STATE__) || {}; } catch (_) { return {}; }
   };
-  const el = (id) => (typeof document !== "undefined" && document.getElementById ? document.getElementById(id) : null);
+  const el = (id) => _rc().getEl(id);
 
   function setText(id, text) {
     const node = el(id);

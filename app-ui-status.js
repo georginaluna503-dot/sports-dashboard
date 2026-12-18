@@ -88,7 +88,7 @@
       if (!newEntries.length) return;
       const frag = document.createDocumentFragment();
       for (const entry of newEntries) {
-        const cls = tagColors[entry.tag] || (entry.level === "warn" ? tagColors.WARN : "bg-slate-800 text-slate-300");
+        const cls = tagColors[entry.tag] || ((entry.level === "warn" || entry.level === "error") ? tagColors.WARN : "bg-slate-800 text-slate-300");
         const div = document.createElement("div");
         div.className = "break-words";
         div.innerHTML = `<span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>`;

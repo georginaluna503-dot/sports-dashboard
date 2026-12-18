@@ -17,6 +17,8 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(_GOLF, _PROPS) {
   "use strict";
+  const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
+    || (typeof require === "function" ? require("./engine-math.js") : null);
   // observed-market-integrity-v1
   const MI = typeof module === "object" && module.exports
     ? require("./market-integrity.js")
@@ -100,9 +102,10 @@
     state,
     toPointsShare
   } = ctx;
-  if (!_PROPS || typeof _PROPS.createPropEvaluation !== "function") {
+  if (!_PROPS || typeof _PROPS.createPropEvaluation !== "function" || typeof _PROPS.lookupLedgerAdjustment !== "function") {
     throw new Error("engine-evaluation.js requires engine-props.js before it");
   }
+  const lookupLedgerAdjustment = _PROPS.lookupLedgerAdjustment;
   if (!_GOLF || typeof _GOLF.createGolfEvaluation !== "function") {
     throw new Error("engine-evaluation.js requires engine-golf.js before it");
   }
@@ -130,21 +133,6 @@
     const existing = g && g.oddsConsensus;
     if (existing && Number.isFinite(Number(existing.consensusHomeProb)) && Number(existing.providerCount) >= 2 && (bookList.length === 0 || !canAggregate)) return existing;
     return null;
-  }
-
-  function lookupLedgerAdjustment(feedback, sport, marketCandidates) {
-    if (!feedback || typeof feedback.getHaircutFor !== "function") return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
-    const sp = String(sport || "all").toLowerCase();
-    const seen = new Set();
-    for (const raw of (marketCandidates || [])) {
-      if (raw === null || raw === undefined || raw === "") continue;
-      const c = String(raw).toLowerCase();
-      if (seen.has(c)) continue;
-      seen.add(c);
-      const adj = feedback.getHaircutFor(sp, c);
-      if (adj && adj.status && adj.status !== "default") return adj;
-    }
-    return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
   }
 
   function adjustKellyWithLedger(rawKellyPct, prob, odds, adj, posteriorSd = 0.035, marketProb = null) {
@@ -874,14 +862,6 @@
   let _matchupsEvalJob = null;
   let _matchupsEvalOnDone = null;
   let _matchupsEvalFailedKey = "";
-  function yieldMatchupEvaluation() {
-    return new Promise(resolve => {
-      // scheduler.yield() can resolve without yielding in some embedded Chromium
-      // builds. A clamped timer is a real macrotask yield and keeps the UI responsive.
-      if (typeof setTimeout === "function") { setTimeout(resolve, 0); return; }
-      resolve();
-    });
-  }
   function matchupNow() {
     return (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
   }
@@ -931,12 +911,12 @@
       for (let i = 0; i < active.length; i++) {
         evaluated[i] = evaluateSingleMatchup(active[i]);
         if (matchupNow() - sliceStart >= sliceBudgetMs) {
-          await yieldMatchupEvaluation();
+          await _MATH.yieldToMain();
           if (generation !== _matchupJobSeq) return;
           sliceStart = matchupNow();
         }
       }
-      await yieldMatchupEvaluation();
+      await _MATH.yieldToMain();
       if (generation !== _matchupJobSeq) return;
       const rows = await finalizeEvaluatedMatchupsAsync(evaluated);
       if (generation !== _matchupJobSeq) return;
@@ -973,12 +953,12 @@
       for (let i = 0; i < active.length; i++) {
         evaluated[i] = evaluateSingleMatchup(active[i]);
         if (active.length > threshold && matchupNow() - sliceStart >= sliceBudgetMs) {
-          await yieldMatchupEvaluation();
+          await _MATH.yieldToMain();
           if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
           sliceStart = matchupNow();
         }
       }
-      await yieldMatchupEvaluation();
+      await _MATH.yieldToMain();
       if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
       const rows = await finalizeEvaluatedMatchupsAsync(evaluated);
       if (generation !== _matchupJobSeq) return _matchupsEvalCache.rows || [];
