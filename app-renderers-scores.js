@@ -104,7 +104,7 @@
             </span>
           </td>
           <td class="px-3 py-3 text-right text-indigo-300">${g.homeSpread !== null && g.homeSpread !== undefined ? fmtSpread(g.homeSpread) : "—"}</td>
-          <td class="px-4 py-3 text-right text-amber-300">${g.overUnder ?? "—"}</td>
+          <td class="px-4 py-3 text-right text-amber-300">${g.overUnder !== null && g.overUnder !== undefined && g.overUnder !== "" ? escapeHtml(String(g.overUnder)) : "—"}</td>
         </tr>`;
     }).join("");
       }
@@ -145,7 +145,7 @@
             <td class="px-3 py-3 text-right text-sky-300"><div>${fmtOdds(g.awayMl)}</div>${pAway ? `<div class="text-[10px] text-slate-400">${pAway} Win</div>` : ""}</td>
             <td class="px-3 py-3 text-right text-sky-300"><div>${fmtOdds(g.homeMl)}</div>${pHome ? `<div class="text-[10px] text-slate-400">${pHome} Win</div>` : ""}</td>
             <td class="px-3 py-3 text-right text-indigo-300">${g.homeSpread !== null && g.homeSpread !== undefined ? fmtSpread(g.homeSpread) : "—"}</td>
-            <td class="px-4 py-3 text-right text-amber-300">${g.overUnder ?? "—"}</td>
+            <td class="px-4 py-3 text-right text-amber-300">${g.overUnder !== null && g.overUnder !== undefined && g.overUnder !== "" ? escapeHtml(String(g.overUnder)) : "—"}</td>
           </tr>`;
       }).join("") : `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">No upcoming games starting within the next 3 hours.</td></tr>`;
     }
@@ -230,7 +230,7 @@
                 </div>
                 <div class="mt-2 flex items-center justify-between text-[10px] text-slate-400">
                   <span class="truncate">${escapeHtml(g.status || "")}</span>
-                  <span>${g.overUnder ? `O/U ${g.overUnder}` : (g.homeSpread ? `Spr ${g.homeSpread}` : "")}</span>
+                  <span>${g.overUnder ? escapeHtml(`O/U ${g.overUnder}`) : (g.homeSpread ? escapeHtml(`Spr ${g.homeSpread}`) : "")}</span>
                 </div>
               </div>`;
           }).join("")}
@@ -583,7 +583,7 @@
           <td class="px-3 py-2.5 text-right font-semibold text-sky-300">${escapeHtml(r.home)} ${fmtOdds(r.homeMl)}</td>
           <td class="px-3 py-2.5 text-right font-semibold text-indigo-300">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.home)} ${fmtSpread(r.spread)} (${fmtOdds(r.homeSpreadOdds)})` : "—"}</td>
           <td class="px-3 py-2.5 text-right font-semibold text-indigo-300">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.away)} ${fmtSpread(-r.spread)} (${fmtOdds(r.awaySpreadOdds)})` : "—"}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-emerald-300">${r.overUnder ?? "—"}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-emerald-300">${r.overUnder !== null && r.overUnder !== undefined && r.overUnder !== "" ? escapeHtml(String(r.overUnder)) : "—"}</td>
           <td class="px-4 py-2.5 text-right text-[11px] text-slate-400">${escapeHtml(r.apiSource)}</td>
         </tr>
       `).join("");

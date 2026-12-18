@@ -474,20 +474,27 @@ describe("QuantEngine Regression Suite", () => {
     assert.notEqual(a.overProb, b.overProb);
   });
 
-  it("P0-3: returns null for missing odds and sets ev/edge to null when one side lacks a price", () => {
+  it("P0-3: returns null for missing odds and prices only the available side when one side lacks a price", () => {
     const { QE } = loadQuantEngine();
     assert.equal(QE.impliedProb(null), null);
     assert.equal(QE.decimalFromAmerican(null), null);
     QE.recordPlayerStatSample({ player: "Test Player", sport: "basketball", league: "NBA", marketKey: "Points", value: 26, sampleKey: "g1" });
     QE.recordPlayerStatSample({ player: "Test Player", sport: "basketball", league: "NBA", marketKey: "Points", value: 28, sampleKey: "g2" });
-    const out = QE.buildEvaluatedProps([{
+    const [oneSide] = QE.buildEvaluatedProps([{
       id: "p_one_side", player: "Test Player", team: "BOS", sport: "basketball", league: "NBA",
       market: "Points", line: 24.5, overOdds: -110, underOdds: null, sportsbook: "TestBook"
     }]);
-    assert.equal(out[0].evPct, null);
-    assert.equal(out[0].propKelly, 0);
-    assert.equal(out[0].edgePct, null);
-    assert.equal(out[0].playRec, "NO PRICE");
+    assert.equal(oneSide.underOdds, null, "missing under price must stay null");
+    assert.notEqual(oneSide.playRec, "NO PRICE", "available over side must still be priced");
+    assert.ok(oneSide.breakEvenProb > 0.51 && oneSide.breakEvenProb < 0.54);
+    const [noPrice] = QE.buildEvaluatedProps([{
+      id: "p_no_side", player: "Test Player", team: "BOS", sport: "basketball", league: "NBA",
+      market: "Points", line: 24.5, overOdds: null, underOdds: null, sportsbook: "TestBook"
+    }]);
+    assert.equal(noPrice.evPct, null);
+    assert.equal(noPrice.propKelly, 0);
+    assert.equal(noPrice.edgePct, null);
+    assert.equal(noPrice.playRec, "NO PRICE");
   });
 
   it("keeps missing ESPN spread prices null instead of fabricating -110", async () => {
@@ -739,10 +746,14 @@ describe("QuantEngine Regression Suite", () => {
     });
     QE.recordPlayerStatSample({ player: "Nikola Jokic", sport: "basketball", league: "NBA", marketKey: "Points", value: 30, sampleKey: "g1" });
     QE.recordPlayerStatSample({ player: "Nikola Jokic", sport: "basketball", league: "NBA", marketKey: "Points", value: 27, sampleKey: "g2" });
-    const out = QE.buildEvaluatedProps(state.props);
-    assert.equal(out.length, 2);
-    assert.equal(out[0].evPct, null);
-    assert.equal(out[0].playRec, "NO PRICE");
+    const out = QE.buildEvaluatedProps([
+      ...state.props,
+      { id: "pp-two", sportsbook: "PrizePicks", player: "Nikola Jokic", team: "Denver Nuggets", matchup: "DEN @ LAL", sport: "basketball", league: "NBA", market: "Points", line: 28.5, overOdds: -110, underOdds: -110 }
+    ]);
+    assert.equal(out.length, 3);
+    assert.equal(out[1].playRec, "NO PRICE", "a prop with no prices stays unpriced");
+    const ppTwo = out.find(p => p.id === "pp-two");
+    assert.ok(Math.abs(ppTwo.nvOver - 0.5) < 1e-6, "one-sided sharp prop must not seed sharpAnchorMap");
   });
 
   it("uses EMPIRICAL_SHRINKAGE in simulateCorrelatedPropsCopula when shared keyed game logs exist", () => {

@@ -149,8 +149,30 @@
     };
   }
 
-  function summarizeLedger(ledger) {
+  function ledgerSettlementTimeMs(row) {
+    if (!row || typeof row !== "object") return null;
+    for (const raw of [row.outcomeAvailableAt, row.settledAt, row.settledAtMs, row.resolvedAt, row.updatedAt, row.capturedAt, row.createdAt]) {
+      const ms = parseTimestampMs(raw);
+      if (ms !== null) return ms;
+    }
+    return null;
+  }
+
+  /** Drawdown follows the order outcomes became available, not array order. */
+  function orderLedgerForDrawdown(ledger) {
     const rows = Array.isArray(ledger) ? ledger : [];
+    return rows
+      .map((row, index) => ({ row, index, ts: ledgerSettlementTimeMs(row) }))
+      .sort((a, b) => {
+        const at = a.ts === null ? Infinity : a.ts;
+        const bt = b.ts === null ? Infinity : b.ts;
+        return at === bt ? a.index - b.index : at - bt;
+      })
+      .map(x => x.row);
+  }
+
+  function summarizeLedger(ledger) {
+    const rows = orderLedgerForDrawdown(ledger);
     const buckets = {
       openExposurePct: 0,
       sameGame: new Map(),

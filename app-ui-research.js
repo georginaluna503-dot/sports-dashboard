@@ -183,7 +183,14 @@
     const archiveAction = paramsMismatch
       ? '<button type="button" id="btnForwardStartNew" onclick="window.AppUiResearch.startNewLog()" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">Archive log and start new log</button>'
       : '';
-    const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(new Date(r.predictionAt).toISOString().replace("T", " ").slice(0, 16))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(new Date(r.kickoffAt).toISOString().slice(0, 16).replace("T", " "))}</td></tr>`).join("");
+    const fmtUtc = (value) => {
+      const ms = Number(value);
+      if (!Number.isFinite(ms)) return "invalid time";
+      const d = new Date(ms);
+      if (!Number.isFinite(d.getTime())) return "invalid time";
+      try { return d.toISOString().slice(0, 16).replace("T", " "); } catch (_) { return "invalid time"; }
+    };
+    const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(fmtUtc(r.predictionAt))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(fmtUtc(r.kickoffAt))}</td></tr>`).join("");
     const flatRoiTxt = flat.roiPct === null || flat.roiPct === undefined ? "—" : `${flat.roiPct >= 0 ? "+" : ""}${num(flat.roiPct, 2)}%`;
     const flatProfitTxt = flat.profitUnits === null || flat.profitUnits === undefined ? "—" : `${flat.profitUnits >= 0 ? "+" : ""}${num(flat.profitUnits, 2)}u`;
     const clvTxt = clv.n > 0
@@ -215,6 +222,8 @@
     const cal = typeof QE.getActiveCalibrationParams === "function" ? (QE.getActiveCalibrationParams() || {}) : {};
     const params = FTmod.freezeParams({
       ...(state.settings || {}),
+      sportsbook: (state.filters && state.filters.sportsbook) || "ALL",
+      mcTrials: state.dataSettings && state.dataSettings.mcTrials,
       engineVersion: QE.version || "1.0",
       calibrationTemp: cal.temp,
       calibrationBias: cal.bias
@@ -249,7 +258,7 @@
     }
     const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
     if (!avail.length) { renderForwardBox(); return 0; }
-    if (log && FTmod.verifyLog && !FTmod.verifyLog(log).chainValid) { renderForwardBox(); return 0; }
+    if (log && FTmod.verifyLog && !FTmod.verifyLog(log).valid) { renderForwardBox(); return 0; }
     const currentParams = currentFreezeParams(state, FTmod);
     // A changed build or changed settings pause capture until the user
     // explicitly archives the old frozen log and starts a new one.

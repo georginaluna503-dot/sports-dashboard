@@ -268,7 +268,7 @@
 
   const eventsIo = window.AppUiEventsIo.createIoBindings(wire({
     BETBETTER_LEAGUES, cacheStore, dedupePropsList, downloadJsonFile, evaluateAllProps,
-    extractBetBetterArray, logTerminal, mergeImportedGamesIntoScores, parseBetBetterProps, propsStore,
+    extractBetBetterArray, logTerminal, mergeImportedGamesIntoScores, mergeKnownSettings: window.AppUiActions.mergeKnownSettings, parseBetBetterProps, propsStore,
     refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge, runEspnCalibration,
     runEspnWalkForwardBacktest, saveDataCache, scoresStore, state, syncDataSettingsForm
   }));

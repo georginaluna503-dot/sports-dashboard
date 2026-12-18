@@ -231,9 +231,9 @@
       se: ci.se === null ? null : Number(ci.se.toFixed(6)),
       low: low === null ? null : Number(low.toFixed(6)),
       high: high === null ? null : Number(high.toFixed(6)),
-      ci95: ci.halfWidth === null ? [null, null] : [
-        Number((ci.mean - 1.959963984540054 * ci.se).toFixed(6)),
-        Number((ci.mean + 1.959963984540054 * ci.se).toFixed(6))
+      ci95: low === null || high === null ? [null, null] : [
+        Number(low.toFixed(6)),
+        Number(high.toFixed(6))
       ],
       tStat: z === null ? null : Number(z.toFixed(4)),
       pValue,

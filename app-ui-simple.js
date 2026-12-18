@@ -42,13 +42,13 @@
 
   function quoteFreshness(row) {
     const mins = num(row && row.quoteAgeMin);
-    if (mins !== null) return { known: true, mins, text: `${mins < 1 ? "<1" : Math.round(mins)} min` };
+    if (mins !== null) return { known: true, mins, text: mins < 0 ? "future" : `${mins < 1 ? "<1" : Math.round(mins)} min` };
     const rawAt = row ? (row.sourceQuoteAt !== undefined && row.sourceQuoteAt !== null ? row.sourceQuoteAt : row.quoteUpdatedAt) : null;
     const at = num(rawAt);
     if (at === null || at <= 0) return { known: false, mins: null, text: "n/a" };
     const ms = at < 1e12 ? at * 1000 : at;
-    const ageMin = Math.max(0, (Date.now() - ms) / 60000);
-    return { known: true, mins: ageMin, text: `${ageMin < 1 ? "<1" : Math.round(ageMin)} min` };
+    const ageMin = (Date.now() - ms) / 60000;
+    return { known: true, mins: ageMin, text: ageMin < 0 ? "future" : `${ageMin < 1 ? "<1" : Math.round(ageMin)} min` };
   }
 
   function quoteAge(row) {
@@ -63,6 +63,7 @@
   function quoteWarning(row) {
     const q = quoteFreshness(row);
     if (!q.known) return { text: "NO QUOTE AGE", tone: "warn", blocked: true };
+    if (q.mins < 0) return { text: "FUTURE QUOTE", tone: "warn", blocked: true };
     if (q.mins > 2) return { text: "STALE QUOTE", tone: "warn", blocked: true };
     return null;
   }

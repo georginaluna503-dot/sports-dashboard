@@ -101,6 +101,8 @@
       });
     ["marketsTableBody", "topProbableMoneylinesBody", "topProbableSpreadsBody", "espnOddsTableBody", "calendarGridContainer", "matchRecapContainer"].forEach(cid => {
         document.getElementById(cid)?.addEventListener("click", e => {
+          // LedgerController owns the + Log buttons; do not also open a modal.
+          if (e.target.closest(".btn-log-market")) return;
           const whyMarket = e.target.closest(".btn-explain-market");
           if (whyMarket && whyMarket.dataset.explainGameId) {
             e.stopPropagation();
@@ -145,6 +147,8 @@
       });
 
       document.getElementById("propsTableBody").addEventListener("click", async e => {
+        // LedgerController owns the + Log buttons; do not also open a modal.
+        if (e.target.closest(".btn-log-prop")) return;
         const whyProp = e.target.closest(".btn-explain-prop");
         if (whyProp && whyProp.dataset.explainPropId) {
           e.stopPropagation();

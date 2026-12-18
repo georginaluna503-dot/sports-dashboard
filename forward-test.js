@@ -78,7 +78,8 @@
   }
 
   function freezeParams(input = {}) {
-    const s = input && typeof input === "object" ? (input.settings && typeof input.settings === "object" ? input.settings : input) : {};
+    const rawInput = input && typeof input === "object" ? input : {};
+    const s = rawInput.settings && typeof rawInput.settings === "object" ? rawInput.settings : rawInput;
     const params = {};
     const bbWeight = SU.finite(s.bbWeight);
     const minEdge = SU.finite(s.minEdge);
@@ -86,6 +87,10 @@
     if (bbWeight !== null) params.bbWeight = bbWeight;
     if (minEdge !== null) params.minEdge = minEdge;
     if (kellyMult !== null) params.kellyMult = kellyMult;
+    const mcTrials = SU.finite(s.mcTrials ?? rawInput.dataSettings?.mcTrials);
+    if (mcTrials !== null) params.mcTrials = mcTrials;
+    const sportsbookRaw = s.sportsbook ?? rawInput.filters?.sportsbook;
+    if (sportsbookRaw !== undefined && sportsbookRaw !== null && String(sportsbookRaw).trim() !== "") params.sportsbook = String(sportsbookRaw).trim();
     if (s.engineVersion !== undefined) params.engineVersion = String(s.engineVersion);
     if (s.calibrationTemp !== undefined && SU.finite(s.calibrationTemp) !== null) params.calibrationTemp = Number(s.calibrationTemp);
     if (s.calibrationBias !== undefined && SU.finite(s.calibrationBias) !== null) params.calibrationBias = Number(s.calibrationBias);

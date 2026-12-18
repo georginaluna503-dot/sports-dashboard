@@ -112,9 +112,10 @@
           if (!g) return false;
           if (sportCat !== "all" && g.sport !== sportCat) return true;
           if (leagueFilter !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
-          // A partial scoreboard refresh must not drop cached upcoming/live games
-          // from a league whose request failed.
-          return !isGameConcluded(g) && gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
+          // Keep concluded rows (imports/archives); fresh copies win in dedupeGamesList.
+          if (isGameConcluded(g)) return true;
+          // Keep cached upcoming/live rows from leagues whose request failed.
+          return gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
         });
         scoresStore.setScores(dedupeGamesList([...fetchedGames, ...preserved]));
       };

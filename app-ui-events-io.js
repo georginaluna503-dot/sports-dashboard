@@ -25,6 +25,7 @@
       extractBetBetterArray,
       logTerminal,
       mergeImportedGamesIntoScores,
+      mergeKnownSettings,
       parseBetBetterProps,
       propsStore,
       refreshAllTrackedPlayers,
@@ -169,14 +170,14 @@
             if (!integrity || !integrity.ok) throw new Error((integrity && integrity.error) || "Backup integrity check failed.");
           }
           if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-            Object.assign(state.dataSettings, (({ sbrProxyToken, ...rest }) => rest)(parsed.dataSettings));
+            mergeKnownSettings(state.dataSettings, parsed.dataSettings, ["sbrProxyToken"]);
             syncDataSettingsForm();
           }
           const importedSettings = (parsed.settings && typeof parsed.settings === "object")
             ? parsed.settings
             : (parsed.modelParams && typeof parsed.modelParams === "object" ? parsed.modelParams : null);
           if (importedSettings) {
-            Object.assign(state.settings, importedSettings);
+            mergeKnownSettings(state.settings, importedSettings);
           }
           const importedSnaps = (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object")
             ? parsed.pregameSnapshots

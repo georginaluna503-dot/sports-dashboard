@@ -82,6 +82,17 @@
     state
   } = ctx;
 
+  function propGameIdentity(p) {
+    if (!p) return "";
+    const explicit = p.gameId || p.matchup || p.game;
+    if (explicit) return String(explicit);
+    return `${p.team || ""}|${p.startTimestamp || p.dateIso || p.date || ""}`;
+  }
+
+  function propLineIdentity(p, line) {
+    return `${propGameIdentity(p)}|${canonicalPlayerKey(p && p.player)}|${normalizePlayerStatKey(p && p.market, p && p.sport)}|${Number(line)}`;
+  }
+
   function getPropPeriodScale(marketName = "") {
     const m = String(marketName || "");
     if (/(?:^|[\s\-–—(])(?:1st|2nd|3rd|4th|first|second|third|fourth)\s+quarter\b|\b[1-4]q\b/i.test(m)) return 0.25;
@@ -150,7 +161,7 @@
     const propBookCounts = new Map();
     for (const rp of rawProps) {
       if (!rp || !rp.player || !Number.isFinite(Number(rp.line))) continue;
-      const bKey = `${canonicalPlayerKey(rp.player)}|${normalizePlayerStatKey(rp.market, rp.sport)}|${Number(rp.line)}`;
+      const bKey = propLineIdentity(rp, rp.line);
       if (!propBookCounts.has(bKey)) propBookCounts.set(bKey, new Set());
       propBookCounts.get(bKey).add(String(rp.sportsbook || rp.source || "Unknown"));
     }
@@ -163,7 +174,7 @@
       const hasO = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
       const hasU = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
       if (!hasO || !hasU) continue;
-      const k = `${canonicalPlayerKey(p.player)}|${normalizePlayerStatKey(p.market, p.sport)}|${Number(p.line)}`;
+      const k = propLineIdentity(p, p.line);
       const cur = sharpAnchorMap.get(k);
       if (!cur || rank < cur.rank) {
         const [pwr] = noVigTwoWay(p.overOdds, p.underOdds);
@@ -265,17 +276,22 @@
     const isDoubtful = injNorm ? injNorm.tier === "DOUBTFUL" : injCode === "doubtful";
     const isQuestionable = injNorm ? injNorm.tier === "QUESTIONABLE" : /^(questionable|game_time_decision|day_to_day)$/.test(injCode);
     const injMult = isOut ? 0.0 : (isDoubtful ? 0.93 : (isQuestionable ? 0.975 : 1.0));
-    const propBookCount = (env.propBookCounts.get(`${pk}|${normalizePlayerStatKey(p.market, p.sport)}|${line}`)?.size) || 1;
-    const oddsTs = Number(p.quoteTs || p.oddsUpdatedAt || 0) || 0;
-    const quoteAgeMin = oddsTs > 0 ? Math.max(0, Math.round((Date.now() - oddsTs) / 60000)) : null;
+    const propBookCount = (env.propBookCounts.get(propLineIdentity(p, line))?.size) || 1;
+    let oddsTs = Number(p.quoteTs || p.oddsUpdatedAt || p.sourceQuoteAt || 0) || 0;
+    if (oddsTs > 0 && oddsTs < 1e12) oddsTs *= 1000;
+    const quoteAgeExactMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
+    const quoteAgeMin = quoteAgeExactMin === null ? null : Math.round(quoteAgeExactMin);
     const sourceRaw = String(p.sportsbook || p.source || "ESPN BET");
     const dataSourceLabel = sourceRaw === "BetBetter"
       ? (p.importedBb ? "BetBetter (imported JSON)" : "BetBetter (public feed)")
       : (sourceRaw === "PrizePicks" ? (p.importedPp ? "PrizePicks (imported JSON)" : "PrizePicks (public/import feed)") : `${sourceRaw} (public feed)`);
     const weakSingleBook = propBookCount < 2;
-    const weakStaleQuote = quoteAgeMin !== null && quoteAgeMin > 30;
+    const weakStaleQuote = quoteAgeExactMin === null || quoteAgeExactMin > 2 || quoteAgeExactMin < 0;
     const evQuality = isOut ? "OUT" : (weakSingleBook ? "WEAK_SINGLE_BOOK" : (weakStaleQuote ? "WEAK_STALE_QUOTE" : "OK"));
-    const evQualityLabel = isOut ? "OUT" : (weakSingleBook ? `WEAK: ${propBookCount} book${propBookCount === 1 ? "" : "s"}` : (weakStaleQuote ? `WEAK: quote ${quoteAgeMin} min old` : "OK"));
+    const quoteQualityLabel = quoteAgeExactMin === null
+      ? "WEAK: quote age unknown"
+      : (quoteAgeExactMin < 0 ? "WEAK: quote time in future" : (weakStaleQuote ? `WEAK: quote ${quoteAgeMin} min old` : "OK"));
+    const evQualityLabel = isOut ? "OUT" : (weakSingleBook ? `WEAK: ${propBookCount} book${propBookCount === 1 ? "" : "s"}` : quoteQualityLabel);
     let teammateUse = { usageBoostPct: 0, scratchedTeammates: 0 };
     const usageShock = (!isOut && teamInj.outCount > 0)
       ? computeInjuryUsageShock(pk, canonicalTeamKey(resolvedTeam || ""), p.market, p.sport, env.outByTeam, true)
@@ -413,9 +429,10 @@
     // to PASS. Skip the expensive MC/MCMC ensemble when it cannot affect a decision.
     const hasOverOdds = hasValidPropPrice(p.overOdds);
     const hasUnderOdds = hasValidPropPrice(p.underOdds);
-    const hasBothOdds = hasOverOdds && hasUnderOdds;
-    const overOnlyMarket = String(p.allowedWagerTypes || "").toLowerCase() === "over";
-    const canPriceProp = hasBothOdds || (overOnlyMarket && hasOverOdds);
+    const wagerTypes = String(p.allowedWagerTypes || "").toLowerCase();
+    const overAllowed = wagerTypes !== "under";
+    const underAllowed = wagerTypes !== "over";
+    const canPriceProp = (hasOverOdds && overAllowed) || (hasUnderOdds && underAllowed);
     const skipEnsemble = row.isOut || !canPriceProp;
     const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
     const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
@@ -458,7 +475,7 @@
       const [shinOver] = shinNoVig([p.overOdds, p.underOdds]);
       ownNvOver = 0.5 * (pwrOver + shinOver);
     }
-    const sharpRef = sharpAnchorMap.get(`${canonicalPlayerKey(p.player)}|${normalizePlayerStatKey(p.market, p.sport)}|${row.line}`);
+    const sharpRef = sharpAnchorMap.get(propLineIdentity(p, row.line));
     const nvOver = (sharpRef && (p.sportsbook === "PrizePicks" || !hasBothOdds)) ? sharpRef.nvOver : ownNvOver;
     const blendedOver = (model.hasBbProb && !row.hasProfile && !p.hasBookOdds) ? model.rawEnsembleOver : blendLogitProbability(nvOver, model.rawEnsembleOver, state.settings.bbWeight);
     const blendedUnder = clampProb(1 - blendedOver);
@@ -473,18 +490,20 @@
     const minProbTh = (Number.isFinite(Number(state.dataSettings?.minWinProbPct)) ? Number(state.dataSettings.minWinProbPct) : 52.5) / 100;
     const strongHitTh = Number.isFinite(Number(state.dataSettings?.strongHitRatePct)) ? Number(state.dataSettings.strongHitRatePct) : 60;
 
-    const overOnly = String(p.allowedWagerTypes || "").toLowerCase() === "over";
-    const canPrice = hasBothOdds || (overOnly && hasOverOdds);
-    const evOverRaw = (hasBothOdds || (overOnly && hasOverOdds)) ? expectedValue(blendedOver, p.overOdds) : null;
-    const evUnderRaw = (!overOnly && hasBothOdds) ? expectedValue(blendedUnder, p.underOdds) : null;
+    const wagerTypes = String(p.allowedWagerTypes || "").toLowerCase();
+    const overAllowed = wagerTypes !== "under" && hasOverOdds;
+    const underAllowed = wagerTypes !== "over" && hasUnderOdds;
+    const canPrice = overAllowed || underAllowed;
+    const evOverRaw = overAllowed ? expectedValue(blendedOver, p.overOdds) : null;
+    const evUnderRaw = underAllowed ? expectedValue(blendedUnder, p.underOdds) : null;
     const evOver = Number.isFinite(evOverRaw) ? evOverRaw * 100 : null;
     const evUnder = Number.isFinite(evUnderRaw) ? evUnderRaw * 100 : null;
 
-    const bestSideByEv = hasBothOdds
-      ? ((overOnly || (evOver ?? -999) >= (evUnder ?? -999)) ? "OVER" : "UNDER")
-      : (overOnly || blendedOver >= 0.5 ? "OVER" : "UNDER");
+    const bestSideByEv = (overAllowed && underAllowed)
+      ? ((evOver ?? -999) >= (evUnder ?? -999) ? "OVER" : "UNDER")
+      : (underAllowed ? "UNDER" : "OVER");
     const bestSideProb = bestSideByEv === "OVER" ? blendedOver : blendedUnder;
-    const bestSideOdds = bestSideByEv === "OVER" ? (hasOverOdds ? Number(p.overOdds) : null) : (hasUnderOdds ? Number(p.underOdds) : null);
+    const bestSideOdds = bestSideByEv === "OVER" ? (overAllowed ? Number(p.overOdds) : null) : (underAllowed ? Number(p.underOdds) : null);
     const hasChosenPrice = hasValidPropPrice(bestSideOdds);
     const bestSideEv = (canPrice && hasChosenPrice) ? (bestSideByEv === "OVER" ? evOver : evUnder) : null;
     const bestSideImp = impliedProb(hasChosenPrice ? bestSideOdds : null);
@@ -564,7 +583,7 @@
     const resolvedStartTs = row.resolvedStartTs || (Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx));
     const hasModelData = !missingModelData;
     return {
-      ...pWithTeam, missingModelData, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
+      ...pWithTeam, missingModelData, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
       hasModelProjection: Boolean(row.hasProfile || hasExternalProjection),
       projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
@@ -599,7 +618,7 @@
     // Cross-book line shopping deltas (same player + market + line across books)
     const bookGroups = new Map();
     for (const p of evaluated) {
-      const k = `${canonicalPlayerKey(p.player)}|${String(p.market || "").toUpperCase()}|${p.line}`;
+      const k = `${propGameIdentity(p)}|${canonicalPlayerKey(p.player)}|${String(p.market || "").toUpperCase()}|${p.line}`;
       if (!bookGroups.has(k)) bookGroups.set(k, []);
       bookGroups.get(k).push(p);
     }

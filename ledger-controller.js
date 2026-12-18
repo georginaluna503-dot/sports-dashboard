@@ -344,15 +344,21 @@
       const raw = b.stakeUnits;
       return raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : 1;
     };
-    const scoreById = new Map((state.scores || []).map(g => [String(g.id), g]));
+    const scoreById = new Map();
+    for (const g of (state.scores || [])) {
+      if (!g) continue;
+      if (g.id !== undefined && g.id !== null) scoreById.set(String(g.id), g);
+      if (g.espnEventId !== undefined && g.espnEventId !== null) scoreById.set(String(g.espnEventId), g);
+    }
     const plans = [];
     for (const b of state.betLedger) {
       if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
       if (b.odds === null || b.odds === undefined || b.odds === "" ||
           !Number.isFinite(Number(b.odds)) || Math.abs(Number(b.odds)) < 100)
         continue;
-      if (b.type === "MARKET" && b.gameId) {
-        const g = scoreById.get(String(b.gameId));
+      if (b.type === "MARKET" && (b.gameId || b.espnEventId)) {
+        const g = (b.gameId ? scoreById.get(String(b.gameId)) : null) ||
+          (b.espnEventId ? scoreById.get(String(b.espnEventId)) : null);
         if (!g || !isGameConcluded(g) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore))) continue;
         const hs = Number(g.homeScore), as = Number(g.awayScore);
         const side = String(b.side || "").toUpperCase();
@@ -385,13 +391,14 @@
           plans.push({ bet: b, patch });
         }
       } else if (b.type === "PROP" && b.player && b.market && Number.isFinite(Number(b.line))) {
-        const g = b.gameId ? scoreById.get(String(b.gameId)) : null;
+        const g = (b.gameId ? scoreById.get(String(b.gameId)) : null) ||
+          (b.espnEventId ? scoreById.get(String(b.espnEventId)) : null);
         if (g && !isGameConcluded(g)) continue;
         const pkBare = canonicalPlayerKey(b.player);
         const pKey = `${String(b.sport || "basketball").toLowerCase()}|${pkBare}`;
         const pStat = ratingStore.playerStats.get(pKey) || ratingStore.playerStats.get(pkBare);
         const mktNorm = canonicalPropMarketKey(b.market);
-        const evId = String(g?.espnEventId || b.gameId || "");
+        const evId = String(b.espnEventId || g?.espnEventId || g?.id || b.gameId || "");
         const stObj = pStat?.stats?.[mktNorm] || Object.entries(pStat?.stats || {}).find(([k]) => canonicalPropMarketKey(k) === mktNorm)?.[1];
         const kvVal = (evId && stObj?.keyedVals && Object.prototype.hasOwnProperty.call(stObj.keyedVals, evId)) ? stObj.keyedVals[evId] : undefined;
         const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
@@ -624,6 +631,9 @@
         return;
       }
       let stake = Number(p.propKelly);
+      const rawQuoteAt = [p.sourceQuoteAt, p.quoteTs, p.oddsUpdatedAt]
+        .find(v => v !== null && v !== undefined && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v)) && Number(v) > 0);
+      const sourceQuoteAt = rawQuoteAt === undefined ? null : (Number(rawQuoteAt) < 1e12 ? Number(rawQuoteAt) * 1000 : Number(rawQuoteAt));
       state.betLedger = state.betLedger || [];
       const ledgerEntry = {
         id: `led-prop-${pid}-${Date.now()}`,
@@ -631,7 +641,8 @@
         type: "PROP",
         sport: p.sport,
         league: p.league,
-        gameId: p.gameId || "",
+        gameId: p.resolvedGameId || p.gameId || "",
+        espnEventId: p.espnEventId || p.resolvedEspnEventId || null,
         player: p.player || "",
         market: p.market || "",
         matchup: p.matchup || "",
@@ -640,7 +651,7 @@
         line: p.line,
         lineDisplay: p.lineDisplay ?? null,
         odds,
-        sourceQuoteAt: Number(p.sourceQuoteAt),
+        sourceQuoteAt,
         fairOdds: p.fairOdds ?? null,
         missingModelData: p.missingModelData === true,
         modelProb: (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? Number(Number(p.chosenProb).toFixed(4)) : null,

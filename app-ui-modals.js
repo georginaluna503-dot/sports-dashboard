@@ -161,7 +161,7 @@
           ${books.map(b => {
             const hasPair = Number.isFinite(Number(b.awayMl)) && Number(b.awayMl) !== 0 && Number.isFinite(Number(b.homeMl)) && Number(b.homeMl) !== 0;
             const [bNvA, bNvH] = hasPair ? noVigTwoWay(b.awayMl, b.homeMl) : [null, null];
-            return `<tr><td class="py-2 font-semibold text-white">${escapeHtml(b.providerName)}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.awayMl)}${bNvA !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvA * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.homeMl)}${bNvH !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvH * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-indigo-300">${fmtSpread(b.spread)} (${fmtOdds(b.homeSpreadOdds)})</td><td class="py-2 text-right text-emerald-300">${b.overUnder ?? "—"}</td></tr>`;
+            return `<tr><td class="py-2 font-semibold text-white">${escapeHtml(b.providerName)}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.awayMl)}${bNvA !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvA * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-sky-300">${fmtOdds(b.homeMl)}${bNvH !== null ? ` <span class="text-[10px] text-slate-400">(${(bNvH * 100).toFixed(1)}%)</span>` : ""}</td><td class="py-2 text-right text-indigo-300">${fmtSpread(b.spread)} (${fmtOdds(b.homeSpreadOdds)})</td><td class="py-2 text-right text-emerald-300">${b.overUnder !== null && b.overUnder !== undefined && b.overUnder !== "" ? escapeHtml(String(b.overUnder)) : "—"}</td></tr>`;
           }).join("")}
         </tbody>
       </table>`;

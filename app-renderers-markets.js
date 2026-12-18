@@ -308,6 +308,8 @@
     const btnPrev = document.getElementById("btnPropsPrev");
     const btnNext = document.getElementById("btnPropsNext");
 
+    // Keep the simple view in sync even when filters leave zero rows.
+    state._lastFilteredProps = rows;
     if (!rows.length) {
       if (pageInfo) pageInfo.textContent = "";
       if (showingText) showingText.textContent = "Showing 0 of 0";
@@ -321,7 +323,6 @@
       return;
     }
 
-    state._lastFilteredProps = rows;
     const scrollWrap = document.getElementById("propsVirtualScrollWrap");
     const ROW_H = 74;
     const OVERSCAN = 10;

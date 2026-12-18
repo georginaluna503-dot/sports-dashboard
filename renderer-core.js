@@ -239,6 +239,29 @@
     drawdownHaltPct: 20
   });
 
+  function settlementTimeMs(row) {
+    if (!row || typeof row !== "object") return null;
+    for (const raw of [row.outcomeAvailableAt, row.settledAt, row.settledAtMs, row.resolvedAt, row.updatedAt, row.capturedAt, row.createdAt]) {
+      if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") continue;
+      let ms = typeof raw === "number" ? raw : (/^\d{10,13}$/.test(String(raw).trim()) ? Number(raw) : Date.parse(String(raw)));
+      if (!Number.isFinite(ms) || ms <= 0) continue;
+      if (ms < 1e12) ms *= 1000;
+      return ms;
+    }
+    return null;
+  }
+
+  function orderLedgerForDrawdown(ledger) {
+    return ledger
+      .map((row, index) => ({ row, index, ts: settlementTimeMs(row) }))
+      .sort((a, b) => {
+        const at = a.ts === null ? Infinity : a.ts;
+        const bt = b.ts === null ? Infinity : b.ts;
+        return at === bt ? a.index - b.index : at - bt;
+      })
+      .map(x => x.row);
+  }
+
   function getPortfolioRiskView(btOverride = null) {
     const state = getState() || {};
     const qe = getQE() || {};
@@ -314,7 +337,7 @@
     const maxBookPct = maxOf(bucketRows.book);
     const maxMarketPct = maxOf(bucketRows.market);
     let realized = 0, peak = 100, maxDd = 0, currentDd = 0, settledCount = 0;
-    for (const b of ledger) {
+    for (const b of orderLedgerForDrawdown(ledger)) {
       const st = String((b && b.status) || "").toUpperCase();
       if (st !== "WIN" && st !== "LOSS" && st !== "PUSH") continue;
       settledCount += 1;

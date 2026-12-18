@@ -146,8 +146,8 @@ describe("Institutional wiring suite", () => {
     const freshRows = QE.buildEvaluatedProps([prop, { ...prop, id: "dk1", sportsbook: "DraftKings", source: "ESPN" }]);
     const fresh = freshRows.find(r => r.id === "pp1");
     assert.equal(fresh.propBookCount, 2);
-    assert.equal(fresh.evQuality, "OK");
-    assert.equal(fresh.weakEv, false);
+    assert.equal(fresh.evQuality, "WEAK_STALE_QUOTE", "missing quote time must stay weak even with two books");
+    assert.equal(fresh.weakEv, true);
     assert.equal(fresh.dataSourceLabel, "PrizePicks (imported JSON)");
 
     const bb = QE.buildEvaluatedProps([{
@@ -167,6 +167,14 @@ describe("Institutional wiring suite", () => {
     assert.equal(staleProps.find(r => r.id === "pp1").quoteAgeMin, 45);
     const noTsProp = QE.buildEvaluatedProps([{ ...prop, id: "nots", quoteTs: undefined }])[0];
     assert.equal(noTsProp.quoteAgeMin, null, "Missing prop quote timestamp must not inherit score refresh time");
+    assert.equal(noTsProp.weakEv, true, "Missing quote time must be flagged weak");
+    const futureTs = Date.now() + 10 * 60000;
+    const futureProp = QE.buildEvaluatedProps([
+      { ...prop, quoteTs: futureTs },
+      { ...prop, id: "dk1", sportsbook: "DraftKings", quoteTs: Date.now() }
+    ]).find(r => r.id === "pp1");
+    assert.equal(futureProp.evQuality, "WEAK_STALE_QUOTE", "Future quote time must be flagged weak");
+    assert.ok(futureProp.quoteAgeMin < 0);
   });
 
   it("prices basketball quarter spreads with expectedValueAsianQuarterLine", () => {

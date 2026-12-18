@@ -14,6 +14,79 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function(importExport) {
   "use strict";
 
+  const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+  const IMPORTED_GAME_NUMERIC_KEYS = [
+    "homeMl", "awayMl", "drawMl", "homeSpread", "spread", "homeSpreadOdds", "awaySpreadOdds",
+    "overUnder", "total", "overOdds", "underOdds", "homeScore", "awayScore",
+    "startTimestamp", "endTimestamp", "completedAt", "outcomeAvailableAt", "sourceQuoteAt", "quoteTs", "oddsUpdatedAt"
+  ];
+
+  function sanitizeImportedValue(value, depth = 0) {
+    if (value === null) return null;
+    if (typeof value === "string") return value.slice(0, 1000);
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
+    if (typeof value === "boolean") return value;
+    if (depth >= 4) return null;
+    if (Array.isArray(value)) return value.slice(0, 200).map(v => sanitizeImportedValue(v, depth + 1));
+    if (typeof value === "object") {
+      const out = {};
+      for (const key of Object.keys(value)) {
+        if (UNSAFE_KEYS.has(key)) continue;
+        out[key] = sanitizeImportedValue(value[key], depth + 1);
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function coerceGameNumbers(obj) {
+    if (!obj || typeof obj !== "object") return obj;
+    for (const key of IMPORTED_GAME_NUMERIC_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+      const raw = obj[key];
+      const n = Number(raw);
+      obj[key] = (raw !== null && raw !== undefined && raw !== "" && typeof raw !== "boolean" && Number.isFinite(n)) ? n : null;
+    }
+    return obj;
+  }
+
+  function sanitizeImportedGame(raw) {
+    const clean = sanitizeImportedValue(raw, 0);
+    if (!clean || typeof clean !== "object" || Array.isArray(clean)) return null;
+    coerceGameNumbers(clean);
+    if (Array.isArray(clean.allOdds)) {
+      clean.allOdds = clean.allOdds.filter(b => b && typeof b === "object" && !Array.isArray(b)).map(coerceGameNumbers);
+    }
+    return clean;
+  }
+
+  const SETTINGS_RANGES = {
+    cacheTtlMin: [1, 240], autoRefreshSec: [15, 600], espnLookbackDays: [1, 7], espnUpcomingDays: [1, 14],
+    maxConcurrency: [2, 12], requestTimeoutMs: [2000, 15000], minEvPct: [0, 20], minWinProbPct: [50, 80],
+    strongHitRatePct: [50, 90], mcTrials: [100, 2000], bbWeight: [0, 1], kellyMult: [0, 1], minEdge: [0, 50]
+  };
+
+  function mergeKnownSettings(target, source, blockedKeys = []) {
+    if (!target || typeof target !== "object" || !source || typeof source !== "object" || Array.isArray(source)) return;
+    for (const key of Object.keys(source)) {
+      if (UNSAFE_KEYS.has(key) || blockedKeys.includes(key)) continue;
+      if (!Object.prototype.hasOwnProperty.call(target, key)) continue;
+      const cur = target[key];
+      const raw = source[key];
+      if (cur !== null && typeof cur === "number") {
+        if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") continue;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) continue;
+        const range = SETTINGS_RANGES[key];
+        target[key] = range ? Math.min(range[1], Math.max(range[0], n)) : n;
+      } else if (typeof cur === "boolean") {
+        if (typeof raw === "boolean") target[key] = raw;
+      } else if (typeof cur === "string") {
+        if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") target[key] = String(raw).slice(0, 2000);
+      }
+    }
+  }
+
   function createActionTools(ctx) {
     const {
       applyDashboardLanguage,
@@ -27,10 +100,15 @@
     for (const g of scoresStore.getScores()) {
       if (g && g.id) byId.set(String(g.id), g);
     }
-    for (const g of games || []) {
-      if (!g || typeof g !== "object") continue;
-      const gid = String(g.id || `${g.league || "ESPN"}-${g.away || ""}-${g.home || ""}-${g.date || ""}`);
-      byId.set(gid, { ...byId.get(gid), ...g, id: gid, source: g.source || "ESPN Imported" });
+    for (const raw of games || []) {
+      const g = sanitizeImportedGame(raw);
+      if (!g) continue;
+      const rawId = g.id !== null && g.id !== undefined && String(g.id).trim() !== ""
+        ? String(g.id)
+        : `${g.league || "ESPN"}-${g.away || ""}-${g.home || ""}-${g.date || ""}`;
+      const gid = rawId.slice(0, 200);
+      const source = typeof g.source === "string" && g.source.trim() ? g.source.trim().slice(0, 80) : "ESPN Imported";
+      byId.set(gid, { ...(byId.get(gid) || {}), ...g, id: gid, source });
     }
     scoresStore.setScores(Array.from(byId.values()));
   }
@@ -82,5 +160,5 @@
     });
   }
 
-  return Object.freeze({ createActionTools });
+  return Object.freeze({ createActionTools, mergeKnownSettings });
 });
