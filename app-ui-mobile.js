@@ -1,4 +1,4 @@
-/* app-ui-mobile.js - mobile header menu, sticky tab dock, tab semantics, control hints.
+/* app-ui-mobile.js - mobile header menu, tab semantics, control hints.
  * Loads after app-ui.js. Purely additive: it never changes application state. */
 (function () {
   "use strict";
@@ -38,26 +38,6 @@
           if (typeof menuBtn.focus === "function") menuBtn.focus();
         }
       });
-    }
-  }
-
-  // On phones the tab bar lives in a sticky dock so it stays reachable while the header scrolls away.
-  if (nav && header && nav.parentNode && header.after && typeof window.matchMedia === "function") {
-    const doc = header.ownerDocument || document;
-    const marker = doc.createComment ? doc.createComment("tab-nav-home") : null;
-    if (marker) {
-      nav.parentNode.insertBefore(marker, nav);
-      const dock = document.createElement("div");
-      dock.id = "mobileTabDock";
-      header.after(dock);
-      const mq = window.matchMedia("(max-width: 639px)");
-      const place = () => {
-        if (mq.matches) dock.appendChild(nav);
-        else if (marker.parentNode) marker.parentNode.insertBefore(nav, marker.nextSibling);
-      };
-      place();
-      if (mq.addEventListener) mq.addEventListener("change", place);
-      else if (mq.addListener) mq.addListener(place);
     }
   }
 

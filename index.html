@@ -62,6 +62,22 @@
       padding-left: 0.75rem !important;
       padding-right: 0.75rem !important;
     }
+    body.mobile-view #statusBanner {
+      max-width: 430px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      padding-left: 0.75rem !important;
+      padding-right: 0.75rem !important;
+    }
+    body.mobile-view #mobileBottomNav {
+      left: 50% !important;
+      right: auto !important;
+      width: 100%;
+      max-width: 430px !important;
+      transform: translateX(-50%);
+      border-left: 1px solid #2F3139;
+      border-right: 1px solid #2F3139;
+    }
     body.mobile-view #mainFlexRow {
       flex-direction: column !important;
     }
@@ -309,6 +325,7 @@
     body.mobile-view { padding-bottom: 4.5rem; }
     body.mobile-view #mobileBottomNav { display: grid !important; }
     body.light-theme #mobileBottomNav { background-color: rgba(255, 255, 255, 0.97) !important; border-color: rgba(0, 0, 0, 0.16) !important; }
+    body.light-theme.mobile-view #mobileBottomNav { border-left-color: rgba(0, 0, 0, 0.16) !important; border-right-color: rgba(0, 0, 0, 0.16) !important; }
     body.light-theme .mobile-nav-btn { color: #000000 !important; }
     body.light-theme .intel-subtab { color: #000000 !important; }
     @media (prefers-reduced-motion: reduce) {
@@ -323,7 +340,6 @@ button,select,[role="tab"],summary{min-height:32px}
 .text-\[9px\],.text-\[10px\],.text-\[11px\]{font-size:12px !important}
 html.dark .text-slate-500{color:#8a98ae}
 html.dark .bg-indigo-500{background-color:#4f46e5}
-#mobileTabDock{display:none}
 #leaguePills{flex-wrap:nowrap;min-width:0}
 #leaguePills > *{flex:0 0 auto;white-space:nowrap}
 header > div{position:relative}
@@ -338,10 +354,22 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   button,[role="tab"]{min-width:44px}
   input:not([type="checkbox"]):not([type="radio"]){min-height:44px}
 }
+@media (max-width:767px){
+  header.sticky > div{padding-top:.55rem !important;padding-bottom:.55rem !important}
+  header.sticky > div > div.mt-3{margin-top:.45rem;padding-top:.45rem}
+  header.sticky > div > div.mt-2{margin-top:.35rem;padding-top:.35rem}
+  #sportPills{padding-bottom:0}
+  #appMainShell{padding-top:.65rem !important;padding-bottom:.65rem !important}
+  body.simple-view #statusBanner{display:none !important}
+  body.simple-view header nav[aria-label="Dashboard sections"]{display:none !important}
+  body.simple-view #leagueFilterBar{display:none !important}
+  body.simple-view #headerActions:not(.open){display:none !important}
+  body.simple-view #syncStatusPill{display:none !important}
+  body.simple-view #simplePicksStatus{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+}
 @media (max-width:639px){
   header.sticky{position:relative;z-index:70}
   header.menu-open{backdrop-filter:none;-webkit-backdrop-filter:none}
-  #mobileTabDock{display:block;position:sticky;top:0;z-index:30;background:rgba(25,26,32,.97);padding:6px 16px;border-bottom:1px solid #2F3139}
   #headerActions.open{position:fixed;top:calc(3.5rem + .25rem);left:.5rem;right:.5rem;width:auto;z-index:60;max-height:calc(100vh - 7rem);overflow-y:auto}
   #leaguePills{flex-wrap:nowrap}
   #leaguePills > *{flex:0 0 auto;white-space:nowrap}
@@ -457,7 +485,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
       </div>
 
       <!-- League Sub-Categories Bar -->
-      <div class="mt-2 flex items-center gap-2 overflow-x-auto border-t border-[#2F3139]/50 pt-2">
+      <div id="leagueFilterBar" class="mt-2 flex items-center gap-2 overflow-x-auto border-t border-[#2F3139]/50 pt-2">
         <span class="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-500">Leagues:</span>
         <div id="leaguePills" class="flex flex-wrap items-center gap-1"></div>
       </div>
@@ -489,7 +517,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
       <main id="mainContentCol" class="min-w-0 flex-1 space-y-5">
         <section id="simplePicksPanel" class="hidden" aria-label="Simple picks"></section>
         <!-- KPI Strip -->
-        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4" data-simple-hide="true">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Games Analyzed</div>
             <div class="mt-1 flex items-baseline justify-between">

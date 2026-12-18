@@ -128,9 +128,15 @@
   }
 
   function getCrypto() {
-    const c = (typeof globalThis !== "undefined" && globalThis.crypto)
+    let c = (typeof globalThis !== "undefined" && globalThis.crypto)
       || (typeof window !== "undefined" && window.crypto)
       || null;
+    if ((!c || !c.subtle) && typeof require === "function") {
+      try {
+        const nodeCrypto = require("node:crypto");
+        if (nodeCrypto && nodeCrypto.webcrypto) c = nodeCrypto.webcrypto;
+      } catch (_) {}
+    }
     if (!c || !c.subtle) throw new Error("Web Crypto API is unavailable in this browser.");
     return c;
   }

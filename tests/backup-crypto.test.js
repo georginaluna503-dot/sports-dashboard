@@ -55,6 +55,22 @@ describe("BackupCrypto integrity and encrypted backups", () => {
     }
   });
 
+  it("falls back to node:crypto webcrypto when global crypto is absent", async () => {
+    const code = fs.readFileSync(path.join(ROOT, "backup-crypto.js"), "utf8");
+    const mod = { exports: {} };
+    const sandbox = {
+      module: mod, exports: mod.exports, require, Buffer, TextEncoder, TextDecoder,
+      Uint8Array, Uint32Array, Promise, console, Math, Date, Number, String, Array, Object, JSON, RegExp, Error
+    };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox, { filename: "backup-crypto.js" });
+    const backup = { schemaVersion: "1.4.0-quant", betLedger: [{ id: "fallback-bet" }] };
+    const env = await mod.exports.encryptBackup(backup, "fallback-pass");
+    const decrypted = await mod.exports.decryptBackup(env, "fallback-pass");
+    assert.equal(decrypted.betLedger[0].id, "fallback-bet");
+  });
+
   it("encrypts and decrypts a backup with PBKDF2-SHA256 and AES-GCM-256", async () => {
     const backup = {
       schemaVersion: "1.4.0-quant",

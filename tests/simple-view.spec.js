@@ -25,6 +25,12 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
     await expect(page.locator("#navTab-lab")).toBeHidden();
     await expect(page.locator("#searchMarkets")).toBeHidden();
     await expect(page.locator("#retailStatusLine")).not.toBeEmpty();
+    await expect(page.locator('#simplePicksPanel [data-simple-evidence="NO PROVEN EDGE"]')).toBeVisible();
+    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText("167/200 paired games");
+    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText("33 more needed");
+    await expect(page.locator('#simplePicksPanel [role="progressbar"]')).toHaveAttribute("aria-valuenow", "167");
+    await expect(page.locator('#simplePicksPanel [data-simple-league-gates]')).toContainText("League sample gates");
+    await expect(page.locator('#simplePicksPanel [data-simple-league="NHL"]')).toContainText("48/30 THIN");
 
     // Inject evaluated market rows. Best spread edge/Kelly must not leak onto a moneyline card.
     await page.evaluate(() => {
@@ -55,12 +61,20 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
           mlEdgePct: 2.5, mlKelly: 0, mlSignal: "PASS", sizingEligible: true,
           effHomeMl: -110, effAwayMl: -110, bestEdgePct: 8.8, bestKelly: 3.2,
           homeMlBook: "DraftKings", bookName: "DraftKings", quoteAgeMin: 1, sourceQuoteAt: now - 60000
+        },
+        {
+          id: "simp-noquote", sport: "basketball", league: "NBA", home: "SEA", homeFull: "Seattle Storm",
+          away: "LV", awayFull: "Las Vegas Aces", gameDateTime: "Dec 18 · 10:00 PM",
+          mlRecSide: "HOME", mlHomeProb: 0.61, mlAwayProb: 0.39, mlRecTeam: "Seattle Storm", mlRecProb: 0.61, mlRecOdds: -140,
+          mlEdgePct: 4.0, mlKelly: 2, mlSignal: "PLAY", sizingEligible: true,
+          effHomeMl: -140, effAwayMl: 120, bestEdgePct: 4.0, bestKelly: 2,
+          homeMlBook: "ESPN BET", bookName: "ESPN BET", quoteAgeMin: null, sourceQuoteAt: null
         }
       ];
       window.AppUiSimple.render();
     });
     const cards = page.locator('#simplePicksPanel [data-simple-card="market"]');
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(4);
     const okCard = cards.filter({ hasText: "LAL @ BOS" });
     await expect(okCard).toContainText("Boston Celtics");
     await expect(okCard).toContainText("-150");
@@ -69,6 +83,8 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
     await expect(okCard).toContainText("+4.2%");
     await expect(okCard).not.toContainText("+8.8%");
     await expect(okCard).toContainText("OK");
+    await expect(okCard).toContainText("Unit size");
+    await expect(okCard).toContainText("0.02u");
     await expect(okCard.locator("[data-simple-log-market]")).toBeEnabled();
 
     const weakCard = cards.filter({ hasText: "PHX @ DEN" });
@@ -78,6 +94,10 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
     await expect(passCard).toContainText("NO EDGE");
     await expect(passCard).toContainText("+2.5%");
     await expect(passCard.locator("[data-simple-log-market]")).toBeDisabled();
+    const noQuoteCard = cards.filter({ hasText: "LV @ SEA" });
+    await expect(noQuoteCard).toContainText("NO QUOTE AGE");
+    await expect(noQuoteCard).toContainText("n/a");
+    await expect(noQuoteCard.locator("[data-simple-log-market]")).toBeDisabled();
 
     // Props tab shows simple prop cards and + Log writes directly to the ledger
     // even when the hidden dense table has no matching row.
@@ -101,12 +121,34 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
     await expect(propCard).toContainText("Jayson Tatum");
     await expect(propCard).toContainText("DraftKings");
     await expect(propCard).toContainText("-115");
+    await expect(propCard).toContainText("Unit size");
+    await expect(propCard).toContainText("0.02u");
     await expect(propCard.locator("[data-simple-log-prop]")).toBeEnabled();
     await propCard.locator("[data-simple-log-prop]").click();
     await expect.poll(() => page.evaluate(() => {
       const rows = window.__QUANT_STATE__.betLedger || [];
       return rows.length ? { type: rows[0].type, selection: rows[0].selection } : null;
     })).toEqual({ type: "PROP", selection: "Jayson Tatum OVER 27.5 Points" });
+
+    // A stale prop quote is blocked. The ledger CLV summary and sparkline render for 2+ values.
+    await page.evaluate(() => {
+      const st = window.__QUANT_STATE__;
+      const stale = {
+        id: "simp-prop-stale", sport: "basketball", league: "NBA", player: "Anthony Edwards", team: "MIN",
+        gameId: "g-simp-stale", matchup: "MIN @ DEN", market: "Points", line: 25.5, lineDisplay: "25.5", sideLean: "OVER",
+        overOdds: -110, underOdds: -110, sportsbook: "DraftKings", chosenProb: 0.58, missingModelData: false,
+        evPct: 3.1, propKelly: 1.5, quoteAgeMin: 8
+      };
+      st.props = [stale];
+      st._lastFilteredProps = [stale];
+      st.betLedger = [{ clvPct: 2.5 }, { clvPct: -0.5 }];
+      window.AppUiSimple.render();
+    });
+    const staleProp = page.locator('#simplePicksPanel [data-simple-card="prop"]');
+    await expect(staleProp).toContainText("STALE QUOTE");
+    await expect(staleProp.locator("[data-simple-log-prop]")).toBeDisabled();
+    await expect(page.locator('#simplePicksPanel [data-simple-paper="true"]')).toContainText("+1.00% avg CLV · n=2");
+    await expect(page.locator('#simplePicksPanel [data-simple-paper="true"] svg')).toBeVisible();
 
     // Golf stays out of Simple view until the user switches to Pro.
     await page.click('[data-sport="golf"]');

@@ -2,6 +2,9 @@
   "name": "quant-sports-analytics-dashboard",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=18"
+  },
   "description": "100% Client-Side Sports Analytics Dashboard with IndexedDB CLV Snapshots and Regression Suite",
   "scripts": {
     "typecheck": "tsc -p jsconfig.json",

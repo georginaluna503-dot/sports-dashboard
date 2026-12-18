@@ -22,8 +22,8 @@
 
   const _rc = () => (typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null);
   const esc = (v) => _rc().escapeHtmlStrict(v);
-  const num = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
-  const pct = (v, d = 1) => (num(v) === null ? "—" : `${(num(v) * 100).toFixed(d)}%`);
+  const num = (v) => _rc().numOrNull(v);
+  const pct = (v, d = 1) => _rc().pctText(v, d);
   const signedPct = (v) => (num(v) === null ? "—" : `${num(v) >= 0 ? "+" : ""}${num(v).toFixed(1)}%`);
   const fmtOdds = (v) => {
     const n = num(v);
@@ -40,14 +40,109 @@
     if (node) node.textContent = text;
   }
 
-  function quoteAge(row) {
+  function quoteFreshness(row) {
     const mins = num(row && row.quoteAgeMin);
-    if (mins !== null) return `${mins < 1 ? "<1" : Math.round(mins)} min`;
-    const at = num(row && (row.sourceQuoteAt || row.quoteUpdatedAt));
-    if (at === null || at <= 0) return "n/a";
+    if (mins !== null) return { known: true, mins, text: `${mins < 1 ? "<1" : Math.round(mins)} min` };
+    const rawAt = row ? (row.sourceQuoteAt !== undefined && row.sourceQuoteAt !== null ? row.sourceQuoteAt : row.quoteUpdatedAt) : null;
+    const at = num(rawAt);
+    if (at === null || at <= 0) return { known: false, mins: null, text: "n/a" };
     const ms = at < 1e12 ? at * 1000 : at;
     const ageMin = Math.max(0, (Date.now() - ms) / 60000);
-    return `${ageMin < 1 ? "<1" : Math.round(ageMin)} min`;
+    return { known: true, mins: ageMin, text: `${ageMin < 1 ? "<1" : Math.round(ageMin)} min` };
+  }
+
+  function quoteAge(row) {
+    return quoteFreshness(row).text;
+  }
+
+  function unitSize(row, field) {
+    const k = num(row && row[field]);
+    return k !== null && k > 0 ? `${k.toFixed(2)}u` : "—";
+  }
+
+  function quoteWarning(row) {
+    const q = quoteFreshness(row);
+    if (!q.known) return { text: "NO QUOTE AGE", tone: "warn", blocked: true };
+    if (q.mins > 2) return { text: "STALE QUOTE", tone: "warn", blocked: true };
+    return null;
+  }
+
+  function reportSnapshot() {
+    try {
+      return typeof window !== "undefined" && window.AppUiResearch && typeof window.AppUiResearch.getReport === "function" ? window.AppUiResearch.getReport() : null;
+    } catch (_) { return null; }
+  }
+
+  function ledgerClvSummary(state) {
+    const rows = Array.isArray(state.betLedger) ? state.betLedger : [];
+    const values = [];
+    for (const b of rows) {
+      const v = num(b && b.clvPct);
+      if (v !== null) values.push(v);
+    }
+    if (!values.length) return { n: 0, avg: null, series: [] };
+    let sum = 0;
+    let count = 0;
+    const series = [];
+    for (const v of values) {
+      sum += v;
+      count += 1;
+      series.push(sum / count);
+    }
+    return { n: values.length, avg: sum / values.length, series };
+  }
+
+  function clvSparkline(series) {
+    if (!Array.isArray(series) || series.length < 2) return "";
+    const w = 96, h = 24, pad = 2;
+    const low = Math.min(0, ...series), high = Math.max(0, ...series);
+    const span = high - low || 1;
+    const x = (i) => pad + (i / (series.length - 1)) * (w - 2 * pad);
+    const y = (v) => h - pad - ((v - low) / span) * (h - 2 * pad);
+    const points = series.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const zero = y(0).toFixed(1);
+    const tone = series[series.length - 1] >= 0 ? "#34d399" : "#fbbf24";
+    return `<svg viewBox="0 0 ${w} ${h}" class="h-5 w-24 shrink-0 overflow-visible" role="img" aria-label="Running paper-trading CLV chart"><line x1="${pad}" y1="${zero}" x2="${w - pad}" y2="${zero}" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/><polyline fill="none" stroke="${tone}" stroke-width="1.5" points="${points}"/></svg>`;
+  }
+
+  function evidenceTracker(state) {
+    const clv = ledgerClvSummary(state);
+    const clvText = clv.n ? `${clv.avg >= 0 ? "+" : ""}${clv.avg.toFixed(2)}% avg CLV · n=${clv.n}` : "No logged CLV yet";
+    const paper = `<div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-700/40 pt-1.5 text-[10px] text-slate-400 sm:mt-2" data-simple-paper="true"><span>Paper CLV</span><span class="inline-flex items-center gap-2 tabular-nums"><span>${esc(clvText)}</span>${clvSparkline(clv.series)}</span></div>`;
+    const report = reportSnapshot();
+    if (!report) {
+      return `<section class="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/5 p-2 sm:p-2.5" data-simple-evidence="loading">
+        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px]"><strong class="text-amber-300">EVIDENCE: NO PROVEN EDGE</strong><span class="text-slate-400">Calibration report loading…</span></div>
+        ${paper}
+      </section>`;
+    }
+    const ev = report.evidence || {};
+    const paired = num(ev.pairedGames) ?? num(report.dataset && report.dataset.pairedGames) ?? 0;
+    const min = num(ev.minGames) ?? 200;
+    const remaining = Math.max(0, min - paired);
+    const progress = min > 0 ? Math.max(0, Math.min(100, Math.round((paired / min) * 100))) : 0;
+    const proven = ev.proven === true && ev.status === "PROVEN EDGE";
+    const evLabel = proven ? "PROVEN EDGE" : "NO PROVEN EDGE";
+    const reasons = Array.isArray(ev.reasons) && ev.reasons.length ? ev.reasons.join("; ") : "";
+    const rel = report.leagueReliability || {};
+    const relMin = num(rel.minGames) ?? 30;
+    const leagues = (Array.isArray(rel.leagues) ? rel.leagues : []).slice().sort((a, b) => (num(b && b.n) ?? 0) - (num(a && a.n) ?? 0));
+    const leagueRows = leagues.map((lg) => {
+      const n = num(lg.n) ?? 0;
+      const target = num(lg.minGames) ?? relMin;
+      const bar = target > 0 ? Math.max(0, Math.min(100, Math.round((n / target) * 100))) : 0;
+      const ok = lg.reliable === true;
+      return `<div class="min-w-0" data-simple-league="${esc(lg.league)}"><div class="flex items-center justify-between gap-1 text-[10px]"><span class="truncate font-semibold text-slate-300">${esc(lg.league)}</span><span class="${ok ? "text-emerald-300" : "text-amber-300"}">${n}/${target} ${ok ? "OK" : "THIN"}</span></div><div class="mt-0.5 h-1 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full ${ok ? "bg-emerald-400" : "bg-amber-400"}" style="width:${bar}%"></div></div></div>`;
+    }).join("");
+    const leagueBlock = leagueRows ? `<div class="mt-1.5 sm:mt-2" data-simple-league-gates="true"><div class="hidden text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:block">League sample gates</div><div class="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 sm:gap-y-1.5">${leagueRows}</div></div>` : "";
+    const countText = `<span class="sm:hidden">${paired}/${min}${remaining > 0 ? ` · ${remaining} left` : " · sample met"}</span><span class="hidden sm:inline">${paired}/${min} paired games${remaining > 0 ? ` · ${remaining} more needed` : " · sample floor met"}</span>`;
+    return `<section class="mt-2 rounded-xl border ${proven ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/25 bg-amber-500/5"} p-2 sm:p-2.5" data-simple-evidence="${esc(evLabel)}">
+      <div class="flex flex-wrap items-center justify-between gap-1 text-[11px]"><strong class="${proven ? "text-emerald-300" : "text-amber-300"}"><span class="hidden sm:inline">EVIDENCE: </span>${esc(evLabel)}</strong><span class="text-slate-300 tabular-nums" data-simple-gate-count="true">${countText}</span></div>
+      <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800 sm:mt-1.5" role="progressbar" aria-label="Paired game sample progress" aria-valuemin="0" aria-valuemax="${min}" aria-valuenow="${paired}"><div class="h-full rounded-full ${proven ? "bg-emerald-400" : "bg-amber-400"}" style="width:${progress}%"></div></div>
+      ${reasons ? `<div class="mt-1 hidden text-[10px] leading-snug text-slate-400 sm:block">${esc(reasons)}</div>` : ""}
+      ${leagueBlock}
+      ${paper}
+    </section>`;
   }
 
   function badge(text, tone) {
@@ -62,10 +157,10 @@
   function marketWarning(m) {
     if (m.missingModelData) return { text: "MISSING DATA", tone: "bad", blocked: true };
     if (m.weakEv) return { text: m.evQualityLabel || "WEAK LINE", tone: "warn", blocked: true };
+    const quote = quoteWarning(m);
+    if (quote) return quote;
     const mlEdge = num(m.mlEdgePct);
     if (m.mlSignal === "PASS" || mlEdge === null || mlEdge <= 0) return { text: "NO EDGE", tone: "warn", blocked: true };
-    const age = num(m.quoteAgeMin);
-    if (age !== null && age > 2) return { text: "STALE QUOTE", tone: "warn", blocked: true };
     return { text: "OK", tone: "ok", blocked: false };
   }
 
@@ -73,6 +168,8 @@
     if (p.isOut) return { text: "OUT", tone: "bad", blocked: true };
     if (p.missingModelData) return { text: "MISSING MODEL", tone: "bad", blocked: true };
     if (p.weakEv) return { text: p.evQualityLabel || "WEAK LINE", tone: "warn", blocked: true };
+    const quote = quoteWarning(p);
+    if (quote) return quote;
     if (p.signal === "PASS") return { text: "NO EDGE", tone: "warn", blocked: true };
     return { text: "OK", tone: "ok", blocked: false };
   }
@@ -132,7 +229,7 @@
       const logReason = warn.blocked ? warn.text : (m.sizingEligible !== true ? "Quote ineligible for sizing" : "No positive stake");
       return `<article class="rounded-xl border border-[#2F3139] bg-slate-950/60 p-3" data-simple-card="market" data-game-id="${esc(m.id)}">
         <div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="truncate text-xs font-bold text-white">${esc(game)}</div><div class="text-[10px] text-slate-400">${esc(m.league || "")} · ${esc(m.sport || "")}${m.gameDateTime ? ` · ${esc(m.gameDateTime)}` : ""}</div></div>${badge(warn.text, warn.tone)}</div>
-        <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Pick", pick)}${field("Line", "Moneyline")}${field("Odds", fmtOdds(odds))}${field("Book", book)}${field("Model prob", pct(prob))}${field("Edge", signedPct(edge))}${field("Quote age", quoteAge(m))}${field("Source", m.consensusMeta?.bookCount > 1 ? "Observed multi-book" : "Single book")}</div>
+        <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Pick", pick)}${field("Line", "Moneyline")}${field("Odds", fmtOdds(odds))}${field("Book", book)}${field("Model prob", pct(prob))}${field("Edge", signedPct(edge))}${field("Quote age", quoteAge(m))}${field("Unit size", unitSize(m, "mlKelly"))}</div>
         ${actionButtons("data-simple-detail-game", "data-simple-log-market", m.id, logBlocked, logReason)}
       </article>`;
     }).join("");
@@ -148,7 +245,7 @@
       const value = (v) => (v === null || v === undefined ? "—" : v);
       return `<article class="rounded-xl border border-[#2F3139] bg-slate-950/60 p-3" data-simple-card="prop" data-prop-id="${esc(p.id)}">
         <div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="truncate text-xs font-bold text-white">${esc(p.player || "Player")} · ${esc(p.market || "Prop")}</div><div class="text-[10px] text-slate-400">${esc(p.matchup || "")}${p.league ? ` · ${esc(p.league)}` : ""}</div></div>${badge(warn.text, warn.tone)}</div>
-        <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Game", p.matchup || "—")}${field("Pick", side)}${field("Line", value(line))}${field("Odds", fmtOdds(odds))}${field("Book", p.sportsbook || "ESPN BET")}${field("Model prob", pct(p.chosenProb))}${field("Edge", signedPct(p.evPct))}${field("Quote age", quoteAge(p))}</div>
+        <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Pick", side)}${field("Line", value(line))}${field("Odds", fmtOdds(odds))}${field("Book", p.sportsbook || "ESPN BET")}${field("Model prob", pct(p.chosenProb))}${field("Edge", signedPct(p.evPct))}${field("Quote age", quoteAge(p))}${field("Unit size", unitSize(p, "propKelly"))}</div>
         ${actionButtons("data-simple-detail-prop", "data-simple-log-prop", p.id, warn.blocked || num(p.propKelly) === null || num(p.propKelly) <= 0, warn.blocked ? warn.text : "No positive stake")}
       </article>`;
     }).join("");
@@ -195,13 +292,14 @@
         const sub = isProps
           ? "Core player prop fields only. Switch to Pro for all columns, correlations and archive tools."
           : "Core matchup fields only. Switch to Pro for model internals, charts, backtests and data settings.";
-        host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+        host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-2.5 sm:p-4">
           <div class="flex flex-wrap items-start justify-between gap-2">
-            <div><h2 class="text-sm font-bold text-white">${title}</h2><p class="mt-0.5 text-xs text-slate-400">${sub}</p></div>
-            <div class="flex flex-wrap gap-1.5"><button type="button" data-simple-refresh="true" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25">Refresh selected sport</button><button type="button" data-simple-tab="pro" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">Open Pro view</button></div>
+            <div><h2 class="text-sm font-bold text-white">${title}</h2><p class="mt-0.5 hidden text-xs text-slate-400 sm:block">${sub}</p></div>
+            <div class="flex flex-wrap gap-1.5"><button type="button" data-simple-refresh="true" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"><span class="hidden sm:inline">Refresh selected sport</span><span class="sm:hidden">Refresh</span></button><button type="button" data-simple-tab="pro" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"><span class="hidden sm:inline">Open Pro view</span><span class="sm:hidden">Pro</span></button></div>
           </div>
-          <p id="simplePicksStatus" class="mt-2 text-[11px] text-slate-400" role="status"></p>
-          <div class="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${isProps ? propCards(model.rows) : marketCards(model.rows)}</div>
+          <p id="simplePicksStatus" class="mt-1 text-[11px] text-slate-400" role="status"></p>
+          ${evidenceTracker(state)}
+          <div class="mt-2.5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${isProps ? propCards(model.rows) : marketCards(model.rows)}</div>
         </div>`;
       }
     }
@@ -348,7 +446,7 @@
     return api;
   }
 
-  const api = Object.freeze({ init, render, renderStatus, setViewMode, getViewMode, setHelpOpen, buildSimpleRows, quoteAge });
+  const api = Object.freeze({ init, render, renderStatus, setViewMode, getViewMode, setHelpOpen, buildSimpleRows, quoteAge, evidenceTracker });
   if (typeof root !== "undefined" && root) root.AppUiSimple = api;
   if (typeof document !== "undefined") {
     try {
