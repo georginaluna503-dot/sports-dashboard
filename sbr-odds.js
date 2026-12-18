@@ -289,7 +289,9 @@
   }
 
   function classifySelection(name, homeName, awayName) {
-    const raw = String(name || "").trim();
+    // Spread options include the handicap (for example "Detroit +1.5"); strip it
+    // before matching so city-only names still resolve against full team names.
+    const raw = String(name || "").trim().replace(/\s+[+-]?\d+(?:\.\d+)?\s*$/, "").trim();
     if (!raw) return "";
     if (/^(draw|tie)$/i.test(raw) || /\bdraw\b/i.test(raw)) return "draw";
     const hs = teamMatchScore(raw, homeName);

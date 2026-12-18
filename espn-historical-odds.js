@@ -563,7 +563,8 @@
           closeTotal,
           drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : null,
           homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : null; })(),
-          awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : null; })()
+          awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : null; })(),
+          hasPropBets: Boolean(o.propBets)
         };
       });
       if (parsed.length) {
@@ -1896,30 +1897,47 @@
 
     let resolvedAny = false;
     const curYr = new Date().getFullYear();
-    const prevYr = curYr - 1;
-
-    // Fetch last season + current season game logs in parallel, record last season first then current season
-    const [prevGlRes, curGlRes, mainStatsRes, overviewRes] = await Promise.allSettled([
-      fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/gamelog?season=${prevYr}`, 6000),
-      fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/gamelog`, 6500),
-      fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats`, 6500),
-      fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/overview`, 6000)
-    ]);
+    const settleFetch = (p) => Promise.resolve(p).then(
+      value => ({ status: "fulfilled", value, reason: undefined }),
+      reason => ({ status: "rejected", value: undefined, reason })
+    );
+    const baseAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}`;
+    const curGlPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog`, 6500));
+    const mainStatsPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/stats`, 6500));
+    const overviewPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/overview`, 6000));
+    const curGlRes = await curGlPromise;
+    // Read the season list from the current game log so winter leagues (NBA/NHL)
+    // request the real prior season and players without one skip the request.
+    const curGlValue = curGlRes.status === "fulfilled" ? curGlRes.value : null;
+    const seasonFilter = Array.isArray(curGlValue?.filters) ? curGlValue.filters.find(f => f && f.name === "season" && Array.isArray(f.options)) : null;
+    const seasonOptions = (seasonFilter?.options || [])
+      .map(o => ({ value: Number(o?.value), label: String(o?.displayValue || o?.value || "") }))
+      .filter(o => Number.isFinite(o.value) && o.value > 0);
+    const currentSeasonValue = Number(seasonFilter?.value);
+    const priorSeasons = seasonOptions.filter(o => !Number.isFinite(currentSeasonValue) || o.value < currentSeasonValue)
+      .sort((a, b) => b.value - a.value);
+    const prevSeason = seasonFilter ? (priorSeasons[0] || null) : { value: curYr - 1, label: String(curYr - 1) };
+    const prevYr = prevSeason ? prevSeason.value : null;
+    const curSeasonYr = Number.isFinite(currentSeasonValue) ? currentSeasonValue : curYr;
+    const prevGlRes = prevYr === null
+      ? { status: "fulfilled", value: null }
+      : await settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog?season=${prevYr}`, 6000));
 
     if (prevGlRes.status === "fulfilled" && prevGlRes.value) {
       const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, playerName, sp, lg.toUpperCase(), athId, "prev");
-      if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${prevYr} GL): ${imported} stats, GP=${gpCount}`); }
+      if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${prevSeason.label || prevYr} GL): ${imported} stats, GP=${gpCount}`); }
     }
     if (curGlRes.status === "fulfilled" && curGlRes.value) {
       const { imported, gpCount } = parseEspnGameLogJson(curGlRes.value, playerName, sp, lg.toUpperCase(), athId, "cur");
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${lg.toUpperCase()} Current GL): ${imported} stats, GP=${gpCount}`); }
     }
+    const [mainStatsRes, overviewRes] = await Promise.all([mainStatsPromise, overviewPromise]);
     if (mainStatsRes.status === "fulfilled" && mainStatsRes.value) {
       const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, playerName, sp, lg.toUpperCase(), athId, false);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} Season & Last-Season Avgs: ${imported} metrics${gp ? `, GP=${gp}` : ""}`); }
     } else {
       // Explicit fallback for current + previous season stats
-      for (const yr of [prevYr, curYr]) {
+      for (const yr of [prevYr, curSeasonYr].filter((v, i, a) => v !== null && a.indexOf(v) === i)) {
         try {
           const stJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, 5500);
           const { imported } = parseEspnAthleteStatsJson(stJson, playerName, sp, lg.toUpperCase(), athId, yr === prevYr);

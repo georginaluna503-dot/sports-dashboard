@@ -535,7 +535,8 @@ describe("QuantEngine Regression Suite", () => {
           {
             provider: { id: "41", name: "DraftKings" },
             homeTeamOdds: { moneyLine: -150, spreadOdds: -105 }, awayTeamOdds: { moneyLine: 130, spreadOdds: -115 },
-            pointSpread: { home: { close: { line: -3.5 } }, away: { close: { line: 3.5 } } }, overUnder: 224.5
+            pointSpread: { home: { close: { line: -3.5 } }, away: { close: { line: 3.5 } } }, overUnder: 224.5,
+            propBets: { $ref: "http://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/401700001/competitions/401700001/odds/41/propBets" }
           }
         ]
       })
@@ -550,6 +551,8 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(books[0].awaySpreadOdds, null);
     assert.equal(books[1].homeSpreadOdds, -105);
     assert.equal(books[1].awaySpreadOdds, -115);
+    assert.equal(books[0].hasPropBets, false);
+    assert.equal(books[1].hasPropBets, true);
   });
 
   it("P0-4: clears injuries, teamInjuries, and lineups in resetEngine", () => {
@@ -649,6 +652,49 @@ describe("QuantEngine Regression Suite", () => {
     await EHO.refreshEspnSinglePlayer("Josh Allen", "football", "NFL", "Jacksonville Jaguars");
     assert.ok(fetchedUrls.some(u => u.includes("/athletes/222/")));
     assert.equal(fetchedUrls.some(u => u.includes("/athletes/111/")), false);
+  });
+
+  it("P1-13b: refreshEspnSinglePlayer reads prior season from ESPN filters and skips missing prior seasons", async () => {
+    const { QE, state, sandbox, root } = loadQuantEngine();
+    const calls = [];
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = setTimeout;
+    sandbox.clearTimeout = clearTimeout;
+    sandbox.URL = URL;
+    sandbox.encodeURIComponent = encodeURIComponent;
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    sandbox.fetch = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.includes("/athletes/777/gamelog?season=2026")) {
+        return ok({ labels: ["G"], seasonTypes: [{ categories: [{ labels: ["G"], events: [{ eventId: "e1", stats: ["2"] }] }] }] });
+      }
+      if (u.includes("/athletes/777/gamelog")) {
+        return ok({ filters: [{ name: "season", value: "2027", options: [{ value: "2027", displayValue: "2026-27" }, { value: "2026", displayValue: "2025-26" }] }] });
+      }
+      if (u.includes("/athletes/888/gamelog")) {
+        return ok({ filters: [{ name: "season", value: "2027", options: [{ value: "2027", displayValue: "2026-27" }] }] });
+      }
+      return ok({});
+    };
+    vm.runInContext(fs.readFileSync(path.join(root, "espn-historical-odds.js"), "utf8"), sandbox);
+    const EHO = sandbox.window.EspnHistoricalOdds;
+    EHO.configure({
+      getState: () => state, ratingStore: QE.ratingStore,
+      canonicalTeamKey: QE.canonicalTeamKey, normalizeTeamKey: QE.normalizeTeamKey,
+      canonicalPlayerKey: QE.canonicalPlayerKey, parseStatNumericValue: QE.parseStatNumericValue,
+      recordPlayerStatSample: QE.recordPlayerStatSample, buildTeamAndPropFeatureStore: QE.buildTeamAndPropFeatureStore,
+      log: () => {}
+    });
+    const withPrior = await EHO.refreshEspnSinglePlayer("Prior Player", "hockey", "NHL", "New York Rangers", "777");
+    assert.equal(withPrior, true);
+    assert.ok(calls.some(u => u.includes("/athletes/777/gamelog?season=2026")));
+    assert.equal(calls.some(u => u.includes("/athletes/777/gamelog?season=2025")), false);
+    calls.length = 0;
+    const noPrior = await EHO.refreshEspnSinglePlayer("Rookie Player", "hockey", "NHL", "New York Rangers", "888");
+    assert.equal(noPrior, false);
+    assert.ok(calls.some(u => u.includes("/athletes/888/gamelog")));
+    assert.equal(calls.some(u => u.includes("/athletes/888/gamelog?season=")), false);
   });
 
   it("parseEspnPropBetDetail extracts line from current.target and odds from alternateDisplayValue", async () => {

@@ -123,7 +123,43 @@ test("team matching handles dotted city abbreviations like N.Y. and L.A.", () =>
   assert.equal(SBR.classifySelection("L.A. Lakers", "Los Angeles Lakers", "Minnesota Timberwolves"), "home");
   assert.equal(SBR.classifySelection("N.Y. Rangers", "New York Rangers", "Nashville Predators"), "home");
   assert.equal(SBR.classifySelection("N.Y. Islanders", "Vegas Golden Knights", "New York Islanders"), "away");
+  assert.equal(SBR.classifySelection("Detroit +1.5", "Philadelphia Flyers", "Detroit Red Wings"), "away");
+  assert.equal(SBR.classifySelection("Vegas -1.5", "Vegas Golden Knights", "New York Islanders"), "home");
+  assert.equal(SBR.classifySelection("Toronto 0", "Toronto Raptors", "Golden State Warriors"), "home");
+  assert.equal(SBR.classifySelection("Philadelphia 76ers -1.5", "Philadelphia 76ers", "Miami Heat"), "home");
   assert.equal(SBR.teamMatchScore("LA Clippers", "Los Angeles Clippers"), 1);
+});
+
+test("parseSbrBookRows keeps both NHL spread sides for city-only option names", () => {
+  const tim = String(QUOTE_MS) + ".000000";
+  const lines = [
+    { mtid: 125, eid: 9001, boid: 4028, paid: 8, sequence: 1, ap: 145, pri: 1.6897, adj: 0, tim },
+    { mtid: 125, eid: 9001, boid: 3835, paid: 8, sequence: 1, ap: -165, pri: 1.6061, adj: 0, tim },
+    { mtid: 411, eid: 9001, boid: 4047, paid: 8, sequence: 1, ap: -180, pri: 1.5556, adj: 1.5, tim },
+    { mtid: 411, eid: 9001, boid: 15263, paid: 8, sequence: 1, ap: 157, pri: 2.57, adj: -1.5, tim },
+    { mtid: 412, eid: 9001, boid: 358, paid: 8, sequence: 1, ap: -125, pri: 1.8, adj: 5.5, tim },
+    { mtid: 412, eid: 9001, boid: 359, paid: 8, sequence: 1, ap: 109, pri: 2.09, adj: 5.5, tim }
+  ];
+  const rows = SBR.parseSbrBookRows(lines, {
+    bookNames: { 8: "BetOnline" },
+    marketIds: SBR.LEAGUE_MARKET_IDS.NHL,
+    optionsByMtid: {
+      125: { 4028: "Detroit", 3835: "Philadelphia" },
+      411: { 4047: "Detroit +1.5", 15263: "Philadelphia -1.5" },
+      412: { 358: "Over 5.5", 359: "Under 5.5" }
+    },
+    homeName: "Philadelphia Flyers",
+    awayName: "Detroit Red Wings",
+    nowMs: NOW
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].providerName, "BetOnline");
+  assert.equal(rows[0].awayMl, 145);
+  assert.equal(rows[0].homeMl, -165);
+  assert.equal(rows[0].spread, -1.5);
+  assert.equal(rows[0].homeSpreadOdds, 157);
+  assert.equal(rows[0].awaySpreadOdds, -180);
+  assert.equal(rows[0].overUnder, 5.5);
 });
 
 test("parseSbrBookRows returns complete rows for live-shaped currentLines", () => {
@@ -527,6 +563,35 @@ test("odds sync merges SBR rows when enableSbr is on", async () => {
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test("odds sync skips propBets unless event odds providers link propBets", async () => {
+  const propCalls = [];
+  let hasLink = false;
+  const ctx = {
+    SPORT_CONFIG: {},
+    fetchEspnEventOdds: async () => [{ providerId: "100", providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -4, overUnder: 223.5, hasPropBets: hasLink }],
+    fetchEspnPropBets: async (_g, _cfg, pids) => { propCalls.push(pids); return []; },
+    fetchEspnGameSummaryWithFallback: async () => ({}),
+    fetchJsonWithTimeout: async () => ({}),
+    isGameConcluded: () => false,
+    isGameLive: () => false,
+    logTerminal: () => {},
+    mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+    parseEspnBoxScoreJson: () => 0,
+    parseEspnTeamBoxStatsJson: () => 0,
+    parseEspnSummaryInjuriesAndLineups: () => ({ injCount: 0, lineupCount: 0 }),
+    settingsStore: { getDataSettings: () => ({ enableEspnCore: true, enableSbr: false }) },
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
+    recordSummaryMetrics: async () => null,
+    sbrOdds: SBR
+  };
+  const tools = createOddsSyncTools(ctx);
+  await tools.enrichGamesWithOddsAndProps([gameFixture()], 1000, 2);
+  assert.equal(propCalls.length, 0, "providers without a propBets link must not trigger propBets fetch");
+  hasLink = true;
+  await tools.enrichGamesWithOddsAndProps([gameFixture()], 1000, 2);
+  assert.deepEqual(propCalls, [["100"]]);
 });
 
 test("odds sync preserves cached markets when the primary book omits spread or total", async () => {
