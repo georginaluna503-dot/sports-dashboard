@@ -1,9 +1,15 @@
 (function (root, factory) {
   "use strict";
-  const api = factory();
+  let statsUtils = null;
+  if (typeof module === "object" && module.exports) {
+    try { statsUtils = require("./stats-utils.js"); } catch (_) { statsUtils = null; }
+  } else {
+    statsUtils = root.StatsUtils || null;
+  }
+  const api = factory(statsUtils);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.ResearchAudit = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (_SU) {
   "use strict";
 
   const SCHEMA = "sports-research-audit-v1";
@@ -50,7 +56,7 @@
   }
 
   function rotr32(x, n) {
-    return (x >>> n) | (x << (32 - n));
+    return _SU && typeof _SU.rotr32 === "function" ? _SU.rotr32(x, n) : ((x >>> n) | (x << (32 - n)));
   }
 
   function sha256Hex(input) {

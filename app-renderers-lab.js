@@ -12,7 +12,7 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, hasNum, numOrNull, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, mlProbView, spreadView, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
   const _CAL = calibration;
   const auditVerifyCache = new WeakMap();
   let _nodeAuditApi = null;
@@ -597,19 +597,16 @@
     const probSlice = markets.slice(0, 10);
     const probLabels = probSlice.map(m => `${m.away}@${m.home}`);
     const mlProbsFor = (m) => {
-      const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
-      const pH = (m.missingModelData ? null : numOrNull(m.mlHomeProb)) ?? rec;
-      const pA = (m.missingModelData ? null : numOrNull(m.mlAwayProb)) ?? (rec !== null ? 1 - rec : null);
-      return { pH, pA };
+      const view = mlProbView(m);
+      return { pH: view.home, pA: view.away };
     };
     const spreadProbsFor = (m) => {
-      const line = numOrNull(m.effHomeSpread);
-      if (line === null || m.missingModelData) return { line: null, pHome: null, pAway: null, modelHome: null, modelAway: null, marketHome: null, marketAway: null };
-      const modelHome = numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov);
-      const modelAway = numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov);
-      const finalHome = numOrNull(m.spHomeCov) ?? modelHome;
-      const finalAway = numOrNull(m.spAwayCov) ?? modelAway;
-      return { line, pHome: finalHome, pAway: finalAway, modelHome, modelAway, marketHome: numOrNull(m.spMarketHomeCov), marketAway: numOrNull(m.spMarketAwayCov) };
+      const view = spreadView(m);
+      if (view.line === null || m.missingModelData) return { line: null, pHome: null, pAway: null, modelHome: null, modelAway: null, marketHome: null, marketAway: null };
+      return {
+        line: view.line, pHome: view.finalHome ?? view.modelHome, pAway: view.finalAway ?? view.modelAway,
+        modelHome: view.modelHome, modelAway: view.modelAway, marketHome: view.marketHome, marketAway: view.marketAway
+      };
     };
     const winWinnerProbs = probSlice.map(m => {
       const { pH, pA } = mlProbsFor(m);

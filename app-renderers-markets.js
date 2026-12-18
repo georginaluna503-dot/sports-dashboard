@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core, marketDisplay) {
   "use strict";
-  const { getState, getQE, escapeHtml, hasNum, numOrNull, pctText, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, pctText, mlProbView, spreadView, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
   const getMarketDisplay = () => marketDisplay || (typeof window !== "undefined" && window.MarketDisplay) || (typeof globalThis !== "undefined" && globalThis.MarketDisplay) || null;
   let _marketsRenderToken = 0;
 
@@ -88,30 +88,9 @@
       if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
       return;
     }
-    const mlView = (m) => {
-      const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
-      const home = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? rec);
-      const away = m.missingModelData ? null : (numOrNull(m.mlAwayProb) ?? (rec !== null ? 1 - rec : null));
-      const hasMlPrices = hasNum(m.effAwayMl) && hasNum(m.effHomeMl);
-      const mktHome = hasMlPrices ? numOrNull(m.effNvHome) : null;
-      const mktAway = hasMlPrices ? numOrNull(m.effNvAway) : null;
-      const draw = (!m.missingModelData && m.sport === "soccer" && hasNum(m.mlDrawProb)) ? Number(m.mlDrawProb) : null;
-      const mktDraw = (draw !== null && hasMlPrices) ? numOrNull(m.effNvDraw) : null;
-      return { rec, home, away, draw, mktHome, mktAway, mktDraw };
-    };
-    const spreadView = (m) => {
-      const line = numOrNull(m.effHomeSpread);
-      const modelHome = m.missingModelData ? null : (numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov));
-      const modelAway = m.missingModelData ? null : (numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov));
-      const marketHome = numOrNull(m.spMarketHomeCov);
-      const marketAway = numOrNull(m.spMarketAwayCov);
-      const finalHome = m.missingModelData ? null : numOrNull(m.spHomeCov);
-      const finalAway = m.missingModelData ? null : numOrNull(m.spAwayCov);
-      return { line, modelHome, modelAway, marketHome, marketAway, finalHome, finalAway };
-    };
     if (mlTopEl) {
       const topMls = rows.map(m => {
-        const ml = mlView(m);
+        const ml = mlProbView(m);
         if (ml.home === null && ml.away === null) return null;
         const homeFav = ml.home !== null && (ml.away === null || ml.home >= ml.away);
         const prob = homeFav ? (ml.home ?? ml.away) : (ml.away ?? ml.home);
@@ -195,7 +174,7 @@
           </td>
           <td class="px-3 py-3 tabular-nums">
             ${(() => {
-              const ml = mlView(m);
+              const ml = mlProbView(m);
               if (ml.home === null && ml.away === null) {
                 return `<span class="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-semibold text-slate-400">Model —</span>
                 <div class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(m.away)} Model — · Mkt ${pctText(ml.mktAway)} · ${escapeHtml(m.home)} Model — · Mkt ${pctText(ml.mktHome)}</div>`;
@@ -214,7 +193,7 @@
           </td>
           <td class="px-3 py-3 text-right tabular-nums text-[11px]">
             ${(() => {
-              const ml = mlView(m);
+              const ml = mlProbView(m);
               const awayStrong = ml.away !== null && (ml.home === null || ml.away > ml.home);
               const homeStrong = ml.home !== null && (ml.away === null || ml.home >= ml.away);
               return `

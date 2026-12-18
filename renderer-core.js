@@ -68,6 +68,27 @@
   const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   const numOrNull = (v) => hasNum(v) ? Number(v) : null;
   const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
+  const mlProbView = (m) => {
+    const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
+    const home = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? rec);
+    const away = m.missingModelData ? null : (numOrNull(m.mlAwayProb) ?? (rec !== null ? 1 - rec : null));
+    const hasMlPrices = hasNum(m.effAwayMl) && hasNum(m.effHomeMl);
+    const mktHome = hasMlPrices ? numOrNull(m.effNvHome) : null;
+    const mktAway = hasMlPrices ? numOrNull(m.effNvAway) : null;
+    const draw = (!m.missingModelData && m.sport === "soccer" && hasNum(m.mlDrawProb)) ? Number(m.mlDrawProb) : null;
+    const mktDraw = (draw !== null && hasMlPrices) ? numOrNull(m.effNvDraw) : null;
+    return { rec, home, away, draw, mktHome, mktAway, mktDraw };
+  };
+  const spreadView = (m) => {
+    const line = numOrNull(m.effHomeSpread);
+    const modelHome = m.missingModelData ? null : (numOrNull(m.spModelHomeCov) ?? numOrNull(m.spHomeCov));
+    const modelAway = m.missingModelData ? null : (numOrNull(m.spModelAwayCov) ?? numOrNull(m.spAwayCov));
+    const marketHome = numOrNull(m.spMarketHomeCov);
+    const marketAway = numOrNull(m.spMarketAwayCov);
+    const finalHome = m.missingModelData ? null : numOrNull(m.spHomeCov);
+    const finalAway = m.missingModelData ? null : numOrNull(m.spAwayCov);
+    return { line, modelHome, modelAway, marketHome, marketAway, finalHome, finalAway };
+  };
   const cmpNumDir = (a, b, dir = 1) => {
     const an = hasNum(a) ? Number(a) : null, bn = hasNum(b) ? Number(b) : null;
     if (an === null && bn === null) return 0;
@@ -369,6 +390,8 @@
     escapeHtmlStrict,
     numOrNull,
     pctText,
+    mlProbView,
+    spreadView,
     cmpNumDir,
     setText,
     setHtml,

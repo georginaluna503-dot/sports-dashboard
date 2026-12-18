@@ -11,11 +11,13 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    let statsUtils = null;
+    try { statsUtils = require("./stats-utils.js"); } catch (_) { statsUtils = null; }
+    module.exports = factory(statsUtils);
   } else {
-    root.BackupCrypto = factory();
+    root.BackupCrypto = factory(root.StatsUtils || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(_SU) {
   "use strict";
 
   const FORMAT = "sports-dashboard-encrypted-backup-v1";
@@ -75,9 +77,7 @@
     throw new Error("TextDecoder is unavailable in this environment.");
   }
 
-  function rotr(x, n) {
-    return (x >>> n) | (x << (32 - n));
-  }
+  const rotr = _SU && typeof _SU.rotr32 === "function" ? _SU.rotr32 : (x, n) => (x >>> n) | (x << (32 - n));
 
   function sha256BytesHex(bytes) {
     const input = bytes instanceof Uint8Array ? bytes : utf8Bytes(bytes);

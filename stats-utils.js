@@ -35,6 +35,8 @@
     return math ? math.clamp(v, lo, hi) : (v < lo ? lo : v > hi ? hi : v);
   }
 
+  function rotr32(x, n) { return (x >>> n) | (x << (32 - n)); }
+
   /** Coerce to a finite number. Null, undefined, empty string and booleans become null. */
   function finite(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
@@ -309,7 +311,7 @@
   }
 
   return Object.freeze({
-    Z95, T95, clamp, finite, hasNum, clampProb, logit, sigmoid, normKey,
+    Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,
     normalCdf, normalCdfPrecise, normalInv, signedPct, pairedDiffCi, powerGate, rps3, seededRng, percentile

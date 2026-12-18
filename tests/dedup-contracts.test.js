@@ -25,6 +25,7 @@ describe("Shared helper contracts and standalone fallbacks", () => {
     const SU = sandbox.StatsUtils;
     assert.equal(SU.clamp(5, 0, 1), 1);
     assert.equal(SU.clamp(-2, 0, 1), 0);
+    assert.equal(SU.rotr32(1, 1), (1 >>> 1) | (1 << 31));
     assert.equal(SU.hasNum("2"), true);
     assert.equal(SU.hasNum(""), false);
     assert.ok(Math.abs(SU.logit(0.5)) < 1e-12);
@@ -85,6 +86,26 @@ describe("Shared helper contracts and standalone fallbacks", () => {
     assert.equal(QE.normalCdfPrecise(0), SU.normalCdfPrecise(0));
     assert.equal(RC.hasNum("2"), true);
     assert.equal(RC.escapeHtmlStrict("<a href='x'>"), "&lt;a href=&#39;x&#39;&gt;");
+    const ml = RC.mlProbView({ mlRecProb: 0.6, effHomeMl: -110, effAwayMl: -110, effNvHome: 0.52, effNvAway: 0.48 });
+    assert.equal(ml.home, 0.6);
+    assert.equal(ml.away, 0.4);
+    assert.equal(ml.mktHome, 0.52);
+    const sp = RC.spreadView({ effHomeSpread: -3.5, spModelHomeCov: 0.55, spModelAwayCov: 0.45, spHomeCov: 0.6, spAwayCov: 0.4 });
+    assert.equal(sp.line, -3.5);
+    assert.equal(sp.finalHome, 0.6);
+    assert.equal(sp.modelAway, 0.45);
+  });
+
+  it("rotation helper is shared while hash modules keep standalone fallbacks", async () => {
+    const SU = require("../stats-utils.js");
+    assert.equal(SU.rotr32(0x80000001, 1), ((0x80000001 >>> 1) | (0x80000001 << 31)));
+    const expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const auditSandbox = makeSandbox();
+    vm.runInContext(fs.readFileSync(path.join(root, "research-audit.js"), "utf8"), auditSandbox);
+    assert.equal(auditSandbox.ResearchAudit.sha256Hex("abc"), expected);
+    const backupSandbox = makeSandbox({ TextEncoder, Uint8Array, Uint32Array, Promise });
+    vm.runInContext(fs.readFileSync(path.join(root, "backup-crypto.js"), "utf8"), backupSandbox);
+    assert.equal(await backupSandbox.BackupCrypto.sha256Hex("abc"), expected);
   });
 
   it("hydrate owns the shared Dixon-Coles prewarm helper", async () => {
