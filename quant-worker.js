@@ -32,6 +32,7 @@
     "./ml-ratings.js",
     "./backtest-report.js",
     "./prop-correlations.js",
+    "./ledger-controller.js",
     "./kelly-optimizer.js",
     "./engine-features.js",
     "./engine-prop-distributions.js",
@@ -39,11 +40,47 @@
     "./engine-golf.js",
     "./engine-props.js",
     "./market-integrity.js",
+    "./archive-analytics.js",
     "./engine-evaluation.js",
     "./quant-engine.js",
     "./backtest-harness.js",
     "./espn-historical-odds.js"
   ]);
+
+  /**
+   * Seed the worker engine with the main-thread state a task depends on so
+   * worker results match the local fallback. Maps arrive as entry arrays or Maps.
+   * @param {any} qe
+   * @param {any} engineState
+   */
+  function applyWorkerEngineState(qe, engineState) {
+    if (!qe || !engineState || typeof engineState !== "object") return;
+    const toMap = (raw) => {
+      if (raw instanceof Map) return new Map(raw);
+      if (Array.isArray(raw)) return new Map(raw);
+      if (raw && typeof raw === "object") return new Map(Object.entries(raw));
+      return null;
+    };
+    const rs = qe.ratingStore && typeof qe.ratingStore === "object" ? qe.ratingStore : null;
+    if (rs) {
+      for (const key of ["playerStats", "teamStats", "teamEfficiency"]) {
+        if (!Object.prototype.hasOwnProperty.call(engineState, key)) continue;
+        const map = toMap(engineState[key]);
+        if (map) rs[key] = map;
+      }
+    }
+    if ((Object.prototype.hasOwnProperty.call(engineState, "standings") || Object.prototype.hasOwnProperty.call(engineState, "leagueStats")) && typeof qe.configure === "function") {
+      const hostState = {
+        scores: [], props: [], betBetterProps: [], betBetterPredictions: [], betBetterRankings: [],
+        pregameSnapshots: {}, betLedger: [],
+        standings: Array.isArray(engineState.standings) ? engineState.standings : [],
+        leagueStats: engineState.leagueStats && typeof engineState.leagueStats === "object" ? engineState.leagueStats : {},
+        settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+        dataSettings: {}, filters: { sportsbook: "PRIMARY" }
+      };
+      qe.configure({ getState: () => hostState });
+    }
+  }
 
   /**
    * @param {{ QE?: any, EHO?: any }} [deps]
@@ -65,11 +102,13 @@
       if (type === "dixon-coles" || type === "dixoncoles") {
         const qe = getQE();
         if (!qe || typeof qe.fitDixonColesForSport !== "function") throw new Error("QuantEngine.fitDixonColesForSport is unavailable in worker");
+        applyWorkerEngineState(qe, body.engineState);
         return qe.fitDixonColesForSport(body.sportCat, Array.isArray(body.games) ? body.games : [], body.opts || {});
       }
       if (type === "copula" || type === "student-t-copula" || type === "student_t_copula") {
         const qe = getQE();
         if (!qe || typeof qe.simulateCorrelatedPropsCopula !== "function") throw new Error("QuantEngine.simulateCorrelatedPropsCopula is unavailable in worker");
+        applyWorkerEngineState(qe, body.engineState);
         const opts = body.opts && typeof body.opts === "object"
           ? body.opts
           : { trials: body.trials, df: body.df, seedKey: body.seedKey };
@@ -78,6 +117,7 @@
       if (type === "portfolio-kelly" || type === "portfolio") {
         const qe = getQE();
         if (!qe || typeof qe.solvePortfolioKelly !== "function") throw new Error("QuantEngine.solvePortfolioKelly is unavailable in worker");
+        applyWorkerEngineState(qe, body.engineState);
         const mult = Number.isFinite(Number(body.mult)) ? Number(body.mult) : undefined;
         const exposure = body.maxGrossExposure === null || body.maxGrossExposure === undefined
           ? null

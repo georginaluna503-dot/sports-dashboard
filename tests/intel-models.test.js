@@ -251,7 +251,44 @@ describe("Intelligence modules — governance, live edge, attribution & props", 
     const partialFactor = partial.factors.find(f => /same-game copula/i.test(f.label));
     assert.ok(partialFactor);
     assert.ok(!/NaN|undefined/.test(partialFactor.detail), "missing copula fields must not produce invalid text");
+    assert.match(partialFactor.detail, /2 legs/);
     assert.match(partialFactor.detail, /Joint — vs indep —/);
+    assert.match(partialFactor.detail, /trials not provided/);
+    assert.ok(!/0 trials/.test(partialFactor.detail), "missing trials must not be shown as 0 trials");
+    assert.equal(PA.formatCopulaSummary({ legCount: 3, jointWinProb: 0.41, independentProb: 0.3, copulaLiftPct: 36.7, copulaFamily: "STUDENT_T", trials: 1000 }),
+      "3 legs · Joint 41.0% vs indep 30.0% · Lift +36.7% · STUDENT_T · 1000 trials");
+    assert.equal(PA.formatCopulaSummary({ legCount: 2 }), "2 legs · Joint — vs indep — · trials not provided");
+    assert.equal(PA.formatCopulaSummary(null), "");
+  });
+
+  it("renders copula summaries in the prop modal without fabricated trials or labels", () => {
+    const Modals = require("../app-ui-modals.js");
+    const prevDoc = global.document;
+    const prevPick = globalThis.PickAttribution;
+    const els = {
+      propModalTitle: { textContent: "" }, propModalSub: { textContent: "" }, propModalBody: { innerHTML: "" },
+      propModal: { classList: { remove() {}, add() {} } }
+    };
+    global.document = { getElementById: (id) => els[id], addEventListener() {}, activeElement: null };
+    globalThis.PickAttribution = PA;
+    try {
+      let prop = { id: "p1", player: "Anfernee Simons", market: "Points", line: 27.5, league: "NBA", sgpCopula: { legCount: 2 } };
+      const tools = Modals.createModalTools({
+        applyDashboardLanguage() {}, state: { watchlist: [] }, escapeHtml: (v) => String(v), fmtOdds: (v) => String(v),
+        findPropByIdAnyStore: () => prop, propModal: els.propModal, logTerminal() {}
+      });
+      tools.openPropModalById("p1");
+      const sparseHtml = els.propModalBody.innerHTML;
+      assert.match(sparseHtml, /Same-game copula \(group context\):/);
+      assert.match(sparseHtml, /2 legs · Joint — vs indep — · trials not provided/);
+      assert.ok(!/undefined legs|0 trials|NaN/.test(sparseHtml), "missing copula fields must not invent labels or numbers");
+      prop = { ...prop, sgpCopula: { legCount: 3, jointWinProb: 0.41, independentProb: 0.3, copulaLiftPct: 36.7, copulaFamily: "STUDENT_T", trials: 1000 } };
+      tools.openPropModalById("p1");
+      assert.match(els.propModalBody.innerHTML, /3 legs · Joint 41\.0% vs indep 30\.0% · Lift \+36\.7% · STUDENT_T · 1000 trials/);
+    } finally {
+      if (prevDoc === undefined) delete global.document; else global.document = prevDoc;
+      if (prevPick === undefined) delete globalThis.PickAttribution; else globalThis.PickAttribution = prevPick;
+    }
   });
 
   it("builds watchlist alerts for line moves, live games and stale quotes without storage", () => {

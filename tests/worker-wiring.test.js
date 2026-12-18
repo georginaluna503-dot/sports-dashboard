@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { createRefreshTools } = require("../app-ui-refresh.js");
+const WorkerCore = require("../quant-worker.js");
+const WorkerClient = require("../quant-worker-client.js");
 
 function loadQuantEngine(scores = [], props = []) {
   const root = path.join(__dirname, "..");
@@ -58,6 +60,18 @@ function seedTwoPlayerProps(QE) {
     { id: "sgp1", gameId: "sgp_game", player: "SGP One", team: "BOS", sport: "basketball", league: "NBA", matchup: "BOS @ LAL", market: "Points", line: 20.5, overOdds: -110, underOdds: -110, sportsbook: "ESPN BET" },
     { id: "sgp2", gameId: "sgp_game", player: "SGP Two", team: "BOS", sport: "basketball", league: "NBA", matchup: "BOS @ LAL", market: "Points", line: 20.5, overOdds: -110, underOdds: -110, sportsbook: "ESPN BET" }
   ];
+}
+
+function realCloneWorker(workerQE, onPayload) {
+  const handler = WorkerCore.createQuantWorkerHandler({ QE: workerQE });
+  return class CloneWorker {
+    postMessage(msg) {
+      const cloned = structuredClone(msg);
+      if (typeof onPayload === "function") onPayload(cloned);
+      this.onmessage({ data: structuredClone(handler.handleMessage(cloned)) });
+    }
+    terminate() {}
+  };
 }
 
 describe("Worker-backed async call sites", () => {
@@ -235,6 +249,83 @@ describe("Worker-backed async call sites", () => {
     assert.ok(portfolioCalls.length >= 1, "async matchup evaluation must call the portfolio worker");
     assert.ok(portfolioCalls[0].bets.length >= 1);
     assert.ok(rows.some(r => r.bestKelly === 0.75), "worker allocation must replace matchup best Kelly");
+  });
+
+  it("keeps real worker copula and portfolio results equal to the local engine with seeded player stats", async () => {
+    const { QE, sandbox } = loadQuantEngine();
+    for (let i = 1; i <= 8; i++) {
+      QE.recordPlayerStatSample({ player: "Player Gamma", team: "LAL", sport: "basketball", league: "NBA", marketKey: "Points", value: 20 + i * 2, sampleKey: `gl${i}` });
+      QE.recordPlayerStatSample({ player: "Player Delta", team: "LAL", sport: "basketball", league: "NBA", marketKey: "Assists", value: 4 + i, sampleKey: `gl${i}` });
+    }
+    const legs = [
+      { player: "Player Gamma", team: "LAL", gameId: "gl99", sport: "basketball", market: "Points", line: 24.5, projection: 28, sd: 5, side: "OVER" },
+      { player: "Player Delta", team: "LAL", gameId: "gl99", sport: "basketball", market: "Assists", line: 6.5, projection: 9, sd: 2.5, side: "OVER" }
+    ];
+    const opts = { trials: 500, df: 6, seedKey: "parity-copula" };
+    const localCopula = QE.simulateCorrelatedPropsCopula(legs, opts);
+    assert.equal(localCopula.correlationSource, "EMPIRICAL_SHRINKAGE");
+    const workerEngine = loadQuantEngine().QE;
+    const posted = [];
+    sandbox.window.QuantWorker = WorkerClient.createQuantWorkerClient({
+      Worker: realCloneWorker(workerEngine, (msg) => posted.push(msg)),
+      getQE: () => QE
+    });
+    const workerCopula = await QE.simulateCorrelatedPropsCopulaAsync(legs, opts);
+    assert.equal(posted[0].task, "copula");
+    assert.ok(posted[0].payload.engineState.playerStats.length >= 2, "player stats must cross the worker boundary");
+    assert.equal(workerCopula.jointWinProb, localCopula.jointWinProb);
+    assert.equal(workerCopula.independentProb, localCopula.independentProb);
+    assert.equal(workerCopula.copulaLiftPct, localCopula.copulaLiftPct);
+    assert.equal(workerCopula.correlationSource, "EMPIRICAL_SHRINKAGE");
+    assert.equal(workerCopula.empiricalPairs, localCopula.empiricalPairs);
+
+    const bets = [
+      { id: "b1", gameId: "gl99", sport: "basketball", market: "Points", player: "Player Gamma", team: "LAL", prob: 0.6, odds: -110, ev: 0.08, posteriorSd: 0.04, quoteAgeMin: 1 },
+      { id: "b2", gameId: "gl99", sport: "basketball", market: "Assists", player: "Player Delta", team: "LAL", prob: 0.57, odds: -110, ev: 0.05, posteriorSd: 0.04, quoteAgeMin: 1 }
+    ];
+    const solveOpts = { useLedgerFeedback: false };
+    const localPort = QE.solvePortfolioKelly(bets, 0.25, 0.2, solveOpts);
+    const workerPort = await QE.solvePortfolioKellyAsync(bets, 0.25, 0.2, solveOpts);
+    assert.equal(localPort.length, 2);
+    assert.equal(workerPort.length, 2);
+    for (let i = 0; i < bets.length; i++) {
+      assert.equal(workerPort[i].portfolioKellyPct, localPort[i].portfolioKellyPct, `portfolio allocation for ${bets[i].id} must match local`);
+    }
+    assert.ok(workerPort[0].portfolioKellyPct > 0);
+    assert.ok(Math.abs(workerEngine.estimateBetCorrelation(bets[0], bets[1]) - QE.estimateBetCorrelation(bets[0], bets[1])) < 1e-12, "worker must resolve the same empirical correlation as the main engine");
+  });
+
+  it("keeps real worker Dixon-Coles fits equal to the local engine with standings and league stats", async () => {
+    const { QE, state, sandbox } = loadQuantEngine(completedSoccerGames());
+    state.standings = ["ARS", "CHE", "LIV", "MUN", "TOT", "NEW"].map((team) => ({
+      sport: "soccer", league: "EPL", team, games: 10, wins: 5, losses: 3, ties: 2, pf: 1.6, pa: 1.2
+    }));
+    const games = state.scores;
+    const local = QE.fitDixonColesForSport("soccer", games, {});
+    assert.ok(local && local.mu0 > Math.log(1.35) + 0.01, `standings must raise mu0, got ${local.mu0}`);
+    const workerEngine = loadQuantEngine().QE;
+    const posted = [];
+    sandbox.window.QuantWorker = WorkerClient.createQuantWorkerClient({
+      Worker: realCloneWorker(workerEngine, (msg) => posted.push(msg)),
+      getQE: () => QE
+    });
+    const workerFit = await QE.fitDixonColesForSportAsync("soccer", games, {});
+    assert.equal(posted[0].task, "dixon-coles");
+    assert.ok(posted[0].payload.engineState.standings.length >= 6, "standings must cross the worker boundary");
+    assert.equal(workerFit.mu0, local.mu0);
+    assert.ok(Math.abs(workerFit.homeAdv - local.homeAdv) < 1e-12);
+    assert.ok(Math.abs(workerFit.rho - local.rho) < 1e-12);
+    assert.equal(workerFit.cacheKey, local.cacheKey);
+  });
+
+  it("keeps same-game copula summaries after sync prop evaluation", () => {
+    const { QE, state } = loadQuantEngine();
+    state.props = seedTwoPlayerProps(QE);
+    QE.evaluateAllProps();
+    assert.ok(state.props.every(p => p.sgpCopula && p.sgpCopula.legCount === 2 && Number.isFinite(p.sgpCopula.jointWinProb)), "sync evaluation must attach copula summaries");
+    const first = state.props[0].sgpCopula.jointWinProb;
+    QE.evaluateAllProps();
+    assert.equal(state.props[0].sgpCopula.jointWinProb, first, "repeated sync evaluation must stay deterministic");
   });
 });
 

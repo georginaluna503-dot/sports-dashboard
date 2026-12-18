@@ -857,6 +857,40 @@
     return null;
   }
   /**
+   * Collect only the rating-store series the worker task needs so results match
+   * the local engine without sending the whole store across the boundary.
+   * @param {any[]} [items]
+   */
+  function workerRatingState(items = []) {
+    const playerKeys = new Set(), teamKeys = new Set();
+    for (const item of (Array.isArray(items) ? items : [])) {
+      if (!item || typeof item !== "object") continue;
+      if (item.player) { const pk = canonicalPlayerKey(item.player); if (pk) playerKeys.add(pk); }
+      if (item.team) { const tk = canonicalTeamKey(item.team); if (tk) teamKeys.add(tk); }
+    }
+    const collect = (map, keys) => {
+      if (!map || typeof map.entries !== "function" || !keys.size) return [];
+      const wanted = Array.from(keys);
+      const out = [];
+      for (const [k, v] of map.entries()) {
+        const key = String(k);
+        if (wanted.some(w => key === w || key.endsWith(`|${w}`))) out.push([key, v]);
+      }
+      return out;
+    };
+    return {
+      playerStats: collect(ratingStore.playerStats, playerKeys),
+      teamStats: collect(ratingStore.teamStats, teamKeys),
+      teamEfficiency: collect(ratingStore.teamEfficiency, teamKeys)
+    };
+  }
+  function workerLeagueState() {
+    return {
+      standings: Array.isArray(state.standings) ? state.standings : [],
+      leagueStats: state.leagueStats && typeof state.leagueStats === "object" ? state.leagueStats : {}
+    };
+  }
+  /**
    * Offload heavy deterministic tasks to quant-worker.js with a local fallback.
    * @param {string} sportCat
    * @param {any[]} [games]
@@ -866,7 +900,7 @@
     const worker = getQuantWorkerClient();
     if (worker && typeof worker.dixonColes === "function") {
       try {
-        return await worker.dixonColes({ sportCat, games: games || [], opts: opts || {} });
+        return await worker.dixonColes({ sportCat, games: games || [], opts: opts || {}, engineState: workerLeagueState() });
       } catch (_) { /* fall back to the synchronous fit */ }
     }
     return fitDixonColesForSport(sportCat, games, opts);
@@ -899,7 +933,7 @@
     const worker = getQuantWorkerClient();
     if (worker && typeof worker.copula === "function") {
       try {
-        return await worker.copula({ legs: legs || [], opts: opts || {} });
+        return await worker.copula({ legs: legs || [], opts: opts || {}, engineState: workerRatingState(legs) });
       } catch (_) { /* fall back to the synchronous copula */ }
     }
     return simulateCorrelatedPropsCopula(legs, opts);
@@ -940,7 +974,8 @@
       try {
         return await worker.portfolioKelly({
           bets: bets || [], maxGrossExposure, mult,
-          options: cloneSafePortfolioOptions(resolvePortfolioSolveOptions(options))
+          options: cloneSafePortfolioOptions(resolvePortfolioSolveOptions(options)),
+          engineState: workerRatingState(bets)
         });
       } catch (_) { /* fall back to the synchronous solver */ }
     }

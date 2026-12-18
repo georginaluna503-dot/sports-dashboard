@@ -651,7 +651,7 @@
   function isSameGameCopulaEligible(p) {
     return Boolean(p && p.gameId && !p.missingModelData && Number.isFinite(Number(p.line)) && Number.isFinite(Number(p.projection)) && p.signal !== "PASS");
   }
-  async function attachSameGameCopula(evaluated, options = {}) {
+  function planSameGameCopula(evaluated, options = {}) {
     const groups = new Map();
     for (const p of evaluated) {
       if (!isSameGameCopulaEligible(p)) continue;
@@ -664,13 +664,46 @@
     const maxGroups = Number.isFinite(maxGroupsRaw) && maxGroupsRaw > 0 ? Math.min(24, Math.floor(maxGroupsRaw)) : 12;
     const trialsRaw = Number(options.copulaTrials ?? state?.dataSettings?.copulaTrials);
     const trials = Number.isFinite(trialsRaw) && trialsRaw > 0 ? Math.max(200, Math.min(4000, Math.floor(trialsRaw))) : 1000;
-    const summaries = {};
-    let handled = 0;
+    const targets = [];
     for (const [gameId, grp] of groups) {
       if (grp.length < 2) continue;
-      if (handled >= maxGroups) break;
-      handled++;
-      const legs = grp.map(buildSameGameCopulaLeg);
+      if (targets.length >= maxGroups) break;
+      targets.push({ gameId, grp, legs: grp.map(buildSameGameCopulaLeg) });
+    }
+    return { targets, trials };
+  }
+  function buildSameGameCopulaSummary(gameId, legs, res, trials) {
+    const numOrNull = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null);
+    return {
+      gameId, legCount: legs.length,
+      jointWinProb: numOrNull(res.jointWinProb), independentProb: numOrNull(res.independentProb), copulaLiftPct: numOrNull(res.copulaLiftPct),
+      copulaFamily: res.copulaFamily || null, df: res.df ?? null, correlationSource: res.correlationSource || null,
+      empiricalPairs: Number(res.empiricalPairs) || 0, totalPairs: Number(res.totalPairs) || 0,
+      trials, generatedAt: Date.now()
+    };
+  }
+  function commitSameGameCopulaSummary(summaries, gameId, grp, summary) {
+    summaries[gameId] = summary;
+    for (const p of grp) p.sgpCopula = { ...summary };
+  }
+  function attachSameGameCopulaSync(evaluated, options = {}) {
+    const { targets, trials } = planSameGameCopula(evaluated, options);
+    const summaries = {};
+    if (typeof simulateCorrelatedPropsCopula !== "function") return summaries;
+    for (const { gameId, grp, legs } of targets) {
+      let res = null;
+      try {
+        res = simulateCorrelatedPropsCopula(legs, { trials, df: 6, seedKey: `sgp:${gameId}` });
+      } catch (_) { res = null; }
+      if (!res) continue;
+      commitSameGameCopulaSummary(summaries, gameId, grp, buildSameGameCopulaSummary(gameId, legs, res, trials));
+    }
+    return summaries;
+  }
+  async function attachSameGameCopula(evaluated, options = {}) {
+    const { targets, trials } = planSameGameCopula(evaluated, options);
+    const summaries = {};
+    for (const { gameId, grp, legs } of targets) {
       let res = null;
       try {
         res = typeof simulateCorrelatedPropsCopulaAsync === "function"
@@ -680,16 +713,7 @@
             : null);
       } catch (_) { res = null; }
       if (!res) continue;
-      const numOrNull = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null);
-      const summary = {
-        gameId, legCount: legs.length,
-        jointWinProb: numOrNull(res.jointWinProb), independentProb: numOrNull(res.independentProb), copulaLiftPct: numOrNull(res.copulaLiftPct),
-        copulaFamily: res.copulaFamily || null, df: res.df ?? null, correlationSource: res.correlationSource || null,
-        empiricalPairs: Number(res.empiricalPairs) || 0, totalPairs: Number(res.totalPairs) || 0,
-        trials, generatedAt: Date.now()
-      };
-      summaries[gameId] = summary;
-      for (const p of grp) p.sgpCopula = { ...summary };
+      commitSameGameCopulaSummary(summaries, gameId, grp, buildSameGameCopulaSummary(gameId, legs, res, trials));
     }
     return summaries;
   }
@@ -721,6 +745,7 @@
     const env = preparePropEvaluationContext(rawProps);
     env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
     const evaluated = rawProps.map(p => evaluateSingleProp(p, env));
+    attachSameGameCopulaSync(evaluated);
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
     return evaluated;
   }

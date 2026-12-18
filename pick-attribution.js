@@ -37,6 +37,24 @@
     return (prob * (dec - 1) - (1 - prob)) * 100;
   }
   function factor(label, impact, detail, value = null) { return { label, impact, detail, value }; }
+  function formatCopulaSummary(copula) {
+    const x = copula && typeof copula === "object" ? copula : null;
+    if (!x) return "";
+    const legs = finite(x.legCount);
+    const joint = finite(x.jointWinProb);
+    const indep = finite(x.independentProb);
+    const lift = finite(x.copulaLiftPct);
+    const trials = finite(x.trials);
+    const family = String(x.copulaFamily || "").trim();
+    const parts = [
+      legs === null ? "legs not provided" : `${legs} legs`,
+      `Joint ${probPct(joint)} vs indep ${probPct(indep)}`
+    ];
+    if (lift !== null) parts.push(`Lift ${pct(lift)}`);
+    if (family) parts.push(family);
+    parts.push(trials === null ? "trials not provided" : `${trials} trials`);
+    return parts.join(" · ");
+  }
 
   function explainMarketPick(m) {
     const x = m && typeof m === "object" ? m : {};
@@ -186,20 +204,8 @@
     const copula = x.sgpCopula && typeof x.sgpCopula === "object" ? x.sgpCopula : null;
     if (copula) {
       const legs = finite(copula.legCount);
-      const joint = finite(copula.jointWinProb);
-      const indep = finite(copula.independentProb);
-      const lift = finite(copula.copulaLiftPct);
-      const family = String(copula.copulaFamily || "copula");
-      const trials = finite(copula.trials);
-      const summary = [
-        `${legs === null ? "—" : legs} legs`,
-        `Joint ${probPct(joint)} vs indep ${probPct(indep)}`,
-        ...(lift === null ? [] : [`Lift ${pct(lift)}`]),
-        family,
-        `${trials === null ? 0 : trials} trials`
-      ].join(" · ");
       factors.push(factor("Same-game copula (group context)", "neutral",
-        `Same-game group · ${summary} — shared group context, not a per-pick edge`, legs));
+        `Same-game group · ${formatCopulaSummary(copula)} — shared group context, not a per-pick edge`, legs));
     }
     if (recent.length) {
       factors.push(factor("Recent sample", recent.length >= 5 ? "positive" : "negative",
@@ -231,5 +237,5 @@
     return k === "prop" ? explainPropPick(item) : explainMarketPick(item);
   }
 
-  return Object.freeze({ explainMarketPick, explainPropPick, explainPick });
+  return Object.freeze({ explainMarketPick, explainPropPick, explainPick, formatCopulaSummary });
 });
