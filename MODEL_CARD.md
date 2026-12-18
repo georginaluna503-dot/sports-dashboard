@@ -367,11 +367,36 @@ the dashboard already reads:
   can auto-prune after sync. Pruning deletes by age first, then oldest above
   the record cap, and rebuilds the summary from what remains.
 
+## Scheduled collector and sharp feed (v1.26.0)
+
+- `sportsdata-worker/` is an optional Cloudflare Worker. It ports the Pinnacle
+  Arcadia guest API flow from `sportsdata-mcp` (same `/sports` → matchups →
+  straight markets path and headers) to Workers JavaScript, adds a scheduled
+  pregame ESPN odds collector (`*/5 * * * *`), and stores snapshots in D1 with
+  14-day retention by default. `POST /v1/collect` requires `COLLECTOR_TOKEN`.
+- Pinnacle prices are normalized to American odds. Only period 0 moneyline,
+  spread and total markets are used; alternate lines and team totals are
+  ignored. If Pinnacle returns an HTML challenge or non-JSON page, the Worker
+  records the provider error, keeps ESPN odds collection, and keeps old
+  snapshots. It does not pretend a failed feed is current.
+- The browser adds `game.sharpBenchmark` metadata from `/v1/sharp-feed` and
+  records Pinnacle opening/latest/closing lines in the local CLV snapshot and
+  archive. A Pinnacle row is added to `game.allOdds` only when the quote is
+  pregame, not live, and fresh (2-minute max age, matching engine freshness).
+  Stale sharp quotes stay metadata only and never invent `sourceQuoteAt`.
+- If the Worker URL is empty, the feature is disabled, or the fetch fails, the
+  browser sync is a no-op for game odds; browser polling, SBR handling and the
+  local IndexedDB CLV archive remain active. The Worker still needs a real
+  Cloudflare deployment and a reachable Pinnacle endpoint to prove live CLV; no
+  sharp edge is claimed from collected snapshots alone.
+
 ## Hard limits
 
 With public ESPN, BetBetter, PrizePicks, and the optional SBR data only, the
-dashboard cannot prove sharp-book CLV or true market consensus. It does not
-claim either. SBR is an undocumented internal endpoint with no SLA: it may
+dashboard cannot prove sharp-book CLV or true market consensus. With the
+optional sharp Worker, CLV evidence depends on the Worker staying scheduled,
+D1 retention, and Pinnacle not blocking requests. The dashboard does not claim
+a proven edge from either source. SBR is an undocumented internal endpoint with no SLA: it may
 block browser CORS requests or change without notice, and only mapped leagues
 (NBA, NFL, MLB, NHL) are queried. Any institutional approval is limited to the
 client-side analytics and paper-trading scope above.
@@ -379,7 +404,7 @@ client-side analytics and paper-trading scope above.
 ## Versioning and compliance
 
 - Engine version: `1.7.0-quant`.
-- Cache version: `quant-sports-v1.25.0`.
+- Cache version: `quant-sports-v1.26.0`.
 - Cache TTLs are URL-tiered: 30 min for injuries/standings/teams, 10 min for
   gamelog/athlete/roster, 90 s for odds/feeds, 25 s for scoreboard/summary.
   IndexedDB writes skip unchanged JSON payloads. The Kelly multiplier supports

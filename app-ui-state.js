@@ -149,7 +149,8 @@
         espnCore: { status: "idle", detail: "Idle" },
         espnStats: { status: "idle", detail: "Idle" },
         betbetter: { status: "idle", detail: "Idle" },
-        sbrWorker: { status: "idle", detail: "100,000 remaining" }
+        sbrWorker: { status: "idle", detail: "100,000 remaining" },
+        sharpFeed: { status: "idle", detail: "Browser fallback" }
       },
       betBetterRankings: [],
       betBetterPredictions: [],
@@ -178,6 +179,8 @@
         enableBetBetter: true,
         enablePrizePicks: true,
         enableSbr: false,
+        enableSharpFeed: true,
+        sharpFeedUrl: "",
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
         sbrProxyUrl: "",
         sbrProxyToken: "",

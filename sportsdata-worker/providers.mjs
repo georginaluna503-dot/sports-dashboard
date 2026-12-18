@@ -1,0 +1,612 @@
+// @ts-check
+/* ═══════════════════════════════════════════════════════════════════════
+ * sportsdata-worker/providers.mjs — Provider fetchers and parsers
+ *
+ * Ports the Pinnacle Arcadia guest API flow from sportsdata-mcp
+ * (DanielTomaro13/sportsdata-mcp) to Cloudflare Workers JavaScript.
+ * Also collects pregame ESPN scoreboard odds for the scheduled collector.
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+export const PINNACLE_BASE_URL = "https://guest.api.arcadia.pinnacle.com/0.1";
+export const PINNACLE_HEADERS = Object.freeze({
+  "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  accept: "application/json",
+  origin: "https://www.pinnacle.com",
+  referer: "https://www.pinnacle.com/",
+  // Public web-client guest key from Pinnacle's front-end (not a user secret).
+  "x-api-key": "CmX2KcMrXuFmNg6YFbmTxE0y9CIrOi0R"
+});
+
+export const DEFAULT_ESPN_LEAGUES = Object.freeze([
+  { sport: "basketball", league: "nba", label: "NBA" },
+  { sport: "basketball", league: "wnba", label: "WNBA" },
+  { sport: "basketball", league: "mens-college-basketball", label: "NCAAB" },
+  { sport: "football", league: "nfl", label: "NFL" },
+  { sport: "football", league: "college-football", label: "NCAAF" },
+  { sport: "hockey", league: "nhl", label: "NHL" },
+  { sport: "baseball", league: "mlb", label: "MLB" },
+  { sport: "soccer", league: "eng.1", label: "EPL" },
+  { sport: "soccer", league: "uefa.champions", label: "UCL" }
+]);
+
+const DEFAULT_PINNACLE_SPORT_RE = /basketball|baseball|football|soccer|hockey|tennis|mma|mixed martial|boxing/i;
+
+export function clampInt(value, min, max, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function normalizeSportName(name) {
+  const s = String(name || "").toLowerCase();
+  if (/basketball/.test(s)) return "basketball";
+  if (/baseball/.test(s)) return "baseball";
+  if (/hockey/.test(s)) return "hockey";
+  if (/soccer/.test(s)) return "soccer";
+  if (/football/.test(s)) return "football";
+  if (/tennis/.test(s)) return "tennis";
+  if (/mma|mixed martial|ufc/.test(s)) return "mma";
+  if (/boxing/.test(s)) return "boxing";
+  if (/golf/.test(s)) return "golf";
+  if (/racing|formula|nascar|motorsport|motor sport/.test(s)) return "racing";
+  if (/esport|e-sport/.test(s)) return "esports";
+  return s.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "other";
+}
+
+/** Parse American odds. Accepts decimal odds only when clearly in decimal range. */
+export function parseAmericanPrice(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
+  const raw = typeof value === "string" ? value.trim() : value;
+  if (raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n === 0) return null;
+  if (Math.abs(n) >= 100 && Math.abs(n) <= 1_000_000) return Math.round(n);
+  if (n > 1 && n < 20) {
+    return n >= 2 ? Math.round((n - 1) * 100) : Math.round(-100 / (n - 1));
+  }
+  return null;
+}
+
+export function parseLine(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseList(raw) {
+  if (Array.isArray(raw)) return raw.map(v => String(v).trim()).filter(Boolean);
+  if (typeof raw !== "string") return [];
+  return raw.split(",").map(v => v.trim()).filter(Boolean);
+}
+
+export function parseEspnLeagues(raw) {
+  const list = parseList(raw);
+  if (!list.length) return DEFAULT_ESPN_LEAGUES.slice();
+  const out = [];
+  for (const item of list) {
+    const [pathPart, labelPart] = item.split(":");
+    const [sport, league] = pathPart.split("/");
+    if (!sport || !league) continue;
+    const known = DEFAULT_ESPN_LEAGUES.find(l => l.sport === sport && l.league === league);
+    out.push({
+      sport: sport.trim(),
+      league: league.trim(),
+      label: (labelPart || known?.label || league).trim().toUpperCase()
+    });
+  }
+  return out.length ? out : DEFAULT_ESPN_LEAGUES.slice();
+}
+
+export async function fetchJson(fetchImpl, url, options = {}) {
+  const timeoutMs = clampInt(options.timeoutMs, 1000, 30000, 8000);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: options.headers || { accept: "application/json" },
+      signal: ctrl.signal
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const hint = /<!doctype|<html/i.test(text) ? " (HTML challenge or block page)" : "";
+      throw new Error(`HTTP ${res.status}${hint}`);
+    }
+    const trimmed = text.trim();
+    if (!trimmed || trimmed[0] === "<") throw new Error("non-JSON response (blocked or challenge page)");
+    try {
+      return JSON.parse(trimmed);
+    } catch (_) {
+      throw new Error("invalid JSON response");
+    }
+  } catch (err) {
+    if (err && err.name === "AbortError") throw new Error(`timeout after ${timeoutMs}ms`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function mapLimit(items, limit, fn) {
+  const list = Array.isArray(items) ? items : [];
+  const out = new Array(list.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, list.length || 1)) }, async () => {
+    while (true) {
+      const idx = next++;
+      if (idx >= list.length) return;
+      out[idx] = await fn(list[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+function participantName(p) {
+  return String(p?.name || p?.displayName || p?.shortName || "").trim();
+}
+
+function findParticipant(matchup, alignment) {
+  const list = Array.isArray(matchup?.participants) ? matchup.participants : [];
+  return list.find(p => String(p?.alignment || "").toLowerCase() === alignment) || null;
+}
+
+function priceSide(price, keySide, homeId, awayId) {
+  const d = String(price?.designation || price?.side || "").trim().toLowerCase();
+  if (d === "home" || d === "1") return "home";
+  if (d === "away" || d === "2") return "away";
+  if (d === "draw" || d === "tie" || d === "x") return "draw";
+  if (d === "over" || d === "o") return "over";
+  if (d === "under" || d === "u") return "under";
+  const pid = price?.participantId !== undefined && price?.participantId !== null ? String(price.participantId) : "";
+  if (pid && homeId && pid === homeId) return "home";
+  if (pid && awayId && pid === awayId) return "away";
+  if (d && homeId && d === homeId) return "home";
+  if (d && awayId && d === awayId) return "away";
+  if (keySide === "home" || keySide === "away" || keySide === "draw" || keySide === "over" || keySide === "under") return keySide;
+  return null;
+}
+
+function marketKind(market) {
+  const key = String(market?.key || "");
+  const parts = key.split(";");
+  const periodRaw = parts.length >= 2 && parts[1] !== "" ? Number(parts[1]) : Number(market?.period ?? 0);
+  if (Number.isFinite(periodRaw) && periodRaw !== 0) return null;
+  const typeRaw = String(market?.type || "").toLowerCase();
+  const keyType = String(parts[2] || "").toLowerCase();
+  if (/team.?total/.test(typeRaw) || keyType === "tt") return null;
+  if (/money|moneyline|match.?winner/.test(typeRaw) || keyType === "m" || keyType === "ml" || keyType === "moneyline") return "moneyline";
+  if (/spread|handicap|run.?line|puck.?line/.test(typeRaw) || keyType === "s") return "spread";
+  if (/total|over.?under/.test(typeRaw) || keyType === "ou" || keyType === "tot" || keyType === "total") return "total";
+  return null;
+}
+
+/**
+ * Parse Pinnacle straight markets into one normalized sharp snapshot.
+ * @param {any[]} markets
+ * @param {any} matchup
+ * @param {number} capturedAt
+ * @param {{ sport?: string }} [options]
+ */
+export function parsePinnacleMarkets(markets, matchup, capturedAt, options = {}) {
+  if (!Array.isArray(markets) || !matchup) return null;
+  const home = findParticipant(matchup, "home");
+  const away = findParticipant(matchup, "away");
+  const homeName = participantName(home);
+  const awayName = participantName(away);
+  if (!homeName || !awayName) return null;
+  const homeId = home?.id !== undefined && home?.id !== null ? String(home.id) : "";
+  const awayId = away?.id !== undefined && away?.id !== null ? String(away.id) : "";
+
+  const candidates = [];
+  for (const market of markets) {
+    if (!market || typeof market !== "object") continue;
+    const kind = marketKind(market);
+    if (!kind) continue;
+    const status = String(market.status || "").toLowerCase();
+    if (/closed|cancel|suspend/.test(status)) continue;
+    const key = String(market.key || "");
+    const parts = key.split(";");
+    const keySide = parts.length >= 5 ? String(parts[4] || "").toLowerCase() : "";
+    const keyLine = parts.length >= 4 ? parseLine(parts[3]) : null;
+    const isAlternate = market.isAlternate === true || /(?:^|;)alt(?:;|$)/i.test(key) || /alternate/i.test(String(market.type || ""));
+    const prices = Array.isArray(market.prices) ? market.prices : [];
+    candidates.push({ kind, key, keySide, keyLine, isAlternate, prices, market });
+  }
+
+  const pickCandidates = (kind) => candidates
+    .filter(c => c.kind === kind)
+    .sort((a, b) => {
+      if (a.isAlternate !== b.isAlternate) return a.isAlternate ? 1 : -1;
+      const ap = a.prices.length >= 2 ? 0 : 1;
+      const bp = b.prices.length >= 2 ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      const am = a.market?.isMain === true ? 0 : 1;
+      const bm = b.market?.isMain === true ? 0 : 1;
+      return am - bm;
+    });
+
+  let homeMl = null, awayMl = null, drawMl = null;
+  for (const c of pickCandidates("moneyline")) {
+    for (const price of c.prices) {
+      const side = priceSide(price, c.keySide, homeId, awayId);
+      const odds = parseAmericanPrice(price?.price);
+      if (odds === null) continue;
+      if (side === "home" && homeMl === null) homeMl = odds;
+      else if (side === "away" && awayMl === null) awayMl = odds;
+      else if (side === "draw" && drawMl === null) drawMl = odds;
+    }
+  }
+
+  let homeSpread = null, awaySpread = null, homeSpreadOdds = null, awaySpreadOdds = null;
+  for (const c of pickCandidates("spread")) {
+    for (const price of c.prices) {
+      const side = priceSide(price, c.keySide, homeId, awayId);
+      const odds = parseAmericanPrice(price?.price);
+      const points = parseLine(price?.points) ?? c.keyLine;
+      if (odds === null || points === null) continue;
+      if (side === "home" && homeSpread === null) { homeSpread = points; homeSpreadOdds = odds; }
+      else if (side === "away" && awaySpread === null) { awaySpread = points; awaySpreadOdds = odds; }
+    }
+    if (homeSpread !== null && awaySpread !== null) break;
+  }
+
+  let total = null, overOdds = null, underOdds = null;
+  for (const c of pickCandidates("total")) {
+    let overLine = null, underLine = null;
+    for (const price of c.prices) {
+      const side = priceSide(price, c.keySide, homeId, awayId);
+      const odds = parseAmericanPrice(price?.price);
+      const points = parseLine(price?.points) ?? c.keyLine;
+      if (odds === null || points === null) continue;
+      if (side === "over" && overOdds === null) { overLine = points; overOdds = odds; }
+      else if (side === "under" && underOdds === null) { underLine = points; underOdds = odds; }
+    }
+    if (overLine !== null || underLine !== null) {
+      total = overLine ?? underLine;
+      break;
+    }
+  }
+
+  if (homeMl === null && awayMl === null && drawMl === null && homeSpread === null && total === null) return null;
+  const startMs = Date.parse(String(matchup.startTime || ""));
+  const sportName = options.sport || matchup.sportName || matchup.sport || "";
+  const leagueName = String(matchup.league?.name || matchup.leagueName || sportName || "");
+  return {
+    eventKey: `pinnacle:${matchup.id}`,
+    provider: "Pinnacle",
+    sport: normalizeSportName(sportName),
+    league: leagueName,
+    away: awayName,
+    home: homeName,
+    startMs: Number.isFinite(startMs) ? startMs : null,
+    capturedAt,
+    source: "sportsdata-mcp Pinnacle Arcadia",
+    homeMl, awayMl, drawMl,
+    spread: homeSpread,
+    spreadOdds: homeSpreadOdds,
+    awaySpreadOdds,
+    total,
+    overOdds,
+    underOdds,
+    isClosing: false
+  };
+}
+
+/**
+ * Parse ESPN scoreboard events into pregame odds snapshots.
+ * @param {any} json
+ * @param {{ sport: string, league: string, label?: string }} cfg
+ * @param {number} nowMs
+ */
+export function parseEspnScoreboard(json, cfg, nowMs) {
+  const events = Array.isArray(json?.events) ? json.events : [];
+  const rows = [];
+  const pickOdds = (...vals) => {
+    for (const v of vals) {
+      const o = parseAmericanPrice(v);
+      if (o !== null) return o;
+    }
+    return null;
+  };
+  const pickLine = (...vals) => {
+    for (const v of vals) {
+      const l = parseLine(v);
+      if (l !== null) return l;
+    }
+    return null;
+  };
+  for (const event of events) {
+    if (!event || event.id === undefined || event.id === null) continue;
+    const comp = Array.isArray(event.competitions) ? event.competitions[0] : null;
+    if (!comp) continue;
+    const state = String(comp.status?.type?.state || event.status?.type?.state || "").toLowerCase();
+    if (state !== "pre") continue;
+    const startMs = Date.parse(String(event.date || comp.date || ""));
+    if (!Number.isFinite(startMs) || startMs <= nowMs) continue;
+    const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+    const home = competitors.find(c => String(c?.homeAway || "").toLowerCase() === "home");
+    const away = competitors.find(c => String(c?.homeAway || "").toLowerCase() === "away");
+    const teamName = (c) => String(c?.team?.displayName || c?.team?.name || c?.team?.shortDisplayName || c?.team?.abbreviation || c?.displayName || "").trim();
+    const homeName = teamName(home), awayName = teamName(away);
+    if (!homeName || !awayName) continue;
+    const oddsList = Array.isArray(comp.odds) ? comp.odds : [];
+    for (const o of oddsList) {
+      if (!o || typeof o !== "object") continue;
+      const homeMl = pickOdds(o.homeTeamOdds?.moneyLine, o.homeTeamOdds?.current?.moneyLine?.american, o.homeMl, o.homeOdds);
+      const awayMl = pickOdds(o.awayTeamOdds?.moneyLine, o.awayTeamOdds?.current?.moneyLine?.american, o.awayMl, o.awayOdds);
+      const drawMl = pickOdds(o.drawTeamOdds?.moneyLine, o.drawTeamOdds?.current?.moneyLine?.american, o.drawMl, o.drawOdds?.moneyLine);
+      const spread = pickLine(o.spread, o.pointSpread?.home?.close?.line, o.pointSpread?.home?.open?.line, o.homeTeamOdds?.pointSpread?.line, o.homeTeamOdds?.spread);
+      const total = pickLine(o.overUnder, o.total?.over?.close?.line, o.total?.over?.open?.line, o.total?.over?.line, o.total?.line);
+      if (homeMl === null && awayMl === null && drawMl === null && spread === null && total === null) continue;
+      rows.push({
+        eventKey: `espn:${event.id}`,
+        providerId: String(o.provider?.id || o.providerId || "espn"),
+        providerName: String(o.provider?.name || o.providerName || "ESPN"),
+        sport: cfg.sport,
+        league: cfg.label || cfg.league,
+        away: awayName,
+        home: homeName,
+        startMs,
+        capturedAt: nowMs,
+        homeMl, awayMl, drawMl, spread, total,
+        isPregame: true,
+        isClosing: false
+      });
+      break;
+    }
+  }
+  return rows;
+}
+
+export async function collectEspnOdds({ env = {}, fetchImpl, nowMs }) {
+  const base = String(env.ESPN_SITE_BASE_URL || "https://site.web.api.espn.com").replace(/\/+$/, "");
+  const leagues = parseEspnLeagues(env.ESPN_LEAGUES);
+  const timeoutMs = clampInt(env.PROVIDER_TIMEOUT_MS, 2000, 20000, 8000);
+  const errors = [];
+  let requests = 0;
+  const results = await mapLimit(leagues, 4, async (cfg) => {
+    requests++;
+    const url = `${base}/apis/site/v2/sports/${encodeURIComponent(cfg.sport)}/${encodeURIComponent(cfg.league)}/scoreboard`;
+    try {
+      const json = await fetchJson(fetchImpl, url, { timeoutMs });
+      return parseEspnScoreboard(json, cfg, nowMs);
+    } catch (err) {
+      errors.push(`ESPN ${cfg.label || cfg.league}: ${err?.message || err}`);
+      return [];
+    }
+  });
+  return { rows: results.flat(), errors: errors.slice(0, 8), requests };
+}
+
+export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs }) {
+  const base = String(env.PINNACLE_BASE_URL || PINNACLE_BASE_URL).replace(/\/+$/, "");
+  const headers = { ...PINNACLE_HEADERS };
+  if (env.PINNACLE_API_KEY) headers["x-api-key"] = String(env.PINNACLE_API_KEY);
+  const timeoutMs = clampInt(env.PROVIDER_TIMEOUT_MS, 2000, 20000, 8000);
+  const maxSports = clampInt(env.PINNACLE_MAX_SPORTS, 1, 10, 5);
+  const maxMatchups = clampInt(env.PINNACLE_MAX_MATCHUPS, 1, 40, 16);
+  const lookaheadHours = clampInt(env.SHARP_LOOKAHEAD_HOURS, 1, 336, 168);
+  const errors = [];
+  let requests = 0;
+
+  requests++;
+  let sportsJson;
+  try {
+    sportsJson = await fetchJson(fetchImpl, `${base}/sports`, { headers, timeoutMs });
+  } catch (err) {
+    return { rows: [], errors: [`Pinnacle sports: ${err?.message || err}`], requests };
+  }
+  const sports = Array.isArray(sportsJson) ? sportsJson : [];
+  const wantedIds = parseList(env.PINNACLE_SPORT_IDS).map(Number).filter(Number.isFinite);
+  const wantedNames = parseList(env.PINNACLE_SPORTS).map(s => s.toLowerCase());
+  const selectedSports = sports.filter(s => {
+    const name = String(s?.name || "");
+    if (/table tennis/i.test(name)) return false;
+    if (wantedIds.length) return wantedIds.includes(Number(s?.id));
+    if (wantedNames.length) return wantedNames.some(n => name.toLowerCase().includes(n));
+    return DEFAULT_PINNACLE_SPORT_RE.test(name);
+  }).slice(0, maxSports);
+
+  const candidates = [];
+  await mapLimit(selectedSports, 3, async (sport) => {
+    requests++;
+    try {
+      const matchups = await fetchJson(fetchImpl, `${base}/sports/${encodeURIComponent(sport.id)}/matchups`, { headers, timeoutMs });
+      if (!Array.isArray(matchups)) return;
+      for (const m of matchups) {
+        if (!m || m.id === undefined || m.id === null) continue;
+        if (m.hasMarkets === false || m.isLive === true) continue;
+        const type = String(m.type || "").toLowerCase();
+        if (type && type !== "matchup") continue;
+        const startMs = Date.parse(String(m.startTime || ""));
+        if (!Number.isFinite(startMs) || startMs <= nowMs || startMs > nowMs + lookaheadHours * 3600000) continue;
+        if (!findParticipant(m, "home") || !findParticipant(m, "away")) continue;
+        candidates.push({ ...m, _sportName: sport.name || "" });
+      }
+    } catch (err) {
+      errors.push(`Pinnacle ${sport.name || sport.id} matchups: ${err?.message || err}`);
+    }
+  });
+
+  candidates.sort((a, b) => Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
+  const selected = candidates.slice(0, maxMatchups);
+  const rows = [];
+  await mapLimit(selected, 3, async (matchup) => {
+    requests++;
+    try {
+      const markets = await fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`, { headers, timeoutMs });
+      const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName });
+      if (row) rows.push(row);
+    } catch (err) {
+      if (errors.length < 8) errors.push(`Pinnacle markets ${matchup.id}: ${err?.message || err}`);
+    }
+  });
+  return { rows, errors: errors.slice(0, 8), requests };
+}
+
+function noVigProbs(awayMl, homeMl, drawMl) {
+  const implied = (o) => {
+    const n = Number(o);
+    if (!Number.isFinite(n) || n === 0) return null;
+    return n > 0 ? 100 / (n + 100) : (-n) / (-n + 100);
+  };
+  const pA = implied(awayMl), pH = implied(homeMl), pD = implied(drawMl);
+  if (pA === null || pH === null) return null;
+  const sum = pA + pH + (pD !== null ? pD : 0);
+  if (!(sum > 0)) return null;
+  return { away: pA / sum, home: pH / sum, draw: pD !== null ? pD / sum : null };
+}
+
+export function computeClvPct(opening, closing) {
+  if (!opening || !closing) return null;
+  const open = noVigProbs(opening.awayMl, opening.homeMl, opening.drawMl);
+  const close = noVigProbs(closing.awayMl, closing.homeMl, closing.drawMl);
+  if (!open || !close) return null;
+  const pct = (a, b) => (a !== null && b !== null ? Number(((b - a) * 100).toFixed(2)) : null);
+  return {
+    awayClvPct: pct(open.away, close.away),
+    homeClvPct: pct(open.home, close.home),
+    drawClvPct: pct(open.draw, close.draw)
+  };
+}
+
+function lineView(s) {
+  if (!s) return null;
+  return {
+    capturedAt: s.capturedAt,
+    homeMl: s.homeMl ?? null,
+    awayMl: s.awayMl ?? null,
+    drawMl: s.drawMl ?? null,
+    spread: s.spread ?? null,
+    spreadOdds: s.spreadOdds ?? null,
+    awaySpreadOdds: s.awaySpreadOdds ?? null,
+    total: s.total ?? null,
+    overOdds: s.overOdds ?? null,
+    underOdds: s.underOdds ?? null
+  };
+}
+
+function groupBy(rows, keyFn) {
+  const map = new Map();
+  for (const row of rows) {
+    const key = keyFn(row);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  return map;
+}
+
+export function buildSharpFeed(snapshots, options = {}) {
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const sinceMs = Number.isFinite(Number(options.sinceMs)) ? Number(options.sinceMs) : nowMs - 14 * 86400000;
+  const sportFilter = String(options.sport || "").toLowerCase();
+  const providerFilter = String(options.provider || "").toLowerCase();
+  const limit = clampInt(options.limit, 1, 500, 200);
+  const groups = groupBy(Array.isArray(snapshots) ? snapshots : [], r => `${r.provider}|${r.eventKey}`);
+  const events = [];
+  for (const group of groups.values()) {
+    const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
+    const first = sorted[0], last = sorted[sorted.length - 1];
+    const startMs = last.startMs ?? first.startMs ?? null;
+    const started = startMs !== null && nowMs >= startMs;
+    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : sorted;
+    const closingSnap = started && pre.length ? pre[pre.length - 1] : null;
+    const opening = lineView(first);
+    const closing = closingSnap ? lineView(closingSnap) : null;
+    const latest = lineView(last);
+    const clv = closing ? computeClvPct(opening, closing) : null;
+    const spreadMove = closing && opening && opening.spread !== null && closing.spread !== null
+      ? Number((closing.spread - opening.spread).toFixed(2)) : null;
+    const totalMove = closing && opening && opening.total !== null && closing.total !== null
+      ? Number((closing.total - opening.total).toFixed(2)) : null;
+    if (sportFilter && String(last.sport || "").toLowerCase() !== sportFilter) continue;
+    if (providerFilter && String(last.provider || "").toLowerCase() !== providerFilter) continue;
+    if (Number(last.capturedAt) < sinceMs && !(startMs !== null && startMs >= sinceMs)) continue;
+    events.push({
+      eventKey: last.eventKey,
+      provider: last.provider,
+      sport: last.sport,
+      league: last.league,
+      away: last.away,
+      home: last.home,
+      startMs,
+      capturedAt: last.capturedAt,
+      source: last.source,
+      homeMl: last.homeMl ?? null,
+      awayMl: last.awayMl ?? null,
+      drawMl: last.drawMl ?? null,
+      spread: last.spread ?? null,
+      spreadOdds: last.spreadOdds ?? null,
+      awaySpreadOdds: last.awaySpreadOdds ?? null,
+      total: last.total ?? null,
+      overOdds: last.overOdds ?? null,
+      underOdds: last.underOdds ?? null,
+      opening,
+      closing,
+      latest,
+      started,
+      homeClvPct: clv?.homeClvPct ?? null,
+      awayClvPct: clv?.awayClvPct ?? null,
+      drawClvPct: clv?.drawClvPct ?? null,
+      spreadMove,
+      totalMove,
+      snapshots: sorted.length
+    });
+  }
+  events.sort((a, b) => {
+    const at = a.startMs ?? Number.MAX_SAFE_INTEGER;
+    const bt = b.startMs ?? Number.MAX_SAFE_INTEGER;
+    return at - bt || Number(b.capturedAt) - Number(a.capturedAt);
+  });
+  return events.slice(0, limit);
+}
+
+export function buildOddsFeed(snapshots, options = {}) {
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const sinceMs = Number.isFinite(Number(options.sinceMs)) ? Number(options.sinceMs) : nowMs - 14 * 86400000;
+  const sportFilter = String(options.sport || "").toLowerCase();
+  const eventKeyFilter = String(options.eventKey || "");
+  const limit = clampInt(options.limit, 1, 500, 200);
+  const groups = groupBy(Array.isArray(snapshots) ? snapshots : [], r => `${r.providerId}|${r.eventKey}`);
+  const events = [];
+  for (const group of groups.values()) {
+    const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
+    const first = sorted[0], last = sorted[sorted.length - 1];
+    const startMs = last.startMs ?? first.startMs ?? null;
+    const started = startMs !== null && nowMs >= startMs;
+    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : sorted;
+    const closingSnap = started && pre.length ? pre[pre.length - 1] : null;
+    if (sportFilter && String(last.sport || "").toLowerCase() !== sportFilter) continue;
+    if (eventKeyFilter && String(last.eventKey) !== eventKeyFilter) continue;
+    if (Number(last.capturedAt) < sinceMs && !(startMs !== null && startMs >= sinceMs)) continue;
+    events.push({
+      eventKey: last.eventKey,
+      providerId: last.providerId,
+      providerName: last.providerName,
+      sport: last.sport,
+      league: last.league,
+      away: last.away,
+      home: last.home,
+      startMs,
+      capturedAt: last.capturedAt,
+      homeMl: last.homeMl ?? null,
+      awayMl: last.awayMl ?? null,
+      drawMl: last.drawMl ?? null,
+      spread: last.spread ?? null,
+      total: last.total ?? null,
+      opening: lineView(first),
+      closing: closingSnap ? lineView(closingSnap) : null,
+      latest: lineView(last),
+      started,
+      snapshots: sorted.length
+    });
+  }
+  events.sort((a, b) => {
+    const at = a.startMs ?? Number.MAX_SAFE_INTEGER;
+    const bt = b.startMs ?? Number.MAX_SAFE_INTEGER;
+    return at - bt || Number(b.capturedAt) - Number(a.capturedAt);
+  });
+  return events.slice(0, limit);
+}

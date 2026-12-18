@@ -684,7 +684,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
                 <p class="text-xs text-slate-400">Model win probabilities (Away / Home / Draw where applicable), most probable spread cover, and projected scores.</p>
-                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes only. No live Pinnacle feed; multi-book prices use a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK.</p>
+                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes plus an optional Cloudflare sharp feed (Pinnacle via sportsdata-worker). Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK.</p>
                 <div id="portfolioRiskStrip" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 tabular-nums">
                   <span>Open exposure <strong id="portfolioOpenExposure" class="text-amber-300">0.00%</strong></span>
                   <span>Residual cap <strong id="portfolioResidualCap" class="text-sky-300">25.00%</strong></span>
@@ -1634,6 +1634,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>BetBetter Modeling API</span><input id="dsEnableBetBetter" type="checkbox" checked class="accent-violet-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>PrizePicks JSON Import</span><input id="dsEnablePrizePicks" type="checkbox" checked class="accent-purple-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsbook Review (SBR) Odds</span><input id="dsEnableSbr" type="checkbox" class="accent-emerald-500" /></label>
+                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Cloudflare Sharp Feed (Pinnacle)</span><input id="dsEnableSharpFeed" type="checkbox" checked class="accent-amber-500" /></label>
               </div>
               <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="col-span-2 text-[11px] font-bold uppercase tracking-wider text-indigo-400">Sync &amp; Cache Parameters</div>
@@ -1656,6 +1657,8 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL (optional)<input id="dsSbrProxyUrl" type="url" placeholder="https://sbr-proxy.example.workers.dev/" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker Shared Token (sent in x-proxy-token)<input id="dsSbrToken" type="password" autocomplete="off" placeholder="Set SBR_PROXY_TOKEN in the Worker" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">The hardened Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> (comma-separated origins, no wildcard) are set.</div>
+                <label class="col-span-2 block text-[11px] text-slate-400">Sharp Feed Worker URL (optional)<input id="dsSharpFeedUrl" type="url" placeholder="https://sportsdata-sharp-feed.example.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Optional <span class="font-semibold text-slate-400">sportsdata-worker</span> runs the scheduled odds collector and Pinnacle sharp benchmark feed for CLV. Leave empty to use browser polling and the local IndexedDB CLV archive.</div>
               </div>
             </div>
             <div id="dsSettingsFeedback" class="mt-2.5 text-[11px] text-slate-400">Dynamic settings active and persisted in IndexedDB.</div>
@@ -1899,7 +1902,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
           <li><strong>Kelly stake:</strong> a suggested paper stake size from edge and risk. The risk gate can reduce or block it.</li>
         </ul></section>
         <section><h4 class="font-bold text-white">Risk gate and overrides</h4><p class="mt-1">The ledger blocks entries with missing model data, invalid odds, stale or unverified provider time, reached gross exposure, or a 20% drawdown halt. Single-bet 3%, same-game 5%, league 10%, and book 15% caps are advisory: tick <strong>Allow risk override</strong> in the Ledger after review to record the reason. Hard blocks cannot be overridden.</p></section>
-        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. SBR adds multi-book prices when enabled. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus, not a live sharp book. All data stays in this browser. In Pro view, Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p></section>
+        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. SBR adds multi-book prices when enabled. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. An optional Cloudflare Worker (sportsdata-worker) collects Pinnacle sharp benchmarks and scheduled odds snapshots; without it, browser polling and the local CLV archive stay active. All data stays in this browser unless you configure that Worker. In Pro view, Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p></section>
       </div>
     </div>
   </div>
@@ -1908,85 +1911,86 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 <script src="./import-export.js"></script>
 <script src="./sport-models.js"></script>
 <script src="./calibration.js"></script>
-<script src="./stats-utils.js?v=1.25.0"></script>
-<script src="./prop-calibration.js?v=1.25.0"></script>
+<script src="./stats-utils.js?v=1.26.0"></script>
+<script src="./prop-calibration.js?v=1.26.0"></script>
 <script src="./ml-ratings.js"></script>
 <script src="./engine-math.js"></script>
 <script src="./sim-tennis.js"></script>
 <script src="./engine-soccer.js"></script>
 <script src="./sim-models.js"></script>
 <script src="./betting-math.js"></script>
-<script src="./backtest-report.js?v=1.25.0"></script>
-<script src="./uncertainty.js?v=1.25.0"></script>
-<script src="./prop-correlations.js?v=1.25.0"></script>
-<script src="./archive-analytics.js?v=1.25.0"></script>
-<script src="./model-governance.js?v=1.25.0"></script>
-<script src="./live-edge.js?v=1.25.0"></script>
-<script src="./pick-attribution.js?v=1.25.0"></script>
-<script src="./watchlist-alerts.js?v=1.25.0"></script>
-<script src="./odds-archive-utils.js?v=1.25.0"></script>
-<script src="./odds-archive-store.js?v=1.25.0"></script>
+<script src="./backtest-report.js?v=1.26.0"></script>
+<script src="./uncertainty.js?v=1.26.0"></script>
+<script src="./prop-correlations.js?v=1.26.0"></script>
+<script src="./archive-analytics.js?v=1.26.0"></script>
+<script src="./model-governance.js?v=1.26.0"></script>
+<script src="./live-edge.js?v=1.26.0"></script>
+<script src="./pick-attribution.js?v=1.26.0"></script>
+<script src="./watchlist-alerts.js?v=1.26.0"></script>
+<script src="./odds-archive-utils.js?v=1.26.0"></script>
+<script src="./odds-archive-store.js?v=1.26.0"></script>
 <script src="./engine-features.js"></script>
 <script src="./engine-prop-distributions.js"></script>
 <script src="./engine-simulation.js"></script>
 <script src="./engine-golf.js"></script>
-<script src="./engine-props.js?v=1.25.0"></script>
-<script src="./market-integrity.js?v=1.25.0"></script>
-<script src="./engine-evaluation.js?v=1.25.0"></script>
-<script src="./quant-engine.js?v=1.25.0"></script>
-<script src="./quant-worker-client.js?v=1.25.0"></script>
-<script src="./espn-historical-odds.js?v=1.25.0"></script>
-<script src="./sbr-odds.js?v=1.25.0"></script>
-<script src="./data-feeds.js?v=1.25.0"></script>
-<script src="./odds-archive.js?v=1.25.0"></script>
-<script src="./espn-archive-seed.js?v=1.25.0"></script>
+<script src="./engine-props.js?v=1.26.0"></script>
+<script src="./market-integrity.js?v=1.26.0"></script>
+<script src="./engine-evaluation.js?v=1.26.0"></script>
+<script src="./quant-engine.js?v=1.26.0"></script>
+<script src="./quant-worker-client.js?v=1.26.0"></script>
+<script src="./espn-historical-odds.js?v=1.26.0"></script>
+<script src="./sbr-odds.js?v=1.26.0"></script>
+<script src="./sharp-feed.js?v=1.26.0"></script>
+<script src="./data-feeds.js?v=1.26.0"></script>
+<script src="./odds-archive.js?v=1.26.0"></script>
+<script src="./espn-archive-seed.js?v=1.26.0"></script>
 <script src="./compliance-credits.js"></script>
-<script src="./backtest-harness.js?v=1.25.0"></script>
-<script src="./research-audit.js?v=1.25.0"></script>
-<script src="./forward-test.js?v=1.25.0"></script>
-<script src="./renderer-core.js?v=1.25.0"></script>
-<script src="./market-display.js?v=1.25.0"></script>
-<script src="./app-renderers-markets.js?v=1.25.0"></script>
+<script src="./backtest-harness.js?v=1.26.0"></script>
+<script src="./research-audit.js?v=1.26.0"></script>
+<script src="./forward-test.js?v=1.26.0"></script>
+<script src="./renderer-core.js?v=1.26.0"></script>
+<script src="./market-display.js?v=1.26.0"></script>
+<script src="./app-renderers-markets.js?v=1.26.0"></script>
 <script src="./app-renderers-scores.js"></script>
 <script src="./app-renderers-betbetter.js"></script>
-<script src="./app-renderers-lab.js?v=1.25.0"></script>
-<script src="./app-renderers-ledger.js?v=1.25.0"></script>
-<script src="./app-renderers-intel.js?v=1.25.0"></script>
+<script src="./app-renderers-lab.js?v=1.26.0"></script>
+<script src="./app-renderers-ledger.js?v=1.26.0"></script>
+<script src="./app-renderers-intel.js?v=1.26.0"></script>
 <script src="./app-renderers.js"></script>
 <script src="./prosumer-visuals.js"></script>
 <script src="./dashboard-i18n.js"></script>
-<script src="./backup-crypto.js?v=1.25.0"></script>
-<script src="./ledger-risk-gate.js?v=1.25.0"></script>
+<script src="./backup-crypto.js?v=1.26.0"></script>
+<script src="./ledger-risk-gate.js?v=1.26.0"></script>
 <script src="./ledger-controller.js"></script>
-<script src="./institutional-engine.js?v=1.25.0"></script>
-<script src="./app-ui-state.js?v=1.25.0"></script>
+<script src="./institutional-engine.js?v=1.26.0"></script>
+<script src="./app-ui-state.js?v=1.26.0"></script>
 <script src="./app-ui-status.js"></script>
-<script src="./app-ui-live.js?v=1.25.0"></script>
+<script src="./app-ui-live.js?v=1.26.0"></script>
 <script src="./app-ui-ledger-tools.js"></script>
-<script src="./app-ui-render.js?v=1.25.0"></script>
+<script src="./app-ui-render.js?v=1.26.0"></script>
 <script src="./app-ui-actions.js"></script>
 <script src="./app-ui-refresh-store.js"></script>
 <script src="./app-ui-scoreboard-sync.js"></script>
 <script src="./app-ui-odds-sync.js"></script>
 <script src="./app-ui-sync-feeds.js"></script>
-<script src="./app-ui-hydrate.js?v=1.25.0"></script>
+<script src="./app-ui-hydrate.js?v=1.26.0"></script>
 <script src="./app-ui-auto-refresh.js"></script>
-<script src="./app-ui-refresh.js?v=1.25.0"></script>
+<script src="./app-ui-refresh.js?v=1.26.0"></script>
 <script src="./app-ui-settings.js"></script>
-<script src="./app-ui-modals.js?v=1.25.0"></script>
+<script src="./app-ui-modals.js?v=1.26.0"></script>
 <script src="./app-ui-events-core.js"></script>
-<script src="./app-ui-events-controls.js?v=1.25.0"></script>
+<script src="./app-ui-events-controls.js?v=1.26.0"></script>
 <script src="./app-ui-events-io.js"></script>
-<script src="./app-ui-events-data.js?v=1.25.0"></script>
-<script src="./app-ui-intel.js?v=1.25.0"></script>
-<script src="./app-ui-research.js?v=1.25.0"></script>
-<script src="./app-ui.js?v=1.25.0"></script>
-<script src="./app-ui-backup.js?v=1.25.0"></script>
-<script src="./app-ui-simple.js?v=1.25.0"></script>
-<script src="./app-ui-mobile.js?v=1.25.0"></script>
+<script src="./app-ui-events-data.js?v=1.26.0"></script>
+<script src="./app-ui-intel.js?v=1.26.0"></script>
+<script src="./app-ui-research.js?v=1.26.0"></script>
+<script src="./app-ui.js?v=1.26.0"></script>
+<script src="./app-ui-backup.js?v=1.26.0"></script>
+<script src="./app-ui-simple.js?v=1.26.0"></script>
+<script src="./app-ui-mobile.js?v=1.26.0"></script>
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=1.25.0").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1.26.0").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

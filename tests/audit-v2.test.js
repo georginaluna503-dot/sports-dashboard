@@ -59,7 +59,7 @@ describe("Safer defaults and UI patch", () => {
     assert.ok(html.includes('role="tablist"') && html.includes('role="tab" aria-selected="false"'), "tab semantics required");
     assert.ok(html.includes('id="statusBanner" role="region"'), "sync status landmark required");
     assert.ok(html.includes('id="terminalOutput" tabindex="0" role="log"'), "terminal keyboard access required");
-    assert.ok(html.includes("./app-ui-mobile.js?v=1.25.0") && html.includes("./app-ui-research.js?v=1.25.0"));
+    assert.ok(html.includes("./app-ui-mobile.js?v=1.26.0") && html.includes("./app-ui-research.js?v=1.26.0"));
     assert.ok(html.includes("./reports/calibration-report.json") === false && html.includes("calibrationReportBox"));
     assert.ok(html.includes("Separate Backtests") && html.includes("Soccer Three-Way Dixon-Coles RPS") && html.includes("Per-League Reliability Plots"));
   });

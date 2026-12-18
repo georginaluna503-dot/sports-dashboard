@@ -1,0 +1,247 @@
+// @ts-check
+/* ═══════════════════════════════════════════════════════════════════════
+ * sportsdata-worker/index.mjs — Cloudflare Worker scheduled odds collector
+ * and Pinnacle sharp benchmark feed for CLV.
+ *
+ * Ports the sportsdata-mcp Pinnacle Arcadia provider flow to Workers JS.
+ * The Python MCP server cannot run directly in Workers; this Worker keeps
+ * the same public guest API endpoints and headers, adds a scheduled ESPN
+ * odds collector, and stores snapshots in D1.
+ *
+ * Endpoints:
+ *   GET  /v1/health
+ *   GET  /v1/sharp-feed?since=&sport=&provider=&limit=
+ *   GET  /v1/sharp-history?eventKey=&provider=&since=&limit=
+ *   GET  /v1/odds-snapshots?since=&eventKey=&sport=&limit=
+ *   POST /v1/collect            (requires x-collector-token = COLLECTOR_TOKEN)
+ *
+ * Cron: triggers.crons in wrangler.jsonc. The browser keeps its local
+ * IndexedDB polling/CLV archive fallback when this Worker is not configured
+ * or when Pinnacle blocks the request.
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+import {
+  buildOddsFeed, buildSharpFeed, clampInt, collectEspnOdds, collectPinnacleSharp,
+  DEFAULT_ESPN_LEAGUES, parseEspnLeagues
+} from "./providers.mjs";
+import { createD1Store, createMemoryStore } from "./store.mjs";
+
+export const SERVICE_NAME = "sportsdata-sharp-feed";
+export const SERVICE_VERSION = "1.0.0";
+export const DEFAULT_RETENTION_DAYS = 14;
+export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
+
+const CORS_HEADERS = Object.freeze({
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type, x-collector-token",
+  "access-control-max-age": "86400"
+});
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...CORS_HEADERS
+    }
+  });
+}
+
+function constantTimeEqual(supplied, expected) {
+  const a = String(supplied || "");
+  const b = String(expected || "");
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+function parseSince(raw, fallback) {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  const s = String(raw).trim();
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : fallback;
+}
+
+export function createStore(env = {}, deps = {}) {
+  if (deps.store) return deps.store;
+  if (env && env.DB) return createD1Store(env.DB);
+  return createMemoryStore();
+}
+
+export async function collectOnce(env = {}, deps = {}) {
+  const nowMs = Number.isFinite(Number(deps.nowMs)) ? Number(deps.nowMs) : Date.now();
+  const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
+  const store = createStore(env, deps);
+  const errors = [];
+  let oddsRows = [];
+  let sharpRows = [];
+  let requests = 0;
+
+  if (!fetchImpl) {
+    errors.push("fetch is unavailable");
+  } else {
+    const [oddsRes, sharpRes] = await Promise.allSettled([
+      collectEspnOdds({ env, fetchImpl, nowMs }),
+      collectPinnacleSharp({ env, fetchImpl, nowMs })
+    ]);
+    if (oddsRes.status === "fulfilled") {
+      oddsRows = oddsRes.value.rows;
+      errors.push(...oddsRes.value.errors);
+      requests += oddsRes.value.requests;
+    } else {
+      errors.push(`ESPN collector: ${oddsRes.reason?.message || oddsRes.reason}`);
+    }
+    if (sharpRes.status === "fulfilled") {
+      sharpRows = sharpRes.value.rows;
+      errors.push(...sharpRes.value.errors);
+      requests += sharpRes.value.requests;
+    } else {
+      errors.push(`Pinnacle collector: ${sharpRes.reason?.message || sharpRes.reason}`);
+    }
+  }
+
+  let savedOdds = 0, savedSharp = 0;
+  try { savedOdds = await store.saveOddsSnapshots(oddsRows); } catch (err) { errors.push(`store odds save: ${err?.message || err}`); }
+  try { savedSharp = await store.saveSharpSnapshots(sharpRows); } catch (err) { errors.push(`store sharp save: ${err?.message || err}`); }
+
+  const retentionDays = clampInt(env.RETENTION_DAYS, 1, 90, DEFAULT_RETENTION_DAYS);
+  try { await store.prune(nowMs - retentionDays * 86400000); } catch (err) { errors.push(`store prune: ${err?.message || err}`); }
+
+  const finishedAt = Math.max(nowMs, Date.now());
+  const run = {
+    startedAt: nowMs,
+    finishedAt,
+    oddsCount: savedOdds,
+    sharpCount: savedSharp,
+    errors: errors.slice(0, 12).join("; ").slice(0, 2000),
+    ok: errors.length === 0
+  };
+  try { await store.recordRun(run); } catch (err) { errors.push(`store run log: ${err?.message || err}`); }
+
+  return {
+    ok: run.ok,
+    partial: !run.ok && (savedOdds + savedSharp) > 0,
+    startedAt: nowMs,
+    finishedAt,
+    oddsCount: savedOdds,
+    sharpCount: savedSharp,
+    requests,
+    errors
+  };
+}
+
+export function runScheduled(controller, env, ctx, deps = {}) {
+  const scheduledTime = Number(controller?.scheduledTime);
+  const nowMs = Number.isFinite(scheduledTime) && scheduledTime > 0 ? scheduledTime : deps.nowMs;
+  const run = collectOnce(env, { ...deps, nowMs });
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(run);
+  return run;
+}
+
+export async function handleRequest(request, env = {}, deps = {}) {
+  const nowMs = Number.isFinite(Number(deps.nowMs)) ? Number(deps.nowMs) : Date.now();
+  const store = createStore(env, deps);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const method = String(request.method || "GET").toUpperCase();
+
+  if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
+
+  try {
+    if (method === "GET" && (path === "/" || path === "/v1/health")) {
+      const lastRun = await store.getLatestRun();
+      return jsonResponse({
+        ok: true,
+        service: SERVICE_NAME,
+        version: SERVICE_VERSION,
+        generatedAt: new Date(nowMs).toISOString(),
+        storage: store.kind,
+        durable: store.kind === "d1",
+        lastRun,
+        providers: {
+          pinnacle: { source: "sportsdata-mcp Pinnacle Arcadia port", baseUrl: env.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1" },
+          espn: { leagues: parseEspnLeagues(env.ESPN_LEAGUES).map(l => `${l.sport}/${l.league}`) }
+        },
+        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "POST /v1/collect"]
+      });
+    }
+
+    if (method === "GET" && path === "/v1/sharp-feed") {
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+      const provider = String(url.searchParams.get("provider") || "").trim();
+      const snapshots = await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 });
+      const events = buildSharpFeed(snapshots, { nowMs, sinceMs, sport, provider, limit });
+      return jsonResponse({
+        schema: "sports-sharp-feed-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
+        fallback: false,
+        count: events.length,
+        events
+      });
+    }
+
+    if (method === "GET" && path === "/v1/sharp-history") {
+      const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+      if (!eventKey) return jsonResponse({ error: "eventKey is required" }, 400);
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const provider = String(url.searchParams.get("provider") || "").trim();
+      const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
+      return jsonResponse({
+        schema: "sports-sharp-history-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        eventKey,
+        count: snapshots.length,
+        snapshots
+      });
+    }
+
+    if (method === "GET" && path === "/v1/odds-snapshots") {
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+      const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+      const snapshots = await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 });
+      const events = buildOddsFeed(snapshots, { nowMs, sinceMs, sport, eventKey, limit });
+      return jsonResponse({
+        schema: "sports-odds-collector-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        source: "sportsdata-worker scheduled ESPN odds collector",
+        count: events.length,
+        events
+      });
+    }
+
+    if (method === "POST" && path === "/v1/collect") {
+      const expected = String(env?.COLLECTOR_TOKEN || "").trim();
+      if (!expected) return jsonResponse({ error: "COLLECTOR_TOKEN is not configured" }, 503);
+      const supplied = String(request.headers.get("x-collector-token") || "");
+      if (!constantTimeEqual(supplied, expected)) return jsonResponse({ error: "Unauthorized" }, 401);
+      const result = await collectOnce(env, { ...deps, store, nowMs });
+      return jsonResponse(result, 200);
+    }
+
+    return jsonResponse({ error: "Not found" }, 404);
+  } catch (err) {
+    return jsonResponse({ error: String(err?.message || err) }, 500);
+  }
+}
+
+export default {
+  async scheduled(controller, env, ctx) {
+    return runScheduled(controller, env, ctx);
+  },
+  async fetch(request, env, ctx) {
+    return handleRequest(request, env, {});
+  }
+};

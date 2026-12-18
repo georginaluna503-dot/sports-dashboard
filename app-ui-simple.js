@@ -255,7 +255,7 @@
   function renderStatus() {
     const state = getState();
     const sync = state.providerSync && typeof state.providerSync === "object" ? state.providerSync : {};
-    const names = { espnSite: "ESPN scores", espnCore: "ESPN odds", espnStats: "ESPN stats", betbetter: "BetBetter", sbrWorker: "SBR odds" };
+    const names = { espnSite: "ESPN scores", espnCore: "ESPN odds", espnStats: "ESPN stats", betbetter: "BetBetter", sbrWorker: "SBR odds", sharpFeed: "Sharp feed" };
     const issues = Object.entries(sync)
       .filter(([, v]) => v && /^(warn|error|fail|failed|offline)$/i.test(String(v.status || "")))
       .map(([k]) => names[k] || k);

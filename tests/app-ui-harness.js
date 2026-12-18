@@ -216,7 +216,7 @@ function loadAppUi(options = {}) {
     "model-governance.js", "live-edge.js", "pick-attribution.js", "watchlist-alerts.js", "prop-correlations.js",
     "odds-archive-utils.js", "odds-archive-store.js", "engine-features.js",
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
-    "quant-engine.js", "espn-historical-odds.js", "sbr-odds.js", "data-feeds.js", "odds-archive.js",
+    "quant-engine.js", "espn-historical-odds.js", "sbr-odds.js", "sharp-feed.js", "data-feeds.js", "odds-archive.js",
     "compliance-credits.js", "backtest-harness.js", "research-audit.js", "forward-test.js",
     "renderer-core.js", "market-display.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers-intel.js",

@@ -32,6 +32,7 @@
     setChk("dsEnableBetBetter", ds.enableBetBetter);
     setChk("dsEnablePrizePicks", ds.enablePrizePicks);
     setChk("dsEnableSbr", ds.enableSbr);
+    setChk("dsEnableSharpFeed", ds.enableSharpFeed !== false);
     setVal("dsCacheTtlMin", ds.cacheTtlMin);
     setVal("dsAutoRefreshSec", ds.autoRefreshSec);
     setVal("dsLookbackDays", ds.espnLookbackDays);
@@ -47,6 +48,7 @@
     setVal("dsSbrEndpoint", ds.sbrEndpoint || "");
     setVal("dsSbrProxyUrl", ds.sbrProxyUrl || "");
     setVal("dsSbrToken", ds.sbrProxyToken || "");
+    setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");
   }
 
     return Object.freeze({

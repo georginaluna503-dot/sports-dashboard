@@ -26,9 +26,9 @@ describe("Intelligence UI wiring & navigation", () => {
     assert.ok(html.includes('data-tab="intel"'), "Intelligence nav button required");
     assert.ok(html.includes('data-mobile-tab="intel"'), "mobile nav must include Intelligence");
     assert.ok(html.includes('data-intel-section="archive"'), "intel subnav required");
-    assert.ok(html.includes("./app-renderers-intel.js?v=1.25.0"));
-    assert.ok(html.includes("./app-ui-intel.js?v=1.25.0"));
-    assert.ok(html.includes("./odds-archive-store.js?v=1.25.0"));
+    assert.ok(html.includes("./app-renderers-intel.js?v=1.26.0"));
+    assert.ok(html.includes("./app-ui-intel.js?v=1.26.0"));
+    assert.ok(html.includes("./odds-archive-store.js?v=1.26.0"));
     assert.ok(html.includes("#mobileBottomNav"), "mobile bottom nav CSS required");
     assert.ok(render.includes('"lab", "ledger", "sources", "intel"'), "intel tab must be toggled in renderer");
     assert.ok(render.includes('state.activeTab === "intel"'));

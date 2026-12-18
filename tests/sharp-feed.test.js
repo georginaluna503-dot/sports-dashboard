@@ -1,0 +1,286 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+
+function loadSharpFeed() {
+  const sandbox = { window: {}, console, URL, AbortController, setTimeout, clearTimeout, Date, Number, String, Math, JSON, Object, Array, Promise };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "sharp-feed.js"), "utf8"), sandbox);
+  return sandbox.window.SharpFeed;
+}
+
+function game(overrides = {}) {
+  return {
+    id: "g-1",
+    sport: "basketball",
+    league: "NBA",
+    away: "LAL",
+    awayFull: "Los Angeles Lakers",
+    home: "BOS",
+    homeFull: "Boston Celtics",
+    startTimestamp: Date.UTC(2026, 11, 19, 0, 30),
+    status: "Scheduled",
+    statusState: "pre",
+    completed: false,
+    allOdds: [
+      { providerId: "58", providerName: "ESPN BET", book: "ESPN BET", homeMl: -195, awayMl: 165, spread: -4.5, overUnder: 225.5, sourceQuoteAt: Date.UTC(2026, 11, 18, 11, 59) }
+    ],
+    ...overrides
+  };
+}
+
+function feedEvent(overrides = {}) {
+  const now = Date.UTC(2026, 11, 18, 12, 0);
+  return {
+    eventKey: "pinnacle:77",
+    provider: "Pinnacle",
+    sport: "basketball",
+    league: "NBA",
+    away: "Los Angeles Lakers",
+    home: "Boston Celtics",
+    startMs: Date.UTC(2026, 11, 19, 0, 30),
+    capturedAt: now - 30000,
+    source: "sportsdata-mcp Pinnacle Arcadia",
+    latest: { capturedAt: now - 30000, homeMl: -205, awayMl: 175, spread: -4.5, spreadOdds: -110, total: 226.5, overOdds: -108, underOdds: -112 },
+    opening: { capturedAt: now - 7200000, homeMl: -180, awayMl: 155, spread: -4, total: 225 },
+    closing: null,
+    ...overrides
+  };
+}
+
+test("buildSharpFeedUrl appends the feed path and rejects bad input", () => {
+  const S = loadSharpFeed();
+  assert.equal(S.buildSharpFeedUrl("https://w.example.workers.dev"), "https://w.example.workers.dev/v1/sharp-feed");
+  assert.equal(S.buildSharpFeedUrl("https://w.example.workers.dev/"), "https://w.example.workers.dev/v1/sharp-feed");
+  assert.equal(S.buildSharpFeedUrl("https://w.example/v1"), "https://w.example/v1/sharp-feed");
+  assert.equal(S.buildSharpFeedUrl("https://w.example/v1/sharp-feed"), "https://w.example/v1/sharp-feed");
+  assert.equal(S.buildSharpFeedUrl("/worker"), "/worker/v1/sharp-feed");
+  assert.equal(S.buildSharpFeedUrl(""), "");
+  assert.throws(() => S.buildSharpFeedUrl("ftp://w.example"), /http/);
+  assert.throws(() => S.buildSharpFeedUrl("not a url"), /http/);
+});
+
+test("fetchSharpFeed returns JSON and throws on network or payload failures", async () => {
+  const S = loadSharpFeed();
+  let seen = null;
+  const ok = await S.fetchSharpFeed({
+    url: "https://w.example",
+    fetchImpl: async (url, init) => {
+      seen = { url, init };
+      return { ok: true, status: 200, json: async () => ({ events: [feedEvent()] }) };
+    }
+  });
+  assert.equal(seen.url, "https://w.example/v1/sharp-feed");
+  assert.equal(seen.init.method, "GET");
+  assert.equal(seen.init.cache, "no-store");
+  assert.equal(ok.events.length, 1);
+  assert.ok(ok.fetchedAt > 0);
+  const arr = await S.fetchSharpFeed({ url: "https://w.example", fetchImpl: async () => ({ ok: true, status: 200, json: async () => [feedEvent()] }) });
+  assert.equal(arr.events.length, 1);
+  await assert.rejects(() => S.fetchSharpFeed({ url: "https://w.example", fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }), /HTTP 503/);
+  await assert.rejects(() => S.fetchSharpFeed({ url: "https://w.example", fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ nope: true }) }) }), /invalid payload/);
+  await assert.rejects(() => S.fetchSharpFeed({ url: "https://w.example", fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new Error("bad"); } }) }), /non-JSON/);
+  await assert.rejects(() => S.fetchSharpFeed({ url: "" }), /empty/);
+});
+
+test("normalizeSharpEvent and team matching handle aliases", () => {
+  const S = loadSharpFeed();
+  const ev = S.normalizeSharpEvent(feedEvent({ sport: "Basketball" }));
+  assert.equal(ev.sport, "basketball");
+  assert.equal(ev.latest.homeMl, -205);
+  assert.equal(ev.opening.homeMl, -180);
+  assert.equal(ev.capturedAt, ev.latest.capturedAt);
+  assert.equal(S.normalizeSharpEvent({ home: "", away: "X", sport: "basketball", latest: { homeMl: -110 } }), null);
+  assert.equal(S.teamNamesMatch("LA Clippers", "Los Angeles Clippers"), true);
+  assert.equal(S.teamNamesMatch("Boston Celtics", "Celtics"), true);
+  assert.equal(S.teamNamesMatch("Boston Celtics", "Los Angeles Lakers"), false);
+  assert.equal(S.teamNamesMatch("Manchester United", "Manchester City"), false);
+  assert.equal(S.canonicalTeamKey("New York Knicks"), S.canonicalTeamKey("NY Knicks"));
+});
+
+test("applySharpBenchmarkToGames adds a fresh Pinnacle row and metadata", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game();
+  const stats = S.applySharpBenchmarkToGames([g], { generatedAt: "2026-12-18T12:00:00Z", events: [feedEvent()] }, {
+    nowMs,
+    aggregateMultiBookProviders: (rows) => ({ providerCount: rows.length, bookCount: rows.length, homeMl: -205, awayMl: 175 })
+  });
+  assert.equal(stats.matched, 1);
+  assert.equal(stats.applied, 1);
+  assert.equal(stats.events, 1);
+  assert.equal(stats.provider, "Pinnacle");
+  assert.equal(g.sharpBenchmark.fresh, true);
+  assert.equal(g.sharpBenchmark.source, "sportsdata-mcp Pinnacle Arcadia");
+  assert.equal(g.sharpBenchmark.opening.homeMl, -180);
+  assert.equal(g.sharpBenchmark.latest.total, 226.5);
+  const pinn = g.allOdds.find(b => b.providerName === "Pinnacle");
+  assert.ok(pinn);
+  assert.equal(pinn.providerId, "pinnacle");
+  assert.equal(pinn.sharp, true);
+  assert.equal(pinn.sharpSource, "sportsdata-worker");
+  assert.equal(pinn.sourceQuoteAt, nowMs - 30000);
+  assert.equal(pinn.homeMl, -205);
+  assert.equal(pinn.overUnder, 226.5);
+  assert.equal(g.allOdds.length, 2);
+  assert.equal(g.oddsConsensus.sharpIncluded, true);
+  assert.equal(g.oddsConsensus.providerCount, 2);
+});
+
+test("applySharpBenchmarkToGames keeps stale, live and concluded quotes as metadata only", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const stale = game({ id: "stale" });
+  S.applySharpBenchmarkToGames([stale], { events: [feedEvent({ capturedAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000 } })] }, { nowMs });
+  assert.equal(stale.sharpBenchmark.fresh, false);
+  assert.equal(stale.allOdds.length, 1);
+  assert.equal(stale.allOdds[0].providerName, "ESPN BET");
+  const live = game({ id: "live", statusState: "in", status: "In Progress" });
+  S.applySharpBenchmarkToGames([live], { events: [feedEvent()] }, { nowMs });
+  assert.equal(live.sharpBenchmark.fresh, false);
+  assert.equal(live.allOdds.length, 1);
+  const done = game({ id: "done", completed: true, statusState: "post" });
+  S.applySharpBenchmarkToGames([done], { events: [feedEvent()] }, { nowMs });
+  assert.equal(done.sharpBenchmark.fresh, false);
+  assert.equal(done.allOdds.length, 1);
+  const started = game({ id: "started", startTimestamp: nowMs - 1000 });
+  S.applySharpBenchmarkToGames([started], { events: [feedEvent()] }, { nowMs });
+  assert.equal(started.sharpBenchmark.fresh, false);
+});
+
+test("applySharpBenchmarkToGames removes old sharp rows and keeps missing spread odds", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game({
+    allOdds: [
+      { providerId: "pinnacle", providerName: "Pinnacle", homeMl: -200, awayMl: 170, homeSpreadOdds: -105, awaySpreadOdds: -115, sourceQuoteAt: nowMs - 1000 },
+      { providerId: "58", providerName: "ESPN BET", homeMl: -195, awayMl: 165 }
+    ]
+  });
+  const ev = feedEvent({ latest: { capturedAt: nowMs - 1000, homeMl: -205, awayMl: 175, spread: -4.5, total: 226.5 } });
+  const stats = S.applySharpBenchmarkToGames([g], { events: [ev] }, { nowMs });
+  assert.equal(stats.applied, 1);
+  assert.equal(g.allOdds.filter(b => b.providerName === "Pinnacle").length, 1);
+  const pinn = g.allOdds.find(b => b.providerName === "Pinnacle");
+  assert.equal(pinn.homeSpreadOdds, -105);
+  assert.equal(pinn.awaySpreadOdds, -115);
+  assert.equal(g.allOdds.length, 2);
+});
+
+test("applySharpBenchmarkToGames leaves unrelated games untouched", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const other = game({ id: "other", sport: "hockey", awayFull: "New York Rangers", homeFull: "Boston Bruins" });
+  const wrongTime = game({ id: "late", startTimestamp: Date.UTC(2026, 11, 22, 0, 30) });
+  const stats = S.applySharpBenchmarkToGames([other, wrongTime], { events: [feedEvent()] }, { nowMs });
+  assert.equal(stats.matched, 0);
+  assert.equal(stats.applied, 0);
+  assert.equal(other.sharpBenchmark, undefined);
+  assert.equal(other.allOdds.length, 1);
+  assert.equal(wrongTime.sharpBenchmark, undefined);
+});
+
+function loadOddsSync() {
+  let rootDir = root;
+  const sandbox = { window: {}, console, setTimeout, clearTimeout, Date, Number, String, Math, JSON, Object, Array, Promise, Set, Map };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(rootDir, "app-ui-odds-sync.js"), "utf8"), sandbox);
+  return sandbox.window.AppUiOddsSync;
+}
+
+function oddsSyncTools(overrides = {}) {
+  const entries = {};
+  const logs = [];
+  const tools = loadOddsSync().createOddsSyncTools({
+    SPORT_CONFIG: { basketball: { sport: "basketball", league: "nba", label: "NBA" } },
+    fetchEspnEventOdds: async () => [],
+    fetchEspnGameSummaryWithFallback: async () => ({}),
+    fetchEspnPropBets: async () => [],
+    fetchJsonWithTimeout: async () => ({}),
+    parseEspnBoxScoreJson: () => ({}),
+    parseEspnSummaryInjuriesAndLineups: () => ({ injuries: [], lineups: {} }),
+    parseEspnTeamBoxStatsJson: () => ({}),
+    recordSummaryMetrics: async () => {},
+    runWithRequestSlot: (fn) => fn(),
+    isGameLive: () => false,
+    mapWithConcurrency: async (items, _limit, fn) => Promise.all(items.map(fn)),
+    isGameConcluded: (g) => Boolean(g.completed),
+    settingsStore: {
+      getDataSettings: () => ({ enableSharpFeed: true, sharpFeedUrl: "https://w.example", requestTimeoutMs: 4000, maxConcurrency: 2, enableSbr: false, enableEspnCore: false, ...(overrides.settings || {}) })
+    },
+    providersStore: { setProviderSyncEntry: (k, v) => { entries[k] = v; } },
+    renderProviderSyncBadge: () => {},
+    logTerminal: (kind, msg) => logs.push({ kind, msg }),
+    sharpFeed: "sharpFeed" in overrides ? overrides.sharpFeed : loadSharpFeed(),
+    aggregateMultiBookProviders: (rows) => ({ providerCount: rows.length, bookCount: rows.length }),
+    ...overrides.tools
+  });
+  return { tools, entries, logs };
+}
+
+test("mergeSharpFeed is a browser-fallback no-op when URL is empty or disabled", async () => {
+  let fetches = 0;
+  const stub = { fetchSharpFeed: async () => { fetches++; return { events: [feedEvent()] }; }, applySharpBenchmarkToGames: () => ({ matched: 1, applied: 1 }) };
+  const empty = oddsSyncTools({ settings: { sharpFeedUrl: "" }, sharpFeed: stub });
+  const g1 = game();
+  await empty.tools.enrichGamesOddsOnly([g1]);
+  assert.equal(fetches, 0);
+  assert.equal(empty.entries.sharpFeed.status, "idle");
+  assert.equal(empty.entries.sharpFeed.detail, "Browser fallback");
+  assert.equal(g1.sharpBenchmark, undefined);
+  assert.equal(g1.allOdds.length, 1);
+  const disabled = oddsSyncTools({ settings: { enableSharpFeed: false, sharpFeedUrl: "https://w.example" }, sharpFeed: stub });
+  await disabled.tools.enrichGamesOddsOnly([game()]);
+  assert.equal(fetches, 0);
+  assert.equal(disabled.entries.sharpFeed.status, "idle");
+  assert.match(disabled.entries.sharpFeed.detail, /Disabled/);
+});
+
+test("mergeSharpFeed applies a fetched feed and falls back on failure", async () => {
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const realDateNow = Date.now;
+  Date.now = () => nowMs;
+  try {
+    const ok = oddsSyncTools({
+      sharpFeed: {
+        fetchSharpFeed: async () => ({ events: [feedEvent()] }),
+        applySharpBenchmarkToGames: (games, _feed, opts) => loadSharpFeed().applySharpBenchmarkToGames(games, { events: [feedEvent()] }, opts)
+      }
+    });
+    const g = game();
+    await ok.tools.enrichGamesOddsOnly([g]);
+    assert.equal(ok.entries.sharpFeed.status, "ok");
+    assert.match(ok.entries.sharpFeed.detail, /1 matched/);
+    assert.match(ok.entries.sharpFeed.detail, /1 fresh/);
+    assert.ok(g.allOdds.some(b => b.providerName === "Pinnacle" && b.sourceQuoteAt === nowMs - 30000));
+    assert.ok(ok.logs.some(l => /Sharp feed: 1 matched/.test(l.msg)));
+
+    const broken = oddsSyncTools({
+      sharpFeed: { fetchSharpFeed: async () => { throw new Error("blocked"); }, applySharpBenchmarkToGames: () => ({ matched: 0, applied: 0 }) }
+    });
+    const g2 = game({ id: "g-2" });
+    await broken.tools.enrichGamesOddsOnly([g2]);
+    assert.equal(broken.entries.sharpFeed.status, "warn");
+    assert.equal(broken.entries.sharpFeed.detail, "Unavailable · browser fallback");
+    assert.equal(g2.allOdds.length, 1);
+    assert.equal(g2.sharpBenchmark, undefined);
+    assert.ok(broken.logs.some(l => /browser polling fallback stays active/.test(l.msg)));
+    assert.equal(broken.entries.sbrWorker, undefined);
+
+    const missing = oddsSyncTools({ sharpFeed: null });
+    await missing.tools.enrichGamesOddsOnly([game()]);
+    assert.match(missing.entries.sharpFeed.detail, /Module unavailable/);
+  } finally {
+    Date.now = realDateNow;
+  }
+});

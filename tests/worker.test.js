@@ -106,10 +106,10 @@ describe("Quant web worker", () => {
     const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
     const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
     const appUi = fs.readFileSync(path.join(root, "app-ui.js"), "utf8");
-    assert.ok(html.includes("./quant-worker-client.js?v=1.25.0"));
-    assert.ok(sw.includes("./quant-worker-client.js?v=1.25.0"));
-    assert.ok(sw.includes('const CACHE_NAME = "quant-sports-v1.25.0"'));
+    assert.ok(html.includes("./quant-worker-client.js?v=1.26.0"));
+    assert.ok(sw.includes("./quant-worker-client.js?v=1.26.0"));
+    assert.ok(sw.includes('const CACHE_NAME = "quant-sports-v1.26.0"'));
     assert.ok(appUi.includes("QuantWorkerClient?.init"));
-    assert.match(WorkerClient.DEFAULT_WORKER_URL, /^\.\/quant-worker\.js\?v=1\.25\.0$/);
+    assert.match(WorkerClient.DEFAULT_WORKER_URL, /^\.\/quant-worker\.js\?v=1\.26\.0$/);
   });
 });

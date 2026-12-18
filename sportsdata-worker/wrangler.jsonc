@@ -1,0 +1,30 @@
+{
+  "name": "sportsdata-sharp-feed",
+  "main": "index.mjs",
+  // Set this to today's date.
+  "compatibility_date": "2026-12-18",
+  "workers_dev": true,
+  "triggers": {
+    // Every 5 minutes: scheduled ESPN odds collector + Pinnacle sharp snapshots.
+    "crons": ["*/5 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sportsdata_collector",
+      // Create with: npx wrangler d1 create sportsdata_collector
+      // Then paste the returned database_id here.
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",
+    "PINNACLE_SPORTS": "Basketball,Baseball,Soccer,Football,Hockey,Tennis,MMA,Boxing",
+    "PINNACLE_MAX_SPORTS": "5",
+    "PINNACLE_MAX_MATCHUPS": "16",
+    "SHARP_LOOKAHEAD_HOURS": "168",
+    "RETENTION_DAYS": "14",
+    "PROVIDER_TIMEOUT_MS": "8000"
+  }
+}

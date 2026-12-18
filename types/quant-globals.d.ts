@@ -36,6 +36,7 @@ declare var InstitutionalEngine: any;
 declare var OddsArchive: any;
 declare var DataFeeds: any;
 declare var SbrOdds: any;
+declare var SharpFeed: any;
 declare var SportsDashboard: any;
 declare var QuantWorkerCore: any;
 declare var QuantWorkerClient: any;

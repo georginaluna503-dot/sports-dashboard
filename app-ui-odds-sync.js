@@ -35,7 +35,8 @@
       runWithRequestSlot,
       providersStore,
       renderProviderSyncBadge,
-      sbrOdds
+      sbrOdds,
+      sharpFeed
     } = ctx;
 
     function selectGamesForOddsEnrichment(scoresList) {
@@ -139,6 +140,42 @@
       }
     }
 
+    async function mergeSharpFeed(games) {
+      const settings = settingsStore.getDataSettings() || {};
+      const setStatus = (status, detail) => {
+        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") {
+          providersStore.setProviderSyncEntry("sharpFeed", { status, detail });
+        }
+        if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
+      };
+      if (settings.enableSharpFeed === false) { setStatus("idle", "Disabled · browser fallback"); return null; }
+      const url = String(settings.sharpFeedUrl || "").trim();
+      if (!url) { setStatus("idle", "Browser fallback"); return null; }
+      if (!Array.isArray(games) || !games.length) { setStatus("idle", "No games to match"); return null; }
+      if (!sharpFeed || typeof sharpFeed.fetchSharpFeed !== "function" || typeof sharpFeed.applySharpBenchmarkToGames !== "function") {
+        setStatus("warn", "Module unavailable · browser fallback");
+        return null;
+      }
+      setStatus("syncing", "Fetching...");
+      try {
+        const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
+        const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs });
+        const stats = sharpFeed.applySharpBenchmarkToGames(games, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
+        const matched = Number(stats?.matched) || 0;
+        const applied = Number(stats?.applied) || 0;
+        const provider = stats?.provider || "Pinnacle";
+        setStatus(matched > 0 ? "ok" : "warn", matched > 0 ? `${matched} matched · ${applied} fresh · ${provider}` : "0 matched · browser fallback");
+        if (typeof logTerminal === "function") {
+          logTerminal(matched > 0 ? "RES" : "WARN", `Sharp feed: ${matched} matched, ${applied} fresh executable rows (${provider}).`, matched > 0 ? undefined : "warn");
+        }
+        return stats;
+      } catch (err) {
+        setStatus("warn", "Unavailable · browser fallback");
+        if (typeof logTerminal === "function") logTerminal("WARN", `Sharp feed skipped (${err?.message || err}); browser polling fallback stays active.`, "warn");
+        return null;
+      }
+    }
+
     async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
       const liveProps = [];
       const settings = settingsStore.getDataSettings();
@@ -183,6 +220,7 @@
         liveProps.push(...pb);
       });
       await mergeSbrOdds(games);
+      await mergeSharpFeed(games);
       return liveProps;
     }
 
@@ -198,6 +236,7 @@
         if (applyPrimaryBookOdds(g, bookOdds)) updatedBooks++;
       });
       await mergeSbrOdds(games);
+      await mergeSharpFeed(games);
       return updatedBooks;
     }
 
