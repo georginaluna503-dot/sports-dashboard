@@ -32,6 +32,7 @@
   // Display names for live board book ids that the public catalog can omit.
   const DEFAULT_BOOK_NAMES = Object.freeze({ 36: "William Hill", 123: "BetAnything", 130: "Bet105", 131: "SportsBetting" });
   const EVENT_MATCH_WINDOW_MS = 12 * 3600 * 1000;
+  const EVENT_QUERY_WINDOW_MS = 7 * 24 * 3600 * 1000;
   const MARKET_IDS = Object.freeze({ moneyline: 83, spread: 401, total: 402 });
   const LEAGUE_MARKET_IDS = Object.freeze({
     NBA: MARKET_IDS,
@@ -196,8 +197,19 @@
     return String(m[paid] || m[String(paid)] || DEFAULT_BOOK_NAMES[paid] || DEFAULT_BOOK_NAMES[String(paid)] || `SBR Book #${paid}`);
   }
 
+  const CITY_ALIASES = Object.freeze({ ny: ["new", "york"], la: ["los", "angeles"], nj: ["new", "jersey"] });
+
   function normalizeName(s) {
-    return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const raw = String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!raw) return "";
+    const tokens = [];
+    for (const tok of raw.split(" ")) {
+      const prev = tokens[tokens.length - 1];
+      // Merge dotted initials such as "N.Y." and "L.A." into one token.
+      if (tok.length === 1 && prev && prev.length === 1) tokens[tokens.length - 1] = prev + tok;
+      else tokens.push(tok);
+    }
+    return tokens.flatMap(tok => CITY_ALIASES[tok] || [tok]).join(" ");
   }
 
   function nameTokens(s) {
@@ -441,20 +453,46 @@
       }
       if (!candidates.length) { stats.skipped = "no-league-map"; return stats; }
 
-      const minT = Math.min(...candidates.map(c => c.time)) - 12 * 3600 * 1000;
-      const maxT = Math.max(...candidates.map(c => c.time)) + 12 * 3600 * 1000;
-      const eventQuery = config.eventGroupId
-        ? buildCalendarEventsQuery(config.eventGroupId, minT, maxT, 300)
-        : buildEventsQuery(minT, maxT, Array.from(new Set(candidates.map(c => c.lid))), 300);
-      const eventData = await requestGraphQL(config, eventQuery, reqOptions);
-      const rawEvents = Array.isArray(eventData.events)
-        ? eventData.events
-        : (Array.isArray(eventData.calendarEventsByEventGroup) ? eventData.calendarEventsByEventGroup : []);
-      const sbrEvents = rawEvents.map(ev => ({
-        eid: toFiniteNumber(ev && ev.eid),
-        dt: epochMs(ev && ev.dt),
-        lid: toFiniteNumber(ev && ev.lid)
-      })).filter(ev => ev.eid !== null);
+      // Query events per league in bounded windows. A single wide query with a
+      // limit lets busy leagues fill the result and hide other leagues' events.
+      const queryWindows = [];
+      const pushWindows = (minT, maxT, build) => {
+        for (let start = minT; start < maxT; start += EVENT_QUERY_WINDOW_MS) {
+          queryWindows.push(build(start, Math.min(maxT, start + EVENT_QUERY_WINDOW_MS)));
+        }
+      };
+      if (config.eventGroupId) {
+        const minT = Math.min(...candidates.map(c => c.time)) - EVENT_MATCH_WINDOW_MS;
+        const maxT = Math.max(...candidates.map(c => c.time)) + EVENT_MATCH_WINDOW_MS;
+        pushWindows(minT, maxT, (start, end) => buildCalendarEventsQuery(config.eventGroupId, start, end, 300));
+      } else {
+        const byLid = new Map();
+        for (const c of candidates) {
+          if (!byLid.has(c.lid)) byLid.set(c.lid, []);
+          byLid.get(c.lid).push(c);
+        }
+        for (const [lid, group] of byLid.entries()) {
+          const minT = Math.min(...group.map(c => c.time)) - EVENT_MATCH_WINDOW_MS;
+          const maxT = Math.max(...group.map(c => c.time)) + EVENT_MATCH_WINDOW_MS;
+          pushWindows(minT, maxT, (start, end) => buildEventsQuery(start, end, [lid], 300));
+        }
+      }
+      const rawEvents = [];
+      for (const query of queryWindows) {
+        const eventData = await requestGraphQL(config, query, reqOptions);
+        const list = Array.isArray(eventData.events)
+          ? eventData.events
+          : (Array.isArray(eventData.calendarEventsByEventGroup) ? eventData.calendarEventsByEventGroup : []);
+        rawEvents.push(...list);
+      }
+      const sbrEvents = [];
+      const seenEids = new Set();
+      for (const ev of rawEvents) {
+        const eid = toFiniteNumber(ev && ev.eid);
+        if (eid === null || seenEids.has(eid)) continue;
+        seenEids.add(eid);
+        sbrEvents.push({ eid, dt: epochMs(ev && ev.dt), lid: toFiniteNumber(ev && ev.lid) });
+      }
       stats.events = sbrEvents.length;
       if (!sbrEvents.length) return stats;
 
@@ -553,6 +591,7 @@
     DEFAULT_PAIDS,
     DEFAULT_BOOK_NAMES,
     EVENT_MATCH_WINDOW_MS,
+    normalizeName,
     MARKET_IDS,
     LEAGUE_MARKET_IDS,
     SPORT_LEAGUE_IDS,

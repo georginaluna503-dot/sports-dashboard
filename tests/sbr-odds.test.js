@@ -66,12 +66,24 @@ function makeFetch(calls, opts = {}) {
     const q = body.query;
     const respond = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
     if (/query \{ events\(/.test(q) || /calendarEventsByEventGroup\(/.test(q)) {
-      const dt = opts.eventDtSeconds ? Math.floor(KICKOFF / 1000) : KICKOFF;
-      const events = opts.events || [{ eid: 9001, dt, lid: 5, league: { nam: "NBA" } }];
+      let events;
+      if (opts.eventsByLid) {
+        const lidMatch = q.match(/lid: \[([^\]]+)\]/);
+        const lids = lidMatch ? lidMatch[1].split(",").map(s => Number(s.trim())) : Object.keys(opts.eventsByLid).map(Number);
+        events = lids.flatMap(lid => opts.eventsByLid[lid] || []);
+      } else {
+        const dt = opts.eventDtSeconds ? Math.floor(KICKOFF / 1000) : KICKOFF;
+        events = opts.events || [{ eid: 9001, dt, lid: 5, league: { nam: "NBA" } }];
+      }
       return respond({ events, calendarEventsByEventGroup: events });
     }
     if (/sportsbooks\(/.test(q)) return respond({ sportsbooks: [{ sbid: 1, paid: 4, nam: "FanDuel" }, { sbid: 2, paid: 8, nam: "Pinnacle" }] });
-    if (/mtid: 83\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
+    if (/mtid: 83\) \{ boid/.test(q)) {
+      const eidMatch = q.match(/bettingOptionsByEvent\(eid: (\d+), mtid: 83\)/);
+      const custom = opts.optionsByEid && eidMatch && opts.optionsByEid[Number(eidMatch[1])];
+      if (custom) return respond({ bettingOptionsByEvent: custom });
+      return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
+    }
     if (/mtid: 401\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 301, nam: HOME, partid: 1 }, { boid: 302, nam: AWAY, partid: 2 }] });
     if (/mtid: 402\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 201, nam: "Over 224.5", partid: 3 }, { boid: 202, nam: "Under 224.5", partid: 4 }] });
     if (/currentLines\(/.test(q)) return respond({ currentLines: opts.lines || sampleLines() });
@@ -98,6 +110,20 @@ test("live market IDs and default book IDs match the current SBR API", () => {
     SBR.buildCurrentLinesQuery([9001], [125, 411, 412], [123]),
     /currentLines\(eid: \[9001\], mtid: \[125, 411, 412\], paid: \[123\]\)/
   );
+});
+
+test("team matching handles dotted city abbreviations like N.Y. and L.A.", () => {
+  assert.equal(SBR.normalizeName("N.Y. Rangers"), "new york rangers");
+  assert.equal(SBR.normalizeName("L.A. Clippers"), "los angeles clippers");
+  assert.equal(SBR.normalizeName("N.J. Devils"), "new jersey devils");
+  assert.equal(SBR.classifySelection("N.Y. Giants", "New York Giants", "Cleveland Browns"), "home");
+  assert.equal(SBR.classifySelection("Cleveland", "New York Giants", "Cleveland Browns"), "away");
+  assert.equal(SBR.classifySelection("N.Y. Jets", "Arizona Cardinals", "New York Jets"), "away");
+  assert.equal(SBR.classifySelection("L.A. Clippers", "Miami Heat", "Los Angeles Clippers"), "away");
+  assert.equal(SBR.classifySelection("L.A. Lakers", "Los Angeles Lakers", "Minnesota Timberwolves"), "home");
+  assert.equal(SBR.classifySelection("N.Y. Rangers", "New York Rangers", "Nashville Predators"), "home");
+  assert.equal(SBR.classifySelection("N.Y. Islanders", "Vegas Golden Knights", "New York Islanders"), "away");
+  assert.equal(SBR.teamMatchScore("LA Clippers", "Los Angeles Clippers"), 1);
 });
 
 test("parseSbrBookRows returns complete rows for live-shaped currentLines", () => {
@@ -285,6 +311,80 @@ test("enrichGamesWithSbrOdds picks the nearest event inside the time window", as
   assert.ok(calls.some(c => /currentLines\(eid: \[9001\]/.test(c.body.query)), "nearest event must be used");
   assert.ok(!calls.some(c => /eid: 9002, mtid: 83/.test(c.body.query)), "out-of-window events must not fetch options");
   assert.ok(!calls.some(c => /eid: 9003, mtid: 83/.test(c.body.query)), "farther in-window events must not fetch options");
+});
+
+test("enrichGamesWithSbrOdds queries SBR events per league so distant games cannot crowd out others", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const nba = gameFixture();
+  const farTime = Date.parse("2027-02-19T17:00:00Z");
+  const mlb = gameFixture({
+    id: "g-mlb", sport: "baseball", league: "MLB", espnLeague: "mlb",
+    home: "BOS", homeFull: "Boston Red Sox", away: "NYY", awayFull: "New York Yankees",
+    startTimestamp: farTime, date: "2027-02-19T17:00:00Z"
+  });
+  const eventsByLid = {
+    5: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }],
+    3: []
+  };
+  const stats = await SBR.enrichGamesWithSbrOdds([nba, mlb], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { eventsByLid }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 1);
+  assert.equal(nba.allOdds.length, 3, "NBA game must still match when distant MLB games exist");
+  assert.equal(mlb.allOdds.length, 1, "game with no SBR event keeps ESPN odds only");
+  const eventQueries = calls.map(c => c.body.query).filter(q => /events\(/.test(q));
+  assert.ok(eventQueries.some(q => /lid: \[5\]/.test(q)), "NBA events query must target NBA only");
+  assert.ok(eventQueries.some(q => /lid: \[3\]/.test(q)), "MLB events query must target MLB only");
+  assert.ok(eventQueries.every(q => /lid: \[\d+\]/.test(q)), "each events query must request a single league");
+});
+
+test("enrichGamesWithSbrOdds splits long SBR event ranges into 7-day windows", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const day = 24 * 3600 * 1000;
+  const near = gameFixture();
+  const laterTime = KICKOFF + 10 * day;
+  const later = gameFixture({
+    id: "g2", home: "NYK", homeFull: "New York Knicks", away: "MIA", awayFull: "Miami Heat",
+    startTimestamp: laterTime
+  });
+  const eventsByLid = {
+    5: [
+      { eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } },
+      { eid: 9002, dt: laterTime, lid: 5, league: { nam: "NBA" } }
+    ]
+  };
+  const optionsByEid = {
+    9002: [{ boid: 101, nam: "Miami Heat", partid: 1 }, { boid: 102, nam: "New York Knicks", partid: 2 }]
+  };
+  const lines = [...sampleLines(), ...sampleLines().map(l => ({ ...l, eid: 9002 }))];
+  const stats = await SBR.enrichGamesWithSbrOdds([near, later], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { eventsByLid, optionsByEid, lines }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.events, 2, "duplicate events across windows must be deduped");
+  assert.equal(stats.matched, 2);
+  assert.ok(near.allOdds.some(b => b.providerId === "sbr:4"));
+  assert.ok(later.allOdds.some(b => b.providerId === "sbr:4"));
+  const eventQueries = calls.map(c => c.body.query).filter(q => /events\(/.test(q));
+  assert.equal(eventQueries.length, 2);
+  for (const q of eventQueries) {
+    const m = q.match(/between: \[(\d+), (\d+)\]/);
+    assert.ok(m, "events query must include a between range");
+    assert.ok(Number(m[2]) - Number(m[1]) <= 7 * day, "each events window must be at most 7 days");
+  }
 });
 
 test("enrichGamesWithSbrOdds ignores events outside the 12-hour window", async () => {

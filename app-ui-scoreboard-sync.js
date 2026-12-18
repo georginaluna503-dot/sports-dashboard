@@ -86,7 +86,8 @@
       const { settings, concurrency: dsConc, timeoutMs: dsTimeout, upcomingDays: upDays } = readSyncSettings();
       const backDays = Math.max(1, Math.min(7, Number(settings?.espnLookbackDays) || 3));
       const calDates = [];
-      for (let d = 1; d <= upDays; d++) calDates.push(yyyymmddOffset(d));
+      // Include the browser-local current date: ESPN's undated "today" can lag behind it.
+      for (let d = 0; d <= upDays; d++) calDates.push(yyyymmddOffset(d));
       for (let d = 1; d <= backDays; d++) calDates.push(yyyymmddOffset(-d));
       const fetchedGames = [];
       const fetchedGolfTournaments = [];
@@ -256,7 +257,8 @@
       };
       const { settings, concurrency: roConc, timeoutMs: roTimeout, upcomingDays: roUpDays } = readSyncSettings();
       const upcomingDates = [];
-      for (let d = 1; d <= roUpDays; d++) upcomingDates.push(yyyymmddOffset(d));
+      // Include the browser-local current date: ESPN's undated "today" can lag behind it.
+      for (let d = 0; d <= roUpDays; d++) upcomingDates.push(yyyymmddOffset(d));
       const oddsTasks = buildScoreboardTasks(espnTargets, upcomingDates, 0, 45);
       const roGolfTours = [];
       if (settings?.enableEspnSite !== false) await mapWithConcurrency(oddsTasks, roConc, async ({ cfg, url, isToday }) => {

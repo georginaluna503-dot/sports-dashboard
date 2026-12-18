@@ -388,6 +388,47 @@ describe("Pipeline patch regressions", () => {
     assert.equal(ids.includes("nba-old"), false, "stale NBA row must be replaced by the fresh game");
   });
 
+  it("fetches the browser-local current date so ESPN timezone lag cannot drop today's games", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const { sandbox } = loadAppUi();
+    const DFmod = sandbox.window.DataFeeds;
+    const urls = [];
+    const store = {
+      scores: [],
+      getScores() { return this.scores; },
+      setScores(next) { this.scores = next; },
+      setDataSource() {},
+      getDataSource() { return "test"; },
+      setGolfTournaments() {}
+    };
+    const tools = sandbox.window.AppUiScoreboardSync.createScoreboardSyncTools({
+      ALL_ESPN_LEAGUES: [{ sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" }],
+      ESPN_SCOREBOARD_LIMIT: 50,
+      dedupeGamesList: DFmod.dedupeGamesList,
+      fetchEspnCoreCalendar: async () => [],
+      fetchEspnScoreboardWithFallback: async () => ({ events: [] }),
+      fetchJsonWithTimeout: async (url) => { urls.push(String(url)); return { events: [] }; },
+      isGameConcluded: (g) => g.completed === true || g.statusState === "post",
+      logTerminal: () => {},
+      mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      parseEspnGolfTournaments: () => [],
+      parseEspnScoreboard: () => [],
+      providersStore: { setProviderSyncEntry: () => {} },
+      recordClientOddsSnapshots: () => {}, renderAll: () => {}, renderProviderSyncBadge: () => {},
+      seedRatingsFromGames: () => {}, scoresStore: store, setSyncStatus: () => {}, setTerminalProgress: () => {},
+      settingsStore: {
+        getDataSettings: () => ({ enableEspnSite: true, enableEspnCore: false, maxConcurrency: 2, requestTimeoutMs: 1000, upcomingDays: 1, espnLookbackDays: 1 }),
+        getSportCat: () => "all"
+      },
+      yyyymmddOffset: (d) => (d >= 0 ? `D${d}` : `M${Math.abs(d)}`)
+    });
+    await tools.fetchFullScoreboards();
+    assert.ok(urls.some(u => /basketball\/nba\/scoreboard\?dates=D0&/.test(u)), `full refresh must request local today; got ${urls.join(", ")}`);
+    urls.length = 0;
+    await tools.fetchOddsScoreboards();
+    assert.ok(urls.some(u => /basketball\/nba\/scoreboard\?dates=D0&/.test(u)), `odds refresh must request local today; got ${urls.join(", ")}`);
+  });
+
   it("skips CSV comment headers in BetBetter power rankings", () => {
     const { DF: api } = loadDataFeeds();
     const rows = api.parseSimpleCsv("# Bet Better NHL power rankings — https://betbetter.world/power-rankings/nhl — CC BY 4.0\r\nrank,team,rating,wins,losses,draws,avg_for,avg_against,games\r\n1,Carolina Hurricanes,2.0,25,5,0,4.4,2.0,30\r\n");
