@@ -66,7 +66,9 @@ function makeFetch(calls, opts = {}) {
     const q = body.query;
     const respond = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
     if (/query \{ events\(/.test(q) || /calendarEventsByEventGroup\(/.test(q)) {
-      return respond({ events: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }], calendarEventsByEventGroup: [{ eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } }] });
+      const dt = opts.eventDtSeconds ? Math.floor(KICKOFF / 1000) : KICKOFF;
+      const events = opts.events || [{ eid: 9001, dt, lid: 5, league: { nam: "NBA" } }];
+      return respond({ events, calendarEventsByEventGroup: events });
     }
     if (/sportsbooks\(/.test(q)) return respond({ sportsbooks: [{ sbid: 1, paid: 4, nam: "FanDuel" }, { sbid: 2, paid: 8, nam: "Pinnacle" }] });
     if (/mtid: 83\) \{ boid/.test(q)) return respond({ bettingOptionsByEvent: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }] });
@@ -129,7 +131,27 @@ test("parseSbrBookRows returns complete rows for live-shaped currentLines", () =
     assert.equal(row.overUnder, 224.5);
   }
   assert.equal(rows.find(r => r.sbrPaid === 8).providerName, "BetOnline");
-  assert.equal(rows.find(r => r.sbrPaid === 123).providerName, "SBR Book #123");
+  assert.equal(rows.find(r => r.sbrPaid === 36).providerName, "William Hill");
+  assert.equal(rows.find(r => r.sbrPaid === 123).providerName, "BetAnything");
+  assert.equal(rows.find(r => r.sbrPaid === 130).providerName, "Bet105");
+  assert.equal(rows.find(r => r.sbrPaid === 131).providerName, "SportsBetting");
+});
+
+test("default book names cover live SBR ids and catalog names take precedence", () => {
+  const ids = [36, 123, 130, 131];
+  const lines = ids.flatMap(paid => [
+    { mtid: 83, eid: 9001, boid: 101, paid, sequence: 1, ap: -150, pri: 1.6667, adj: 0, tim: String(QUOTE_MS) + ".000000" },
+    { mtid: 83, eid: 9001, boid: 102, paid, sequence: 1, ap: 130, pri: 2.3, adj: 0, tim: String(QUOTE_MS) + ".000000" }
+  ]);
+  assert.deepEqual(SBR.DEFAULT_BOOK_NAMES, { 36: "William Hill", 123: "BetAnything", 130: "Bet105", 131: "SportsBetting" });
+  const rows = SBR.parseSbrBookRows(lines, { optionsByMtid: optionMaps(), homeName: HOME, awayName: AWAY, nowMs: NOW });
+  assert.deepEqual(ids.map(id => rows.find(r => r.sbrPaid === id).providerName),
+    ["William Hill", "BetAnything", "Bet105", "SportsBetting"]);
+  const withCatalog = SBR.parseSbrBookRows(lines, {
+    bookNames: { 123: "BetAnything (Catalog)" }, optionsByMtid: optionMaps(), homeName: HOME, awayName: AWAY, nowMs: NOW
+  });
+  assert.equal(withCatalog.find(r => r.sbrPaid === 123).providerName, "BetAnything (Catalog)");
+  assert.equal(withCatalog.find(r => r.sbrPaid === 36).providerName, "William Hill");
 });
 
 test("parseSbrBookRows groups lines by book into ESPN-compatible rows", () => {
@@ -221,6 +243,67 @@ test("enrichGamesWithSbrOdds matches a game and merges SBR multi-book lines", as
   assert.equal(calls[0].body.query.includes("variables"), false);
   assert.ok(calls.some(c => /currentLines\(eid: \[9001\], mtid: \[83, 401, 402\]/.test(c.body.query)));
   assert.ok(logs.some(l => l.tag === "PARSE" && /SBR multi-book odds/.test(l.msg)));
+});
+
+test("enrichGamesWithSbrOdds normalizes SBR event timestamps supplied in seconds", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { eventDtSeconds: true }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 1, "seconds-based event times must match millisecond kickoff times");
+  assert.equal(stats.updated, 1);
+  assert.equal(game.allOdds.length, 3);
+});
+
+test("enrichGamesWithSbrOdds picks the nearest event inside the time window", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const events = [
+    { eid: 9002, dt: KICKOFF + 24 * 3600 * 1000, lid: 5, league: { nam: "NBA" } },
+    { eid: 9003, dt: KICKOFF + 3 * 3600 * 1000, lid: 5, league: { nam: "NBA" } },
+    { eid: 9001, dt: KICKOFF - 3600 * 1000, lid: 5, league: { nam: "NBA" } }
+  ];
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { events }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 1);
+  assert.ok(calls.some(c => /currentLines\(eid: \[9001\]/.test(c.body.query)), "nearest event must be used");
+  assert.ok(!calls.some(c => /eid: 9002, mtid: 83/.test(c.body.query)), "out-of-window events must not fetch options");
+  assert.ok(!calls.some(c => /eid: 9003, mtid: 83/.test(c.body.query)), "farther in-window events must not fetch options");
+});
+
+test("enrichGamesWithSbrOdds ignores events outside the 12-hour window", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const events = [{ eid: 9002, dt: KICKOFF + 24 * 3600 * 1000, lid: 5, league: { nam: "NBA" } }];
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: makeFetch(calls, { events }),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 0);
+  assert.equal(game.allOdds.length, 1, "ESPN odds must stay unchanged");
+  assert.ok(!calls.some(c => /bettingOptionsByEvent/.test(c.body.query)));
 });
 
 test("enrichGamesWithSbrOdds ignores lines without an eid", async () => {

@@ -29,6 +29,9 @@
   ]);
   // Provider account ids from BookmakersReview's catalog plus live board books.
   const DEFAULT_PAIDS = Object.freeze([3, 4, 5, 8, 9, 10, 15, 16, 18, 20, 22, 28, 29, 35, 36, 38, 44, 54, 65, 82, 83, 84, 123, 130, 131]);
+  // Display names for live board book ids that the public catalog can omit.
+  const DEFAULT_BOOK_NAMES = Object.freeze({ 36: "William Hill", 123: "BetAnything", 130: "Bet105", 131: "SportsBetting" });
+  const EVENT_MATCH_WINDOW_MS = 12 * 3600 * 1000;
   const MARKET_IDS = Object.freeze({ moneyline: 83, spread: 401, total: 402 });
   const LEAGUE_MARKET_IDS = Object.freeze({
     NBA: MARKET_IDS,
@@ -175,13 +178,22 @@
     return ap !== null && ap !== 0 ? ap : null;
   }
 
-  function parseQuoteMs(rawTim, nowMs = Date.now()) {
-    if (rawTim === null || rawTim === undefined || rawTim === "") return null;
-    const n = toFiniteNumber(rawTim);
+  function epochMs(raw) {
+    const n = toFiniteNumber(raw);
     if (n === null || n <= 0) return null;
-    const ms = n < 1e11 ? n * 1000 : n; // seconds vs milliseconds
+    return Math.trunc(n < 1e11 ? n * 1000 : n); // seconds vs milliseconds
+  }
+
+  function parseQuoteMs(rawTim, nowMs = Date.now()) {
+    const ms = epochMs(rawTim);
+    if (ms === null) return null;
     if (ms < 946684800000 || ms > nowMs + 7 * 86400000) return null;
-    return Math.trunc(ms);
+    return ms;
+  }
+
+  function resolveBookName(bookNames, paid) {
+    const m = bookNames && typeof bookNames === "object" ? bookNames : {};
+    return String(m[paid] || m[String(paid)] || DEFAULT_BOOK_NAMES[paid] || DEFAULT_BOOK_NAMES[String(paid)] || `SBR Book #${paid}`);
   }
 
   function normalizeName(s) {
@@ -253,7 +265,7 @@
       const sorted = group.slice().sort((a, b) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
       const row = {
         providerId: `sbr:${paid}`,
-        providerName: bookNames[paid] || bookNames[String(paid)] || `SBR Book #${paid}`,
+        providerName: resolveBookName(bookNames, paid),
         provider: "SBR",
         sourceQuoteAt: null,
         details: "",
@@ -360,7 +372,7 @@
       const paid = toFiniteNumber(b && b.paid);
       if (paid === null || books[paid]) continue;
       const name = String((b && (b.nam || b.name)) || "").trim();
-      books[paid] = name || `SBR Book #${paid}`;
+      books[paid] = name || resolveBookName({}, paid);
     }
     catalogCache.set(key, { ts: Date.now(), books });
     return books;
@@ -440,23 +452,25 @@
         : (Array.isArray(eventData.calendarEventsByEventGroup) ? eventData.calendarEventsByEventGroup : []);
       const sbrEvents = rawEvents.map(ev => ({
         eid: toFiniteNumber(ev && ev.eid),
-        dt: toFiniteNumber(ev && ev.dt),
+        dt: epochMs(ev && ev.dt),
         lid: toFiniteNumber(ev && ev.lid)
       })).filter(ev => ev.eid !== null);
       stats.events = sbrEvents.length;
       if (!sbrEvents.length) return stats;
 
-      // Catalog failures only change the display label (SBR Book #paid).
+      // Catalog failures only change the display label (default names cover known live ids).
       let bookNames = {};
       try { bookNames = await fetchBookCatalog(config, reqOptions); } catch (err) { log("WARN", `SBR sportsbooks catalog skipped (${err.message}).`, "warn"); }
 
       const matched = [];
       const usedEvents = new Set();
       for (const c of candidates) {
-        for (const ev of sbrEvents) {
-          if (usedEvents.has(ev.eid)) continue;
-          if (ev.lid !== null && ev.lid !== c.lid) continue;
-          if (ev.dt !== null && Math.abs(ev.dt - c.time) > 36 * 3600 * 1000) continue;
+        const near = sbrEvents
+          .filter(ev => !usedEvents.has(ev.eid) && ev.dt !== null &&
+            (ev.lid === null || ev.lid === c.lid) &&
+            Math.abs(ev.dt - c.time) <= EVENT_MATCH_WINDOW_MS)
+          .sort((a, b) => Math.abs(a.dt - c.time) - Math.abs(b.dt - c.time));
+        for (const ev of near) {
           const moneylineId = c.marketIds.moneyline;
           let opts1;
           try { opts1 = await fetchEventOptions(config, ev.eid, moneylineId, reqOptions); } catch (_) { continue; }
@@ -537,6 +551,8 @@
     DEFAULT_ENDPOINT,
     FALLBACK_ENDPOINTS,
     DEFAULT_PAIDS,
+    DEFAULT_BOOK_NAMES,
+    EVENT_MATCH_WINDOW_MS,
     MARKET_IDS,
     LEAGUE_MARKET_IDS,
     SPORT_LEAGUE_IDS,
