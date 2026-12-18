@@ -23,6 +23,59 @@
   const SCHEMA = "sports-forward-freeze-v1";
   const STORAGE_KEY = "sa_forward_predictions_v1";
   const MARKET = "moneyline-two-way";
+  const EVIDENCE_MIN_GAMES = 200;
+
+  function roundOrNull(v, digits = 6) {
+    const n = SU.finite(v);
+    return n === null ? null : Number(n.toFixed(digits));
+  }
+
+  /** Never call the model proven unless the sample floor passes and the paired
+   * Brier improvement 95% CI sits strictly above zero. */
+  function classifyEvidence(input = {}) {
+    const n = Math.max(0, Math.floor(SU.finite(input.pairedGames) ?? 0));
+    const floorRaw = SU.finite(input.minGames);
+    const floor = Math.max(1, Math.floor(floorRaw ?? EVIDENCE_MIN_GAMES));
+    const ci = input.brierImprovement && typeof input.brierImprovement === "object" ? input.brierImprovement : {};
+    const lowRaw = SU.finite(ci.low ?? (Array.isArray(ci.ci95) ? ci.ci95[0] : null));
+    const highRaw = SU.finite(ci.high ?? (Array.isArray(ci.ci95) ? ci.ci95[1] : null));
+    const mean = SU.finite(ci.mean);
+    const reasons = [];
+    if (n < floor) reasons.push(`paired sample ${n}/${floor} games`);
+    if (lowRaw === null || highRaw === null) reasons.push("paired Brier improvement 95% CI unavailable");
+    else if (highRaw < lowRaw) reasons.push("paired Brier improvement 95% CI is invalid (high below low)");
+    else if (lowRaw > 0 && mean !== null && mean > 0) { /* positive edge gate passed */ }
+    else if (highRaw < 0) reasons.push("model trails the market: paired Brier improvement 95% CI is entirely below zero");
+    else if (lowRaw > 0) reasons.push("paired Brier improvement mean is missing or not positive");
+    else reasons.push(`paired Brier improvement 95% CI [${lowRaw.toFixed(4)}, ${highRaw.toFixed(4)}] includes zero`);
+    const proven = reasons.length === 0;
+    return {
+      status: proven ? "PROVEN EDGE" : "NO PROVEN EDGE",
+      label: proven ? "PROVEN EDGE" : "NO PROVEN EDGE",
+      proven,
+      pairedGames: n,
+      minGames: floor,
+      remainingGames: Math.max(0, floor - n),
+      sampleGatePassed: n >= floor,
+      brierImprovementMean: roundOrNull(mean),
+      brierImprovementCiLow: roundOrNull(lowRaw),
+      brierImprovementCiHigh: roundOrNull(highRaw),
+      ciExcludesZero: lowRaw !== null && highRaw !== null && (lowRaw > 0 || highRaw < 0),
+      positiveEdge: lowRaw !== null && lowRaw > 0,
+      reasons
+    };
+  }
+
+  function closingOddsForSide(game, side) {
+    if (!game || typeof game !== "object") return null;
+    const homeCandidates = [game.closeHomeMl, game.closeHomeOdds, game.closingHomeMl, game.closingHomeOdds];
+    const awayCandidates = [game.closeAwayMl, game.closeAwayOdds, game.closingAwayMl, game.closingAwayOdds];
+    for (const raw of (side === "AWAY" ? awayCandidates : homeCandidates)) {
+      const n = SU.finite(raw);
+      if (n !== null && SU.validAmericanOdds(n)) return n;
+    }
+    return null;
+  }
 
   function freezeParams(input = {}) {
     const s = input && typeof input === "object" ? (input.settings && typeof input.settings === "object" ? input.settings : input) : {};
@@ -265,9 +318,10 @@
       if (outcome === null) { pending++; continue; }
       settled.push({ record: r, game, outcome });
     }
-    const brierDiffs = [], llDiffs = [];
+    const brierDiffs = [], llDiffs = [], clvValues = [];
     let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
     let n = 0;
+    let wins = 0, losses = 0, pushes = 0, pricedBets = 0, flatProfitUnits = 0;
     const homeWinByEvent = new Map();
     for (const s of settled) {
       const r = s.record, y = s.outcome;
@@ -283,12 +337,36 @@
         const as = SU.finite(s.game && s.game.awayScore);
         homeWinByEvent.set(eventKey, hs !== null && as !== null && hs > as ? 1 : 0);
       }
+      // Flat 1u record from the frozen quote odds for the recorded side.
+      const side = String(r.side || "HOME").toUpperCase();
+      const quote = r.quote && typeof r.quote === "object" ? r.quote : null;
+      const takenOdds = SU.finite(side === "AWAY" ? quote?.awayOdds : quote?.homeOdds);
+      if (takenOdds !== null && SU.validAmericanOdds(takenOdds)) {
+        pricedBets += 1;
+        if (y === 1) {
+          wins += 1;
+          flatProfitUnits += (SU.decimalFromAmerican(takenOdds) ?? 1) - 1;
+        } else {
+          losses += 1;
+          flatProfitUnits -= 1;
+        }
+        // CLV compares the taken implied probability with the closing implied
+        // probability. Missing closing fields stay null and are excluded.
+        const closeOdds = closingOddsForSide(s.game, side);
+        const takenP = SU.impliedProb(takenOdds), closeP = SU.impliedProb(closeOdds);
+        if (takenP !== null && closeP !== null) clvValues.push((closeP - takenP) * 100);
+      } else if (y === 1) wins += 1; else losses += 1;
       n++;
     }
     const homeWins = [...homeWinByEvent.values()].reduce((sum, v) => sum + v, 0);
     const brierImprovement = SU.pairedDiffCi(brierDiffs);
     const logLossImprovement = SU.pairedDiffCi(llDiffs);
     const brierSd = brierImprovement.n > 1 && brierImprovement.se !== null ? brierImprovement.se * Math.sqrt(brierImprovement.n) : null;
+    const clvCi = SU.meanCi95(clvValues);
+    const flatRoiPct = pricedBets > 0 ? (flatProfitUnits / pricedBets) * 100 : null;
+    const winRate = n > 0 ? wins / n : null;
+    const minGames = Math.max(1, Math.floor(SU.finite(opts.minGames) ?? EVIDENCE_MIN_GAMES));
+    const evidence = classifyEvidence({ pairedGames: n, brierImprovement, minGames });
     return {
       logged: records.length,
       settled: n,
@@ -301,6 +379,40 @@
       marketLogLoss: n ? Number((marketLogLoss / n).toFixed(6)) : null,
       pairedBrierImprovement: brierImprovement,
       pairedLogLossImprovement: logLossImprovement,
+      flatStake: {
+        stakeUnitsPerBet: 1,
+        settled: n,
+        pricedBets,
+        wins,
+        losses,
+        pushes,
+        winRate: roundOrNull(winRate, 4),
+        profitUnits: roundOrNull(flatProfitUnits, 4),
+        roiPct: roundOrNull(flatRoiPct, 2)
+      },
+      wins,
+      losses,
+      pushes,
+      winRate: roundOrNull(winRate, 4),
+      flatProfitUnits: roundOrNull(flatProfitUnits, 4),
+      flatRoiPct: roundOrNull(flatRoiPct, 2),
+      clv: {
+        closingAvailable: clvValues.length > 0,
+        n: clvCi.n,
+        meanPct: roundOrNull(clvCi.mean, 4),
+        ciLow: roundOrNull(clvCi.low, 4),
+        ciHigh: roundOrNull(clvCi.high, 4)
+      },
+      avgClvPct: roundOrNull(clvCi.mean, 4),
+      sampleProgress: {
+        pairedGames: n,
+        minGames,
+        remaining: Math.max(0, minGames - n),
+        passed: n >= minGames,
+        fraction: minGames > 0 ? Math.min(1, n / minGames) : 1,
+        label: `${n}/${minGames} paired games`
+      },
+      evidence,
       powerGate: SU.powerGate({ n, sd: brierSd, targetEffect: SU.finite(opts.targetBrierEffect) ?? 0.005, minN: 30 }),
       verification: verifyLog(log)
     };
@@ -425,9 +537,9 @@
   }
 
   return Object.freeze({
-    SCHEMA, STORAGE_KEY, MARKET,
+    SCHEMA, STORAGE_KEY, MARKET, EVIDENCE_MIN_GAMES,
     freezeParams, hashParams, createLog, createFreeze, appendPrediction, appendCandidates,
-    verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog,
+    verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog, classifyEvidence, closingOddsForSide,
     candidatesFromEvaluated, outcomeForRecord, refreshChain
   });
 });

@@ -1,0 +1,29 @@
+{
+  "count": 3,
+  "items": [
+    {
+      "provider": { "id": "58", "name": "ESPN BET" },
+      "homeTeamOdds": { "moneyLine": -150, "spreadOdds": -105 },
+      "awayTeamOdds": { "moneyLine": 130, "spreadOdds": -115 },
+      "pointSpread": { "home": { "close": { "line": -4.5, "odds": "-105" } }, "away": { "close": { "line": 4.5, "odds": "-115" } } },
+      "total": { "over": { "close": { "line": 224.5, "odds": -110 } }, "under": { "close": { "line": 224.5, "odds": -110 } } },
+      "lastUpdated": "2026-12-18T00:05:00Z"
+    },
+    {
+      "provider": { "id": "41", "name": "DraftKings" },
+      "homeTeamOdds": { "moneyLine": -140, "spreadOdds": -110 },
+      "awayTeamOdds": { "moneyLine": 120, "spreadOdds": -110 },
+      "pointSpread": { "home": { "close": { "line": -3.5, "odds": "-110" } }, "away": { "close": { "line": 3.5, "odds": "-110" } } },
+      "total": { "over": { "close": { "line": 225.5, "odds": -108 } }, "under": { "close": { "line": 225.5, "odds": -112 } } },
+      "lastUpdated": "2026-12-18T00:04:00Z"
+    },
+    {
+      "provider": { "id": "88", "name": "FanDuel" },
+      "homeTeamOdds": { "moneyLine": -145, "spreadOdds": -108 },
+      "awayTeamOdds": { "moneyLine": 125, "spreadOdds": -112 },
+      "pointSpread": { "home": { "close": { "line": -4, "odds": "-108" } }, "away": { "close": { "line": 4, "odds": "-112" } } },
+      "total": { "over": { "close": { "line": 225, "odds": -110 } }, "under": { "close": { "line": 225, "odds": -110 } } },
+      "lastUpdated": "2026-12-18T00:03:00Z"
+    }
+  ]
+}

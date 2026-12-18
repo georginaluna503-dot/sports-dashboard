@@ -46,6 +46,7 @@
     setVal("dsCorsProxyUrl", ds.corsProxyUrl || "");
     setVal("dsSbrEndpoint", ds.sbrEndpoint || "");
     setVal("dsSbrProxyUrl", ds.sbrProxyUrl || "");
+    setVal("dsSbrToken", ds.sbrProxyToken || "");
   }
 
     return Object.freeze({

@@ -13,14 +13,15 @@ function loadModules() {
     "ml-ratings.js", "engine-math.js", "sim-tennis.js", "engine-soccer.js", "sim-models.js",
     "betting-math.js", "backtest-report.js", "engine-features.js", "engine-prop-distributions.js",
     "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
-    "quant-engine.js", "backtest-harness.js"
+    "quant-engine.js", "backtest-harness.js", "research-audit.js", "forward-test.js"
   ];
   for (const f of files) require(path.join(ROOT, f));
   return {
     SU: require(path.join(ROOT, "stats-utils.js")),
     BR: require(path.join(ROOT, "backtest-report.js")),
     BH: require(path.join(ROOT, "backtest-harness.js")),
-    KO: require(path.join(ROOT, "kelly-optimizer.js"))
+    KO: require(path.join(ROOT, "kelly-optimizer.js")),
+    FT: require(path.join(ROOT, "forward-test.js"))
   };
 }
 
@@ -56,7 +57,7 @@ function roundOrNull(v, d = 6) {
 }
 
 function buildReport() {
-  const { SU, BR, BH, KO } = loadModules();
+  const { SU, BR, BH, KO, FT } = loadModules();
   const seed = require(path.join(ROOT, "espn-archive-seed.js"));
   const sourceRecs = Array.isArray(seed && seed.records) ? seed.records : [];
   const games = seededGames(seed);
@@ -69,6 +70,12 @@ function buildReport() {
   const bankroll = KO.simulateBankrollMonteCarlo(matchup.mcBets || [], { trials: 5000, seed: 20261216 });
   if (bankroll && typeof bankroll === "object") delete bankroll.mcBets;
 
+  const informedBrier = sep && sep.informedVsMarket && sep.informedVsMarket.brierImprovement;
+  const evidence = FT.classifyEvidence({
+    pairedGames: sep && Number.isFinite(Number(sep.pairedN)) ? Number(sep.pairedN) : 0,
+    brierImprovement: informedBrier || {},
+    minGames: 200
+  });
   const baseline = {
     modelInformedBrier: sep && sep.marketInformed ? sep.marketInformed.brier : null,
     modelInformedLogLoss: sep && sep.marketInformed ? sep.marketInformed.logLoss : null,
@@ -101,6 +108,7 @@ function buildReport() {
       soccerScoredGames: soccer.games,
       leagues: Array.from(new Set(games.map(g => g.league))).sort()
     },
+    evidence,
     separateBacktests: sep,
     leagueWeightFit: matchup.leagueWeightFit,
     leagueReliability: matchup.leagueReliability,
@@ -121,6 +129,7 @@ function buildReport() {
     notes: [
       "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
       "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
+      "Evidence is NO PROVEN EDGE unless at least 200 paired games exist and the paired Brier improvement 95% CI is entirely above zero.",
       "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
       "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."
     ]

@@ -1,0 +1,21 @@
+{
+  "books": { "8": "BetOnline", "36": "William Hill" },
+  "optionsByMtid": {
+    "83": { "101": "New York Knicks", "102": "Boston Celtics" },
+    "401": { "301": "New York Knicks -4.5", "302": "Boston Celtics +4.5" },
+    "402": { "201": "Over 224.5", "202": "Under 224.5" }
+  },
+  "lines": [
+    { "mtid": 83, "eid": 9001, "boid": 101, "paid": 8, "sequence": 1, "ap": -150, "pri": 1.6667, "adj": 0, "tim": "1800000000.000000" },
+    { "mtid": 83, "eid": 9001, "boid": 102, "paid": 8, "sequence": 1, "ap": 130, "pri": 2.3, "adj": 0, "tim": "1800000000.000000" },
+    { "mtid": 401, "eid": 9001, "boid": 301, "paid": 8, "sequence": 1, "ap": -110, "pri": 1.9091, "adj": -4.5, "tim": "1800000000.000000" },
+    { "mtid": 401, "eid": 9001, "boid": 302, "paid": 8, "sequence": 1, "ap": -105, "pri": 1.9524, "adj": 4.5, "tim": "1800000000.000000" },
+    { "mtid": 402, "eid": 9001, "boid": 201, "paid": 8, "sequence": 1, "ap": -110, "pri": 1.9091, "adj": 224.5, "tim": "1800000000.000000" },
+    { "mtid": 402, "eid": 9001, "boid": 202, "paid": 8, "sequence": 1, "ap": -110, "pri": 1.9091, "adj": 224.5, "tim": "1800000000.000000" },
+    { "mtid": 83, "eid": 9001, "boid": 103, "paid": 36, "sequence": 1, "ap": -145, "pri": 1.6897, "adj": 0, "tim": "1800000000.000000" },
+    { "mtid": 83, "eid": 9001, "boid": 104, "paid": 36, "sequence": 1, "ap": 125, "pri": 2.25, "adj": 0, "tim": "1800000000.000000" }
+  ],
+  "optionsExtra": {
+    "83": { "103": "New York Knicks", "104": "Boston Celtics" }
+  }
+}

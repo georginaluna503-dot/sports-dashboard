@@ -1,0 +1,42 @@
+{
+  "leagues": [{ "id": "46", "name": "National Basketball Association", "abbreviation": "NBA" }],
+  "events": [
+    {
+      "id": "401700001",
+      "date": "2026-12-18T00:30:00Z",
+      "name": "Boston Celtics at New York Knicks",
+      "shortName": "BOS @ NYK",
+      "status": { "type": { "state": "post", "completed": true, "description": "Final" } },
+      "competitions": [
+        {
+          "id": "401700001",
+          "competitors": [
+            {
+              "id": "18", "homeAway": "home", "winner": false, "score": "108",
+              "team": { "id": "18", "abbreviation": "NYK", "displayName": "New York Knicks", "name": "New York Knicks" },
+              "records": [{ "summary": "20-10" }]
+            },
+            {
+              "id": "2", "homeAway": "away", "winner": true, "score": "112",
+              "team": { "id": "2", "abbreviation": "BOS", "displayName": "Boston Celtics", "name": "Boston Celtics" },
+              "records": [{ "summary": "22-8" }]
+            }
+          ],
+          "status": {
+            "type": { "state": "post", "completed": true, "description": "Final", "shortDetail": "Final", "detail": "Final" },
+            "displayClock": "0:00", "period": 4
+          },
+          "odds": [
+            {
+              "provider": { "id": "58", "name": "ESPN BET" },
+              "homeTeamOdds": { "moneyLine": -150, "spreadOdds": -110 },
+              "awayTeamOdds": { "moneyLine": 130, "spreadOdds": -110 },
+              "spread": -3.5,
+              "overUnder": 224.5
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

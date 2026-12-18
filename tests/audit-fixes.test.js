@@ -48,6 +48,7 @@ function loadLedger() {
   const sandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, JSON };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "ledger-risk-gate.js"), "utf8"), sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "ledger-controller.js"), "utf8"), sandbox);
   return { LC: sandbox.window.LedgerController, sandbox };
 }

@@ -48,6 +48,7 @@ const SHELL_ASSETS = [
   "./research-audit.js?v=1.25.0",
   "./forward-test.js?v=1.25.0",
   "./renderer-core.js?v=1.25.0",
+  "./market-display.js?v=1.25.0",
   "./app-renderers-markets.js?v=1.25.0",
   "./app-renderers-scores.js",
   "./app-renderers-betbetter.js",
@@ -57,6 +58,8 @@ const SHELL_ASSETS = [
   "./app-renderers.js",
   "./prosumer-visuals.js",
   "./dashboard-i18n.js",
+  "./backup-crypto.js?v=1.25.0",
+  "./ledger-risk-gate.js?v=1.25.0",
   "./ledger-controller.js",
   "./institutional-engine.js?v=1.25.0",
   "./app-ui-state.js?v=1.25.0",
@@ -81,6 +84,8 @@ const SHELL_ASSETS = [
   "./app-ui-intel.js?v=1.25.0",
   "./app-ui-research.js?v=1.25.0",
   "./app-ui.js?v=1.25.0",
+  "./app-ui-backup.js?v=1.25.0",
+  "./app-ui-simple.js?v=1.25.0",
   "./app-ui-mobile.js?v=1.25.0",
   "./fonts/PaperMono[wght].woff2"
 ];

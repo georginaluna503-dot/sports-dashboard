@@ -116,6 +116,7 @@
   function createInitialState() {
     return {
       activeTab: "markets",
+      viewMode: (() => { try { return localStorage.getItem("sa_view_mode") === "pro" ? "pro" : "simple"; } catch (_) { return "simple"; } })(),
       propsEvalVersion: "props-eval-v2",
       cachedPropsEvalVersion: null,
       intelSection: "market",
@@ -179,6 +180,7 @@
         enableSbr: false,
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
         sbrProxyUrl: "",
+        sbrProxyToken: "",
         cacheTtlMin: 15,
         autoRefreshSec: 60,
         espnLookbackDays: 3,

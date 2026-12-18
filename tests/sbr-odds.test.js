@@ -468,7 +468,8 @@ test("enrichGamesWithSbrOdds posts to the Worker proxy URL with query and endpoi
   const stats = await SBR.enrichGamesWithSbrOdds([game], {
     enableSbr: true,
     sbrEndpoint: "https://sbr.example/graphql",
-    sbrProxyUrl: "https://sbr-proxy.example.workers.dev/"
+    sbrProxyUrl: "https://sbr-proxy.example.workers.dev/",
+    sbrProxyToken: "  proxy-secret-token  "
   }, {
     fetch: makeFetch(calls),
     aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
@@ -479,7 +480,26 @@ test("enrichGamesWithSbrOdds posts to the Worker proxy URL with query and endpoi
   assert.ok(calls.every(c => c.url === "https://sbr-proxy.example.workers.dev/"));
   assert.ok(calls.every(c => c.body.endpoint === "https://sbr.example/graphql"));
   assert.ok(calls.every(c => typeof c.body.query === "string"));
+  assert.ok(calls.every(c => c.init.headers["x-proxy-token"] === "proxy-secret-token"), "proxy requests must send trimmed x-proxy-token");
+  assert.ok(calls.every(c => c.init.headers["content-type"] === "application/json"));
   assert.equal(game.allOdds.length, 3);
+});
+
+test("direct SBR GraphQL calls never send the proxy token header", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game = gameFixture();
+  const stats = await SBR.enrichGamesWithSbrOdds([game], {
+    enableSbr: true,
+    sbrEndpoint: "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
+    sbrProxyToken: "proxy-secret-token"
+  }, {
+    fetch: makeFetch(calls),
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(c => !("x-proxy-token" in c.init.headers)), "token must only go to the configured proxy URL");
 });
 
 test("enrichGamesWithSbrOdds is a no-op when disabled and non-fatal on network failure", async () => {

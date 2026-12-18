@@ -4,8 +4,16 @@
  *
  * Contract:
  *   POST JSON { query, endpoint, fallbacks }
+ *   Required headers: Origin, x-proxy-token
  *   -> forwards { query } to endpoint, then each fallback in order
  *   -> returns the upstream JSON with CORS headers
+ *
+ * Security configuration (Cloudflare Worker environment / secrets):
+ *   SBR_PROXY_TOKEN  shared secret required in the x-proxy-token header
+ *   ALLOWED_ORIGINS  comma-separated dashboard origins allowed to call POST
+ * The Worker fails closed (503) when either setting is missing, rejects
+ * disallowed/missing origins (403), and rejects bad tokens (401). CORS echoes
+ * only the allowed request origin and never uses a wildcard.
  *
  * Only https endpoints on BookmakersReview / OddsTrader hosts are accepted
  * so the Worker cannot be used as a general-purpose proxy. Invalid endpoints
@@ -23,12 +31,83 @@ export const UPSTREAM_TIMEOUT_MS = 3000;
 export const WORKER_TOTAL_TIMEOUT_MS = 5000;
 const UPSTREAM_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
-const CORS_HEADERS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "POST, OPTIONS",
-  "access-control-allow-headers": "content-type",
-  "access-control-max-age": "86400"
-};
+const CORS_ALLOW_METHODS = "POST, OPTIONS";
+const CORS_ALLOW_HEADERS = "content-type, x-proxy-token";
+const CORS_MAX_AGE = "86400";
+
+/**
+ * Build CORS headers that echo only a validated request origin.
+ * @param {string} origin
+ */
+function corsHeaders(origin) {
+  /** @type {Record<string, string>} */
+  const headers = {
+    "access-control-allow-methods": CORS_ALLOW_METHODS,
+    "access-control-allow-headers": CORS_ALLOW_HEADERS,
+    "access-control-max-age": CORS_MAX_AGE,
+    vary: "Origin"
+  };
+  if (origin) headers["access-control-allow-origin"] = origin;
+  return headers;
+}
+
+/**
+ * @param {any} raw
+ * @returns {string | null}
+ */
+function normalizeOrigin(raw) {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value || value === "*") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+    return url.origin;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * @param {any} env
+ * @param {any} options
+ */
+function resolveConfig(env, options) {
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const safeOptions = options && typeof options === "object" ? options : {};
+  const tokenRaw = safeOptions.token !== undefined ? safeOptions.token : safeEnv.SBR_PROXY_TOKEN;
+  const originsRaw = safeOptions.allowedOrigins !== undefined ? safeOptions.allowedOrigins : safeEnv.ALLOWED_ORIGINS;
+  const token = typeof tokenRaw === "string" ? tokenRaw.trim() : "";
+  const rawList = Array.isArray(originsRaw) ? originsRaw : (typeof originsRaw === "string" ? originsRaw.split(",") : []);
+  const origins = new Set();
+  for (const raw of rawList) {
+    const origin = normalizeOrigin(raw);
+    if (origin) origins.add(origin);
+  }
+  return {
+    token,
+    origins,
+    configured: Boolean(token && origins.size > 0),
+    allowMissingOrigin: safeOptions.allowMissingOrigin === true
+  };
+}
+
+/**
+ * Constant-time string comparison for the shared proxy token.
+ * @param {string} supplied
+ * @param {string} expected
+ */
+function constantTimeEqual(supplied, expected) {
+  const a = String(supplied || "");
+  const b = String(expected || "");
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
 
 /**
  * Upstream edges reject requests without browser-like fetch headers.
@@ -64,7 +143,6 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       ...extraHeaders
@@ -161,49 +239,76 @@ async function forwardQuery(url, query, fetchImpl, timeoutMs = UPSTREAM_TIMEOUT_
 /**
  * @param {Request} request
  * @param {typeof fetch} [fetchImpl]
- * @param {{ totalTimeoutMs?: number }} [options]
+ * @param {{ totalTimeoutMs?: number, token?: string, allowedOrigins?: string | string[], allowMissingOrigin?: boolean, env?: any }} [options]
  */
 export async function handleSbrProxy(request, fetchImpl = fetch, options = {}) {
+  const safeOptions = options && typeof options === "object" ? options : {};
+  const config = resolveConfig(safeOptions.env, safeOptions);
+  if (!config.configured) {
+    return jsonResponse(
+      { errors: [{ message: "SBR proxy is not configured. Set SBR_PROXY_TOKEN and ALLOWED_ORIGINS." }] },
+      503
+    );
+  }
+
+  const rawOrigin = request.headers.get("origin");
+  const origin = normalizeOrigin(rawOrigin || "");
+  if (!origin) {
+    if (!config.allowMissingOrigin) {
+      return jsonResponse({ errors: [{ message: "Origin header is required." }] }, 403);
+    }
+  } else if (!config.origins.has(origin)) {
+    return jsonResponse({ errors: [{ message: "Origin not allowed." }] }, 403);
+  }
+  const cors = corsHeaders(origin || "");
+  const respond = (/** @type {any} */ body, /** @type {number} */ status = 200, /** @type {Record<string, string>} */ extra = {}) =>
+    jsonResponse(body, status, { ...cors, ...extra });
+
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: cors });
   }
   if (request.method !== "POST") {
-    return jsonResponse(
+    return respond(
       { errors: [{ message: "Method not allowed. Use POST." }] },
       405,
       { allow: "POST, OPTIONS" }
     );
   }
 
+  const providedToken = request.headers.get("x-proxy-token") || "";
+  if (!constantTimeEqual(providedToken, config.token)) {
+    return respond({ errors: [{ message: "Invalid or missing proxy token." }] }, 401);
+  }
+
   let body;
   try {
     const text = await request.text();
     if (text.length > MAX_BODY_CHARS) {
-      return jsonResponse({ errors: [{ message: "Request body is too large." }] }, 413);
+      return respond({ errors: [{ message: "Request body is too large." }] }, 413);
     }
     body = JSON.parse(text);
   } catch (_) {
-    return jsonResponse({ errors: [{ message: "Request body must be valid JSON." }] }, 400);
+    return respond({ errors: [{ message: "Request body must be valid JSON." }] }, 400);
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return jsonResponse({ errors: [{ message: "Request body must be a JSON object." }] }, 400);
+    return respond({ errors: [{ message: "Request body must be a JSON object." }] }, 400);
   }
 
   const query = typeof body.query === "string" ? body.query.trim() : "";
   if (!query) {
-    return jsonResponse({ errors: [{ message: "query must be a non-empty string." }] }, 400);
+    return respond({ errors: [{ message: "query must be a non-empty string." }] }, 400);
   }
 
   const endpoints = buildEndpoints(body.endpoint, body.fallbacks);
   if (!endpoints) {
-    return jsonResponse(
+    return respond(
       { errors: [{ message: "No allowed endpoint. Provide an https BookmakersReview or OddsTrader URL." }] },
       400
     );
   }
 
   const requested = Number(body.timeoutMs);
-  const override = Number(options && options.totalTimeoutMs);
+  const override = Number(safeOptions && safeOptions.totalTimeoutMs);
   const totalTimeoutMs = Number.isFinite(override) && override > 0
     ? override
     : (Number.isFinite(requested) && requested > 0
@@ -215,19 +320,22 @@ export async function handleSbrProxy(request, fetchImpl = fetch, options = {}) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     const result = await forwardQuery(endpoint, query, fetchImpl, Math.min(UPSTREAM_TIMEOUT_MS, remaining));
-    if (result.ok) return jsonResponse(result.body, 200);
+    if (result.ok) return respond(result.body, 200);
     attempts.push({ endpoint, error: result.error });
   }
 
-  return jsonResponse(
+  return respond(
     { errors: [{ message: "SBR GraphQL request failed on all endpoints." }], attempts },
     502
   );
 }
 
 export default {
-  /** @param {Request} request */
-  async fetch(request) {
-    return handleSbrProxy(request);
+  /**
+   * @param {Request} request
+   * @param {any} [env]
+   */
+  async fetch(request, env) {
+    return handleSbrProxy(request, fetch, { env: env || {} });
   }
 };

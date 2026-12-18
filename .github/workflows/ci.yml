@@ -15,7 +15,9 @@ jobs:
         with:
           node-version: '20'
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+      - name: Typecheck modules
+        run: npm run typecheck
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Run Quantitative & DOM Regression Suite

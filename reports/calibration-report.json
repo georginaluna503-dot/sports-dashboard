@@ -39,6 +39,24 @@
       "UFC"
     ]
   },
+  "evidence": {
+    "status": "NO PROVEN EDGE",
+    "label": "NO PROVEN EDGE",
+    "proven": false,
+    "pairedGames": 167,
+    "minGames": 200,
+    "remainingGames": 33,
+    "sampleGatePassed": false,
+    "brierImprovementMean": 0.001333,
+    "brierImprovementCiLow": -0.003339,
+    "brierImprovementCiHigh": 0.006005,
+    "ciExcludesZero": false,
+    "positiveEdge": false,
+    "reasons": [
+      "paired sample 167/200 games",
+      "paired Brier improvement 95% CI [-0.0033, 0.0060] includes zero"
+    ]
+  },
   "separateBacktests": {
     "n": 167,
     "pairedN": 167,
@@ -1009,6 +1027,7 @@
   "notes": [
     "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
     "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
+    "Evidence is NO PROVEN EDGE unless at least 200 paired games exist and the paired Brier improvement 95% CI is entirely above zero.",
     "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
     "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."
   ]

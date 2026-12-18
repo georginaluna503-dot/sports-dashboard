@@ -8,15 +8,17 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./ledger-risk-gate.js"));
   } else {
-    root.LedgerController = factory();
+    root.LedgerController = factory(root.LedgerRiskGate || null);
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(typeof globalThis !== "undefined" ? globalThis : this, function(RiskGate) {
   "use strict";
   // observed-market-integrity-v1
 
   let _host = null;
+  let _logMarketById = null;
+  let _logPropById = null;
 
   // INSTITUTIONAL: Write-ahead log for ledger mutations. Each mutation is
   // journaled before it changes memory and cleared only after the primary
@@ -285,6 +287,49 @@
     _host = host;
   }
 
+  function isRiskOverrideChecked() {
+    try {
+      const el = typeof document !== "undefined" ? document.getElementById("chkRiskOverride") : null;
+      return Boolean(el && el.checked === true);
+    } catch (_) { return false; }
+  }
+
+  function setLedgerRiskFeedback(text) {
+    try {
+      const el = typeof document !== "undefined" ? document.getElementById("ledgerRiskFeedback") : null;
+      if (el) el.textContent = String(text || "");
+    } catch (_) {}
+  }
+
+  function runRiskGate(entry, ledger, nowMs) {
+    if (!RiskGate || typeof RiskGate.evaluateLedgerEntryRisk !== "function") {
+      const messages = [{ code: "risk-gate-unavailable", kind: "hard", message: "Ledger risk gate module is not loaded." }];
+      return {
+        allowed: false, blocked: true, hardBlocked: true, requiresOverride: false,
+        overrideRequested: false, overridden: false, overrideUsed: false, canOverride: false,
+        reasons: messages, hardBlocks: messages, advisoryWarnings: [], riskWarnings: []
+      };
+    }
+    let policy = null;
+    try {
+      const qe = (typeof window !== "undefined" && window.QuantEngine) ||
+        (typeof globalThis !== "undefined" && /** @type {any} */ (globalThis).QuantEngine) || null;
+      if (qe && typeof qe.getPortfolioRiskPolicy === "function") policy = qe.getPortfolioRiskPolicy();
+    } catch (_) { policy = null; }
+    return RiskGate.evaluateLedgerEntryRisk(entry, ledger, {
+      nowMs,
+      allowOverride: isRiskOverrideChecked(),
+      policy
+    });
+  }
+
+  function riskGateText(gate) {
+    if (RiskGate && typeof RiskGate.formatRiskGateReason === "function") return RiskGate.formatRiskGateReason(gate);
+    const reasons = gate && Array.isArray(gate.reasons) ? gate.reasons : [];
+    const text = reasons.map(r => r && r.message).filter(Boolean).join(" ");
+    return gate && gate.blocked ? `Blocked: ${text || "risk check failed"}` : "Risk checks passed.";
+  }
+
   function autoGradeBetLedger() {
     if (!_host) return 0;
     const {
@@ -402,12 +447,8 @@
       saveDataCache, renderAll, renderBetLedger, downloadJsonFile, logTerminal
     } = _host;
 
-    document.getElementById("marketsTableBody")?.addEventListener("click", (e) => {
-      const logBtn = e.target.closest(".btn-log-market");
-      if (!logBtn) return;
-      e.stopPropagation();
+    function logMarketById(gid) {
       const state = getState();
-      const gid = logBtn.dataset.logMarketId;
       const g = (state.scores || []).find(s => String(s.id) === String(gid));
       if (!g) return;
       const m = evaluateAllMatchups([g])[0];
@@ -428,7 +469,7 @@
         return;
       }
       const kellyPct = Number(m.mlKelly);
-      const stake = Number.isFinite(kellyPct) && kellyPct > 0 ? kellyPct : 0;
+      let stake = Number.isFinite(kellyPct) && kellyPct > 0 ? kellyPct : 0;
       if (stake <= 0) {
         logTerminal("WARN", `Cannot log ${m.away} @ ${m.home}: zero-size market signal.`, "warn");
         return;
@@ -530,19 +571,44 @@
           capturedAt: quoteCapturedAt
         }]
       };
+      const marketGate = runRiskGate(ledgerEntry, state.betLedger, Date.now());
+      const marketGateText = riskGateText(marketGate);
+      if (!marketGate.allowed) {
+        setLedgerRiskFeedback(marketGateText);
+        logTerminal("WARN", `Cannot log ${teamName} ML (${odds}): ${marketGateText}`, "warn");
+        return;
+      }
+      const marketThrottle = Number(marketGate.throttleMultiplier);
+      if (Number.isFinite(marketThrottle) && marketThrottle >= 0 && marketThrottle < 1) {
+        stake = Number((stake * marketThrottle).toFixed(2));
+        ledgerEntry.stakeUnits = stake;
+        ledgerEntry.riskThrottle = marketThrottle;
+        logTerminal("WARN", `Drawdown throttle applied to ${teamName} ML: stake ${stake.toFixed(2)}u (${marketThrottle}x).`, "warn");
+      }
+      if (marketGate.overridden) {
+        ledgerEntry.riskOverride = true;
+        ledgerEntry.riskWarnings = marketGate.riskWarnings.slice();
+        setLedgerRiskFeedback(marketGateText);
+        logTerminal("WARN", `Risk override used for ${teamName} ML (${odds}): ${marketGateText}`, "warn");
+      } else {
+        setLedgerRiskFeedback("");
+      }
       runLedgerTransaction("bet:append", { entry: ledgerEntry }, () => {
         state.betLedger.push(ledgerEntry);
       });
       renderAll();
       logTerminal("LEDGER", `Logged ${teamName} ML (${odds}) · ${stake.toFixed(2)}u.`);
-    });
-
-    document.getElementById("propsTableBody")?.addEventListener("click", (e) => {
-      const logBtn = e.target.closest(".btn-log-prop");
+    }
+    _logMarketById = logMarketById;
+    document.getElementById("marketsTableBody")?.addEventListener("click", (e) => {
+      const logBtn = e.target.closest(".btn-log-market");
       if (!logBtn) return;
       e.stopPropagation();
+      logMarketById(logBtn.dataset.logMarketId);
+    });
+
+    function logPropById(pid) {
       const state = getState();
-      const pid = logBtn.dataset.logPropId;
       const p = findPropByIdAnyStore(pid);
       if (!p) return;
       const side = p.sideLean || "OVER";
@@ -557,16 +623,7 @@
         logTerminal("WARN", `Cannot log ${p.player} ${side} ${lineLabel} ${p.market}: invalid book price.`, "warn");
         return;
       }
-      const stake = Number(p.propKelly);
-      if (p.missingModelData || !Number.isFinite(stake) || stake <= 0 ||
-          !Number.isFinite(Number(p.evPct)) || Number(p.evPct) <= 0 ||
-          p.sourceQuoteAt === null || p.sourceQuoteAt === undefined ||
-          !Number.isFinite(Number(p.sourceQuoteAt)) ||
-          Number(p.sourceQuoteAt) > Date.now() ||
-          Date.now() - Number(p.sourceQuoteAt) > 120000) {
-        logTerminal("WARN", "Cannot log an unverified or zero-size prop signal.", "warn");
-        return;
-      }
+      let stake = Number(p.propKelly);
       state.betLedger = state.betLedger || [];
       const ledgerEntry = {
         id: `led-prop-${pid}-${Date.now()}`,
@@ -585,20 +642,50 @@
         odds,
         sourceQuoteAt: Number(p.sourceQuoteAt),
         fairOdds: p.fairOdds ?? null,
+        missingModelData: p.missingModelData === true,
         modelProb: (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? Number(Number(p.chosenProb).toFixed(4)) : null,
         evPct: (p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct))) ? Number(Number(p.evPct).toFixed(2)) : null,
-        stakeUnits: Number(stake.toFixed(2)),
+        stakeUnits: Number.isFinite(stake) ? Number(stake.toFixed(2)) : null,
         sportsbook: p.sportsbook || "ESPN BET",
         status: "OPEN",
         pnlUnits: null,
         closingOdds: null,
         clvPct: null
       };
+      const propGate = runRiskGate(ledgerEntry, state.betLedger, Date.now());
+      const propGateText = riskGateText(propGate);
+      if (!propGate.allowed) {
+        setLedgerRiskFeedback(propGateText);
+        logTerminal("WARN", `Cannot log ${p.player} ${side} ${lineLabel} ${p.market} (${odds}): ${propGateText}`, "warn");
+        return;
+      }
+      const propThrottle = Number(propGate.throttleMultiplier);
+      if (Number.isFinite(propThrottle) && propThrottle >= 0 && propThrottle < 1 && Number.isFinite(stake)) {
+        stake = Number((stake * propThrottle).toFixed(2));
+        ledgerEntry.stakeUnits = stake;
+        ledgerEntry.riskThrottle = propThrottle;
+        logTerminal("WARN", `Drawdown throttle applied to ${p.player} ${side} ${lineLabel} ${p.market}: stake ${stake.toFixed(2)}u (${propThrottle}x).`, "warn");
+      }
+      if (propGate.overridden) {
+        ledgerEntry.riskOverride = true;
+        ledgerEntry.riskWarnings = propGate.riskWarnings.slice();
+        setLedgerRiskFeedback(propGateText);
+        logTerminal("WARN", `Risk override used for ${p.player} ${side} ${lineLabel} ${p.market} (${odds}): ${propGateText}`, "warn");
+      } else {
+        setLedgerRiskFeedback("");
+      }
       runLedgerTransaction("bet:append", { entry: ledgerEntry }, () => {
         state.betLedger.push(ledgerEntry);
       });
       renderAll();
       logTerminal("LEDGER", `Logged ${p.player} ${side} ${lineLabel} ${p.market} (${odds}) · ${stake.toFixed(2)}u.`);
+    }
+    _logPropById = logPropById;
+    document.getElementById("propsTableBody")?.addEventListener("click", (e) => {
+      const logBtn = e.target.closest(".btn-log-prop");
+      if (!logBtn) return;
+      e.stopPropagation();
+      logPropById(logBtn.dataset.logPropId);
     });
 
     document.getElementById("ledgerTableBody")?.addEventListener("click", (e) => {
@@ -693,8 +780,11 @@
   if (typeof globalThis !== "undefined") {
     globalThis.LedgerExecutionFeedback = { computeLedgerExecutionFeedback };
   }
+  function logMarketById(gid) { if (typeof _logMarketById === "function") return _logMarketById(gid); return false; }
+  function logPropById(pid) { if (typeof _logPropById === "function") return _logPropById(pid); return false; }
   return {
     configure, autoGradeBetLedger, init, computeLedgerExecutionFeedback,
-    appendWalEntry, clearWalEntry, listWalEntries, recoverLedgerWal
+    appendWalEntry, clearWalEntry, listWalEntries, recoverLedgerWal,
+    logMarketById, logPropById
   };
 });

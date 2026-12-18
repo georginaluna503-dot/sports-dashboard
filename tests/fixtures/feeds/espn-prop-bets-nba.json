@@ -1,0 +1,22 @@
+{
+  "count": 2,
+  "pageCount": 1,
+  "items": [
+    {
+      "id": "1",
+      "athlete": { "id": "3992", "displayName": "James Harden", "team": { "displayName": "Cleveland Cavaliers" } },
+      "type": { "id": "1", "name": "Total Points" },
+      "current": { "target": { "value": 17.5, "displayValue": "17.5" } },
+      "lastUpdated": "2026-12-16T03:26:00Z",
+      "odds": { "american": { "value": "-113", "open": "-110" }, "decimal": { "value": "1.88", "open": "1.90" } }
+    },
+    {
+      "id": "2",
+      "athlete": { "id": "3992", "displayName": "James Harden", "team": { "displayName": "Cleveland Cavaliers" } },
+      "type": { "id": "1", "name": "Total Points" },
+      "current": { "target": { "value": 17.5, "displayValue": "17.5" } },
+      "lastUpdated": "2026-12-16T03:26:00Z",
+      "odds": { "american": { "value": "+102" }, "decimal": { "value": "2.02" } }
+    }
+  ]
+}

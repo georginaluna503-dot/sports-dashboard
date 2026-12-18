@@ -11,7 +11,9 @@
  * - Direct browser POSTs need CORS on the upstream. Set sbrProxyUrl to a
  *   Cloudflare Worker (or CORS proxy) that accepts a JSON POST
  *   { query, endpoint, fallbacks }, forwards it to the GraphQL service and
- *   returns the JSON response with CORS headers.
+ *   returns the JSON response with CORS headers. When the proxy uses the
+ *   hardened Worker, also set sbrProxyToken; it is sent as x-proxy-token
+ *   only on requests to the proxy URL and never to the upstream hosts.
  * - Every failure is non-fatal: ESPN odds are left untouched.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function (root, factory) {
@@ -137,6 +139,7 @@
       enabled: Boolean(s.enableSbr),
       endpoint: isHttpUrl(s.sbrEndpoint) ? String(s.sbrEndpoint).trim() : DEFAULT_ENDPOINT,
       proxyUrl: isHttpUrl(s.sbrProxyUrl) ? String(s.sbrProxyUrl).trim() : "",
+      proxyToken: typeof s.sbrProxyToken === "string" ? s.sbrProxyToken.trim() : "",
       timeoutMs: Number.isFinite(timeout) && timeout > 0 ? Math.max(1500, Math.min(20000, timeout)) : 6500,
       paids: paids.length ? paids : DEFAULT_PAIDS.slice(),
       eventGroupId: Number.isInteger(egid) && egid > 0 ? egid : null
@@ -185,9 +188,13 @@
         const ctrl = typeof AbortController === "function" ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
         try {
+          const headers = { "content-type": "application/json" };
+          if (config.proxyUrl && url === config.proxyUrl && config.proxyToken) {
+            headers["x-proxy-token"] = config.proxyToken;
+          }
           const res = await fetchImpl(url, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers,
             body: JSON.stringify(body),
             signal: ctrl ? ctrl.signal : undefined
           });

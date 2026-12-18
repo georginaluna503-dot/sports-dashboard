@@ -218,9 +218,9 @@ function loadAppUi(options = {}) {
     "engine-prop-distributions.js", "engine-simulation.js", "engine-golf.js", "engine-props.js", "market-integrity.js", "engine-evaluation.js",
     "quant-engine.js", "espn-historical-odds.js", "sbr-odds.js", "data-feeds.js", "odds-archive.js",
     "compliance-credits.js", "backtest-harness.js", "research-audit.js", "forward-test.js",
-    "renderer-core.js", "app-renderers-markets.js", "app-renderers-scores.js",
+    "renderer-core.js", "market-display.js", "app-renderers-markets.js", "app-renderers-scores.js",
     "app-renderers-betbetter.js", "app-renderers-lab.js", "app-renderers-ledger.js", "app-renderers-intel.js",
-    "app-renderers.js", "prosumer-visuals.js", "dashboard-i18n.js", "ledger-controller.js",
+    "app-renderers.js", "prosumer-visuals.js", "dashboard-i18n.js", "backup-crypto.js", "ledger-risk-gate.js", "ledger-controller.js",
     "institutional-engine.js",
     "app-ui-state.js", "app-ui-status.js", "app-ui-live.js", "app-ui-ledger-tools.js",
     "app-ui-render.js", "app-ui-actions.js", "app-ui-refresh-store.js", "app-ui-scoreboard-sync.js",
@@ -228,7 +228,7 @@ function loadAppUi(options = {}) {
     "app-ui-auto-refresh.js", "app-ui-refresh.js",
     "app-ui-settings.js", "app-ui-modals.js",
     "app-ui-events-core.js", "app-ui-events-controls.js", "app-ui-events-io.js",
-    "app-ui-events-data.js", "app-ui-intel.js", "app-ui-research.js", "app-ui.js", "app-ui-mobile.js"
+    "app-ui-events-data.js", "app-ui-intel.js", "app-ui-research.js", "app-ui.js", "app-ui-backup.js", "app-ui-simple.js", "app-ui-mobile.js"
   ];
   for (const f of files) {
     if (f === "app-ui.js" && typeof options.beforeAppUi === "function") options.beforeAppUi(sandbox);

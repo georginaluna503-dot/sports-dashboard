@@ -132,6 +132,7 @@
 
     const settings = Object.freeze({
       getSportCat: () => state.sportCat,
+      getLeagueFilter: () => state.leagueFilter || "ALL",
       getDataSettings: () => state.dataSettings || {}
     });
 

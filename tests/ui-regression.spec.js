@@ -12,6 +12,11 @@ test.describe("Dashboard End-to-End Regression", () => {
     });
 
     await page.goto("/");
+    // Default view is Simple. Switch to Pro for the dense advanced tables.
+    await expect(page.locator("body")).toHaveClass(/simple-view/);
+    await page.click("#btnHeaderMenu");
+    await page.click("#btnToggleViewMode");
+    await expect(page.locator("body")).not.toHaveClass(/simple-view/);
     await expect(page.locator("#marketsThead th")).toHaveCount(8);
     await expect(page.locator("#sortMarkets")).toHaveValue("TIME_ASC");
 
@@ -90,6 +95,8 @@ test.describe("Dashboard End-to-End Regression", () => {
     await page.route("**/betbetter.world/**", emptyRoute);
 
     await page.goto("/");
+    await page.click("#btnHeaderMenu");
+    await page.click("#btnToggleViewMode");
 
     // Inject mocked game & prop into client state and trigger renderAll
     await page.evaluate(() => {
@@ -272,6 +279,8 @@ test.describe("Dashboard End-to-End Regression", () => {
       return Boolean(st && Array.isArray(st.props) && st.props.some(p => String(p.gameId) === "401910133"));
     }, null, { timeout: 20000 });
     await page.waitForFunction(() => Boolean(window.__QUANT_STATE__ && window.__QUANT_STATE__.isRefreshing === false), null, { timeout: 20000 });
+    await page.click("#btnHeaderMenu");
+    await page.click("#btnToggleViewMode");
 
     await page.click('[data-tab="props"]');
     await page.fill("#searchProps", "LAL @ BOS");

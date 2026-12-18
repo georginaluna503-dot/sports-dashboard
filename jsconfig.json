@@ -29,6 +29,7 @@
     "engine-simulation.js",
     "espn-historical-odds.js",
     "institutional-engine.js",
+    "ledger-risk-gate.js",
     "kelly-optimizer.js",
     "ml-ratings.js",
     "pick-attribution.js",

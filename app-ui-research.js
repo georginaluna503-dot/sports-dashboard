@@ -103,11 +103,19 @@
       return;
     }
     const r = _report, d = r.defaults || {}, b = r.baseline || {}, sep = r.separateBacktests || {}, sb = r.soccerThreeWayRps || {}, mc = r.bankrollMonteCarlo || {};
+    const evd = r.evidence || {};
+    const evLabel = evd.status || "NO PROVEN EDGE";
+    const evProven = evd.proven === true && evLabel === "PROVEN EDGE";
+    const evReasons = Array.isArray(evd.reasons) && evd.reasons.length ? evd.reasons.join("; ") : "Sample floor and positive paired confidence gate are satisfied.";
     host.innerHTML = `<div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Report date</div><div class="font-bold text-white">${esc(r.generatedAt || "—")}</div></div>
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Defaults</div><div class="font-bold text-sky-300">w=${num(d.modelWeight, 2)} · edge ≥ ${num(d.minEdgePct, 1)}% · bets ≥ ${d.minBets ?? 100}</div></div>
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Brier / LogLoss (model-informed)</div><div class="font-bold text-indigo-300">${num(b.modelInformedBrier)} / ${num(b.modelInformedLogLoss)}</div></div>
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Soccer 3-way RPS</div><div class="font-bold text-emerald-300">${num(sb.meanRps)} <span class="font-normal text-slate-400">vs base ${num(sb.baselineMeanRps)}</span></div></div>
+      </div>
+      <div class="mt-2 rounded-xl border ${evProven ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/30 bg-amber-500/10"} px-3 py-2 text-[11px] tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-2"><span class="font-bold ${evProven ? "text-emerald-300" : "text-amber-300"}">EVIDENCE: ${esc(evLabel)}</span><span class="text-slate-300">${esc(evd.pairedGames ?? (r.dataset || {}).pairedGames ?? "—")}/${esc(evd.minGames ?? 200)} paired games · Brier improvement CI ${num(evd.brierImprovementCiLow ?? null, 4)} to ${num(evd.brierImprovementCiHigh ?? null, 4)} (mean ${num(evd.brierImprovementMean ?? null, 4)})</span></div>
+        <div class="mt-1 text-slate-400">${evProven ? "The paired 95% confidence interval is entirely above zero and the sample floor is met." : esc(evReasons)} No proven edge is claimed until both gates pass.</div>
       </div>
       <div class="mt-2 text-[11px] text-slate-400">Reproducible from committed ESPN archive seed (${esc((r.dataset || {}).games ?? "—")} games, ${esc((r.dataset || {}).pairedGames ?? "—")} paired with closing odds, ${esc((r.dataset || {}).soccerGames ?? "—")} soccer). CI check fails if calibration regresses past tolerance.${mc.medianMaxDrawdownPct !== undefined ? ` Bankroll MC median max drawdown ${num(mc.medianMaxDrawdownPct, 1)}% / p95 ${num(mc.p95MaxDrawdownPct, 1)}%.` : ""}</div>
       <div class="mt-2 space-y-1">
@@ -140,13 +148,24 @@
     const host = el("intelForwardBox");
     const setStatus = (t) => setTxt("intelForwardStatus", t);
     const footer = `<div class="mt-2 flex flex-wrap gap-2"><button id="btnForwardCaptureInline" type="button" onclick="window.AppUiResearch.capture()" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300">Capture pregame now</button><button type="button" onclick="window.AppUiResearch.exportBundle()" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">Export audit bundle</button></div>`;
+    const growthHint = '<div class="mt-1 text-[10px] text-slate-500">Sample target: 200 paired games. Run Sync ESPN Archive in Intelligence → Archive to add completed point-in-time games and grow this forward sample.</div>';
+    const noEdge = { status: "NO PROVEN EDGE", proven: false, pairedGames: 0, minGames: 200, remainingGames: 200, brierImprovementMean: null, brierImprovementCiLow: null, brierImprovementCiHigh: null, reasons: ["no settled forward predictions yet"] };
+    const badgeHtml = (evidence) => {
+      const label = evidence && evidence.status === "PROVEN EDGE" && evidence.proven === true ? "PROVEN EDGE" : "NO PROVEN EDGE";
+      const proven = label === "PROVEN EDGE";
+      return `<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${proven ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}">${esc(label)}</span>`;
+    };
     if (!host) return;
     if (!log || !Array.isArray(log.records) || !log.records.length) {
-      host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><p class="mt-1 text-xs text-slate-400">Model parameters are frozen on first capture. Every prediction is timestamped before kickoff and hash-chained with SHA-256. No forward predictions captured yet; keep the dashboard open before games start or tap capture.</p>${footer}</div>`;
+      host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3>${badgeHtml(noEdge)}</div><p class="mt-1 text-xs text-slate-400">Model parameters are frozen on first capture. Every prediction is timestamped before kickoff and hash-chained with SHA-256. No forward predictions captured yet; keep the dashboard open before games start or tap capture.</p><p class="mt-1 text-[11px] text-amber-300">Evidence: NO PROVEN EDGE · 0/200 paired games. ${esc(noEdge.reasons.join("; "))}.</p>${growthHint}${footer}</div>`;
       return;
     }
     const verify = FT && FT.verifyLog ? FT.verifyLog(log) : { valid: false, errors: ["forward-test.js not loaded"] };
     const ev = FT && FT.evaluateLog ? FT.evaluateLog(log, state.scores || []) : null;
+    const evidence = (ev && ev.evidence) || noEdge;
+    const flat = (ev && ev.flatStake) || { wins: 0, losses: 0, pushes: 0, pricedBets: 0, profitUnits: null, roiPct: null };
+    const clv = (ev && ev.clv) || { n: 0, meanPct: null, ciLow: null, ciHigh: null };
+    const sample = (ev && ev.sampleProgress) || { pairedGames: 0, minGames: 200, remaining: 200 };
     const params = log.paramsFrozen || {};
     const currentParams = FT && FT.hashParams ? currentFreezeParams(state, FT) : null;
     const paramsMismatch = Boolean(currentParams && log.paramsHash && FT.hashParams(currentParams) !== log.paramsHash);
@@ -157,16 +176,30 @@
       ? '<button type="button" id="btnForwardStartNew" onclick="window.AppUiResearch.startNewLog()" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">Archive log and start new log</button>'
       : '';
     const rows = log.records.slice(-6).reverse().map(r => `<tr><td class="px-2 py-1 text-slate-400">${esc(new Date(r.predictionAt).toISOString().replace("T", " ").slice(0, 16))}</td><td class="px-2 py-1 text-slate-300">${esc(r.matchup || r.eventId)}</td><td class="px-2 py-1 text-right text-sky-300">${num(r.modelProbability, 3)}</td><td class="px-2 py-1 text-right text-amber-300">${num(r.marketProbability, 3)}</td><td class="px-2 py-1 text-right text-slate-400">${esc(new Date(r.kickoffAt).toISOString().slice(0, 16).replace("T", " "))}</td></tr>`).join("");
+    const flatRoiTxt = flat.roiPct === null || flat.roiPct === undefined ? "—" : `${flat.roiPct >= 0 ? "+" : ""}${num(flat.roiPct, 2)}%`;
+    const flatProfitTxt = flat.profitUnits === null || flat.profitUnits === undefined ? "—" : `${flat.profitUnits >= 0 ? "+" : ""}${num(flat.profitUnits, 2)}u`;
+    const clvTxt = clv.n > 0
+      ? `${clv.meanPct >= 0 ? "+" : ""}${num(clv.meanPct, 2)}% (n=${clv.n}${clv.ciLow !== null && clv.ciHigh !== null ? `, 95% CI ${num(clv.ciLow, 2)} to ${num(clv.ciHigh, 2)}` : ""})`
+      : "No closing odds matched yet";
+    const evReasons = Array.isArray(evidence.reasons) && evidence.reasons.length ? evidence.reasons.join("; ") : "Sample floor and positive paired confidence gate are satisfied.";
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div>
+      <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><div class="flex flex-wrap items-center gap-1.5">${badgeHtml(evidence)}<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div></div>
       <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x, cal temp/bias ${num(params.calibrationTemp, 2)}/${num(params.calibrationBias, 2)}${params.engineFingerprint ? ` · engine code ${esc(String(params.engineFingerprint).slice(0, 12))}…` : ""} · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>
-      ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p>`}
+      ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>
+      <div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Flat 1u record (W-L-P)</div><div class="font-bold text-white">${flat.wins}-${flat.losses}-${flat.pushes}</div><div class="text-[10px] text-slate-400">Win rate ${flat.wins + flat.losses > 0 ? (flat.wins / (flat.wins + flat.losses) * 100).toFixed(1) + "%" : "—"}</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Flat ROI / profit</div><div class="font-bold ${flat.roiPct !== null && flat.roiPct > 0 ? "text-emerald-300" : "text-slate-200"}">${flatRoiTxt} <span class="font-normal text-slate-400">${flatProfitTxt}</span></div><div class="text-[10px] text-slate-400">${flat.pricedBets ?? 0} priced bet(s)</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">CLV vs closing</div><div class="font-bold text-sky-300">${esc(clvTxt)}</div></div>
+        <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Sample progress</div><div class="font-bold text-white">${sample.pairedGames}/${sample.minGames} paired games</div><div class="text-[10px] text-slate-400">${sample.remaining > 0 ? `${sample.remaining} more needed` : "Sample floor met"}</div></div>
+      </div>
+      <div class="mt-2 rounded-lg border ${evidence.proven ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/30 bg-amber-500/10"} px-3 py-2 text-[11px] ${evidence.proven ? "text-emerald-200" : "text-amber-200"} tabular-nums"><strong>${esc(evidence.status || "NO PROVEN EDGE")}</strong> · Brier improvement ${num(evidence.brierImprovementMean)} (95% CI ${num(evidence.brierImprovementCiLow)} to ${num(evidence.brierImprovementCiHigh)}) · ${esc(evReasons)}. No proven edge is claimed until the 200-game floor and positive confidence gate both pass.</div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p><div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 tabular-nums"><strong>NO PROVEN EDGE</strong> · 0/${sample.minGames} paired games. ${esc(evReasons)}</div>`}
+      ${growthHint}
       <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="mt-1 text-[10px] text-slate-500">${verify.valid ? "Every record timestamp is before kickoff and the hash chain matches." : esc((verify.errors || []).slice(0, 3).join("; "))}</div>
       ${mismatchNote}
       <div class="mt-2 flex flex-wrap gap-2">${mismatchNote ? archiveAction : ""}</div>
       ${footer}</div>`;
-    if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"}`);
+    if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"} · ${evidence.status || "NO PROVEN EDGE"}`);
   }
 
   function currentFreezeParams(state, FTmod) {

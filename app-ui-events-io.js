@@ -80,10 +80,9 @@
           source: "ESPN",
           games
         });
-        logTerminal("EXPORT", `Exported ${games.length} historical/slate ESPN games to JSON.`);
+                logTerminal("EXPORT", `Exported ${games.length} historical/slate ESPN games to JSON.`);
       });
-
-      const getDataFeeds = () => (typeof window !== "undefined" ? window.DataFeeds : null);
+            const getDataFeeds = () => (typeof window !== "undefined" ? window.DataFeeds : null);
       const saveTextFile = (name, text, mime) => {
         try {
           if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
@@ -128,13 +127,12 @@
         } catch (err) { logTerminal("WARN", `CLV archive import error: ${err?.message || err}`, "warn"); }
         finally { e.target.value = ""; }
       });
-
       document.getElementById("btnExportDashboardBackup")?.addEventListener("click", () => {
         const dayTag = new Date().toISOString().slice(0, 10);
-        const backup = {
+        const raw = {
           schemaVersion: "1.4.0-quant",
           exportedAt: new Date().toISOString(),
-          dataSettings: state.dataSettings,
+          dataSettings: (({ sbrProxyToken, ...rest }) => rest)(state.dataSettings || {}),
           settings: state.settings,
           pregameSnapshots: cacheStore.getPregameSnapshots(),
           scores: scoresStore.getScores().slice(-1500),
@@ -142,6 +140,7 @@
           prizePicksProps: propsStore.getProps().filter(p => p.sportsbook === "PrizePicks"),
           betLedger: cacheStore.getBetLedger()
         };
+        const BC = typeof window !== "undefined" ? window.BackupCrypto : null; const backup = BC && BC.attachIntegrity ? BC.attachIntegrity(raw) : raw;
         downloadJsonFile(`sports-analytics-backup-${dayTag}.json`, backup);
         const fb = document.getElementById("dsSettingsFeedback");
         if (fb) fb.textContent = `Exported dashboard backup JSON (${dayTag}).`;
@@ -153,12 +152,24 @@
       document.getElementById("backupFileInput")?.addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const fb = document.getElementById("dsSettingsFeedback");
+        const fb = document.getElementById("dsSettingsFeedback"); let restoreEncrypted = false;
         try {
-          const parsed = JSON.parse(await file.text());
-          if (!parsed || typeof parsed !== "object") throw new Error("Expected backup JSON object");
+          const rawParsed = JSON.parse(await file.text());
+          if (!rawParsed || typeof rawParsed !== "object") throw new Error("Expected backup JSON object");
+          const BC = typeof window !== "undefined" ? window.BackupCrypto : null; let parsed = rawParsed;
+          if (!BC && rawParsed.format === "sports-dashboard-encrypted-backup-v1") throw new Error("Encrypted backup support is unavailable.");
+          if (BC && BC.isEncryptedBackup && BC.isEncryptedBackup(rawParsed)) {
+            const passEl = document.getElementById("backupPassphrase");
+            const pass = passEl && passEl.value ? String(passEl.value) : "";
+            if (!pass) throw new Error("Enter the backup passphrase before importing an encrypted backup.");
+            parsed = await BC.decryptBackup(rawParsed, pass);
+            restoreEncrypted = true;
+          } else if (BC && BC.verifyPlainBackup) {
+            const integrity = await BC.verifyPlainBackup(parsed);
+            if (!integrity || !integrity.ok) throw new Error((integrity && integrity.error) || "Backup integrity check failed.");
+          }
           if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-            Object.assign(state.dataSettings, parsed.dataSettings);
+            Object.assign(state.dataSettings, (({ sbrProxyToken, ...rest }) => rest)(parsed.dataSettings));
             syncDataSettingsForm();
           }
           const importedSettings = (parsed.settings && typeof parsed.settings === "object")
@@ -192,10 +203,11 @@
           if (Array.isArray(parsed.betLedger) && parsed.betLedger.length) {
             cacheStore.setBetLedger(parsed.betLedger);
           }
+          try { if (parsed.oddsArchive) window.OddsArchive?.importArchive?.(parsed.oddsArchive); } catch (_) {}
           evaluateAllProps();
           saveDataCache();
           renderAll();
-          if (fb) fb.textContent = `Imported backup from ${file.name}.`;
+          if (restoreEncrypted) { const pe = document.getElementById("backupPassphrase"); if (pe) pe.value = ""; } if (fb) fb.textContent = `Imported backup from ${file.name}.`;
           logTerminal("IMPORT", `Restored dashboard backup from ${file.name}.`);
         } catch (err) {
           if (fb) fb.textContent = `Backup import error: ${err?.message || err}`;

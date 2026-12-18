@@ -2,21 +2,113 @@
 "use strict";
 /* CI calibration regression check: regenerate the report from the committed
  * seed and compare metrics against the committed baseline. Exits non-zero on
- * calibration regression or schema/default drift. */
+ * calibration regression, false PROVEN EDGE claims, schema/default drift, or
+ * missing/contradictory evidence fields. */
 const fs = require("fs");
 const path = require("path");
 const ROOT = path.join(__dirname, "..");
 const { buildReport } = require("./generate-calibration-report.js");
+const FT = require(path.join(ROOT, "forward-test.js"));
 
-function main() {
-  const reportPath = path.join(ROOT, "reports", "calibration-report.json");
+const EVIDENCE_MIN_GAMES = 200;
+
+function numOrNull(v) {
+  if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function validateReportEvidence(report) {
+  const failures = [];
+  const ev = report && report.evidence;
+  if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+    failures.push("Missing report.evidence object");
+    return failures;
+  }
+  for (const key of [
+    "status", "proven", "pairedGames", "minGames", "remainingGames", "sampleGatePassed",
+    "ciExcludesZero", "positiveEdge", "brierImprovementMean", "brierImprovementCiLow",
+    "brierImprovementCiHigh", "reasons"
+  ]) {
+    if (!(key in ev)) failures.push(`Missing evidence field: ${key}`);
+  }
+  if (ev.status !== "PROVEN EDGE" && ev.status !== "NO PROVEN EDGE") {
+    failures.push(`Invalid evidence status: ${ev.status}`);
+  }
+  if (typeof ev.proven !== "boolean") failures.push("evidence.proven must be boolean");
+  if (!Array.isArray(ev.reasons)) failures.push("evidence.reasons must be an array");
+  const minGames = numOrNull(ev.minGames);
+  if (minGames !== EVIDENCE_MIN_GAMES) failures.push(`Evidence floor must stay ${EVIDENCE_MIN_GAMES}, got ${ev.minGames}`);
+  const n = numOrNull(ev.pairedGames);
+  if (n === null || n < 0) failures.push("evidence.pairedGames must be a non-negative number");
+  const paired = numOrNull(report.dataset && report.dataset.pairedGames);
+  if (n !== null && paired !== null && n !== paired) {
+    failures.push(`Evidence pairedGames ${n} differs from dataset.pairedGames ${paired}`);
+  }
+  const pairedN = numOrNull(report.separateBacktests && report.separateBacktests.pairedN);
+  if (n !== null && pairedN !== null && n !== pairedN) {
+    failures.push(`Evidence pairedGames ${n} differs from separateBacktests.pairedN ${pairedN}`);
+  }
+  const brier = (report.separateBacktests && report.separateBacktests.informedVsMarket && report.separateBacktests.informedVsMarket.brierImprovement) || {};
+  const low = numOrNull(brier.low);
+  const high = numOrNull(brier.high);
+  const mean = numOrNull(brier.mean);
+  for (const [field, actual, raw] of [
+    ["brierImprovementCiLow", ev.brierImprovementCiLow, low],
+    ["brierImprovementCiHigh", ev.brierImprovementCiHigh, high],
+    ["brierImprovementMean", ev.brierImprovementMean, mean]
+  ]) {
+    const value = numOrNull(actual);
+    if (raw === null) {
+      if (value !== null) failures.push(`Evidence ${field} must be null when the source metric is missing`);
+    } else if (value === null) {
+      failures.push(`Evidence ${field} is missing while the source metric exists`);
+    } else if (Math.abs(value - raw) > 1e-4) {
+      failures.push(`Evidence ${field} (${value}) does not match separateBacktests (${raw})`);
+    }
+  }
+  const expected = FT.classifyEvidence({ pairedGames: n ?? 0, brierImprovement: { low, high, mean }, minGames: minGames ?? EVIDENCE_MIN_GAMES });
+  if (ev.status !== expected.status) failures.push(`Evidence status ${ev.status} contradicts gate result ${expected.status}`);
+  if (ev.proven !== expected.proven) failures.push(`Evidence proven=${ev.proven} contradicts gate result ${expected.proven}`);
+  if (ev.sampleGatePassed !== expected.sampleGatePassed) failures.push("Evidence sampleGatePassed contradicts pairedGames/minGames");
+  if (ev.remainingGames !== expected.remainingGames) failures.push("Evidence remainingGames contradicts pairedGames/minGames");
+  if (ev.ciExcludesZero !== expected.ciExcludesZero) failures.push("Evidence ciExcludesZero contradicts CI bounds");
+  if (ev.positiveEdge !== expected.positiveEdge) failures.push("Evidence positiveEdge contradicts CI low bound");
+  if (ev.proven === true && (n === null || n < EVIDENCE_MIN_GAMES)) {
+    failures.push(`Report claims PROVEN EDGE with only ${n ?? 0}/${EVIDENCE_MIN_GAMES} paired games`);
+  }
+  if (ev.proven === true && (low === null || !(low > 0))) {
+    failures.push("Report claims PROVEN EDGE without a paired Brier improvement 95% CI entirely above zero");
+  }
+  if (expected.proven === true && ev.proven !== true) {
+    failures.push("Evidence gate passed (n >= 200 and CI > 0) but report does not mark PROVEN EDGE");
+  }
+  if (expected.proven !== true && ev.status === "PROVEN EDGE") {
+    failures.push("Report status PROVEN EDGE fails the sample/confidence gate");
+  }
+  return failures;
+}
+
+function validateEvidencePair(committed, fresh) {
+  const failures = [];
+  const c = committed && committed.evidence;
+  const f = fresh && fresh.evidence;
+  if (!c || !f) return ["Missing evidence object for drift check"];
+  for (const key of ["status", "proven", "pairedGames", "minGames", "brierImprovementCiLow", "brierImprovementCiHigh"]) {
+    if (JSON.stringify(c[key]) !== JSON.stringify(f[key])) {
+      failures.push(`Evidence drift for ${key}: committed ${JSON.stringify(c[key])} vs fresh ${JSON.stringify(f[key])}`);
+    }
+  }
+  return failures;
+}
+
+function runCheck(reportPath = path.join(ROOT, "reports", "calibration-report.json")) {
+  const failures = [];
   if (!fs.existsSync(reportPath)) {
-    console.error("Missing committed reports/calibration-report.json. Run npm run report:generate.");
-    process.exit(1);
+    return { failures: ["Missing committed reports/calibration-report.json. Run npm run report:generate."], committed: null, fresh: null };
   }
   const committed = JSON.parse(fs.readFileSync(reportPath, "utf8"));
   const fresh = buildReport();
-  const failures = [];
   if (committed.schema !== "sports-calibration-report-v1") failures.push(`Unexpected schema: ${committed.schema}`);
   if (fresh.schema !== committed.schema) failures.push("Fresh report schema differs from committed report");
   const cDef = committed.defaults || {}, fDef = fresh.defaults || {};
@@ -39,29 +131,55 @@ function main() {
     ["marketOnlyLogLoss", "logLossTolerance"],
     ["soccerMeanRps", "rpsTolerance"]
   ];
-  console.log("Calibration report check:");
+  const metrics = [];
   for (const [key, tolKey] of checks) {
     const base = Number(cBase[key]), cur = Number(fBase[key]);
-    if (!Number.isFinite(base) || !Number.isFinite(cur)) { failures.push(`Missing metric ${key}`); continue; }
     const tol = Number(guards[tolKey]) || 0.005;
+    if (!Number.isFinite(base) || !Number.isFinite(cur)) {
+      failures.push(`Missing metric ${key}`);
+      metrics.push({ key, status: "missing", base, cur, tol });
+      continue;
+    }
     const delta = cur - base;
     const regressed = delta > tol;
-    console.log(`  ${regressed ? "FAIL" : "ok  "} ${key}: committed ${base.toFixed(4)} -> fresh ${cur.toFixed(4)} (delta ${delta >= 0 ? "+" : ""}${delta.toFixed(4)}, tol ${tol})`);
+    metrics.push({ key, status: regressed ? "FAIL" : "ok", base, cur, delta, tol });
     if (regressed) failures.push(`${key} regressed by ${delta.toFixed(4)} (tolerance ${tol})`);
   }
   const paired = fresh.dataset ? fresh.dataset.pairedGames : 0;
   const soccerScored = fresh.soccerThreeWayRps ? fresh.soccerThreeWayRps.games : 0;
   if (paired < (guards.minPairedGames || 50)) failures.push(`Paired binary sample too small: ${paired}`);
   if (soccerScored < (guards.minSoccerScoredGames || 30)) failures.push(`Soccer RPS sample too small: ${soccerScored}`);
-  // Any improvement should be captured by regenerating the committed report.
-  const improved = checks.some(([key]) => Number(fBase[key]) < Number(cBase[key]) - 1e-6);
-  console.log(`  Samples: paired=${paired}, soccerScored=${soccerScored}, fresh-generatedAt=${fresh.generatedAt}${improved ? " (improvements found; run npm run report:generate to refresh baseline)" : ""}`);
-  if (failures.length) {
+  // Evidence must be present, honest, and match the fresh gate.
+  for (const f of validateReportEvidence(committed)) failures.push(`Committed report: ${f}`);
+  for (const f of validateReportEvidence(fresh)) failures.push(`Fresh report: ${f}`);
+  for (const f of validateEvidencePair(committed, fresh)) failures.push(f);
+  return { failures, committed, fresh, metrics, paired, soccerScored };
+}
+
+function main() {
+  const res = runCheck();
+  console.log("Calibration report check:");
+  if (res.metrics) {
+    for (const m of res.metrics) {
+      if (m.status === "missing") continue;
+      console.log(`  ${m.status === "FAIL" ? "FAIL" : "ok  "} ${m.key}: committed ${m.base.toFixed(4)} -> fresh ${m.cur.toFixed(4)} (delta ${m.delta >= 0 ? "+" : ""}${m.delta.toFixed(4)}, tol ${m.tol})`);
+    }
+  }
+  if (res.committed && res.fresh) {
+    const cEv = res.committed.evidence || {};
+    const fEv = res.fresh.evidence || {};
+    console.log(`  Evidence: ${cEv.status} (paired=${cEv.pairedGames ?? "missing"}/${cEv.minGames ?? EVIDENCE_MIN_GAMES}, CI low=${cEv.brierImprovementCiLow ?? "—"}, high=${cEv.brierImprovementCiHigh ?? "—"}) · fresh ${fEv.status} (paired=${fEv.pairedGames ?? "missing"})`);
+    const improved = (res.metrics || []).some(m => m.status !== "missing" && m.cur < m.base - 1e-6);
+    console.log(`  Samples: paired=${res.paired}, soccerScored=${res.soccerScored}, fresh-generatedAt=${res.fresh.generatedAt}${improved ? " (improvements found; run npm run report:generate to refresh baseline)" : ""}`);
+  }
+  if (res.failures.length) {
     console.error("Calibration regression check FAILED:");
-    for (const f of failures) console.error(`  - ${f}`);
+    for (const f of res.failures) console.error(`  - ${f}`);
     process.exit(1);
   }
   console.log("Calibration regression check PASSED.");
 }
 
-main();
+module.exports = { validateReportEvidence, validateEvidencePair, runCheck, EVIDENCE_MIN_GAMES };
+
+if (require.main === module) main();

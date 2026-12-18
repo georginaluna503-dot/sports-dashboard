@@ -388,6 +388,60 @@ describe("Pipeline patch regressions", () => {
     assert.equal(ids.includes("nba-old"), false, "stale NBA row must be replaced by the fresh game");
   });
 
+  it("scopes odds-only refresh to the selected league and preserves cached other leagues", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const { sandbox } = loadAppUi();
+    const DFmod = sandbox.window.DataFeeds;
+    const cached = [
+      { id: "nba-old", sport: "basketball", league: "NBA", espnLeague: "nba", home: "BOS", away: "LAL", statusState: "pre", completed: false, startTimestamp: Date.now() + 3600000 },
+      { id: "wnba-cached", sport: "basketball", league: "WNBA", espnLeague: "wnba", home: "NYL", away: "LVA", statusState: "pre", completed: false, startTimestamp: Date.now() + 3600000 },
+      { id: "nfl-cached", sport: "football", league: "NFL", espnLeague: "nfl", home: "BUF", away: "KC", statusState: "pre", completed: false, startTimestamp: Date.now() + 7200000 }
+    ];
+    const store = {
+      scores: cached,
+      getScores() { return this.scores; },
+      setScores(next) { this.scores = next; },
+      setDataSource() {},
+      getDataSource() { return "test"; },
+      setGolfTournaments() {}
+    };
+    const urls = [];
+    const tools = sandbox.window.AppUiScoreboardSync.createScoreboardSyncTools({
+      ALL_ESPN_LEAGUES: [
+        { sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" },
+        { sportCat: "basketball", sport: "basketball", league: "wnba", label: "WNBA" },
+        { sportCat: "football", sport: "football", league: "nfl", label: "NFL" }
+      ],
+      ESPN_SCOREBOARD_LIMIT: 50,
+      dedupeGamesList: DFmod.dedupeGamesList,
+      fetchEspnCoreCalendar: async () => [],
+      fetchEspnScoreboardWithFallback: async (cfg) => ({ league: cfg.league }),
+      fetchJsonWithTimeout: async (url) => { urls.push(String(url)); return { league: "nba" }; },
+      isGameConcluded: (g) => g.completed === true || g.statusState === "post",
+      logTerminal: () => {},
+      mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      parseEspnGolfTournaments: () => [],
+      parseEspnScoreboard: (json) => (json.league === "nba" ? [{ id: "nba-fresh", sport: "basketball", league: "NBA", espnLeague: "nba", home: "BOS", away: "LAL", statusState: "pre", completed: false, startTimestamp: Date.now() + 3600000 }] : []),
+      providersStore: { setProviderSyncEntry: () => {} },
+      recordClientOddsSnapshots: () => {}, renderAll: () => {}, renderProviderSyncBadge: () => {},
+      seedRatingsFromGames: () => {}, scoresStore: store, setSyncStatus: () => {}, setTerminalProgress: () => {},
+      settingsStore: {
+        getDataSettings: () => ({ enableEspnSite: true, enableEspnCore: false, maxConcurrency: 2, requestTimeoutMs: 1000, upcomingDays: 0, espnLookbackDays: 1 }),
+        getSportCat: () => "basketball",
+        getLeagueFilter: () => "NBA"
+      },
+      yyyymmddOffset: () => "20261218"
+    });
+    await tools.fetchOddsScoreboards();
+    assert.ok(urls.length > 0, "odds refresh must request the selected league");
+    assert.ok(urls.every(u => u.includes("/basketball/nba/")), `odds refresh must not request other leagues; got ${urls.join(", ")}`);
+    const ids = store.scores.map(g => g.id);
+    assert.ok(ids.includes("nba-fresh"));
+    assert.equal(ids.includes("nba-old"), false, "old selected-league row is replaced");
+    assert.ok(ids.includes("wnba-cached"), "cached other league in the same sport must stay");
+    assert.ok(ids.includes("nfl-cached"), "cached other sport must stay");
+  });
+
   it("fetches the browser-local current date so ESPN timezone lag cannot drop today's games", async () => {
     const { loadAppUi } = require("./app-ui-harness.js");
     const { sandbox } = loadAppUi();

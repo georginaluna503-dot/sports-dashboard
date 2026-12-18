@@ -80,7 +80,9 @@
     }
 
     async function fetchFullScoreboards() {
-      const allTargets = settingsStore.getSportCat() === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === settingsStore.getSportCat());
+      const scopedSport = settingsStore.getSportCat();
+      const scopedLeague = String(settingsStore.getLeagueFilter ? settingsStore.getLeagueFilter() : "ALL").toUpperCase();
+      const allTargets = (scopedSport === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === scopedSport)).filter(l => scopedLeague === "ALL" || String(l.label || "").toUpperCase() === scopedLeague);
       const espnTargets = supportedTargets(allTargets);
       setTerminalProgress(12, "Fetching ESPN scoreboards (today + next 7d upcoming & last 3d)...", true);
       const { settings, concurrency: dsConc, timeoutMs: dsTimeout, upcomingDays: upDays } = readSyncSettings();
@@ -102,10 +104,14 @@
       };
       const mergeScoreboardGames = () => {
         const sportCat = settingsStore.getSportCat();
+        const leagueFilter = String(settingsStore.getLeagueFilter ? settingsStore.getLeagueFilter() : "ALL").toUpperCase();
+        const targetLabels = new Set(espnTargets.map(t => String(t.label || "").toUpperCase()));
+        const targetLeagues = new Set(espnTargets.map(t => `${t.sportCat}|${String(t.league || "").toLowerCase()}`));
         const cached = scoresStore.getScores();
         const preserved = cached.filter(g => {
           if (!g) return false;
           if (sportCat !== "all" && g.sport !== sportCat) return true;
+          if (leagueFilter !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
           // A partial scoreboard refresh must not drop cached upcoming/live games
           // from a league whose request failed.
           return !isGameConcluded(g) && gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
@@ -244,7 +250,7 @@
     }
 
     async function fetchOddsScoreboards() {
-      const espnTargets = supportedTargets(ALL_ESPN_LEAGUES);
+      const scopedSport = settingsStore.getSportCat(); const scopedLeague = String(settingsStore.getLeagueFilter ? settingsStore.getLeagueFilter() : "ALL").toUpperCase(); const espnTargets = supportedTargets((scopedSport === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === scopedSport)).filter(l => scopedLeague === "ALL" || String(l.label || "").toUpperCase() === scopedLeague)); const targetLabels = new Set(espnTargets.map(t => String(t.label || "").toUpperCase())); const targetLeagues = new Set(espnTargets.map(t => `${t.sportCat}|${String(t.league || "").toLowerCase()}`));
       const freshGames = [];
       const failedLeagueKeys = new Set();
       let liveHits = 0;
@@ -276,8 +282,7 @@
       });
       mergeGolfTournaments(roGolfTours);
       if (freshGames.length) {
-        const preserved = scoresStore.getScores().filter(g => {
-          if (!g) return false;
+        const preserved = scoresStore.getScores().filter(g => { if (!g) return false; if (scopedSport !== "all" && g.sport !== scopedSport) return true; if (scopedLeague !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
           if (isGameConcluded(g)) return true;
           return gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
         });
