@@ -23,15 +23,19 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function () {
   "use strict";
 
-  const DEFAULT_ENDPOINT = "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+  const DEFAULT_ENDPOINT = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
   const FALLBACK_ENDPOINTS = Object.freeze([
-    "https://www.oddstrader.com/odds-v2/odds-v2-service",
-    "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
     "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service"
   ]);
-  // Provider account ids in BookmakersReview's public catalog (sitid=5, did=1).
-  const DEFAULT_PAIDS = Object.freeze([3, 4, 5, 8, 9, 10, 15, 16, 18, 20, 22, 28, 29, 35, 38, 44, 54, 65, 82, 83, 84]);
-  const MARKET_IDS = Object.freeze({ moneyline: 1, total: 2, spread: 3 });
+  // Provider account ids from BookmakersReview's catalog plus live board books.
+  const DEFAULT_PAIDS = Object.freeze([3, 4, 5, 8, 9, 10, 15, 16, 18, 20, 22, 28, 29, 35, 36, 38, 44, 54, 65, 82, 83, 84, 123, 130, 131]);
+  const MARKET_IDS = Object.freeze({ moneyline: 83, spread: 401, total: 402 });
+  const LEAGUE_MARKET_IDS = Object.freeze({
+    NBA: MARKET_IDS,
+    NFL: MARKET_IDS,
+    MLB: MARKET_IDS,
+    NHL: Object.freeze({ moneyline: 125, spread: 411, total: 412 })
+  });
   // League ids documented for the odds-v2 events query; extend with helpers.leagueIdMap.
   const SPORT_LEAGUE_IDS = Object.freeze({ NBA: 5, NFL: 16, MLB: 3, NHL: 7 });
   const OPTIONS_TTL_MS = 15 * 60 * 1000;
@@ -82,13 +86,13 @@
 
   /* ── GraphQL query builders (literal args; the gateway rejects typed variables) ── */
 
-  function buildBestLinesQuery(eids, mtids = [1, 2, 3], paids = DEFAULT_PAIDS) {
+  function buildCurrentLinesQuery(eids, mtids = [MARKET_IDS.moneyline, MARKET_IDS.spread, MARKET_IDS.total], paids = DEFAULT_PAIDS) {
     const args = [`eid: ${intList(eids)}`];
     const m = positiveIntList(mtids);
     const p = positiveIntList(paids);
     if (m.length) args.push(`mtid: ${intList(m)}`);
     if (p.length) args.push(`paid: ${intList(p)}`);
-    return `query { bestLines(${args.join(", ")}) }`;
+    return `query { currentLines(${args.join(", ")}) }`;
   }
 
   function buildBettingOptionsQuery(eid, mtid) {
@@ -219,7 +223,7 @@
   }
 
   /**
-   * Convert raw SBR bestLines rows into ESPN-compatible book rows (one per paid).
+   * Convert raw SBR currentLines rows into ESPN-compatible book rows (one per paid).
    * @param {any} linesInput
    * @param {any} [opts]
    */
@@ -233,6 +237,7 @@
     const awayName = opts.awayName || "";
     const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
     const bookNames = opts.bookNames || {};
+    const marketIds = opts.marketIds || MARKET_IDS;
     const optionsByMtid = opts.optionsByMtid || {};
     const sideByBoid = opts.sideByBoid || {};
     const byPaid = new Map();
@@ -281,18 +286,18 @@
         const mtidOptions = mtid !== null ? optionsByMtid[mtid] : null;
         const optName = mtidOptions && boid !== null ? mtidOptions[boid] : "";
         const presetSide = sideByBoid[mtid] && boid !== null ? sideByBoid[mtid][boid] : "";
-        if (mtid === MARKET_IDS.moneyline) {
+        if (mtid === marketIds.moneyline) {
           const side = presetSide || classifySelection(optName, homeName, awayName);
           if (!side || price === null) continue;
           if (side === "home") row.homeMl = price;
           else if (side === "away") row.awayMl = price;
           else if (side === "draw") row.drawMl = price;
-        } else if (mtid === MARKET_IDS.spread) {
+        } else if (mtid === marketIds.spread) {
           const side = presetSide || classifySelection(optName, homeName, awayName);
           if (!side || adj === null) continue;
           if (side === "home") { row.spread = adj; row.homeSpreadOdds = price; }
           else if (side === "away") { if (row.spread === null) row.spread = -adj; row.awaySpreadOdds = price; }
-        } else if (mtid === MARKET_IDS.total) {
+        } else if (mtid === marketIds.total) {
           const side = presetSide || classifyTotal(optName);
           if (!side || adj === null) continue;
           if (row.overUnder === null) row.overUnder = adj;
@@ -409,11 +414,14 @@
       const candidates = [];
       for (const g of list) {
         const keys = [g.league, g.espnLeague, g.sport].filter(Boolean).map(x => String(x).toUpperCase());
-        const lid = keys.map(k => leagueMap[k]).find(v => Number.isInteger(v) && v > 0);
+        const match = keys.map(k => ({ key: k, lid: leagueMap[k] }))
+          .find(x => Number.isInteger(x.lid) && x.lid > 0);
+        const lid = match && match.lid;
+        const marketIds = (match && LEAGUE_MARKET_IDS[match.key]) || MARKET_IDS;
         const t = gameTime(g);
         if (lid && Number.isFinite(t)) {
           candidates.push({
-            game: g, lid, time: t,
+            game: g, lid, marketIds, time: t,
             homeName: String(g.homeFull || g.home || ""),
             awayName: String(g.awayFull || g.away || "")
           });
@@ -449,17 +457,21 @@
           if (usedEvents.has(ev.eid)) continue;
           if (ev.lid !== null && ev.lid !== c.lid) continue;
           if (ev.dt !== null && Math.abs(ev.dt - c.time) > 36 * 3600 * 1000) continue;
+          const moneylineId = c.marketIds.moneyline;
           let opts1;
-          try { opts1 = await fetchEventOptions(config, ev.eid, MARKET_IDS.moneyline, reqOptions); } catch (_) { continue; }
-          const sideByBoid = /** @type {Record<number, any>} */ ({ 1: {} });
+          try { opts1 = await fetchEventOptions(config, ev.eid, moneylineId, reqOptions); } catch (_) { continue; }
+          const sideByBoid = /** @type {Record<number, any>} */ ({ [moneylineId]: {} });
           for (const [boid, name] of Object.entries(opts1)) {
             const side = classifySelection(name, c.homeName, c.awayName);
-            if (side) sideByBoid[1][boid] = side;
+            if (side) sideByBoid[moneylineId][boid] = side;
           }
-          const sides = Object.values(sideByBoid[1]);
+          const sides = Object.values(sideByBoid[moneylineId]);
           if (!sides.includes("home") || !sides.includes("away")) continue;
           usedEvents.add(ev.eid);
-          matched.push({ ...c, eid: ev.eid, sideByBoid, optionsByMtid: /** @type {Record<number, any>} */ ({ 1: {} }) });
+          matched.push({
+            ...c, eid: ev.eid, sideByBoid,
+            optionsByMtid: /** @type {Record<number, any>} */ ({ [moneylineId]: opts1 })
+          });
           break;
         }
       }
@@ -467,19 +479,20 @@
       if (!matched.length) return stats;
 
       const eids = matched.map(m => m.eid);
-      const linesData = await requestGraphQL(config, buildBestLinesQuery(eids, [1, 2, 3], config.paids), reqOptions);
-      let allLines = linesData.bestLines;
+      const mtids = Array.from(new Set(matched.flatMap(m => [m.marketIds.moneyline, m.marketIds.spread, m.marketIds.total])));
+      const linesData = await requestGraphQL(config, buildCurrentLinesQuery(eids, mtids, config.paids), reqOptions);
+      let allLines = linesData.currentLines;
       if (typeof allLines === "string") { try { allLines = JSON.parse(allLines); } catch (_) { allLines = []; } }
       const lines = (Array.isArray(allLines) ? allLines : []).filter(l => l && typeof l === "object");
 
       for (const m of matched) {
-        for (const mtid of [MARKET_IDS.spread, MARKET_IDS.total]) {
+        for (const mtid of [m.marketIds.spread, m.marketIds.total]) {
           try {
             const names = await fetchEventOptions(config, m.eid, mtid, reqOptions);
             m.optionsByMtid[mtid] = names;
             const sideMap = {};
             for (const [boid, name] of Object.entries(names)) {
-              const side = mtid === MARKET_IDS.total
+              const side = mtid === m.marketIds.total
                 ? classifyTotal(name)
                 : classifySelection(name, m.homeName, m.awayName);
               if (side) sideMap[boid] = side;
@@ -496,6 +509,7 @@
         });
         const rows = parseSbrBookRows(eventLines, {
           bookNames,
+          marketIds: m.marketIds,
           optionsByMtid: m.optionsByMtid,
           sideByBoid: m.sideByBoid,
           homeName: m.homeName,
@@ -524,9 +538,10 @@
     FALLBACK_ENDPOINTS,
     DEFAULT_PAIDS,
     MARKET_IDS,
+    LEAGUE_MARKET_IDS,
     SPORT_LEAGUE_IDS,
     normalizeConfig,
-    buildBestLinesQuery,
+    buildCurrentLinesQuery,
     buildBettingOptionsQuery,
     buildSportsbooksQuery,
     buildEventsQuery,
