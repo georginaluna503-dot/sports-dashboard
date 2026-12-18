@@ -3,7 +3,7 @@
  *
  * Developer Notes:
  * - Fetches today, upcoming and lookback scoreboards.
- * - Handles UEFA date ranges, calendar discovery and UCL core fallback.
+ * - Skips esports feeds, uses per-date scoreboards (ESPN 400s on soccer ranges), calendar discovery and UCL core fallback.
  * - Returns fetched games/live hits without starting odds enrichment.
  * - Reads and writes refresh data only through the refresh store.
  * ═══════════════════════════════════════════════════════════════════════ */
@@ -41,15 +41,14 @@
       yyyymmddOffset
     } = ctx;
 
-    function buildScoreboardTasks(espnTargets, dates, rangeStart, rangeEnd) {
+    const supportedTargets = (list) => (Array.isArray(list) ? list : [])
+      .filter(cfg => cfg && String(cfg.sportCat || "").toLowerCase() !== "esports" && String(cfg.league || "").toLowerCase() !== "lol");
+
+    function buildScoreboardTasks(espnTargets, dates) {
       const tasks = [];
-      const uefaRange = `${yyyymmddOffset(rangeStart)}-${yyyymmddOffset(rangeEnd)}`;
       for (const cfg of espnTargets) {
         const base = `https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/scoreboard`;
         tasks.push({ cfg, url: `${base}?limit=${ESPN_SCOREBOARD_LIMIT}`, isToday: true });
-        if (/^uefa\./.test(cfg.league)) {
-          tasks.push({ cfg, url: `${base}?dates=${uefaRange}&limit=${ESPN_SCOREBOARD_LIMIT}`, isToday: false });
-        }
       }
       for (const d of dates) {
         for (const cfg of espnTargets) {
@@ -81,7 +80,8 @@
     }
 
     async function fetchFullScoreboards() {
-      const espnTargets = settingsStore.getSportCat() === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === settingsStore.getSportCat());
+      const allTargets = settingsStore.getSportCat() === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === settingsStore.getSportCat());
+      const espnTargets = supportedTargets(allTargets);
       setTerminalProgress(12, "Fetching ESPN scoreboards (today + next 7d upcoming & last 3d)...", true);
       const { settings, concurrency: dsConc, timeoutMs: dsTimeout, upcomingDays: upDays } = readSyncSettings();
       const backDays = Math.max(1, Math.min(7, Number(settings?.espnLookbackDays) || 3));
@@ -112,7 +112,7 @@
         });
         scoresStore.setScores(dedupeGamesList([...fetchedGames, ...preserved]));
       };
-      const scoreboardTasks = buildScoreboardTasks(espnTargets, calDates, -3, 45);
+      const scoreboardTasks = buildScoreboardTasks(espnTargets, calDates);
       const calDateSet = new Set([yyyymmddOffset(0), ...calDates]);
       const extraCalendarTasks = [];
       const runScoreboardTask = async ({ cfg, url, isToday }) => {
@@ -244,7 +244,7 @@
     }
 
     async function fetchOddsScoreboards() {
-      const espnTargets = ALL_ESPN_LEAGUES;
+      const espnTargets = supportedTargets(ALL_ESPN_LEAGUES);
       const freshGames = [];
       const failedLeagueKeys = new Set();
       let liveHits = 0;
@@ -259,7 +259,7 @@
       const upcomingDates = [];
       // Include the browser-local current date: ESPN's undated "today" can lag behind it.
       for (let d = 0; d <= roUpDays; d++) upcomingDates.push(yyyymmddOffset(d));
-      const oddsTasks = buildScoreboardTasks(espnTargets, upcomingDates, 0, 45);
+      const oddsTasks = buildScoreboardTasks(espnTargets, upcomingDates);
       const roGolfTours = [];
       if (settings?.enableEspnSite !== false) await mapWithConcurrency(oddsTasks, roConc, async ({ cfg, url, isToday }) => {
         try {

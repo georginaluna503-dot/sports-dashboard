@@ -62,7 +62,7 @@
       try {
         const dsConc = Math.max(2, Math.min(12, Number(state.dataSettings?.maxConcurrency) || 8));
         const dsTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings?.requestTimeoutMs) || 6500));
-        const targets = ALL_ESPN_LEAGUES;
+        const targets = ALL_ESPN_LEAGUES.filter(cfg => cfg && String(cfg.sportCat || "").toLowerCase() !== "esports" && String(cfg.league || "").toLowerCase() !== "lol");
         const fresh = [];
         await mapWithConcurrency(targets, dsConc, async (cfg) => {
           try {

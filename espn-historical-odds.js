@@ -329,9 +329,24 @@
   const ESPN_CORE_PER_PAGE = 100;
   const ESPN_PROP_PER_PAGE = 1000;
   const ESPN_SCOREBOARD_LIMIT = 200;
+  // ESPN returns 400/404/500 or a browser CORS error for these known-dead feeds.
+  // Skip them up front so syncs do not spam the console; real failures still log.
+  const ESPN_NO_FEED_SPORTS = Object.freeze(["esports", "boxing", "tennis", "golf", "racing", "mma"]);
+  const ESPN_NO_PROVIDER_SPORTS = Object.freeze(["esports", "boxing", "golf", "racing"]);
+  const ESPN_NO_ODDS_SPORTS = Object.freeze(["esports", "boxing"]);
+  const ESPN_NO_FUTURES_SPORTS = Object.freeze(["esports", "boxing"]);
+  const ESPN_NO_STATS_LEAGUES = Object.freeze(["wnba", "mens-college-basketball", "womens-college-basketball", "mlb", "pga"]);
+  const ESPN_PROP_MISS_TTL_MS = 10 * 60 * 1000;
+  const espnPropMissCache = new Map();
+  const toFeedSport = (value) => String(value || "").toLowerCase();
+  const isEspnFeedlessSport = (value) => ESPN_NO_FEED_SPORTS.includes(toFeedSport(value));
+  const isEspnEsports = (cfg) => toFeedSport(cfg?.sportCat) === "esports" || toFeedSport(cfg?.sport) === "esports" || toFeedSport(cfg?.league) === "lol";
 
   async function fetchEspnProviders(sportCat, cfg, options = {}) {
     const wantResult = Boolean(options && options.result === true);
+    if (ESPN_NO_PROVIDER_SPORTS.includes(toFeedSport(sportCat)) || ESPN_NO_PROVIDER_SPORTS.includes(toFeedSport(cfg?.sport))) {
+      return wantResult ? { ok: true, data: [] } : [];
+    }
     try {
       const { items } = await fetchEspnPaginated(
         (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/providers?limit=${ESPN_CORE_PER_PAGE}&page=${pg}`,
@@ -473,6 +488,10 @@
       }
     };
     try {
+      if (ESPN_NO_ODDS_SPORTS.includes(toFeedSport(cfg?.sport)) || ESPN_NO_ODDS_SPORTS.includes(toFeedSport(game?.sport))) {
+        emitMeta({ rawCount: 0, parsedCount: 0, failed: false });
+        return [];
+      }
       const evId = game.espnEventId || game.id;
       const compId = game.espnCompId || evId;
       const { items: allItems } = await fetchEspnPaginated(
@@ -742,11 +761,15 @@
   async function fetchEspnPropBets(game, cfg, providerIds = ["100", "58", "41"]) {
     // Only query propBets for sports/leagues where ESPN Core v2 publishes player props
     if (!/^(basketball|football|hockey|baseball)$/.test(String(cfg.sport || ""))) return [];
+    if (/college|ncaa/.test(toFeedSport(cfg.league))) return [];
     const pids = Array.isArray(providerIds) ? providerIds : [String(providerIds)];
     const perProvider = await Promise.all(pids.map(async (pid) => {
       const matchedBook = (game.allOdds || []).find(b => String(b.providerId) === String(pid))
         || (state.providers || []).find(p => String(p.id) === String(pid));
       const providerName = matchedBook?.providerName || matchedBook?.name || PROP_PROVIDER_NAMES[pid] || `Book #${pid}`;
+      const missKey = `${cfg.sport}|${cfg.league}|${game.espnEventId || game.id}|${game.espnCompId || game.espnEventId || game.id}|${pid}`;
+      const missedAt = espnPropMissCache.get(missKey);
+      if (missedAt && Date.now() - missedAt < ESPN_PROP_MISS_TTL_MS) return [];
       try {
         const { firstJson, items, pageCount } = await fetchEspnPaginated(
           (pg) => `https://sports.core.api.espn.com/v2/sports/${cfg.sport}/leagues/${cfg.league}/events/${game.espnEventId || game.id}/competitions/${game.espnCompId || game.espnEventId || game.id}/odds/${pid}/propBets?limit=${ESPN_PROP_PER_PAGE}&page=${pg}&lang=en&region=us`,
@@ -801,6 +824,10 @@
         if (unique.length) logTerminal("PARSE", `Parsed ${unique.length} propBets for ${game.away}@${game.home} (${providerName}).`);
         return unique;
       } catch (err) {
+        if (/HTTP 404\b/.test(String(err?.message || ""))) {
+          if (espnPropMissCache.size >= 1000) espnPropMissCache.clear();
+          espnPropMissCache.set(missKey, Date.now());
+        }
         logTerminal("WARN", `Core v2 PropBets ${game.id} (${providerName}) skipped (${err.message}).`, "warn");
         return [];
       }
@@ -810,6 +837,9 @@
 
   async function fetchEspnFutures(sportCat, cfg, options = {}) {
     const wantResult = Boolean(options && options.result === true);
+    if (ESPN_NO_FUTURES_SPORTS.includes(toFeedSport(sportCat)) || ESPN_NO_FUTURES_SPORTS.includes(toFeedSport(cfg?.sport))) {
+      return wantResult ? { ok: true, data: [] } : [];
+    }
     const year = new Date().getFullYear();
     let sawSuccess = false, hadError = false;
     for (const yr of [year, year - 1]) {
@@ -2564,7 +2594,8 @@
     setTerminalProgress(10, `Fetching ${daysBack} days of historical ESPN scoreboards...`, true);
     try {
       const allLeagues = _host.ALL_ESPN_LEAGUES || [];
-      const espnTargets = state.sportCat === "all" ? allLeagues : allLeagues.filter(l => l.sportCat === state.sportCat);
+      const espnTargets = (state.sportCat === "all" ? allLeagues : allLeagues.filter(l => l.sportCat === state.sportCat))
+        .filter(l => l && toFeedSport(l.sportCat) !== "esports" && toFeedSport(l.league) !== "lol");
       const dates = [];
       for (let d = 1; d <= daysBack; d++) dates.push(yyyymmddOffset(-d));
       const tasks = [];
@@ -2704,6 +2735,7 @@
   }
 
   async function fetchEspnScoreboardWithFallback(cfg, { dates = "", limit = 200, timeoutMs = 6500 } = {}) {
+    if (isEspnEsports(cfg)) return null;
     const qs = new URLSearchParams();
     if (limit) qs.set("limit", String(limit));
     if (dates) qs.set("dates", String(dates));
@@ -2714,6 +2746,8 @@
         return json;
       }
     } catch (_) {}
+    // Non-team sports have no usable CDN/header scoreboard; skip CORS failures.
+    if (isEspnFeedlessSport(cfg.sportCat) || isEspnFeedlessSport(cfg.sport)) return null;
 
     // Supplemental Fallback 1: CDN API (?xhr=1)
     try {
@@ -2745,6 +2779,7 @@
     const sp = game?.espnSport || cfg?.sport || game?.sport;
     const lg = game?.espnLeague || cfg?.league || String(game?.league || "").toLowerCase();
     const evId = game?.espnEventId || game?.id;
+    if (isEspnFeedlessSport(sp) || toFeedSport(lg) === "lol") return null;
     try {
       const sumJson = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${sp}/${lg}/summary?event=${evId}`, timeoutMs);
       if (sumJson && (sumJson.boxscore || sumJson.header || sumJson.injuries)) return sumJson;
@@ -2810,6 +2845,7 @@
 
   async function fetchEspnLeagueStatistics(cfg, season = null, timeoutMs = 5500, options = {}) {
     const wantResult = Boolean(options && options.result === true);
+    if (ESPN_NO_STATS_LEAGUES.includes(toFeedSport(cfg?.league))) return wantResult ? { ok: true, data: [] } : [];
     const q = season ? `?season=${encodeURIComponent(season)}` : "";
     try {
       const json = await fetchJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/statistics${q}`, timeoutMs);

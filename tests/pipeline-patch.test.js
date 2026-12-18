@@ -493,4 +493,207 @@ describe("Pipeline patch regressions", () => {
     });
     assert.equal(legacyGameLine, null, "legacy cached game-line picks must not survive as player props");
   });
+
+  it("skips esports feeds and invalid UEFA date-range scoreboards", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const { sandbox } = loadAppUi();
+    const DFmod = sandbox.window.DataFeeds;
+    const urls = [];
+    const fallbackCfgs = [];
+    const store = {
+      scores: [],
+      getScores() { return this.scores; },
+      setScores(next) { this.scores = next; },
+      setDataSource() {},
+      getDataSource() { return "test"; },
+      setGolfTournaments() {}
+    };
+    const tools = sandbox.window.AppUiScoreboardSync.createScoreboardSyncTools({
+      ALL_ESPN_LEAGUES: [
+        { sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" },
+        { sportCat: "soccer", sport: "soccer", league: "uefa.champions", label: "UCL" },
+        { sportCat: "esports", sport: "esports", league: "lol", label: "Esports" }
+      ],
+      ESPN_SCOREBOARD_LIMIT: 50,
+      dedupeGamesList: DFmod.dedupeGamesList,
+      fetchEspnCoreCalendar: async () => [],
+      fetchEspnScoreboardWithFallback: async (cfg) => { fallbackCfgs.push(cfg.league); return { events: [] }; },
+      fetchJsonWithTimeout: async (url) => { urls.push(String(url)); return { events: [] }; },
+      isGameConcluded: () => false,
+      logTerminal: () => {},
+      mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      parseEspnGolfTournaments: () => [],
+      parseEspnScoreboard: () => [],
+      providersStore: { setProviderSyncEntry: () => {} },
+      recordClientOddsSnapshots: () => {}, renderAll: () => {}, renderProviderSyncBadge: () => {},
+      seedRatingsFromGames: () => {}, scoresStore: store, setSyncStatus: () => {}, setTerminalProgress: () => {},
+      settingsStore: {
+        getDataSettings: () => ({ enableEspnSite: true, enableEspnCore: false, maxConcurrency: 2, requestTimeoutMs: 1000, upcomingDays: 1, espnLookbackDays: 1 }),
+        getSportCat: () => "all"
+      },
+      yyyymmddOffset: (d) => (d >= 0 ? `D${d}` : `M${Math.abs(d)}`)
+    });
+    await tools.fetchFullScoreboards();
+    await tools.fetchOddsScoreboards();
+    assert.ok(fallbackCfgs.includes("nba") && fallbackCfgs.includes("uefa.champions"));
+    assert.equal(fallbackCfgs.includes("lol"), false, "esports fallback scoreboard must not be requested");
+    assert.equal(urls.some(u => /esports|\/lol\//.test(u)), false, `esports scoreboard must be skipped; got ${urls.join(", ")}`);
+    assert.equal(urls.some(u => /dates=[^&]*-[^&]*/.test(u) && u.includes("uefa.champions")), false, "UEFA date-range scoreboard must not be requested");
+    assert.ok(urls.some(u => /uefa\.champions\/scoreboard\?dates=D0&/.test(u)), "single-day UEFA scoreboard must still be requested");
+  });
+
+  it("skips dead ESPN feeds and caches propBets 404 misses", async () => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.includes("/propBets")) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}), text: async () => "" };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ items: [], events: [] }), text: async () => "{}" };
+    };
+    const { EHO } = loadEngineWithFetch(fetchImpl);
+    const golf = { sport: "golf", league: "pga", label: "PGA", sportCat: "golf" };
+    const lol = { sport: "esports", league: "lol", label: "Esports", sportCat: "esports" };
+    assert.equal((await EHO.fetchEspnProviders("golf", golf)).length, 0);
+    assert.equal((await EHO.fetchEspnProviders("esports", lol)).length, 0);
+    assert.equal((await EHO.fetchEspnFutures("esports", lol)).length, 0);
+    assert.equal((await EHO.fetchEspnEventOdds({ id: "1", sport: "esports" }, { sport: "esports", league: "lol" })).length, 0);
+    assert.equal(await EHO.fetchEspnScoreboardWithFallback(lol), null);
+    assert.equal(await EHO.fetchEspnGameSummaryWithFallback(
+      { id: "1", sport: "tennis", espnSport: "tennis", espnLeague: "atp" },
+      { sport: "tennis", league: "atp" }
+    ), null);
+    assert.equal(calls.length, 0, `dead feeds must not call fetch; got ${calls.join(", ")}`);
+
+    const cfb = { sport: "football", league: "college-football", label: "CFB", sportCat: "football" };
+    const cbb = { sport: "basketball", league: "mens-college-basketball", label: "CBB", sportCat: "basketball" };
+    assert.equal((await EHO.fetchEspnPropBets({ id: "g1", espnEventId: "g1", sport: "football" }, cfb)).length, 0);
+    assert.equal((await EHO.fetchEspnPropBets({ id: "g2", espnEventId: "g2", sport: "basketball" }, cbb)).length, 0);
+    assert.equal(calls.length, 0, "college propBets must not call fetch");
+
+    const nba = { sport: "basketball", league: "nba", label: "NBA", sportCat: "basketball" };
+    const game = { id: "401999001", espnEventId: "401999001", espnCompId: "401999001", sport: "basketball", home: "BOS", away: "LAL" };
+    assert.equal((await EHO.fetchEspnPropBets(game, nba, ["100"])).length, 0);
+    assert.equal(calls.filter(u => u.includes("/propBets")).length, 1);
+    assert.equal((await EHO.fetchEspnPropBets(game, nba, ["100"])).length, 0);
+    assert.equal(calls.filter(u => u.includes("/propBets")).length, 1, "cached 404 miss must not request propBets again");
+
+    calls.length = 0;
+    const tennis = { sport: "tennis", league: "atp", label: "ATP", sportCat: "tennis" };
+    assert.equal(await EHO.fetchEspnScoreboardWithFallback(tennis), null);
+    assert.equal(calls.length, 1, `tennis should only try site scoreboard; got ${calls.join(", ")}`);
+    assert.ok(calls[0].includes("site.api.espn.com") && calls[0].includes("/tennis/atp/scoreboard"));
+
+    calls.length = 0;
+    assert.equal((await EHO.fetchEspnLeagueStatistics({ sport: "basketball", league: "womens-college-basketball" }, null, 1000, { result: true })).data.length, 0);
+    assert.equal((await EHO.fetchEspnLeagueStatistics({ sport: "baseball", league: "mlb" }, null, 1000, { result: true })).data.length, 0);
+    assert.equal(calls.length, 0, "known-404 league statistics must not call fetch");
+    await EHO.fetchEspnLeagueStatistics({ sport: "basketball", league: "nba" }, null, 1000, { result: true });
+    assert.ok(calls.some(u => u.includes("/basketball/nba/statistics")), "supported league statistics must still fetch");
+  });
+
+  it("live scoreboard refresh skips esports feeds", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const { sandbox } = loadAppUi();
+    const urls = [];
+    const store = { scores: [], getScores() { return this.scores; }, setScores(next) { this.scores = next; } };
+    const live = sandbox.window.AppUiLive.createLiveTools({
+      ALL_ESPN_LEAGUES: [
+        { sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" },
+        { sportCat: "esports", sport: "esports", league: "lol", label: "Esports" }
+      ],
+      ESPN_SCOREBOARD_LIMIT: 50, autoGradeBetLedger: () => {},
+      fetchJsonWithTimeout: async (url) => { urls.push(String(url)); return {}; },
+      getActiveOddsModalGameId: () => null, getIsRefreshing: () => false, isGameLive: () => false,
+      logTerminal: () => {}, mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      openOddsModalForGameId: () => {}, parseEspnScoreboard: () => [],
+      recordClientOddsSnapshots: () => {}, renderLiveScoresTab: () => {}, scoresStore: store,
+      state: { dataSettings: {}, liveLastUpdated: 0 },
+      evaluateAllMatchups: () => [], evaluateAllMatchupsAsync: async () => []
+    });
+    await live.refreshLiveScoresFromEspn({ silent: true });
+    assert.ok(urls.some(u => u.includes("/basketball/nba/scoreboard")));
+    assert.equal(urls.some(u => /esports|\/lol\//.test(u)), false, `live refresh must skip esports; got ${urls.join(", ")}`);
+  });
+
+  it("skips browser-CORS blocked BetBetter feeds unless a proxy is set", async () => {
+    const logs = [];
+    const calls = [];
+    const state = {
+      scores: [], props: [], betBetterProps: [], providers: [], futures: [], pregameSnapshots: {},
+      settings: {}, dataSettings: { enableBetBetter: true }, filters: {}, betBetterFeeds: {}, betLedger: [],
+      sportCat: "all", providerSync: {}, betBetterRankings: [], betBetterPredictions: [], standings: [],
+      teamHistory: {}, leagueStats: {}, oddsHistory: [], marketSteamHistory: {}
+    };
+    const fetchMock = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (/\/(best-bets|prop-bets|picks)|predicted-scores/.test(u)) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ items: [] }), text: async () => "[]" };
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}), text: async () => "" };
+    };
+    const makeSandbox = (withDocument) => {
+      const sb = {
+        console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON, Promise, Error, TypeError,
+        isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout, AbortController, URL, fetch: fetchMock
+      };
+      if (withDocument) sb.document = {};
+      sb.window = sb;
+      sb.globalThis = sb;
+      vm.createContext(sb);
+      vm.runInContext(fs.readFileSync(path.join(root, "data-feeds.js"), "utf8"), sb);
+      const api = sb.window.DataFeeds;
+      api.configure({
+        getState: () => state,
+        log: (tag, msg, level) => logs.push({ tag, msg, level }),
+        renderProviderSyncBadge: () => {},
+        BETBETTER_LEAGUES: [
+          { sportCat: "basketball", league: "NBA", label: "NBA", path: "nba" },
+          { sportCat: "tennis", league: "ATP", label: "ATP", path: "tennis/atp" },
+          { sportCat: "tennis", league: "WTA", label: "WTA", path: "tennis/wta" },
+          { sportCat: "soccer", league: "World Cup", label: "WORLD CUP", path: "soccer/world-cup" }
+        ],
+        BETBETTER_SPORTS: [
+          { sportCat: "basketball", label: "NBA", path: "nba" },
+          { sportCat: "tennis", label: "ATP", path: "tennis/atp" }
+        ],
+        getEHO: () => ({
+          isValidHttpUrl: (u) => /^https?:\/\//.test(String(u)),
+          mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+          fetchJsonWithTimeout: async (url) => {
+            const res = await fetchMock(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return await res.json();
+          }
+        }),
+        getQE: () => ({
+          clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v))),
+          clampProb: (v) => Math.min(1, Math.max(0, Number(v))),
+          canonicalTeamKey: (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""),
+          canonicalPlayerKey: (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""),
+          normalizePlayerStatKey: (m) => String(m || "").toLowerCase(),
+          getStatDispersionCV: () => 0.25,
+          parseAmericanOdds: () => null,
+          probToAmerican: () => 0,
+          noVigTwoWay: () => ({ p1: 0.5, p2: 0.5 }),
+          impliedProb: () => 0.5,
+          ratingStore: { betBetterSrs: new Map() }
+        })
+      });
+      return api;
+    };
+    const browserApi = makeSandbox(true);
+    await browserApi.fetchBetBetterFeeds({ log: true, evaluate: false });
+    assert.ok(calls.some(u => u.includes("/nba/best-bets")));
+    assert.ok(calls.some(u => u.includes("predicted-scores/nba")));
+    assert.equal(calls.some(u => /(tennis\/atp|tennis\/wta|soccer\/world-cup)\/(best-bets|prop-bets|picks)/.test(u)), false, `dead browser league paths must be skipped; got ${calls.join(", ")}`);
+    assert.equal(calls.some(u => u.includes("/power-rankings/")), false, "browser power-rankings CSV must be skipped without a proxy");
+    assert.ok(logs.some(l => l.tag === "WARN" && /BetBetter skipped browser-blocked feeds/.test(l.msg)), "skipped feeds must be reported");
+    assert.ok(logs.some(l => /BetBetter sync:/.test(l.msg)));
+    calls.length = 0;
+    const nodeApi = makeSandbox(false);
+    await nodeApi.fetchBetBetterFeeds({ log: true, evaluate: false });
+    assert.ok(calls.some(u => u.includes("/tennis/atp/best-bets")));
+    assert.ok(calls.some(u => u.includes("/power-rankings/nba")));
+  });
 });

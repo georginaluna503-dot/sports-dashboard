@@ -460,6 +460,8 @@
     return out;
   }
 
+  const BETBETTER_BROWSER_BLOCKED_LEAGUE_PATHS = Object.freeze(["tennis/atp", "tennis/wta", "soccer/world-cup"]);
+
   async function fetchBetBetterFeeds({ log = true, evaluate = true } = {}) {
     if (!state.dataSettings.enableBetBetter) {
       setProviderSyncEntry("betbetter", { status: "idle", detail: "Disabled" });
@@ -471,10 +473,21 @@
     const bbTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings.requestTimeoutMs) || 6500));
     setProviderSyncEntry("betbetter", { status: "syncing", detail: "Fetching..." });
     renderProviderSyncBadge();
+    const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
+    // In a browser with no CORS proxy, BetBetter power-ranking CSV files and
+    // dead league paths fail CORS/404. Skip them and log one honest warning.
+    const browserNoCors = typeof window !== "undefined" && typeof document !== "undefined" && !hasProxy;
     const allBbLeagues = getBetBetterLeagues();
     const allBbSports = getBetBetterSports();
-    const targetLeagues = state.sportCat === "all" ? allBbLeagues : allBbLeagues.filter(l => l.sportCat === state.sportCat);
+    const scopedLeagues = state.sportCat === "all" ? allBbLeagues : allBbLeagues.filter(l => l.sportCat === state.sportCat);
+    const targetLeagues = scopedLeagues.filter(l => !(browserNoCors && BETBETTER_BROWSER_BLOCKED_LEAGUE_PATHS.includes(l.path)));
     const targetSports = state.sportCat === "all" ? allBbSports : allBbSports.filter(s => s.sportCat === state.sportCat);
+    const skippedBrowserFeeds = [];
+    if (browserNoCors) {
+      const skippedPaths = scopedLeagues.filter(l => BETBETTER_BROWSER_BLOCKED_LEAGUE_PATHS.includes(l.path)).map(l => l.path);
+      if (skippedPaths.length) skippedBrowserFeeds.push(`league paths ${skippedPaths.join(", ")}`);
+      if (targetSports.length) skippedBrowserFeeds.push("power-rankings CSV");
+    }
 
     const bbProps = [];
     const bbRankings = [];
@@ -482,7 +495,6 @@
     let okHits = 0;
     let netFails = 0;
     let corsAborted = false;
-    const hasProxy = Boolean(String(state.dataSettings?.corsProxyUrl || "").trim());
 
     await mapWithConcurrency(targetLeagues, bbConc, async (cfg) => {
       if (corsAborted) return;
@@ -543,7 +555,7 @@
       try {
         const [predRes, srsCsv] = await Promise.all([
           fetchJsonWithTimeout(`${bbBase}/predicted-scores/${cfg.path}?format=json&v=3.6`, bbTimeout).catch(() => null),
-          fetchTextWithTimeout(`${bbBase}/power-rankings/${cfg.path}?format=csv&v=3.6`, bbTimeout).catch(() => null)
+          browserNoCors ? Promise.resolve(null) : fetchTextWithTimeout(`${bbBase}/power-rankings/${cfg.path}?format=csv&v=3.6`, bbTimeout).catch(() => null)
         ]);
         let predArr = predRes ? extractBetBetterArray(predRes) : [];
         if (predRes) okHits++;
@@ -626,7 +638,7 @@
       state.betBetterPredictions = Array.from(seenPred.values());
     }
 
-    const totalBbTargets = Math.max(1, targetLeagues.length * 2 + targetSports.length * 2);
+    const totalBbTargets = Math.max(1, targetLeagues.length * 2 + targetSports.length * (browserNoCors ? 1 : 2));
     const bbPct = Math.min(100, Math.round((okHits / totalBbTargets) * 100));
     const totalBbPropsCount = (state.betBetterProps || []).length;
     setProviderSyncEntry("betbetter", okHits > 0
@@ -634,6 +646,9 @@
       : (totalBbPropsCount > 0
         ? { status: "ok", detail: `Imported (${totalBbPropsCount}P · ESPN Fallback)` }
         : { status: "warn", detail: "0% (ESPN Fallback)" }));
+    if (log && skippedBrowserFeeds.length) {
+      logTerminal("WARN", `BetBetter skipped browser-blocked feeds (${skippedBrowserFeeds.join("; ")}); set a CORS Proxy URL for full data.`, "warn");
+    }
     if (log) logTerminal(okHits > 0 ? "RES" : "WARN", `BetBetter sync: ${okHits} feeds, ${bbRankings.length} SRS teams, ${bbProps.length} props, ${bbPreds.length} predictions.`, okHits > 0 ? "ok" : "warn");
     renderProviderSyncBadge();
     return { okHits, srsCount: bbRankings.length, propsCount: bbProps.length, predsCount: bbPreds.length };
