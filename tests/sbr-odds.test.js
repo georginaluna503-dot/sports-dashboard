@@ -565,12 +565,17 @@ test("odds sync merges SBR rows when enableSbr is on", async () => {
   }
 });
 
-test("odds sync skips propBets unless event odds providers link propBets", async () => {
+test("odds sync sends propBets only to providers that link propBets", async () => {
   const propCalls = [];
   let hasLink = false;
   const ctx = {
     SPORT_CONFIG: {},
-    fetchEspnEventOdds: async () => [{ providerId: "100", providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -4, overUnder: 223.5, hasPropBets: hasLink }],
+    fetchEspnEventOdds: async () => hasLink
+      ? [
+          { providerId: "100", providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -4, overUnder: 223.5, hasPropBets: false },
+          { providerId: "58", providerName: "ESPN BET", homeMl: -145, awayMl: 125, spread: -4, overUnder: 224, hasPropBets: true }
+        ]
+      : [{ providerId: "100", providerName: "DraftKings", homeMl: -150, awayMl: 130, spread: -4, overUnder: 223.5, hasPropBets: false }],
     fetchEspnPropBets: async (_g, _cfg, pids) => { propCalls.push(pids); return []; },
     fetchEspnGameSummaryWithFallback: async () => ({}),
     fetchJsonWithTimeout: async () => ({}),
@@ -591,7 +596,7 @@ test("odds sync skips propBets unless event odds providers link propBets", async
   assert.equal(propCalls.length, 0, "providers without a propBets link must not trigger propBets fetch");
   hasLink = true;
   await tools.enrichGamesWithOddsAndProps([gameFixture()], 1000, 2);
-  assert.deepEqual(propCalls, [["100"]]);
+  assert.deepEqual(propCalls, [["58"]], "only providers with a propBets link should be fetched");
 });
 
 test("odds sync preserves cached markets when the primary book omits spread or total", async () => {

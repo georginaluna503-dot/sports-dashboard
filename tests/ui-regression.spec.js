@@ -5,6 +5,11 @@ test.describe("Dashboard End-to-End Regression", () => {
   test("loads without console errors, sorts chronologically, and exposes info buttons", async ({ page }) => {
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
+    await page.route("**/*", route => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.hostname === "127.0.0.1" || reqUrl.hostname === "localhost") return route.continue();
+      return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    });
 
     await page.goto("/");
     await expect(page.locator("#marketsThead th")).toHaveCount(8);
@@ -79,6 +84,10 @@ test.describe("Dashboard End-to-End Regression", () => {
         })
       });
     });
+    const emptyRoute = route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    await page.route("**/sports.core.api.espn.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], count: 0, pageIndex: 1, pageSize: 100, pageCount: 0 }) }));
+    await page.route("**/site.web.api.espn.com/**", emptyRoute);
+    await page.route("**/betbetter.world/**", emptyRoute);
 
     await page.goto("/");
 
@@ -105,7 +114,7 @@ test.describe("Dashboard End-to-End Regression", () => {
         overUnder: 225.5,
         weather: { isIndoor: true }
       }];
-      st.rawProps = [{
+      st.props = [{
         id: "e2e_p1",
         gameId: "e2e_g1",
         sport: "basketball",
@@ -151,5 +160,151 @@ test.describe("Dashboard End-to-End Regression", () => {
     await expect(page.locator("#sortProps")).toHaveValue("EV_DESC");
 
     expect(errors).toEqual([]);
+  });
+
+  test("loads ESPN player props in the Props tab without propBets 404s for unlinked games", async ({ page }) => {
+    const pageErrors = [];
+    const consoleErrors = [];
+    const propBetsRequests = [];
+    const propBetsResponses = [];
+    const eventOddsResponses = [];
+    page.on("pageerror", err => pageErrors.push(err.message));
+    page.on("console", msg => { if (msg.type() === "error") consoleErrors.push(msg.text()); });
+    page.on("response", res => {
+      if (res.url().includes("/propBets")) propBetsResponses.push({ url: res.url(), status: res.status() });
+      const oddsMatch = res.url().match(/\/events\/(\d+)\/competitions\/\d+\/odds(?:\?|$)/);
+      if (oddsMatch) eventOddsResponses.push({ eventId: oddsMatch[1], status: res.status() });
+    });
+
+    const kickoff = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const makeEvent = (id, away, home, awayAbbr, homeAbbr) => ({
+      id,
+      date: kickoff,
+      shortName: `${awayAbbr} @ ${homeAbbr}`,
+      competitions: [{
+        id,
+        date: kickoff,
+        status: { type: { state: "pre", completed: false, shortDetail: "7:00 PM EST", description: "Scheduled", detail: "7:00 PM EST" } },
+        venue: { fullName: "Test Arena", indoor: true },
+        competitors: [
+          { homeAway: "home", team: { id: "2", abbreviation: homeAbbr, displayName: home }, records: [{ summary: "20-5" }] },
+          { homeAway: "away", team: { id: "13", abbreviation: awayAbbr, displayName: away }, records: [{ summary: "14-11" }] }
+        ],
+        odds: [{ details: `${homeAbbr} -4.5`, overUnder: 225.5, homeTeamOdds: { moneyLine: -180, spreadOdds: -110 }, awayTeamOdds: { moneyLine: 150, spreadOdds: -110 } }]
+      }]
+    });
+    const linkedEventId = "401910133";
+    const unlinkedEventId = "401910144";
+    const scoreboard = {
+      leagues: [],
+      events: [
+        makeEvent(linkedEventId, "Los Angeles Lakers", "Boston Celtics", "LAL", "BOS"),
+        makeEvent(unlinkedEventId, "New York Knicks", "Philadelphia 76ers", "NYK", "PHI")
+      ]
+    };
+    const oddsBody = (withLink) => ({
+      count: 1,
+      pageIndex: 1,
+      pageSize: 100,
+      pageCount: 1,
+      items: [{
+        provider: { id: "100", name: "DraftKings" },
+        details: "BOS -4.5",
+        overUnder: 225.5,
+        spread: 4.5,
+        homeTeamOdds: { moneyLine: -180, spreadOdds: -110, favorite: true },
+        awayTeamOdds: { moneyLine: 150, spreadOdds: -110, favorite: false },
+        overOdds: -110,
+        underOdds: -110,
+        ...(withLink ? { propBets: { $ref: `http://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/${linkedEventId}/competitions/${linkedEventId}/odds/100/propBets?lang=en&region=us` } } : {})
+      }]
+    });
+    const propBetsBody = {
+      count: 2,
+      pageIndex: 1,
+      pageSize: 1000,
+      pageCount: 1,
+      items: [
+        {
+          id: "e2e-prop-1",
+          athlete: { id: "1234", displayName: "Jayson Tatum", team: { displayName: "Boston Celtics" } },
+          propType: "Total Points",
+          currentTarget: { value: 27.5, displayValue: "27.5" },
+          odds: { over: -115, under: -105 }
+        },
+        {
+          id: "e2e-prop-2",
+          athlete: { id: "1235", displayName: "Jaylen Brown", team: { displayName: "Boston Celtics" } },
+          propType: "Total Rebounds",
+          currentTarget: { value: 7.5, displayValue: "7.5" },
+          odds: { over: -110, under: -110 }
+        }
+      ]
+    };
+
+    const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/*", async route => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.hostname === "127.0.0.1" || reqUrl.hostname === "localhost") return route.continue();
+      if (reqUrl.hostname === "site.api.espn.com") {
+        if (reqUrl.pathname.endsWith("/scoreboard")) {
+          return json(route, reqUrl.pathname.includes("/basketball/nba/") ? scoreboard : { leagues: [], events: [] });
+        }
+        return json(route, {});
+      }
+      if (reqUrl.hostname === "sports.core.api.espn.com") {
+        if (reqUrl.pathname.endsWith("/propBets")) {
+          propBetsRequests.push(route.request().url());
+          const eventId = (reqUrl.pathname.match(/\/events\/(\d+)\//) || [])[1];
+          if (eventId === linkedEventId) return json(route, propBetsBody);
+          return json(route, { error: "not found" }, 404);
+        }
+        const oddsMatch = reqUrl.pathname.match(/\/events\/(\d+)\/competitions\/\d+\/odds$/);
+        if (oddsMatch) return json(route, oddsBody(oddsMatch[1] === linkedEventId));
+        return json(route, { items: [], count: 0, pageIndex: 1, pageSize: 100, pageCount: 0 });
+      }
+      return json(route, {});
+    });
+
+    await page.goto("/");
+    await page.waitForFunction(() => {
+      const st = window.__QUANT_STATE__;
+      return Boolean(st && Array.isArray(st.props) && st.props.some(p => String(p.gameId) === "401910133"));
+    }, null, { timeout: 20000 });
+    await page.waitForFunction(() => Boolean(window.__QUANT_STATE__ && window.__QUANT_STATE__.isRefreshing === false), null, { timeout: 20000 });
+
+    await page.click('[data-tab="props"]');
+    await page.fill("#searchProps", "LAL @ BOS");
+    await expect(page.locator("#propsCountBadge")).toHaveText("2 props");
+    const rows = page.locator("#propsTableBody tr.prop-row");
+    await expect(rows).toHaveCount(2);
+    const tatumRow = rows.filter({ hasText: "Jayson Tatum" });
+    const brownRow = rows.filter({ hasText: "Jaylen Brown" });
+    await expect(tatumRow).toHaveCount(1);
+    await expect(tatumRow).toContainText("LAL @ BOS");
+    await expect(tatumRow).toContainText("DraftKings");
+    await expect(tatumRow).toContainText("Total Points");
+    await expect(brownRow).toHaveCount(1);
+    await expect(brownRow).toContainText("Total Rebounds");
+
+    const linkedOdds = eventOddsResponses.filter(r => r.eventId === linkedEventId);
+    const unlinkedOdds = eventOddsResponses.filter(r => r.eventId === unlinkedEventId);
+    expect(linkedOdds.length).toBeGreaterThan(0);
+    expect(unlinkedOdds.length).toBeGreaterThan(0);
+    expect([...linkedOdds, ...unlinkedOdds].every(r => r.status === 200)).toBe(true);
+    const unlinkedBooks = await page.evaluate(() => {
+      const game = (window.__QUANT_STATE__.scores || []).find(g => g.id === "401910144");
+      return game && Array.isArray(game.allOdds) ? game.allOdds.map(b => ({ providerId: b.providerId, providerName: b.providerName })) : null;
+    });
+    expect(unlinkedBooks).not.toBeNull();
+    expect(unlinkedBooks.some(b => b.providerId === "100" && b.providerName === "DraftKings")).toBe(true);
+
+    expect(propBetsRequests.length).toBeGreaterThan(0);
+    expect(propBetsRequests.every(url => url.includes(`/events/${linkedEventId}/`))).toBe(true);
+    expect(propBetsResponses.length).toBeGreaterThan(0);
+    expect(propBetsResponses.every(r => r.status === 200)).toBe(true);
+    expect(propBetsResponses.some(r => r.url.includes(`/events/${unlinkedEventId}/`))).toBe(false);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 });
