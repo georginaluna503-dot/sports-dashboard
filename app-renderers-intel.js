@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * app-renderers-intel.js — Intelligence Tab Renderers (UMD)
  *
@@ -13,7 +14,7 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./renderer-core.js"));
   else root.AppRenderersIntel = factory(root.RendererCore);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core) {
   "use strict";
   const { getState, getQE, escapeHtml } = core || {};
   const g = (name) => {

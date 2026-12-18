@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * pick-attribution.js — "Why This Pick" Explanations (UMD)
  *
@@ -10,7 +11,7 @@
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./uncertainty.js"), require("./stats-utils.js"));
   else root.PickAttribution = factory(root.Uncertainty, root.StatsUtils);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(U, _SU) {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(U, _SU) {
   "use strict";
   if (!_SU || typeof _SU.finite !== "function") throw new Error("pick-attribution.js requires stats-utils.js");
 

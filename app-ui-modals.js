@@ -1,3 +1,4 @@
+// @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * app-ui-modals.js — Odds, Prop & PrizePicks Modal Views (UMD)
  *
@@ -10,7 +11,7 @@
   } else {
     root.AppUiModals = factory();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+})(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
 
   function createModalTools(ctx) {
