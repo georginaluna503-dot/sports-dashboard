@@ -53,7 +53,7 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
         }
       },
       getClientClvSummary: () => ({ totalGames: 0 }),
-      getRequestLimiterStats: () => ({ limit: 4, peak: 3, maxQueue: 2, requests: 17 }),
+      getRequestLimiterStats: () => { events.push("limiter-stats"); return { limit: 4, peak: 3, maxQueue: 2, requests: 17 }; },
       hydrateSummaryMetrics: async () => events.push("hydrate"),
       hydrateTools: {},
       logTerminal: (tag, msg) => { terminalLogs.push({ tag, msg }); if (tag === "PERF") events.push("perf"); },
@@ -122,7 +122,8 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     assert.ok(events.indexOf("hydrate") > events.indexOf("feeds-end"), "summary hydration must wait for supplemental feeds");
     assert.ok(events.indexOf("setProps") > events.indexOf("hydrate"), "props merge must happen after both network stages");
     assert.ok(events.indexOf("tracked") > events.indexOf("setProps"), "tracked player sync must use merged props");
-    assert.ok(events.indexOf("evaluate") > events.indexOf("tracked"), "prop evaluation must wait for tracked player stats");
+    assert.ok(events.indexOf("limiter-stats") > events.indexOf("tracked"), "limiter stats must be sampled after tracked player fetches");
+    assert.ok(events.indexOf("evaluate") > events.indexOf("limiter-stats"), "limiter stats must be sampled before prop evaluation");
     assert.deepEqual(trackedCalls, [["fresh-g1", "pp-1", "cached-g2"]], "merged prop order must stay fresh first, then preserved rows");
     assert.deepEqual(providers.map(p => p.id), ["prov-espn"]);
     assert.deepEqual(futures.map(f => f.id), ["fut-nba"]);

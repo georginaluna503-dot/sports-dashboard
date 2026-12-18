@@ -51,11 +51,13 @@ describe("UI cleanup patch", () => {
     assert.ok(!html.includes("&times;") && !html.includes("&#9776;"), "old symbol entities must be removed");
     assert.ok(html.includes("body.light-theme .text-violet-200") && html.includes("body.light-theme .text-cyan-300") && html.includes("body.light-theme .text-lime-300"), "light theme must override violet, cyan and lime accents");
     assert.ok(html.includes("#headerActions:not(.open) > :not(#btnRefreshData)") && html.includes("aria-haspopup=\"true\""), "secondary header actions must collapse into a menu");
+    assert.ok(html.includes("#headerActions.open{position:fixed;") && html.includes("z-index:60") && html.includes("header.menu-open{backdrop-filter:none"), "mobile header menu must stay above the sticky tab dock");
     assert.ok(html.includes("canvas { max-width: 100%; }") && html.includes(".grid > * { min-width: 0; }"), "responsive chart and grid guards required");
     assert.ok(html.includes("#leaguePills{flex-wrap:nowrap;min-width:0}"), "league filters must stay on one scrollable row");
     assert.ok(html.includes('<section id="tab-golf" role="tabpanel" aria-label="Golf"'), "golf tab needs a tabpanel role");
     const mobileSrc = fs.readFileSync(path.join(root, "app-ui-mobile.js"), "utf8");
     assert.ok(!mobileSrc.includes('nav.addEventListener("keydown"'), "mobile module must not duplicate the tab keyboard handler");
+    assert.ok(mobileSrc.includes('header.classList.toggle("menu-open"'), "mobile menu must clear the header backdrop containing block");
   });
 
   it("keeps translated sport labels aligned after emoji removal", () => {

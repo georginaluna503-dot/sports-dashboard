@@ -474,6 +474,9 @@ test("odds sync merges SBR rows when enableSbr is on", async () => {
   SBR.resetSbrCaches();
   const calls = [];
   const logs = [];
+  const syncEntries = {};
+  let badgeRenders = 0;
+  let slotCalls = 0;
   const prevFetch = globalThis.fetch;
   globalThis.fetch = makeFetch(calls);
   try {
@@ -504,6 +507,9 @@ test("odds sync merges SBR rows when enableSbr is on", async () => {
       },
       aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
       recordSummaryMetrics: async () => null,
+      providersStore: { setProviderSyncEntry: (key, value) => { syncEntries[key] = value; } },
+      renderProviderSyncBadge: () => { badgeRenders += 1; },
+      runWithRequestSlot: (fn) => { slotCalls += 1; return fn(); },
       sbrOdds: SBR
     };
     const tools = createOddsSyncTools(ctx);
@@ -514,7 +520,131 @@ test("odds sync merges SBR rows when enableSbr is on", async () => {
     assert.ok(game.allOdds.some(b => b.providerName === "FanDuel"));
     assert.ok(game.allOdds.some(b => b.providerName === "Pinnacle"));
     assert.ok(logs.some(l => l.tag === "PARSE" && /SBR multi-book odds/.test(l.msg)));
+    assert.ok(slotCalls > 0, "SBR requests must use the shared request limiter slot");
+    assert.ok(syncEntries.sbrWorker && /remaining/.test(syncEntries.sbrWorker.detail), "SBR worker sync entry must report remaining requests");
+    assert.ok(syncEntries.sbrWorker.detail.includes("100,000 remaining") || /remaining/.test(syncEntries.sbrWorker.detail));
+    assert.ok(badgeRenders >= 1);
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test("odds sync preserves cached markets when the primary book omits spread or total", async () => {
+  const ctx = {
+    SPORT_CONFIG: {},
+    fetchEspnEventOdds: async () => [{ providerId: "58", providerName: "ESPN BET", homeMl: -150, awayMl: 130, spread: null, overUnder: null }],
+    fetchEspnPropBets: async () => [],
+    fetchEspnGameSummaryWithFallback: async () => ({}),
+    fetchJsonWithTimeout: async () => ({}),
+    isGameConcluded: () => false,
+    isGameLive: () => false,
+    logTerminal: () => {},
+    mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+    parseEspnBoxScoreJson: () => 0,
+    parseEspnTeamBoxStatsJson: () => 0,
+    parseEspnSummaryInjuriesAndLineups: () => ({ injCount: 0, lineupCount: 0 }),
+    settingsStore: { getDataSettings: () => ({ enableEspnCore: false, enableSbr: false }) },
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders,
+    recordSummaryMetrics: async () => null,
+    sbrOdds: SBR
+  };
+  const tools = createOddsSyncTools(ctx);
+  const game = gameFixture({ homeSpread: -4, overUnder: 223.5, homeMl: -160, awayMl: 140 });
+  await tools.enrichGamesOddsOnly([game]);
+  assert.equal(game.homeMl, -150);
+  assert.equal(game.awayMl, 130);
+  assert.equal(game.homeSpread, -4, "missing primary spread must not overwrite cached spread");
+  assert.equal(game.overUnder, 223.5, "missing primary total must not overwrite cached total");
+});
+
+test("enrichGamesWithSbrOdds skips spread/total options for matched events without lines", async () => {
+  SBR.resetSbrCaches();
+  const calls = [];
+  const game1 = gameFixture();
+  const game2 = gameFixture({
+    id: "g2", home: "NYK", homeFull: "New York Knicks", away: "MIA", awayFull: "Miami Heat",
+    startTimestamp: KICKOFF + 3600 * 1000
+  });
+  const eventsByLid = {
+    5: [
+      { eid: 9001, dt: KICKOFF, lid: 5, league: { nam: "NBA" } },
+      { eid: 9002, dt: KICKOFF + 3600 * 1000, lid: 5, league: { nam: "NBA" } }
+    ]
+  };
+  const optionsByEid = {
+    9001: [{ boid: 101, nam: HOME, partid: 1 }, { boid: 102, nam: AWAY, partid: 2 }],
+    9002: [{ boid: 101, nam: "New York Knicks", partid: 1 }, { boid: 102, nam: "Miami Heat", partid: 2 }]
+  };
+  const baseFetch = makeFetch(calls, { eventsByLid, optionsByEid });
+  let active = 0, maxActive = 0;
+  const fetchImpl = async (url, init) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return await baseFetch(url, init);
+    } finally { active -= 1; }
+  };
+  const stats = await SBR.enrichGamesWithSbrOdds([game1, game2], {
+    enableSbr: true,
+    sbrEndpoint: "https://sbr.example/graphql",
+    requestTimeoutMs: 2000
+  }, {
+    fetch: fetchImpl,
+    aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+  });
+  assert.equal(stats.ok, true);
+  assert.equal(stats.matched, 2);
+  assert.equal(stats.updated, 1);
+  assert.equal(game2.allOdds.length, 1, "matched event with no lines keeps ESPN odds only");
+  assert.ok(calls.some(c => /eid: 9002, mtid: 83\)/.test(c.body.query)), "team matching still needs moneyline options");
+  assert.ok(!calls.some(c => /eid: 9002, mtid: 401\)|eid: 9002, mtid: 402\)/.test(c.body.query)), "events without current lines must not fetch spread/total options");
+  assert.ok(calls.some(c => /eid: 9001, mtid: 401\)/.test(c.body.query)) && calls.some(c => /eid: 9001, mtid: 402\)/.test(c.body.query)));
+  assert.ok(maxActive >= 2 && maxActive <= 4, `SBR option requests must run in bounded parallel, peak=${maxActive}`);
+});
+
+test("worker usage counts proxy calls, shows remaining quota, and resets on a new UTC day", async () => {
+  SBR.resetSbrCaches();
+  SBR.resetWorkerUsage();
+  const store = new Map();
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(String(k)) ? store.get(String(k)) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: (k) => { store.delete(String(k)); }
+  };
+  try {
+    const fresh = SBR.getWorkerUsage();
+    assert.equal(fresh.used, 0);
+    assert.equal(fresh.limit, SBR.WORKER_DAILY_LIMIT);
+    assert.equal(fresh.remaining, SBR.WORKER_DAILY_LIMIT);
+    const calls = [];
+    const game = gameFixture();
+    const stats = await SBR.enrichGamesWithSbrOdds([game], {
+      enableSbr: true,
+      sbrEndpoint: "https://sbr.example/graphql",
+      sbrProxyUrl: "https://sbr-proxy.example.workers.dev/",
+      requestTimeoutMs: 2000
+    }, {
+      fetch: makeFetch(calls),
+      aggregateMultiBookProviders: EHO.aggregateMultiBookProviders
+    });
+    assert.equal(stats.ok, true);
+    assert.equal(stats.workerRequests, calls.length);
+    assert.equal(stats.workerLimit, SBR.WORKER_DAILY_LIMIT);
+    assert.equal(stats.workerRemaining, SBR.WORKER_DAILY_LIMIT - calls.length);
+    const used = SBR.getWorkerUsage();
+    assert.equal(used.used, calls.length);
+    assert.equal(used.remaining, SBR.WORKER_DAILY_LIMIT - calls.length);
+    assert.ok(calls.every(c => c.body.timeoutMs === 2000), "worker body carries the client timeout budget");
+    const tomorrow = SBR.getWorkerUsage(Date.now() + 86400000);
+    assert.equal(tomorrow.used, 0, "a new UTC day resets used count");
+    assert.equal(tomorrow.remaining, SBR.WORKER_DAILY_LIMIT);
+    const bumped = SBR.recordWorkerUsage(3);
+    assert.equal(bumped.used, calls.length + 3);
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+    SBR.resetWorkerUsage();
   }
 });

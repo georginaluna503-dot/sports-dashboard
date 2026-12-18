@@ -147,7 +147,8 @@
         espnSite: { status: "idle", detail: "Idle" },
         espnCore: { status: "idle", detail: "Idle" },
         espnStats: { status: "idle", detail: "Idle" },
-        betbetter: { status: "idle", detail: "Idle" }
+        betbetter: { status: "idle", detail: "Idle" },
+        sbrWorker: { status: "idle", detail: "100,000 remaining" }
       },
       betBetterRankings: [],
       betBetterPredictions: [],

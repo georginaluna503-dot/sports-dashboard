@@ -44,12 +44,67 @@
   const SPORT_LEAGUE_IDS = Object.freeze({ NBA: 5, NFL: 16, MLB: 3, NHL: 7 });
   const OPTIONS_TTL_MS = 15 * 60 * 1000;
   const CATALOG_TTL_MS = 60 * 60 * 1000;
+  const WORKER_DAILY_LIMIT = 100000;
+  const WORKER_USAGE_KEY = "apexquant_sbr_worker_usage_v1";
   const catalogCache = new Map();
   const optionsCache = new Map();
 
   function resetSbrCaches() {
     catalogCache.clear();
     optionsCache.clear();
+  }
+
+  function utcDayKey(nowMs = Date.now()) {
+    const n = Number(nowMs);
+    const d = new Date(Number.isFinite(n) ? n : Date.now());
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+
+  function getWorkerUsage(nowMs = Date.now(), limit = WORKER_DAILY_LIMIT) {
+    const day = utcDayKey(nowMs);
+    const reqLimit = Number(limit);
+    const dailyLimit = Number.isFinite(reqLimit) && reqLimit > 0 ? Math.floor(reqLimit) : WORKER_DAILY_LIMIT;
+    let stored = null;
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(WORKER_USAGE_KEY) : null;
+      stored = raw ? JSON.parse(raw) : null;
+    } catch (_) { stored = null; }
+    const sameDay = Boolean(stored && stored.day === day);
+    const rawUsed = sameDay ? Number(stored.used) : 0;
+    const used = Number.isFinite(rawUsed) ? Math.max(0, Math.floor(rawUsed)) : 0;
+    return { day, used, limit: dailyLimit, remaining: Math.max(0, dailyLimit - used), updatedAt: sameDay ? Number(stored.updatedAt) || 0 : 0 };
+  }
+
+  function recordWorkerUsage(count = 1, nowMs = Date.now()) {
+    const cur = getWorkerUsage(nowMs);
+    const inc = Math.max(0, Math.floor(Number(count) || 0));
+    const next = { day: cur.day, used: cur.used + inc, updatedAt: nowMs };
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem(WORKER_USAGE_KEY, JSON.stringify(next));
+    } catch (_) {}
+    return { ...next, limit: cur.limit, remaining: Math.max(0, cur.limit - next.used) };
+  }
+
+  function resetWorkerUsage() {
+    try {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(WORKER_USAGE_KEY);
+    } catch (_) {}
+  }
+
+  async function runBounded(items, limit, worker) {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return [];
+    const out = new Array(list.length);
+    let next = 0;
+    const size = Math.max(1, Math.min(list.length, Math.floor(Number(limit) || 1)));
+    const runners = Array.from({ length: size }, async () => {
+      while (next < list.length) {
+        const i = next++;
+        out[i] = await worker(list[i], i);
+      }
+    });
+    await Promise.all(runners);
+    return out;
   }
 
   function isHttpUrl(raw) {
@@ -124,29 +179,34 @@
     if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
     const timeoutMs = Number(config.timeoutMs) || 6500;
     const post = async (url, body) => {
-      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-      if (typeof options.onRequest === "function") options.onRequest(url);
-      try {
-        const res = await fetchImpl(url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-          signal: ctrl ? ctrl.signal : undefined
-        });
-        if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "?"}`);
-        const json = await res.json();
-        if (!json || typeof json !== "object") throw new Error("invalid JSON response");
-        if (Array.isArray(json.errors) && json.errors.length && (json.data === null || json.data === undefined)) {
-          throw new Error(String(json.errors[0]?.message || "GraphQL error"));
+      const send = async () => {
+        if (config.proxyUrl && url === config.proxyUrl) recordWorkerUsage(1);
+        if (typeof options.onRequest === "function") options.onRequest(url);
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        try {
+          const res = await fetchImpl(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "?"}`);
+          const json = await res.json();
+          if (!json || typeof json !== "object") throw new Error("invalid JSON response");
+          if (Array.isArray(json.errors) && json.errors.length && (json.data === null || json.data === undefined)) {
+            throw new Error(String(json.errors[0]?.message || "GraphQL error"));
+          }
+          return json;
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-        return json;
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      };
+      if (typeof options.runWithRequestSlot === "function") return options.runWithRequestSlot(send);
+      return send();
     };
     if (config.proxyUrl) {
-      const json = await post(config.proxyUrl, { query, endpoint: config.endpoint, fallbacks: FALLBACK_ENDPOINTS });
+      const json = await post(config.proxyUrl, { query, endpoint: config.endpoint, fallbacks: FALLBACK_ENDPOINTS, timeoutMs });
       return json.data && typeof json.data === "object" ? json.data : {};
     }
     const endpoints = [config.endpoint, ...FALLBACK_ENDPOINTS.filter(u => u !== config.endpoint)];
@@ -417,14 +477,22 @@
   async function enrichGamesWithSbrOdds(games, settings, helpers = {}) {
     const config = normalizeConfig(settings);
     const log = typeof helpers.log === "function" ? helpers.log : () => {};
-    const stats = { enabled: config.enabled, ok: true, requests: 0, events: 0, matched: 0, updated: 0, errors: 0 };
+    const usageBefore = getWorkerUsage();
+    const stats = { enabled: config.enabled, ok: true, requests: 0, workerRequests: 0, workerLimit: usageBefore.limit, workerRemaining: usageBefore.remaining, events: 0, matched: 0, updated: 0, errors: 0 };
     if (!config.enabled) { stats.skipped = "disabled"; return stats; }
     const list = (Array.isArray(games) ? games : []).filter(g => g && typeof g === "object" && !g.completed &&
       !(typeof helpers.isGameConcluded === "function" && helpers.isGameConcluded(g)));
     if (!list.length) { stats.skipped = "no-games"; return stats; }
     const reqOptions = {
       fetch: helpers.fetch,
-      onRequest: () => { stats.requests += 1; }
+      runWithRequestSlot: helpers.runWithRequestSlot,
+      onRequest: (url) => {
+        stats.requests += 1;
+        if (config.proxyUrl && url === config.proxyUrl) {
+          stats.workerRequests += 1;
+          stats.workerRemaining = getWorkerUsage().remaining;
+        }
+      }
     };
     try {
       const leagueMap = { ...SPORT_LEAGUE_IDS, ...(helpers.leagueIdMap || {}) };
@@ -478,13 +546,13 @@
         }
       }
       const rawEvents = [];
-      for (const query of queryWindows) {
+      await runBounded(queryWindows, 4, async (query) => {
         const eventData = await requestGraphQL(config, query, reqOptions);
         const list = Array.isArray(eventData.events)
           ? eventData.events
           : (Array.isArray(eventData.calendarEventsByEventGroup) ? eventData.calendarEventsByEventGroup : []);
         rawEvents.push(...list);
-      }
+      });
       const sbrEvents = [];
       const seenEids = new Set();
       for (const ev of rawEvents) {
@@ -536,29 +604,44 @@
       let allLines = linesData.currentLines;
       if (typeof allLines === "string") { try { allLines = JSON.parse(allLines); } catch (_) { allLines = []; } }
       const lines = (Array.isArray(allLines) ? allLines : []).filter(l => l && typeof l === "object");
-
-      for (const m of matched) {
-        for (const mtid of [m.marketIds.spread, m.marketIds.total]) {
-          try {
-            const names = await fetchEventOptions(config, m.eid, mtid, reqOptions);
-            m.optionsByMtid[mtid] = names;
-            const sideMap = {};
-            for (const [boid, name] of Object.entries(names)) {
-              const side = mtid === m.marketIds.total
-                ? classifyTotal(name)
-                : classifySelection(name, m.homeName, m.awayName);
-              if (side) sideMap[boid] = side;
-            }
-            m.sideByBoid[mtid] = sideMap;
-          } catch (_) { /* missing names only drop that market for this game */ }
+      const linesByEid = new Map();
+      for (const l of lines) {
+        const eid = toFiniteNumber(l.eid);
+        if (eid === null) continue;
+        if (!linesByEid.has(eid)) linesByEid.set(eid, []);
+        linesByEid.get(eid).push(l);
+      }
+      const activeMatched = matched.filter(m => linesByEid.has(m.eid));
+      const optionTasks = [];
+      for (const m of activeMatched) {
+        const eventLines = linesByEid.get(m.eid);
+        const needed = new Set();
+        for (const l of eventLines) {
+          const mtid = toFiniteNumber(l && l.mtid);
+          if (mtid === m.marketIds.spread || mtid === m.marketIds.total) needed.add(mtid);
+        }
+        for (const mtid of needed) {
+          if (m.optionsByMtid[mtid] || m.sideByBoid[mtid]) continue;
+          optionTasks.push({ m, mtid });
         }
       }
+      await runBounded(optionTasks, 4, async ({ m, mtid }) => {
+        try {
+          const names = await fetchEventOptions(config, m.eid, mtid, reqOptions);
+          m.optionsByMtid[mtid] = names;
+          const sideMap = {};
+          for (const [boid, name] of Object.entries(names)) {
+            const side = mtid === m.marketIds.total
+              ? classifyTotal(name)
+              : classifySelection(name, m.homeName, m.awayName);
+            if (side) sideMap[boid] = side;
+          }
+          m.sideByBoid[mtid] = sideMap;
+        } catch (_) { /* missing names only drop that market for this game */ }
+      });
 
-      for (const m of matched) {
-        const eventLines = lines.filter(l => {
-          const eid = toFiniteNumber(l.eid);
-          return eid !== null && eid === m.eid;
-        });
+      for (const m of activeMatched) {
+        const eventLines = linesByEid.get(m.eid);
         const rows = parseSbrBookRows(eventLines, {
           bookNames,
           marketIds: m.marketIds,
@@ -573,7 +656,8 @@
         }
       }
       if (stats.updated > 0) {
-        log("PARSE", `SBR multi-book odds: ${stats.matched} matched, ${stats.updated} games updated (${stats.requests} requests).`);
+        const workerNote = stats.workerRequests > 0 ? `, ${stats.workerRequests} worker (${stats.workerRemaining} remaining)` : "";
+        log("PARSE", `SBR multi-book odds: ${stats.matched} matched, ${stats.updated} games updated (${stats.requests} requests${workerNote}).`);
       }
       return stats;
     } catch (err) {
@@ -591,6 +675,12 @@
     DEFAULT_PAIDS,
     DEFAULT_BOOK_NAMES,
     EVENT_MATCH_WINDOW_MS,
+    WORKER_DAILY_LIMIT,
+    WORKER_USAGE_KEY,
+    utcDayKey,
+    getWorkerUsage,
+    recordWorkerUsage,
+    resetWorkerUsage,
     normalizeName,
     MARKET_IDS,
     LEAGUE_MARKET_IDS,

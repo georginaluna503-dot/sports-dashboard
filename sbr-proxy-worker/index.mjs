@@ -18,7 +18,9 @@ const DEFAULT_FALLBACKS = [
 ];
 const ALLOWED_HOST_SUFFIXES = [".bookmakersreview.com", ".oddstrader.com"];
 const MAX_BODY_CHARS = 64 * 1024;
-const UPSTREAM_TIMEOUT_MS = 3000;
+// Keep the whole worker call below the browser's default 6.5s request timeout.
+export const UPSTREAM_TIMEOUT_MS = 3000;
+export const WORKER_TOTAL_TIMEOUT_MS = 5000;
 const UPSTREAM_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
 const CORS_HEADERS = {
@@ -117,11 +119,12 @@ function buildEndpoints(endpointRaw, fallbacksRaw) {
  * @param {string} url
  * @param {string} query
  * @param {typeof fetch} fetchImpl
+ * @param {number} [timeoutMs]
  * @returns {Promise<{ ok: true, body: any } | { ok: false, error: string }>}
  */
-async function forwardQuery(url, query, fetchImpl) {
+async function forwardQuery(url, query, fetchImpl, timeoutMs = UPSTREAM_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs) || UPSTREAM_TIMEOUT_MS));
   try {
     const res = await fetchImpl(url, {
       method: "POST",
@@ -158,8 +161,9 @@ async function forwardQuery(url, query, fetchImpl) {
 /**
  * @param {Request} request
  * @param {typeof fetch} [fetchImpl]
+ * @param {{ totalTimeoutMs?: number }} [options]
  */
-export async function handleSbrProxy(request, fetchImpl = fetch) {
+export async function handleSbrProxy(request, fetchImpl = fetch, options = {}) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -198,9 +202,19 @@ export async function handleSbrProxy(request, fetchImpl = fetch) {
     );
   }
 
+  const requested = Number(body.timeoutMs);
+  const override = Number(options && options.totalTimeoutMs);
+  const totalTimeoutMs = Number.isFinite(override) && override > 0
+    ? override
+    : (Number.isFinite(requested) && requested > 0
+      ? Math.max(500, Math.min(WORKER_TOTAL_TIMEOUT_MS, requested - 250))
+      : WORKER_TOTAL_TIMEOUT_MS);
+  const deadline = Date.now() + totalTimeoutMs;
   const attempts = [];
   for (const endpoint of endpoints) {
-    const result = await forwardQuery(endpoint, query, fetchImpl);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    const result = await forwardQuery(endpoint, query, fetchImpl, Math.min(UPSTREAM_TIMEOUT_MS, remaining));
     if (result.ok) return jsonResponse(result.body, 200);
     attempts.push({ endpoint, error: result.error });
   }

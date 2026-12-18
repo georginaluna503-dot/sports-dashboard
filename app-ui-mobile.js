@@ -12,6 +12,7 @@
   if (menuBtn && actions) {
     const setOpen = (open) => {
       if (open) actions.classList.add("open"); else actions.classList.remove("open");
+      if (header) header.classList.toggle("menu-open", Boolean(open));
       menuBtn.setAttribute("aria-expanded", String(Boolean(open)));
     };
     menuBtn.addEventListener("click", () => setOpen(!actions.classList.contains("open")));

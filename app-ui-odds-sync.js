@@ -32,6 +32,9 @@
       settingsStore,
       aggregateMultiBookProviders,
       recordSummaryMetrics,
+      runWithRequestSlot,
+      providersStore,
+      renderProviderSyncBadge,
       sbrOdds
     } = ctx;
 
@@ -64,14 +67,14 @@
       g.allOdds = bookOdds;
       g.oddsUpdatedAt = Date.now();
       const primary = bookOdds.find(b => b.providerId === "58") || bookOdds[0];
-      g.homeSpread = primary.spread; g.overUnder = primary.overUnder;
-      g.homeMl = primary.homeMl; g.awayMl = primary.awayMl;
+      g.homeSpread = primary.spread ?? g.homeSpread ?? null; g.overUnder = primary.overUnder ?? g.overUnder ?? null;
+      g.homeMl = primary.homeMl ?? g.homeMl ?? null; g.awayMl = primary.awayMl ?? g.awayMl ?? null;
       g.openHomeMl = primary.openHomeMl ?? g.openHomeMl ?? null; g.openAwayMl = primary.openAwayMl ?? g.openAwayMl ?? null;
       g.openSpread = primary.openSpread ?? g.openSpread ?? null; g.openTotal = primary.openTotal ?? g.openTotal ?? null;
       g.closeHomeMl = primary.closeHomeMl ?? g.closeHomeMl ?? null; g.closeAwayMl = primary.closeAwayMl ?? g.closeAwayMl ?? null;
       g.closeSpread = primary.closeSpread ?? g.closeSpread ?? null; g.closeTotal = primary.closeTotal ?? g.closeTotal ?? null;
-      g.homeSpreadOdds = primary.homeSpreadOdds; g.awaySpreadOdds = primary.awaySpreadOdds;
-      g.bookName = primary.providerName;
+      g.homeSpreadOdds = primary.homeSpreadOdds ?? g.homeSpreadOdds ?? null; g.awaySpreadOdds = primary.awaySpreadOdds ?? g.awaySpreadOdds ?? null;
+      g.bookName = primary.providerName || g.bookName;
       if (typeof aggregateMultiBookProviders === "function") {
         const cons = aggregateMultiBookProviders(bookOdds);
         if (cons) g.oddsConsensus = { ...cons, isSynthetic: true };
@@ -112,11 +115,24 @@
       const settings = settingsStore.getDataSettings() || {};
       if (!settings.enableSbr || !sbrOdds || typeof sbrOdds.enrichGamesWithSbrOdds !== "function") return null;
       try {
-        return await sbrOdds.enrichGamesWithSbrOdds(games, settings, {
+        const stats = await sbrOdds.enrichGamesWithSbrOdds(games, settings, {
           aggregateMultiBookProviders,
           isGameConcluded,
-          log: logTerminal
+          log: logTerminal,
+          runWithRequestSlot
         });
+        if (providersStore && stats && typeof providersStore.setProviderSyncEntry === "function") {
+          const usage = typeof sbrOdds.getWorkerUsage === "function" ? sbrOdds.getWorkerUsage() : null;
+          const hasProxy = Boolean(String(settings.sbrProxyUrl || "").trim());
+          const remaining = usage ? Number(usage.remaining) || 0 : Number(stats.workerRemaining) || 0;
+          const status = stats.ok === false || (hasProxy && usage && usage.remaining <= 0) ? "warn" : "ok";
+          providersStore.setProviderSyncEntry("sbrWorker", {
+            status: hasProxy ? status : "idle",
+            detail: `${remaining.toLocaleString("en-US")} remaining · ${Number(stats.requests) || 0} calls${hasProxy ? "" : " (direct)"}`
+          });
+          if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
+        }
+        return stats;
       } catch (err) {
         logTerminal("WARN", `SBR odds skipped (${err.message}).`, "warn");
         return null;

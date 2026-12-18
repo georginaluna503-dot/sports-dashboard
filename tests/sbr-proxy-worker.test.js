@@ -151,3 +151,25 @@ test("Worker returns 502 with CORS when every endpoint fails", async () => {
   assert.equal(body.errors[0].message, "SBR GraphQL request failed on all endpoints.");
   assert.equal(body.attempts.length, 2);
 });
+
+test("Worker enforces a total deadline across fallback endpoints below the client timeout", async () => {
+  const worker = await loadWorker();
+  assert.ok(worker.WORKER_TOTAL_TIMEOUT_MS > 0 && worker.WORKER_TOTAL_TIMEOUT_MS < 6500, "worker deadline must stay under the default client timeout");
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(url);
+    return await new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    });
+  };
+  const start = Date.now();
+  const res = await worker.handleSbrProxy(
+    post({ query: "query { events }", endpoint: PRIMARY, fallbacks: [FALLBACK_1, FALLBACK_2] }),
+    fetchImpl,
+    { totalTimeoutMs: 60 }
+  );
+  const elapsed = Date.now() - start;
+  assert.equal(res.status, 502);
+  assert.ok(elapsed < 1000, `worker total deadline must cap fallback retries, got ${elapsed}ms`);
+  assert.equal(calls.length, 1, "deadline must stop further endpoint attempts");
+});

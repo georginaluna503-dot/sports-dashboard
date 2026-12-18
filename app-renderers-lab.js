@@ -50,11 +50,23 @@
     const espnDone = (state.scores || []).filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || ""))).length;
     const ppCount = (state.props || []).filter(p => /PrizePicks/i.test(String(p.source || p.sportsbook || ""))).length;
     const bbCount = (state.betBetterProps || []).length;
+    const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
+    const liveUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : null;
+    const usage = liveUsage || { used: 0, limit: 100000, remaining: 100000, day: "" };
+    const fmtN = (n) => Number(n || 0).toLocaleString("en-US");
+    const workerUrl = String(state.dataSettings?.sbrProxyUrl || "").trim();
+    const sbrEnabled = Boolean(state.dataSettings?.enableSbr);
+    const workerStatus = !sbrEnabled ? "idle" : (!workerUrl ? "warn" : (usage.remaining > 0 ? "ok" : "warn"));
+    const workerDetail = `${fmtN(usage.remaining)} remaining`;
+    const workerSub = liveUsage
+      ? `${fmtN(usage.used)} / ${fmtN(usage.limit)} browser-tracked worker calls today${usage.day ? ` (UTC ${usage.day})` : ""}`
+      : (ps.sbrWorker?.detail || "Daily worker request budget");
     const cards = [
       { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
       { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
       { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: ps.espnStats?.detail || "Idle", sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
       { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${(state.betBetterPredictions || []).length} pred` },
+      { title: "Cloudflare SBR Worker", status: workerStatus, detail: workerDetail, sub: workerSub },
       { title: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", detail: `${ppCount} props`, sub: "Chunked O(N) parser · sport-scoped team IDs" },
       { title: "IndexedDB Cache", status: state.lastUpdated ? "ok" : "idle", detail: state.lastUpdated ? new Date(state.lastUpdated).toLocaleTimeString() : "Empty", sub: "Offline persistence (SportsAnalyticsDB)" }
     ];
@@ -75,6 +87,7 @@
       ["ESPN Core v2", "sports.core.api.espn.com/v2/.../odds, propBets, providers, futures", "Multi-book moneylines, spreads, totals, prop odds & futures", ps.espnCore?.detail || "Idle"],
       ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", ps.espnStats?.detail || "Idle"],
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
+      ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
       ["PrizePicks JSON", "Local file upload / paste (projections JSON)", "Player prop lines with league-scoped team_data.data.id resolution", `${ppCount} props`]
     ];
     const se = state.tableSort.sourcesEndpoints, seDir = se.dir === "asc" ? 1 : -1;

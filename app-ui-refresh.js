@@ -134,9 +134,6 @@
         const tStages = nowMs();
         if (oddsOutcome.status === "rejected") throw oddsOutcome.reason;
         if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
-        const limiterStats = typeof getRequestLimiterStats === "function"
-          ? getRequestLimiterStats()
-          : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
         const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
         if (typeof hydrateSummaryMetrics === "function") {
@@ -168,6 +165,9 @@
         const tTrackedStart = nowMs();
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
         const tTracked = nowMs();
+        const limiterStats = typeof getRequestLimiterStats === "function"
+          ? getRequestLimiterStats()
+          : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         await evaluatePropsForRefresh();
         const tEval = nowMs();
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
