@@ -1065,7 +1065,8 @@ describe("UI & HTML Regression Suite", () => {
     const card = fs.readFileSync(path.join(__dirname, "..", "MODEL_CARD.md"), "utf8");
     assert.ok(card.includes("client-side analytics and paper-trading tool"));
     assert.ok(card.includes("synthetic"));
-    assert.ok(card.includes("not sharp-book CLV"));
+    assert.ok(card.includes("Pinnacle sharp CLV"));
+    assert.ok(card.includes("not official book opening/closing lines"));
     const core = fs.readFileSync(path.join(__dirname, "..", "app-ui-events-core.js"), "utf8");
     assert.ok(core.includes("addEventListener(\"keydown\""), "Expected keyboard sort handling");
   });
@@ -1211,5 +1212,34 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(spHtml.includes('data-empty-state="top-spreads"'));
     assert.ok(spHtml.includes("No linked model spread cover probabilities yet"));
     assert.ok(!mlHtml.includes("50.0%") && !spHtml.includes("50.0%"));
+  });
+
+  it("renders Pinnacle sharp lines and draw CLV in the Lab CLV table", () => {
+    const startTs = Date.UTC(2026, 11, 20, 0, 0);
+    const { AR, getEl } = loadRenderersHarness({
+      backtestResults: { totalGames: 1, bets: 0, bySport: [], byLeague: [], equityCurve: [] },
+      scores: [{ id: "soccer-sharp", league: "EPL", sport: "soccer", awayFull: "Arsenal", homeFull: "Chelsea", startTimestamp: startTs }],
+      pregameSnapshots: {
+        "soccer-sharp": {
+          league: "EPL", sport: "soccer", matchup: "Arsenal @ Chelsea", startTimestamp: startTs,
+          openSource: "Sharp Feed", frozen: true, openTs: startTs - 3600000, closeTs: startTs + 600000,
+          openAwayMl: null, openHomeMl: null, openSpread: null, openTotal: null,
+          sharp: {
+            provider: "Pinnacle", source: "sportsdata-worker",
+            openAwayMl: 230, openHomeMl: 120, openDrawMl: 260, openSpread: -0.5, openTotal: 2.5,
+            closeAwayMl: 250, closeHomeMl: 100, closeDrawMl: 280, closeSpread: -0.5, closeTotal: 2.5,
+            clv: { homeClvPct: 2.34, awayClvPct: -3.12, drawClvPct: -1.11, spreadMove: 0, totalMove: 0 }
+          }
+        }
+      }
+    });
+    AR.renderBacktestPanel();
+    const html = getEl("espnClvRecordsBody").innerHTML;
+    assert.ok(html.includes("Arsenal @ Chelsea"));
+    assert.ok(html.includes("Pinnacle:"));
+    assert.ok(html.includes("260"));
+    assert.ok(html.includes("280"));
+    assert.ok(html.includes("Pinnacle H +2.34% / A -3.12% / D -1.11%"));
+    assert.ok(html.includes("CLOSE"));
   });
 });

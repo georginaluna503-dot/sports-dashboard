@@ -344,6 +344,17 @@
     const clvBody = document.getElementById("espnClvRecordsBody");
     const clvBadge = document.getElementById("espnClvRecordsBadge");
     if (clvBody) {
+      const df = (typeof globalThis !== "undefined" && globalThis.DataFeeds) ? globalThis.DataFeeds : null;
+      const hasVal = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+      const sharpClvOf = (sh) => {
+        if (!sh || typeof sh !== "object") return {};
+        if (df && typeof df.computeSharpClv === "function") {
+          const out = df.computeSharpClv(sh);
+          if (out) return out;
+        }
+        return sh.clv || {};
+      };
+      const fmtClv = (v) => hasVal(v) ? `${Number(v) >= 0 ? "+" : ""}${Number(v)}%` : "—";
       const scoreMap = new Map((state.scores || []).map(s => [String(s.id), s]));
       const clvRecs = Object.entries(state.pregameSnapshots || {}).filter(([, s]) => {
         // Exclude legacy records whose "open" was captured at or after kickoff.
@@ -356,13 +367,23 @@
         const g = scoreMap.get(String(id));
         const oA = s.openAwayMl ?? null, oH = s.openHomeMl ?? null;
         const cA = s.closeAwayMl ?? null, cH = s.closeHomeMl ?? null;
-        const clv = s.clv || ((oA && oH && cA && cH) ? (() => {
+        const clv = s.clv || (df && typeof df.computeSnapshotClv === "function" ? df.computeSnapshotClv(s) : null) || ((oA && oH && cA && cH) ? (() => {
           const [onA, onH] = noVigTwoWay(oA, oH);
           const [cnA, cnH] = noVigTwoWay(cA, cH);
           return { awayClvPct: Number(((cnA - onA) * 100).toFixed(2)), homeClvPct: Number(((cnH - onH) * 100).toFixed(2)) };
         })() : {});
         const sMove = (s.openSpread !== null && s.openSpread !== undefined && s.closeSpread !== null && s.closeSpread !== undefined && Number.isFinite(Number(s.openSpread)) && Number.isFinite(Number(s.closeSpread)))
           ? Number((Number(s.closeSpread) - Number(s.openSpread)).toFixed(1)) : null;
+        const sh = s.sharp && typeof s.sharp === "object" ? s.sharp : null;
+        const shClv = sh ? sharpClvOf(sh) : {};
+        const sharp = sh ? {
+          oA: sh.openAwayMl ?? null, oH: sh.openHomeMl ?? null, oD: sh.openDrawMl ?? null,
+          cA: sh.closeAwayMl ?? null, cH: sh.closeHomeMl ?? null, cD: sh.closeDrawMl ?? null,
+          oSp: sh.openSpread ?? null, cSp: sh.closeSpread ?? null,
+          sMove: (hasVal(sh.openSpread) && hasVal(sh.closeSpread)) ? Number((Number(sh.closeSpread) - Number(sh.openSpread)).toFixed(1)) : null,
+          homeClvPct: shClv.homeClvPct ?? null, awayClvPct: shClv.awayClvPct ?? null, drawClvPct: shClv.drawClvPct ?? null,
+          frozen: Boolean(hasVal(sh.closeHomeMl) || hasVal(sh.closeAwayMl) || hasVal(sh.closeDrawMl))
+        } : null;
         return {
           id, league: s.league || g?.league || "ESPN",
           matchup: s.matchup || (g ? `${g.awayFull || g.away} @ ${g.homeFull || g.home}` : `Game #${id}`),
@@ -373,19 +394,33 @@
           awayClvPct: clv.awayClvPct ?? null,
           homeClvPct: clv.homeClvPct ?? null,
           frozen: Boolean(s.frozen),
-          openSource: s.openSource || "ESPN"
+          openSource: s.openSource || "ESPN",
+          sharp
         };
       }).sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
       if (clvBadge) clvBadge.textContent = `${clvRecs.length} records`;
-      clvBody.innerHTML = clvRecs.length ? clvRecs.slice(0, 120).map(r => `
+      clvBody.innerHTML = clvRecs.length ? clvRecs.slice(0, 120).map(r => {
+        const espnClv = r.homeClvPct !== null
+          ? `<span class="${r.homeClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.homeClvPct >= 0 ? "+" : ""}${r.homeClvPct}%</span> / <span class="${r.awayClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.awayClvPct >= 0 ? "+" : ""}${r.awayClvPct}%</span>`
+          : "—";
+        const sharpOpen = r.sharp
+          ? `<div class="mt-1 text-[10px] text-amber-300">Pinnacle: ${fmtOdds(r.sharp.oA)} / ${fmtOdds(r.sharp.oH)}${r.sharp.oD !== null ? ` / ${fmtOdds(r.sharp.oD)}` : ""}${r.sharp.oSp !== null ? ` · ${fmtSpread(r.sharp.oSp)}` : ""}</div>` : "";
+        const sharpClose = r.sharp
+          ? `<div class="mt-1 text-[10px] text-amber-300">Pinnacle: ${fmtOdds(r.sharp.cA)} / ${fmtOdds(r.sharp.cH)}${r.sharp.cD !== null ? ` / ${fmtOdds(r.sharp.cD)}` : ""}${r.sharp.cSp !== null ? ` · ${fmtSpread(r.sharp.cSp)}` : ""}</div>` : "";
+        const sharpMove = r.sharp && r.sharp.sMove !== null
+          ? `<div class="text-[10px] font-normal text-amber-300">Pinnacle ${r.sharp.sMove > 0 ? "+" : ""}${r.sharp.sMove}</div>` : "";
+        const sharpClv = r.sharp && (r.sharp.homeClvPct !== null || r.sharp.awayClvPct !== null || r.sharp.drawClvPct !== null)
+          ? `<div class="mt-1 text-[10px] text-amber-300">Pinnacle H ${fmtClv(r.sharp.homeClvPct)} / A ${fmtClv(r.sharp.awayClvPct)}${r.sharp.drawClvPct !== null ? ` / D ${fmtClv(r.sharp.drawClvPct)}` : ""} · ${r.sharp.frozen ? "CLOSE" : "LIVE"}</div>` : "";
+        return `
         <tr class="hover:bg-slate-800/30">
           <td class="px-3 py-2"><span class="mr-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(r.league)}</span><span class="font-semibold text-white">${escapeHtml(r.matchup)}</span></td>
-          <td class="px-3 py-2 text-slate-300">${fmtOdds(r.oA)} / ${fmtOdds(r.oH)}${r.oSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.oSp)}</span>` : ""}</td>
-          <td class="px-3 py-2 text-slate-200">${fmtOdds(r.cA)} / ${fmtOdds(r.cH)}${r.cSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.cSp)}</span>` : ""}</td>
-          <td class="px-3 py-2 text-right font-semibold ${r.sMove !== null && r.sMove !== 0 ? "text-amber-300" : "text-slate-400"}">${r.sMove !== null ? `${r.sMove > 0 ? "+" : ""}${r.sMove}` : "—"}</td>
-          <td class="px-3 py-2 text-right font-semibold">${r.homeClvPct !== null ? `<span class="${r.homeClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.homeClvPct >= 0 ? "+" : ""}${r.homeClvPct}%</span> / <span class="${r.awayClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.awayClvPct >= 0 ? "+" : ""}${r.awayClvPct}%</span>` : "—"}</td>
-          <td class="px-3 py-2 text-right text-[10px]"><span class="rounded px-1.5 py-0.5 font-semibold ${r.frozen ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"}">${r.frozen ? "FROZEN" : "OPEN"}</span> <span class="text-slate-400">${escapeHtml(r.openSource)}</span></td>
-        </tr>`).join("") : `<tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">Sync ESPN or run ESPN Backtest to capture open/close CLV records.</td></tr>`;
+          <td class="px-3 py-2 text-slate-300">${fmtOdds(r.oA)} / ${fmtOdds(r.oH)}${r.oSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.oSp)}</span>` : ""}${sharpOpen}</td>
+          <td class="px-3 py-2 text-slate-200">${fmtOdds(r.cA)} / ${fmtOdds(r.cH)}${r.cSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.cSp)}</span>` : ""}${sharpClose}</td>
+          <td class="px-3 py-2 text-right font-semibold ${r.sMove !== null && r.sMove !== 0 ? "text-amber-300" : "text-slate-400"}">${r.sMove !== null ? `${r.sMove > 0 ? "+" : ""}${r.sMove}` : "—"}${sharpMove}</td>
+          <td class="px-3 py-2 text-right font-semibold">${espnClv}${sharpClv}</td>
+          <td class="px-3 py-2 text-right text-[10px]"><span class="rounded px-1.5 py-0.5 font-semibold ${r.frozen ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"}">${r.frozen ? "FROZEN" : "OPEN"}</span> <span class="text-slate-400">${escapeHtml(r.openSource)}</span>${r.sharp ? `<div class="mt-1 text-amber-300">Pinnacle ${r.sharp.frozen ? "CLOSE" : "LIVE"}</div>` : ""}</td>
+        </tr>`;
+      }).join("") : `<tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">Sync ESPN or connect Pinnacle Sharp to capture open/close CLV records.</td></tr>`;
     }
 
     if (typeof Chart !== "undefined" && state.activeTab === "lab") {

@@ -21,8 +21,8 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import {
-  buildOddsFeed, buildSharpFeed, clampInt, collectEspnOdds, collectPinnacleSharp,
-  DEFAULT_ESPN_LEAGUES, parseEspnLeagues
+  buildOddsFeed, buildOddsFeedFromRows, buildSharpFeed, buildSharpFeedFromRows, clampInt,
+  collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues
 } from "./providers.mjs";
 import { createD1Store, createMemoryStore } from "./store.mjs";
 
@@ -79,6 +79,8 @@ export async function collectOnce(env = {}, deps = {}) {
   const nowMs = Number.isFinite(Number(deps.nowMs)) ? Number(deps.nowMs) : Date.now();
   const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
   const store = createStore(env, deps);
+  const includeOdds = deps.includeOdds !== false;
+  const includeSharp = deps.includeSharp !== false;
   const errors = [];
   let oddsRows = [];
   let sharpRows = [];
@@ -87,23 +89,19 @@ export async function collectOnce(env = {}, deps = {}) {
   if (!fetchImpl) {
     errors.push("fetch is unavailable");
   } else {
-    const [oddsRes, sharpRes] = await Promise.allSettled([
-      collectEspnOdds({ env, fetchImpl, nowMs }),
-      collectPinnacleSharp({ env, fetchImpl, nowMs })
-    ]);
-    if (oddsRes.status === "fulfilled") {
-      oddsRows = oddsRes.value.rows;
-      errors.push(...oddsRes.value.errors);
-      requests += oddsRes.value.requests;
-    } else {
-      errors.push(`ESPN collector: ${oddsRes.reason?.message || oddsRes.reason}`);
-    }
-    if (sharpRes.status === "fulfilled") {
-      sharpRows = sharpRes.value.rows;
-      errors.push(...sharpRes.value.errors);
-      requests += sharpRes.value.requests;
-    } else {
-      errors.push(`Pinnacle collector: ${sharpRes.reason?.message || sharpRes.reason}`);
+    const tasks = [];
+    if (includeOdds) tasks.push(collectEspnOdds({ env, fetchImpl, nowMs }).then(r => ({ kind: "odds", r })));
+    if (includeSharp) tasks.push(collectPinnacleSharp({ env, fetchImpl, nowMs }).then(r => ({ kind: "sharp", r })));
+    for (const settled of await Promise.allSettled(tasks)) {
+      if (settled.status === "fulfilled") {
+        const { kind, r } = settled.value;
+        if (kind === "odds") oddsRows = r.rows;
+        else sharpRows = r.rows;
+        errors.push(...r.errors);
+        requests += r.requests;
+      } else {
+        errors.push(`collector: ${settled.reason?.message || settled.reason}`);
+      }
     }
   }
 
@@ -140,7 +138,13 @@ export async function collectOnce(env = {}, deps = {}) {
 export function runScheduled(controller, env, ctx, deps = {}) {
   const scheduledTime = Number(controller?.scheduledTime);
   const nowMs = Number.isFinite(scheduledTime) && scheduledTime > 0 ? scheduledTime : deps.nowMs;
-  const run = collectOnce(env, { ...deps, nowMs });
+  const cron = String(controller?.cron || "");
+  const timeMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  // Minute cron refreshes sharp quotes so snapshots stay inside the 2-minute
+  // executable window. ESPN odds run every fifth minute to cap D1 writes.
+  const minuteOdds = cron === "* * * * *" ? new Date(timeMs).getUTCMinutes() % 5 === 0 : true;
+  const includeOdds = typeof deps.includeOdds === "boolean" ? deps.includeOdds : minuteOdds;
+  const run = collectOnce(env, { ...deps, nowMs, includeOdds, includeSharp: deps.includeSharp !== false });
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(run);
   return run;
 }
@@ -178,8 +182,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
       const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
       const provider = String(url.searchParams.get("provider") || "").trim();
-      const snapshots = await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 });
-      const events = buildSharpFeed(snapshots, { nowMs, sinceMs, sport, provider, limit });
+      const feedRows = typeof store.getSharpFeedRows === "function"
+        ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit })
+        : null;
+      const events = feedRows
+        ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
+        : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
       return jsonResponse({
         schema: "sports-sharp-feed-v1",
         generatedAt: new Date(nowMs).toISOString(),
@@ -211,8 +219,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
       const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
       const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-      const snapshots = await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 });
-      const events = buildOddsFeed(snapshots, { nowMs, sinceMs, sport, eventKey, limit });
+      const feedRows = typeof store.getOddsFeedRows === "function"
+        ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit })
+        : null;
+      const events = feedRows
+        ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
+        : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
       return jsonResponse({
         schema: "sports-odds-collector-v1",
         generatedAt: new Date(nowMs).toISOString(),

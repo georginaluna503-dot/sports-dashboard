@@ -1,6 +1,6 @@
 # Sports Analytics
 
-A client-side sports analytics dashboard. It pulls public ESPN scores and odds, plus optional BetBetter, SBR, PrizePicks and imported feeds. It shows model probabilities, edges, Kelly sizing, a paper-trading ledger, CLV tracking and calibration evidence in one browser app.
+A client-side sports analytics dashboard. It pulls public ESPN scores and odds, plus optional BetBetter, SBR, PrizePicks, Pinnacle sharp feed (`sportsdata-worker/`) and imported feeds. It shows model probabilities, edges, Kelly sizing, a paper-trading ledger, CLV tracking and calibration evidence in one browser app.
 
 ## Current Calibration Status
 
@@ -54,7 +54,7 @@ npx playwright test
 
 ## Optional Cloudflare Worker
 
-`sportsdata-worker/` ports the Pinnacle Arcadia guest flow from `sportsdata-mcp` to Workers JavaScript. It runs on a cron (`*/5 * * * *`), collects pregame ESPN odds and Pinnacle straight markets, and serves `/v1/sharp-feed` for browser CLV. To enable it, deploy the Worker, apply the D1 migration, set `COLLECTOR_TOKEN`, and paste the Worker URL in **Data Providers → Sharp Feed Worker URL**. Leave the URL empty to keep browser-only mode.
+`sportsdata-worker/` ports the Pinnacle Arcadia guest flow from `sportsdata-mcp` to Workers JavaScript. It runs every minute (`* * * * *`): Pinnacle straight markets refresh every minute and pregame ESPN odds refresh every fifth minute. It serves `/v1/sharp-feed` for browser CLV. To enable it, deploy the Worker, apply the D1 migration, set `COLLECTOR_TOKEN`, and paste the Worker URL in **Data Providers → Sharp Feed Worker URL**. Leave the URL empty to keep browser-only mode.
 
 ## Known Limits
 

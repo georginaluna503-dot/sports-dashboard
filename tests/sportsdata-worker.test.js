@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -457,4 +458,152 @@ test("runScheduled and default export wire cron to waitUntil", async () => {
   assert.equal(typeof W.default.scheduled, "function");
   assert.equal(typeof W.default.fetch, "function");
   assert.equal(W.DEFAULT_RETENTION_DAYS, 14);
+});
+
+test("compact feed rows keep older events past the 5,000 raw-row cap", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const P = await importWorker("providers.mjs");
+  const startA = NOW - 600000;
+  const startB = NOW + 3600000;
+  const baseA = { eventKey: "pinnacle:old", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "Away A", home: "Home A", startMs: startA, source: "s" };
+  const baseB = { eventKey: "pinnacle:new", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "Away B", home: "Home B", startMs: startB, source: "s" };
+  const rawSharp = [
+    { ...baseA, capturedAt: NOW - 7200000, homeMl: -150, awayMl: 130 },
+    { ...baseA, capturedAt: NOW - 1200000, homeMl: -170, awayMl: 150 }
+  ];
+  for (let i = 0; i < 5002; i++) rawSharp.push({ ...baseB, capturedAt: NOW - 600000 + i, homeMl: -200 - (i % 5), awayMl: 170 + (i % 5) });
+  const baseOA = { eventKey: "espn:old", providerId: "58", providerName: "ESPN BET", sport: "basketball", league: "NBA", away: "Away A", home: "Home A", startMs: startA };
+  const baseOB = { ...baseOA, eventKey: "espn:new", away: "Away B", home: "Home B", startMs: startB };
+  const rawOdds = [
+    { ...baseOA, capturedAt: NOW - 7200000, homeMl: -150, awayMl: 130 },
+    { ...baseOA, capturedAt: NOW - 1200000, homeMl: -170, awayMl: 150 }
+  ];
+  for (let i = 0; i < 5002; i++) rawOdds.push({ ...baseOB, capturedAt: NOW - 600000 + i, homeMl: -200, awayMl: 170 });
+  const store = S.createMemoryStore({ sharp: rawSharp, odds: rawOdds });
+  const sinceMs = NOW - 14 * 86400000;
+  const sharpRows = await store.getSharpFeedRows({ sinceMs, limit: 200 });
+  assert.ok(sharpRows.length <= 6, `compact sharp rows must stay bounded, got ${sharpRows.length}`);
+  const sharpEvents = P.buildSharpFeedFromRows(sharpRows, { nowMs: NOW, sinceMs, limit: 200 });
+  assert.equal(sharpEvents.length, 2);
+  const oldEv = sharpEvents.find(e => e.eventKey === "pinnacle:old");
+  assert.equal(oldEv.opening.homeMl, -150);
+  assert.equal(oldEv.latest.homeMl, -170);
+  assert.equal(oldEv.closing.homeMl, -170);
+  assert.equal(oldEv.snapshots, 2);
+  const rawFeed = P.buildSharpFeed(await store.getSharpSnapshots({ sinceMs, limit: 5000 }), { nowMs: NOW, sinceMs, limit: 200 });
+  assert.equal(rawFeed.length, 1, "raw-row cap drops the older event");
+  const sharpRes = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed"), {}, { store, nowMs: NOW });
+  const sb = await sharpRes.json();
+  assert.equal(sb.count, 2);
+  assert.ok(sb.events.some(e => e.eventKey === "pinnacle:old"));
+  const oddsRows = await store.getOddsFeedRows({ sinceMs, limit: 200 });
+  assert.ok(oddsRows.length <= 6, `compact odds rows must stay bounded, got ${oddsRows.length}`);
+  const oddsEvents = P.buildOddsFeedFromRows(oddsRows, { nowMs: NOW, sinceMs, limit: 200 });
+  assert.equal(oddsEvents.length, 2);
+  assert.equal(oddsEvents.find(e => e.eventKey === "espn:old").opening.homeMl, -150);
+  const oddsRes = await W.handleRequest(new Request("https://worker.test/v1/odds-snapshots"), {}, { store, nowMs: NOW });
+  assert.equal((await oddsRes.json()).count, 2);
+});
+
+test("compact feed builder rejects a closing row captured after kickoff", async () => {
+  const P = await importWorker("providers.mjs");
+  const start = NOW + 3600000;
+  const base = { eventKey: "pinnacle:1", provider: "Pinnacle", sport: "soccer", league: "EPL", away: "A", home: "H", startMs: start, source: "s" };
+  const rows = [
+    { ...base, capturedAt: NOW - 7200000, homeMl: -150, awayMl: 130, drawMl: 240, isFirst: true, totalCount: 3 },
+    { ...base, capturedAt: start + 60000, homeMl: -200, awayMl: 180, drawMl: 260, isLast: true, totalCount: 3 },
+    { ...base, capturedAt: start + 60000, homeMl: -200, awayMl: 180, drawMl: 260, isClose: true, totalCount: 3 }
+  ];
+  const ev = P.buildSharpFeedFromRows(rows, { nowMs: start + 120000 });
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].started, true);
+  assert.equal(ev[0].closing, null);
+  assert.equal(ev[0].homeClvPct, null);
+  const pre = P.buildSharpFeedFromRows(rows, { nowMs: start - 60000 });
+  assert.equal(pre[0].started, false);
+  assert.equal(pre[0].closing, null);
+});
+
+test("D1 store builds compact role queries and maps feed rows", async () => {
+  const S = await importWorker("store.mjs");
+  const calls = [];
+  const d1 = {
+    prepare(sql) {
+      const stmt = { sql, args: [] };
+      return {
+        bind(...args) {
+          stmt.args = args;
+          return {
+            async all() {
+              calls.push(stmt);
+              if (/FROM sharp_snapshots/.test(sql)) {
+                return { results: [
+                  { event_key: "pinnacle:1", provider: "Pinnacle", sport: "soccer", league: "EPL", away: "A", home: "H", start_ms: NOW + 3600000, captured_at: NOW - 7200000, source: "s", home_ml: -150, away_ml: 130, draw_ml: 240, spread: -0.5, spread_odds: -110, total: 2.5, over_odds: -105, under_odds: -115, is_closing: 0, is_first: 1, is_last: 0, is_close: 0, total_count: 20 },
+                  { event_key: "pinnacle:1", provider: "Pinnacle", sport: "soccer", league: "EPL", away: "A", home: "H", start_ms: NOW + 3600000, captured_at: NOW - 60000, source: "s", home_ml: -180, away_ml: 160, draw_ml: 260, spread: -0.5, spread_odds: -105, total: 2.5, over_odds: -110, under_odds: -110, is_closing: 0, is_first: 0, is_last: 1, is_close: 1, total_count: 20 }
+                ] };
+              }
+              return { results: [
+                { event_key: "espn:1", provider_id: "58", provider_name: "ESPN BET", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", start_ms: NOW + 3600000, captured_at: NOW - 60000, home_ml: -195, away_ml: 165, draw_ml: null, spread: -4.5, total: 225.5, is_pregame: 1, is_closing: 0, is_first: 1, is_last: 1, is_close: 1, total_count: 8 }
+              ] };
+            },
+            async run() { return { meta: { changes: 0 } }; }
+          };
+        }
+      };
+    }
+  };
+  const store = S.createD1Store(d1);
+  const sharpRows = await store.getSharpFeedRows({ sinceMs: 1000, eventKey: "pinnacle:1", provider: "pinnacle", sport: "Soccer", limit: 7 });
+  const sharpSql = calls[0];
+  assert.match(sharpSql.sql, /ROW_NUMBER\(\) OVER/);
+  assert.match(sharpSql.sql, /COUNT\(\*\) OVER/);
+  assert.match(sharpSql.sql, /event_rank/);
+  assert.match(sharpSql.sql, /lower\(provider\) = \?/);
+  assert.match(sharpSql.sql, /lower\(sport\) = \?/);
+  assert.match(sharpSql.sql, /event_key = \?/);
+  assert.match(sharpSql.sql, /LIMIT \?/);
+  assert.deepEqual(sharpSql.args, [1000, "pinnacle:1", "pinnacle", "soccer", 7]);
+  assert.equal(sharpRows.length, 2);
+  assert.equal(sharpRows[0].isFirst, true);
+  assert.equal(sharpRows[0].isLast, false);
+  assert.equal(sharpRows[0].isClose, false);
+  assert.equal(sharpRows[0].totalCount, 20);
+  assert.equal(sharpRows[0].drawMl, 240);
+  assert.equal(sharpRows[0].spreadOdds, -110);
+  assert.equal(sharpRows[1].isClose, true);
+  const oddsRows = await store.getOddsFeedRows({ sinceMs: 1000, eventKey: "espn:1", providerId: "58", sport: "Basketball", limit: 3 });
+  const oddsSql = calls[1];
+  assert.match(oddsSql.sql, /FROM odds_snapshots/);
+  assert.match(oddsSql.sql, /ROW_NUMBER\(\) OVER/);
+  assert.match(oddsSql.sql, /provider_id = \?/);
+  assert.deepEqual(oddsSql.args, [1000, "espn:1", "58", "basketball", 3]);
+  assert.equal(oddsRows.length, 1);
+  assert.equal(oddsRows[0].providerName, "ESPN BET");
+  assert.equal(oddsRows[0].isFirst, true);
+  assert.equal(oddsRows[0].isLast, true);
+  assert.equal(oddsRows[0].isClose, true);
+  assert.equal(oddsRows[0].totalCount, 8);
+  assert.equal(oddsRows[0].isPregame, true);
+});
+
+test("minute cron runs sharp each minute and ESPN only every fifth minute", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const env = { PINNACLE_BASE_URL: "https://pinnacle.test/0.1", ESPN_SITE_BASE_URL: "https://espn.test", ESPN_LEAGUES: "basketball/nba" };
+  const minute7 = Date.UTC(2026, 11, 18, 12, 7, 0);
+  const calls7 = [];
+  const res7 = await W.runScheduled({ scheduledTime: minute7, cron: "* * * * *" }, env, null, { store: S.createMemoryStore(), fetchImpl: makeCollectFetch(calls7) });
+  assert.equal(res7.oddsCount, 0);
+  assert.equal(res7.sharpCount, 1);
+  assert.ok(calls7.some(c => c.url.includes("pinnacle.test")));
+  assert.ok(!calls7.some(c => c.url.includes("espn.test")));
+  const minute10 = Date.UTC(2026, 11, 18, 12, 10, 0);
+  const calls10 = [];
+  const res10 = await W.runScheduled({ scheduledTime: minute10, cron: "* * * * *" }, env, null, { store: S.createMemoryStore(), fetchImpl: makeCollectFetch(calls10) });
+  assert.equal(res10.oddsCount, 1);
+  assert.equal(res10.sharpCount, 1);
+  assert.ok(calls10.some(c => c.url.includes("espn.test")));
+  const wrangler = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
+  assert.match(wrangler, /"crons":\s*\["\* \* \* \* \*"\]/);
 });

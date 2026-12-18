@@ -498,63 +498,25 @@ function groupBy(rows, keyFn) {
   return map;
 }
 
-export function buildSharpFeed(snapshots, options = {}) {
+function feedOptions(options = {}) {
   const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
-  const sinceMs = Number.isFinite(Number(options.sinceMs)) ? Number(options.sinceMs) : nowMs - 14 * 86400000;
-  const sportFilter = String(options.sport || "").toLowerCase();
-  const providerFilter = String(options.provider || "").toLowerCase();
-  const limit = clampInt(options.limit, 1, 500, 200);
-  const groups = groupBy(Array.isArray(snapshots) ? snapshots : [], r => `${r.provider}|${r.eventKey}`);
-  const events = [];
-  for (const group of groups.values()) {
-    const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
-    const first = sorted[0], last = sorted[sorted.length - 1];
-    const startMs = last.startMs ?? first.startMs ?? null;
-    const started = startMs !== null && nowMs >= startMs;
-    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : sorted;
-    const closingSnap = started && pre.length ? pre[pre.length - 1] : null;
-    const opening = lineView(first);
-    const closing = closingSnap ? lineView(closingSnap) : null;
-    const latest = lineView(last);
-    const clv = closing ? computeClvPct(opening, closing) : null;
-    const spreadMove = closing && opening && opening.spread !== null && closing.spread !== null
-      ? Number((closing.spread - opening.spread).toFixed(2)) : null;
-    const totalMove = closing && opening && opening.total !== null && closing.total !== null
-      ? Number((closing.total - opening.total).toFixed(2)) : null;
-    if (sportFilter && String(last.sport || "").toLowerCase() !== sportFilter) continue;
-    if (providerFilter && String(last.provider || "").toLowerCase() !== providerFilter) continue;
-    if (Number(last.capturedAt) < sinceMs && !(startMs !== null && startMs >= sinceMs)) continue;
-    events.push({
-      eventKey: last.eventKey,
-      provider: last.provider,
-      sport: last.sport,
-      league: last.league,
-      away: last.away,
-      home: last.home,
-      startMs,
-      capturedAt: last.capturedAt,
-      source: last.source,
-      homeMl: last.homeMl ?? null,
-      awayMl: last.awayMl ?? null,
-      drawMl: last.drawMl ?? null,
-      spread: last.spread ?? null,
-      spreadOdds: last.spreadOdds ?? null,
-      awaySpreadOdds: last.awaySpreadOdds ?? null,
-      total: last.total ?? null,
-      overOdds: last.overOdds ?? null,
-      underOdds: last.underOdds ?? null,
-      opening,
-      closing,
-      latest,
-      started,
-      homeClvPct: clv?.homeClvPct ?? null,
-      awayClvPct: clv?.awayClvPct ?? null,
-      drawClvPct: clv?.drawClvPct ?? null,
-      spreadMove,
-      totalMove,
-      snapshots: sorted.length
-    });
-  }
+  return {
+    nowMs,
+    sinceMs: Number.isFinite(Number(options.sinceMs)) ? Number(options.sinceMs) : nowMs - 14 * 86400000,
+    sportFilter: String(options.sport || "").toLowerCase(),
+    providerFilter: String(options.provider || "").toLowerCase(),
+    eventKeyFilter: String(options.eventKey || ""),
+    limit: clampInt(options.limit, 1, 500, 200)
+  };
+}
+
+function pregameClosing(startMs, nowMs, candidate) {
+  if (startMs === null || nowMs < startMs || !candidate) return null;
+  const ts = Number(candidate.capturedAt);
+  return Number.isFinite(ts) && ts <= startMs ? candidate : null;
+}
+
+function sortAndLimit(events, limit) {
   events.sort((a, b) => {
     const at = a.startMs ?? Number.MAX_SAFE_INTEGER;
     const bt = b.startMs ?? Number.MAX_SAFE_INTEGER;
@@ -563,50 +525,141 @@ export function buildSharpFeed(snapshots, options = {}) {
   return events.slice(0, limit);
 }
 
+function buildSharpEvent(first, last, closingCandidate, snapCount, opts) {
+  if (!first || !last) return null;
+  const startMs = last.startMs ?? first.startMs ?? null;
+  const started = startMs !== null && opts.nowMs >= startMs;
+  const closingSnap = pregameClosing(startMs, opts.nowMs, closingCandidate);
+  if (opts.sportFilter && String(last.sport || "").toLowerCase() !== opts.sportFilter) return null;
+  if (opts.providerFilter && String(last.provider || "").toLowerCase() !== opts.providerFilter) return null;
+  if (Number(last.capturedAt) < opts.sinceMs && !(startMs !== null && startMs >= opts.sinceMs)) return null;
+  const opening = lineView(first);
+  const closing = closingSnap ? lineView(closingSnap) : null;
+  const latest = lineView(last);
+  const clv = closing ? computeClvPct(opening, closing) : null;
+  const spreadMove = closing && opening.spread !== null && closing.spread !== null
+    ? Number((closing.spread - opening.spread).toFixed(2)) : null;
+  const totalMove = closing && opening.total !== null && closing.total !== null
+    ? Number((closing.total - opening.total).toFixed(2)) : null;
+  return {
+    eventKey: last.eventKey,
+    provider: last.provider,
+    sport: last.sport,
+    league: last.league,
+    away: last.away,
+    home: last.home,
+    startMs,
+    capturedAt: last.capturedAt,
+    source: last.source,
+    homeMl: last.homeMl ?? null,
+    awayMl: last.awayMl ?? null,
+    drawMl: last.drawMl ?? null,
+    spread: last.spread ?? null,
+    spreadOdds: last.spreadOdds ?? null,
+    awaySpreadOdds: last.awaySpreadOdds ?? null,
+    total: last.total ?? null,
+    overOdds: last.overOdds ?? null,
+    underOdds: last.underOdds ?? null,
+    opening,
+    closing,
+    latest,
+    started,
+    homeClvPct: clv?.homeClvPct ?? null,
+    awayClvPct: clv?.awayClvPct ?? null,
+    drawClvPct: clv?.drawClvPct ?? null,
+    spreadMove,
+    totalMove,
+    snapshots: snapCount
+  };
+}
+
+function buildOddsEvent(first, last, closingCandidate, snapCount, opts) {
+  if (!first || !last) return null;
+  const startMs = last.startMs ?? first.startMs ?? null;
+  const started = startMs !== null && opts.nowMs >= startMs;
+  const closingSnap = pregameClosing(startMs, opts.nowMs, closingCandidate);
+  if (opts.sportFilter && String(last.sport || "").toLowerCase() !== opts.sportFilter) return null;
+  if (opts.eventKeyFilter && String(last.eventKey) !== opts.eventKeyFilter) return null;
+  if (Number(last.capturedAt) < opts.sinceMs && !(startMs !== null && startMs >= opts.sinceMs)) return null;
+  return {
+    eventKey: last.eventKey,
+    providerId: last.providerId,
+    providerName: last.providerName,
+    sport: last.sport,
+    league: last.league,
+    away: last.away,
+    home: last.home,
+    startMs,
+    capturedAt: last.capturedAt,
+    homeMl: last.homeMl ?? null,
+    awayMl: last.awayMl ?? null,
+    drawMl: last.drawMl ?? null,
+    spread: last.spread ?? null,
+    total: last.total ?? null,
+    opening: lineView(first),
+    closing: closingSnap ? lineView(closingSnap) : null,
+    latest: lineView(last),
+    started,
+    snapshots: snapCount
+  };
+}
+
+export function buildSharpFeed(snapshots, options = {}) {
+  const opts = feedOptions(options);
+  const groups = groupBy(Array.isArray(snapshots) ? snapshots : [], r => `${r.provider}|${r.eventKey}`);
+  const events = [];
+  for (const group of groups.values()) {
+    const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
+    const first = sorted[0], last = sorted[sorted.length - 1];
+    const startMs = last?.startMs ?? first?.startMs ?? null;
+    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : [];
+    const event = buildSharpEvent(first, last, pre.length ? pre[pre.length - 1] : null, sorted.length, opts);
+    if (event) events.push(event);
+  }
+  return sortAndLimit(events, opts.limit);
+}
+
+export function buildSharpFeedFromRows(rows, options = {}) {
+  const opts = feedOptions(options);
+  const groups = groupBy(Array.isArray(rows) ? rows : [], r => `${r.provider}|${r.eventKey}`);
+  const events = [];
+  for (const group of groups.values()) {
+    const first = group.find(r => r.isFirst) || group[0];
+    const last = group.find(r => r.isLast) || group[group.length - 1];
+    const closingCandidate = group.find(r => r.isClose) || null;
+    const snapCount = Math.max(1, ...group.map(r => Number(r.totalCount) || 1));
+    const event = buildSharpEvent(first, last, closingCandidate, snapCount, opts);
+    if (event) events.push(event);
+  }
+  return sortAndLimit(events, opts.limit);
+}
+
 export function buildOddsFeed(snapshots, options = {}) {
-  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
-  const sinceMs = Number.isFinite(Number(options.sinceMs)) ? Number(options.sinceMs) : nowMs - 14 * 86400000;
-  const sportFilter = String(options.sport || "").toLowerCase();
-  const eventKeyFilter = String(options.eventKey || "");
-  const limit = clampInt(options.limit, 1, 500, 200);
+  const opts = feedOptions(options);
   const groups = groupBy(Array.isArray(snapshots) ? snapshots : [], r => `${r.providerId}|${r.eventKey}`);
   const events = [];
   for (const group of groups.values()) {
     const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
     const first = sorted[0], last = sorted[sorted.length - 1];
-    const startMs = last.startMs ?? first.startMs ?? null;
-    const started = startMs !== null && nowMs >= startMs;
-    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : sorted;
-    const closingSnap = started && pre.length ? pre[pre.length - 1] : null;
-    if (sportFilter && String(last.sport || "").toLowerCase() !== sportFilter) continue;
-    if (eventKeyFilter && String(last.eventKey) !== eventKeyFilter) continue;
-    if (Number(last.capturedAt) < sinceMs && !(startMs !== null && startMs >= sinceMs)) continue;
-    events.push({
-      eventKey: last.eventKey,
-      providerId: last.providerId,
-      providerName: last.providerName,
-      sport: last.sport,
-      league: last.league,
-      away: last.away,
-      home: last.home,
-      startMs,
-      capturedAt: last.capturedAt,
-      homeMl: last.homeMl ?? null,
-      awayMl: last.awayMl ?? null,
-      drawMl: last.drawMl ?? null,
-      spread: last.spread ?? null,
-      total: last.total ?? null,
-      opening: lineView(first),
-      closing: closingSnap ? lineView(closingSnap) : null,
-      latest: lineView(last),
-      started,
-      snapshots: sorted.length
-    });
+    const startMs = last?.startMs ?? first?.startMs ?? null;
+    const pre = startMs !== null ? sorted.filter(s => Number(s.capturedAt) <= startMs) : [];
+    const event = buildOddsEvent(first, last, pre.length ? pre[pre.length - 1] : null, sorted.length, opts);
+    if (event) events.push(event);
   }
-  events.sort((a, b) => {
-    const at = a.startMs ?? Number.MAX_SAFE_INTEGER;
-    const bt = b.startMs ?? Number.MAX_SAFE_INTEGER;
-    return at - bt || Number(b.capturedAt) - Number(a.capturedAt);
-  });
-  return events.slice(0, limit);
+  return sortAndLimit(events, opts.limit);
+}
+
+export function buildOddsFeedFromRows(rows, options = {}) {
+  const opts = feedOptions(options);
+  const groups = groupBy(Array.isArray(rows) ? rows : [], r => `${r.providerId}|${r.eventKey}`);
+  const events = [];
+  for (const group of groups.values()) {
+    const first = group.find(r => r.isFirst) || group[0];
+    const last = group.find(r => r.isLast) || group[group.length - 1];
+    const closingCandidate = group.find(r => r.isClose) || null;
+    const snapCount = Math.max(1, ...group.map(r => Number(r.totalCount) || 1));
+    const event = buildOddsEvent(first, last, closingCandidate, snapCount, opts);
+    if (event) events.push(event);
+  }
+  return sortAndLimit(events, opts.limit);
 }

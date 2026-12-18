@@ -1384,10 +1384,11 @@
     if (!raw || typeof raw !== "object") return null;
     const homeMl = finiteOpt(raw.homeMl ?? raw.homeOdds);
     const awayMl = finiteOpt(raw.awayMl ?? raw.awayOdds);
+    const drawMl = finiteOpt(raw.drawMl ?? raw.drawOdds);
     const spread = finiteOpt(raw.spread ?? raw.homeSpread);
     const total = finiteOpt(raw.total ?? raw.overUnder);
-    if (homeMl === null && awayMl === null && spread === null && total === null) return null;
-    return { homeMl, awayMl, spread, total, capturedAt: finiteOpt(raw.capturedAt) };
+    if (homeMl === null && awayMl === null && drawMl === null && spread === null && total === null) return null;
+    return { homeMl, awayMl, drawMl, spread, total, capturedAt: finiteOpt(raw.capturedAt) };
   }
   function _sharpBenchmarkLine(sb) {
     if (!sb || typeof sb !== "object") return null;
@@ -1402,17 +1403,25 @@
       closing: _sharpLineView(sb.closing)
     };
   }
+  function _snapNoVigMulti(awayMl, homeMl, drawMl) {
+    const pA = _snapImpliedProb(awayMl), pH = _snapImpliedProb(homeMl), pD = _snapImpliedProb(drawMl);
+    if (!Number.isFinite(pA) || !Number.isFinite(pH)) return null;
+    const hasDraw = Number.isFinite(pD) && pD > 0;
+    const sum = pA + pH + (hasDraw ? pD : 0);
+    if (!(sum > 0)) return null;
+    return { away: pA / sum, home: pH / sum, draw: hasDraw ? pD / sum : null };
+  }
   function computeSharpClv(sharp) {
     if (!sharp || typeof sharp !== "object") return null;
-    const openAway = finiteOpt(sharp.openAwayMl), openHome = finiteOpt(sharp.openHomeMl);
-    const closeAway = finiteOpt(sharp.closeAwayMl), closeHome = finiteOpt(sharp.closeHomeMl);
-    const [openNvA, openNvH] = _snapNoVigPair(openAway, openHome);
-    const [closeNvA, closeNvH] = _snapNoVigPair(closeAway, closeHome);
+    const open = _snapNoVigMulti(finiteOpt(sharp.openAwayMl), finiteOpt(sharp.openHomeMl), finiteOpt(sharp.openDrawMl));
+    const close = _snapNoVigMulti(finiteOpt(sharp.closeAwayMl), finiteOpt(sharp.closeHomeMl), finiteOpt(sharp.closeDrawMl));
+    const pct = (a, b) => (open && close && a !== null && b !== null) ? Number(((b - a) * 100).toFixed(2)) : null;
     const openSpread = finiteOpt(sharp.openSpread), closeSpread = finiteOpt(sharp.closeSpread);
     const openTotal = finiteOpt(sharp.openTotal), closeTotal = finiteOpt(sharp.closeTotal);
     return {
-      awayClvPct: (openNvA !== null && closeNvA !== null) ? Number(((closeNvA - openNvA) * 100).toFixed(2)) : null,
-      homeClvPct: (openNvH !== null && closeNvH !== null) ? Number(((closeNvH - openNvH) * 100).toFixed(2)) : null,
+      awayClvPct: open && close ? pct(open.away, close.away) : null,
+      homeClvPct: open && close ? pct(open.home, close.home) : null,
+      drawClvPct: open && close ? pct(open.draw, close.draw) : null,
       spreadMove: (openSpread !== null && closeSpread !== null) ? Number((closeSpread - openSpread).toFixed(2)) : null,
       totalMove: (openTotal !== null && closeTotal !== null) ? Number((closeTotal - openTotal).toFixed(2)) : null
     };
@@ -1495,9 +1504,13 @@
       const hasExplicitEspnClose = (g.closeAwayMl ?? primaryBook?.closeAwayMl) !== null && (g.closeAwayMl ?? primaryBook?.closeAwayMl) !== undefined
         && (g.closeHomeMl ?? primaryBook?.closeHomeMl) !== null && (g.closeHomeMl ?? primaryBook?.closeHomeMl) !== undefined
         && Number.isFinite(explicitCloseAway) && explicitCloseAway !== 0 && Number.isFinite(explicitCloseHome) && explicitCloseHome !== 0;
+      const startTs = Number(g.startTimestamp || 0);
+      const openSource = hasEspnOpen ? "ESPN Core v2" : ((awayMl !== null || homeMl !== null) ? "ESPN Live Poll" : "Sharp Feed");
+      const sharpOpenTsRaw = sharpLine && sharpLine.opening ? finiteOpt(sharpLine.opening.capturedAt) : null;
+      const sharpOpenPregame = sharpOpenTsRaw !== null && (startTs <= 0 || sharpOpenTsRaw < startTs - 60000);
       let snap = state.pregameSnapshots[g.id];
-      // A game first seen after the start has no pregame open. Do not write the
-      // in-play price as both open and close; skip it unless ESPN has both.
+      // A game first seen after the start has no pregame ESPN open. Do not write
+      // the in-play price as both open and close; skip unless ESPN or Sharp has one.
       if (!snap && frozen && !(hasEspnOpen && hasExplicitEspnClose) && !(sharpLine && sharpLine.opening)) continue;
       if (!snap) {
         snap = {
@@ -1507,8 +1520,9 @@
           startTimestamp: Number(g.startTimestamp || 0) || 0,
           openAwayMl: espnOpenAwayMl ?? awayMl, openHomeMl: espnOpenHomeMl ?? homeMl,
           openSpread: hasEspnOpen ? espnOpenSpread : (espnOpenSpread ?? spread),
-          openTotal: hasEspnOpen ? espnOpenTotal : (espnOpenTotal ?? total), openTs: nowMs,
-          openSource: hasEspnOpen ? "ESPN Core v2" : ((awayMl !== null || homeMl !== null) ? "ESPN Live Poll" : "Sharp Feed"),
+          openTotal: hasEspnOpen ? espnOpenTotal : (espnOpenTotal ?? total),
+          openTs: openSource === "Sharp Feed" && sharpOpenPregame ? sharpOpenTsRaw : nowMs,
+          openSource,
           closeAwayMl: frozen ? espnCloseAwayMl : awayMl, closeHomeMl: frozen ? espnCloseHomeMl : homeMl,
           closeSpread: frozen ? espnCloseSpread : spread, closeTotal: frozen ? espnCloseTotal : total, closeTs: nowMs,
           frozen,
@@ -1565,7 +1579,6 @@
       if (sharpLine) {
         const provider = sharpLine.provider;
         const latest = sharpLine.latest;
-        const startTs = Number(g.startTimestamp || 0);
         let sh = snap.sharp && typeof snap.sharp === "object" ? snap.sharp : null;
         if (!sh || sh.provider !== provider) {
           const open = sharpLine.opening || (!frozen ? latest : null);
@@ -1574,12 +1587,15 @@
             sh = {
               provider, source: sharpLine.source,
               openAwayMl: open?.awayMl ?? null, openHomeMl: open?.homeMl ?? null,
+              openDrawMl: open?.drawMl ?? null,
               openSpread: open?.spread ?? null, openTotal: open?.total ?? null,
               openTs: open?.capturedAt ?? sharpLine.capturedAt ?? null,
               latestAwayMl: latest.awayMl, latestHomeMl: latest.homeMl,
+              latestDrawMl: latest.drawMl ?? null,
               latestSpread: latest.spread, latestTotal: latest.total,
               latestTs: latest.capturedAt ?? sharpLine.capturedAt ?? null,
               closeAwayMl: close?.awayMl ?? null, closeHomeMl: close?.homeMl ?? null,
+              closeDrawMl: close?.drawMl ?? null,
               closeSpread: close?.spread ?? null, closeTotal: close?.total ?? null,
               closeTs: close?.capturedAt ?? null
             };
@@ -1589,18 +1605,21 @@
           if (sharpLine.opening) {
             if (sh.openHomeMl === null || sh.openHomeMl === undefined) sh.openHomeMl = sharpLine.opening.homeMl;
             if (sh.openAwayMl === null || sh.openAwayMl === undefined) sh.openAwayMl = sharpLine.opening.awayMl;
+            if (sh.openDrawMl === null || sh.openDrawMl === undefined) sh.openDrawMl = sharpLine.opening.drawMl;
             if (sh.openSpread === null || sh.openSpread === undefined) sh.openSpread = sharpLine.opening.spread;
             if (sh.openTotal === null || sh.openTotal === undefined) sh.openTotal = sharpLine.opening.total;
             if (!sh.openTs) sh.openTs = sharpLine.opening.capturedAt ?? sharpLine.capturedAt ?? null;
           }
           const latestTs = latest.capturedAt ?? sharpLine.capturedAt ?? null;
-          if (latestTs === null || !sh.latestTs || latestTs >= sh.latestTs) {
+          if (latestTs !== null && (!sh.latestTs || latestTs >= sh.latestTs)) {
             sh.latestAwayMl = latest.awayMl; sh.latestHomeMl = latest.homeMl;
+            sh.latestDrawMl = latest.drawMl ?? null;
             sh.latestSpread = latest.spread; sh.latestTotal = latest.total;
             sh.latestTs = latestTs;
           }
           if (sharpLine.closing) {
             sh.closeAwayMl = sharpLine.closing.awayMl; sh.closeHomeMl = sharpLine.closing.homeMl;
+            sh.closeDrawMl = sharpLine.closing.drawMl ?? null;
             sh.closeSpread = sharpLine.closing.spread; sh.closeTotal = sharpLine.closing.total;
             sh.closeTs = sharpLine.closing.capturedAt ?? sharpLine.capturedAt ?? null;
           }
@@ -1608,15 +1627,18 @@
         if (sh) {
           if (!sh.openTs && !frozen) {
             sh.openAwayMl = sh.latestAwayMl; sh.openHomeMl = sh.latestHomeMl;
+            sh.openDrawMl = sh.latestDrawMl ?? null;
             sh.openSpread = sh.latestSpread; sh.openTotal = sh.latestTotal;
             sh.openTs = sh.latestTs;
           }
           if (frozen && (sh.closeHomeMl === null || sh.closeHomeMl === undefined) && (sh.closeAwayMl === null || sh.closeAwayMl === undefined)) {
-            const latestTs = Number(sh.latestTs || 0);
-            if (!startTs || !latestTs || latestTs <= startTs + 60000) {
+            const latestTsRaw = finiteOpt(sh.latestTs);
+            const pregameLatest = startTs <= 0 || (latestTsRaw !== null && latestTsRaw <= startTs + 60000);
+            if (pregameLatest) {
               sh.closeAwayMl = sh.latestAwayMl; sh.closeHomeMl = sh.latestHomeMl;
+              sh.closeDrawMl = sh.latestDrawMl ?? null;
               sh.closeSpread = sh.latestSpread; sh.closeTotal = sh.latestTotal;
-              sh.closeTs = sh.latestTs || nowMs;
+              sh.closeTs = latestTsRaw ?? nowMs;
             }
           }
           sh.clv = computeSharpClv(sh);
@@ -1679,8 +1701,11 @@
         sharpOpenAwayMl: sh?.openAwayMl ?? null,
         sharpCloseHomeMl: sh?.closeHomeMl ?? null,
         sharpCloseAwayMl: sh?.closeAwayMl ?? null,
+        sharpOpenDrawMl: sh?.openDrawMl ?? null,
+        sharpCloseDrawMl: sh?.closeDrawMl ?? null,
         sharpHomeClvPct: shClv?.homeClvPct ?? null,
         sharpAwayClvPct: shClv?.awayClvPct ?? null,
+        sharpDrawClvPct: shClv?.drawClvPct ?? null,
         sharpFrozen: Boolean(sh && (sh.closeHomeMl !== null && sh.closeHomeMl !== undefined || sh.closeAwayMl !== null && sh.closeAwayMl !== undefined))
       };
     }).sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
@@ -1943,14 +1968,19 @@
       const hasPinnacle = archiveBooks.some(b => b && (/^pinnacle$/i.test(String(b.providerName || b.book || b.name || "")) || String(b.providerId || "").toLowerCase() === "pinnacle"));
       if (!hasPinnacle) {
         const latest = sharpLine.latest;
-        const close = sharpLine.closing || (frozen ? latest : null);
-        archiveBooks.push({
-          providerId: "pinnacle", providerName: sharpLine.provider, source: sharpLine.source, sharp: true,
-          homeMl: latest.homeMl, awayMl: latest.awayMl, spread: latest.spread, overUnder: latest.total,
-          closeHomeMl: close?.homeMl ?? null, closeAwayMl: close?.awayMl ?? null,
-          closeSpread: close?.spread ?? null, closeTotal: close?.total ?? null,
-          sourceQuoteAt: sharpLine.capturedAt
-        });
+        const latestTs = finiteOpt(latest.capturedAt ?? sharpLine.capturedAt);
+        const latestPregame = kickoffMs === null || (latestTs !== null && latestTs <= kickoffMs + 60000);
+        const close = sharpLine.closing || (frozen && latestPregame ? latest : null);
+        // Never archive an unverified post-start quote as a sharp closing line.
+        if (!frozen || close) {
+          archiveBooks.push({
+            providerId: "pinnacle", providerName: sharpLine.provider, source: sharpLine.source, sharp: true,
+            homeMl: latest.homeMl, awayMl: latest.awayMl, spread: latest.spread, overUnder: latest.total,
+            closeHomeMl: close?.homeMl ?? null, closeAwayMl: close?.awayMl ?? null,
+            closeSpread: close?.spread ?? null, closeTotal: close?.total ?? null,
+            sourceQuoteAt: sharpLine.capturedAt
+          });
+        }
       }
     }
     const books = archiveBooks.length ? archiveBooks : [null];
@@ -2423,6 +2453,7 @@
     computeSnapshotClv,
     getClientClvSummary,
     getClientClvRecords,
+    computeSharpClv,
     fetchTextWithTimeout,
     resolveCacheTtlForUrl,
     parseSimpleCsv,

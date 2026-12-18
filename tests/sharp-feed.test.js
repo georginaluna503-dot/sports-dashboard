@@ -284,3 +284,50 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
     Date.now = realDateNow;
   }
 });
+
+test("applySharpBenchmarkToGames removes a matched stale worker Pinnacle row and recomputes consensus", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game({
+    allOdds: [
+      { providerId: "pinnacle", providerName: "Pinnacle", sharp: true, sharpSource: "sportsdata-worker", homeMl: -200, awayMl: 170, sourceQuoteAt: nowMs - 30000 },
+      { providerId: "58", providerName: "ESPN BET", homeMl: -195, awayMl: 165 },
+      { providerId: "sbr", providerName: "Pinnacle (SBR)", homeMl: -198, awayMl: 168 }
+    ],
+    oddsConsensus: { providerCount: 3, sharpIncluded: true }
+  });
+  const staleEv = feedEvent({ capturedAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000 } });
+  const stats = S.applySharpBenchmarkToGames([g], { events: [staleEv] }, {
+    nowMs,
+    aggregateMultiBookProviders: (rows) => ({ providerCount: rows.length, homeMl: -195, awayMl: 165 })
+  });
+  assert.equal(stats.matched, 1);
+  assert.equal(stats.applied, 0);
+  assert.equal(g.sharpBenchmark.fresh, false);
+  assert.equal(g.allOdds.length, 2);
+  assert.ok(!g.allOdds.some(b => b.sharpSource === "sportsdata-worker"));
+  assert.ok(g.allOdds.some(b => b.providerName === "ESPN BET"));
+  assert.ok(g.allOdds.some(b => b.providerName === "Pinnacle (SBR)"));
+  assert.equal(g.oddsConsensus.providerCount, 2);
+  assert.ok(!g.oddsConsensus.sharpIncluded);
+});
+
+test("applySharpBenchmarkToGames uses feed awaySpreadOdds and keeps drawMl", () => {
+  const S = loadSharpFeed();
+  const nowMs = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game({ sport: "soccer", allOdds: [] });
+  const ev = feedEvent({
+    sport: "soccer",
+    latest: { capturedAt: nowMs - 5000, homeMl: 120, awayMl: 230, drawMl: 260, spread: -0.5, spreadOdds: -115, awaySpreadOdds: -105, total: 2.5, overOdds: 105, underOdds: -125 },
+    opening: { capturedAt: nowMs - 3600000, homeMl: 110, awayMl: 240, drawMl: 250, spread: -0.5, total: 2.5 }
+  });
+  const res = S.applySharpBenchmarkToGames([g], { events: [ev] }, { nowMs });
+  assert.equal(res.applied, 1);
+  const pinn = g.allOdds.find(b => b.sharpSource === "sportsdata-worker");
+  assert.ok(pinn);
+  assert.equal(pinn.awaySpreadOdds, -105);
+  assert.equal(pinn.homeSpreadOdds, -115);
+  assert.equal(pinn.drawMl, 260);
+  assert.equal(g.sharpBenchmark.latest.drawMl, 260);
+  assert.equal(g.sharpBenchmark.latest.awaySpreadOdds, -105);
+});

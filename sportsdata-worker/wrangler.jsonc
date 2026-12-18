@@ -5,8 +5,9 @@
   "compatibility_date": "2026-12-18",
   "workers_dev": true,
   "triggers": {
-    // Every 5 minutes: scheduled ESPN odds collector + Pinnacle sharp snapshots.
-    "crons": ["*/5 * * * *"]
+    // Every minute: Pinnacle sharp snapshots stay inside the 2-minute browser
+    // freshness window. ESPN odds run every fifth minute to cap D1 writes.
+    "crons": ["* * * * *"]
   },
   "d1_databases": [
     {

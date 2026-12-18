@@ -88,19 +88,19 @@
       return omDir * String(a.providerName || "").localeCompare(String(b.providerName || ""));
     });
     const ind = col => om.col === col ? (om.dir === "asc" ? "▲" : "▼") : "";
-    const snap = state.pregameSnapshots?.[g.id];
-    const clvSnap = snap?.clv || null;
-    const clvBox = (snap && (snap.openHomeMl || snap.openSpread !== null)) ? `
+    const snap = state.pregameSnapshots?.[g.id], clvSnap = snap?.clv || null, hasEspnOpen = snap && snap.openSource !== "Sharp Feed" && (snap.openHomeMl != null || snap.openAwayMl != null || snap.openSpread != null || snap.openTotal != null);
+    const clvBox = hasEspnOpen ? `
       <div class="mb-3 rounded-xl border border-amber-500/30 bg-slate-950/70 p-3 text-[11px] tabular-nums">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="font-bold uppercase tracking-wider text-amber-300">ESPN CLV Record (${escapeHtml(snap.openSource || "ESPN")}${snap.frozen ? " · FROZEN CLOSE" : " · LIVE"})</span>
-          ${clvSnap && clvSnap.homeClvPct !== null ? `<span class="font-semibold ${clvSnap.homeClvPct >= 0 ? "text-emerald-300" : "text-sky-300"}">Home CLV ${clvSnap.homeClvPct >= 0 ? "+" : ""}${clvSnap.homeClvPct}% · Away CLV ${clvSnap.awayClvPct >= 0 ? "+" : ""}${clvSnap.awayClvPct}%</span>` : ""}
-        </div>
-        <div class="mt-1.5 flex flex-wrap gap-4 text-slate-300">
-          <span>Open ML: <strong class="text-white">${fmtOdds(snap.openAwayMl)} / ${fmtOdds(snap.openHomeMl)}</strong></span>
-          <span>Close/Cur ML: <strong class="text-white">${fmtOdds(snap.closeAwayMl)} / ${fmtOdds(snap.closeHomeMl)}</strong></span>
-          <span>Spread: <strong class="text-indigo-300">${snap.openSpread !== null && snap.openSpread !== undefined ? fmtSpread(snap.openSpread) : "—"} to ${snap.closeSpread !== null && snap.closeSpread !== undefined ? fmtSpread(snap.closeSpread) : "—"}</strong></span>
-        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2"><span class="font-bold uppercase tracking-wider text-amber-300">ESPN CLV Record (${escapeHtml(snap.openSource || "ESPN")}${snap.frozen ? " · FROZEN CLOSE" : " · LIVE"})</span>${clvSnap && clvSnap.homeClvPct !== null ? `<span class="font-semibold ${clvSnap.homeClvPct >= 0 ? "text-emerald-300" : "text-sky-300"}">Home CLV ${clvSnap.homeClvPct >= 0 ? "+" : ""}${clvSnap.homeClvPct}% · Away CLV ${clvSnap.awayClvPct >= 0 ? "+" : ""}${clvSnap.awayClvPct}%</span>` : ""}</div>
+        <div class="mt-1.5 flex flex-wrap gap-4 text-slate-300"><span>Open ML: <strong class="text-white">${fmtOdds(snap.openAwayMl)} / ${fmtOdds(snap.openHomeMl)}</strong></span><span>Close/Cur ML: <strong class="text-white">${fmtOdds(snap.closeAwayMl)} / ${fmtOdds(snap.closeHomeMl)}</strong></span><span>Spread: <strong class="text-indigo-300">${snap.openSpread !== null && snap.openSpread !== undefined ? fmtSpread(snap.openSpread) : "—"} to ${snap.closeSpread !== null && snap.closeSpread !== undefined ? fmtSpread(snap.closeSpread) : "—"}</strong></span></div>
+      </div>` : "";
+    const sh = snap && snap.sharp && typeof snap.sharp === "object" ? snap.sharp : null, df = (typeof globalThis !== "undefined" && globalThis.DataFeeds) ? globalThis.DataFeeds : null, shClv = sh ? ((df && typeof df.computeSharpClv === "function" ? df.computeSharpClv(sh) : null) || sh.clv || {}) : {};
+    const hasSharpOpen = Boolean(sh && (sh.openHomeMl != null || sh.openAwayMl != null || sh.openDrawMl != null)), shFrozen = Boolean(sh && (sh.closeHomeMl != null || sh.closeAwayMl != null || sh.closeDrawMl != null));
+    const shClvTxt = [["Home", shClv.homeClvPct], ["Away", shClv.awayClvPct], ["Draw", shClv.drawClvPct]].filter(([, v]) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(([label, v]) => `${label} CLV ${v >= 0 ? "+" : ""}${v}%`).join(" · ");
+    const sharpBox = sh && hasSharpOpen ? `
+      <div class="mb-3 rounded-xl border border-amber-500/30 bg-slate-950/70 p-3 text-[11px] tabular-nums">
+        <div class="flex flex-wrap items-center justify-between gap-2"><span class="font-bold uppercase tracking-wider text-amber-300">Sharp CLV Record (${escapeHtml(sh.provider || "Pinnacle")}${sh.source ? ` · ${escapeHtml(sh.source)}` : ""}${shFrozen ? " · FROZEN CLOSE" : " · LIVE"})</span>${shClvTxt ? `<span class="font-semibold ${Number(shClv.homeClvPct) >= 0 ? "text-emerald-300" : "text-sky-300"}">${shClvTxt}</span>` : ""}</div>
+        <div class="mt-1.5 flex flex-wrap gap-4 text-slate-300"><span>Open ML: <strong class="text-white">${fmtOdds(sh.openAwayMl)} / ${fmtOdds(sh.openHomeMl)}${sh.openDrawMl != null ? ` / ${fmtOdds(sh.openDrawMl)}` : ""}</strong></span><span>Close/Cur ML: <strong class="text-white">${fmtOdds(sh.closeAwayMl)} / ${fmtOdds(sh.closeHomeMl)}${sh.closeDrawMl != null ? ` / ${fmtOdds(sh.closeDrawMl)}` : ""}</strong></span><span>Spread: <strong class="text-indigo-300">${sh.openSpread !== null && sh.openSpread !== undefined ? fmtSpread(sh.openSpread) : "—"} to ${sh.closeSpread !== null && sh.closeSpread !== undefined ? fmtSpread(sh.closeSpread) : "—"}</strong></span></div>
       </div>` : "";
     const simForModal = evaluateAllMatchups([g])[0];
     const sitFlags = simForModal?.sim?.situational?.flags || [];
@@ -152,7 +152,7 @@
     const _waMod = (typeof window !== "undefined" && window.WatchlistAlerts) ? window.WatchlistAlerts : null;
     const _gameWatched = _waMod && typeof _waMod.isWatched === "function" ? _waMod.isWatched(state.watchlist, "game", g.id) : false;
     const watchBox = `<div class="mb-3 flex flex-wrap items-center gap-2"><button type="button" class="btn-watch-game rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25" data-watch-game-id="${escapeHtml(g.id)}">${_gameWatched ? "Watching" : "Watch Game"}</button><button type="button" class="btn-explain-market rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25" data-explain-game-id="${escapeHtml(g.id)}">Why This Pick?</button></div>`;
-    document.getElementById("oddsModalBody").innerHTML = `${watchBox}${clvBox}${sitBox}${mcBox}${tennisBox}
+    document.getElementById("oddsModalBody").innerHTML = `${watchBox}${clvBox}${sharpBox}${sitBox}${mcBox}${tennisBox}
       <table class="w-full text-left text-xs">
         <thead id="oddsModalThead" class="border-b border-[#2F3139] text-[11px] uppercase text-slate-400">
           <tr><th data-sort-col="book" class="cursor-pointer select-none py-2 hover:text-white">Sportsbook <span class="sort-ind">${ind("book")}</span></th><th data-sort-col="awayMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.away)} ML <span class="sort-ind">${ind("awayMl")}</span></th><th data-sort-col="homeMl" class="cursor-pointer select-none py-2 text-right hover:text-white">${escapeHtml(g.home)} ML <span class="sort-ind">${ind("homeMl")}</span></th><th data-sort-col="spread" class="cursor-pointer select-none py-2 text-right hover:text-white">Home Spread <span class="sort-ind">${ind("spread")}</span></th><th data-sort-col="total" class="cursor-pointer select-none py-2 text-right hover:text-white">Total O/U <span class="sort-ind">${ind("total")}</span></th></tr>

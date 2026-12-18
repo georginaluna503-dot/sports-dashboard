@@ -92,6 +92,7 @@
     return {
       homeMl, awayMl, drawMl, spread,
       spreadOdds: oddsNum(raw.spreadOdds ?? raw.homeSpreadOdds),
+      awaySpreadOdds: oddsNum(raw.awaySpreadOdds),
       total,
       overOdds: oddsNum(raw.overOdds),
       underOdds: oddsNum(raw.underOdds),
@@ -207,8 +208,26 @@
       game.sharpBenchmark = benchmark;
       game.sharpUpdatedAt = nowMs;
 
-      if (!fresh) continue;
       const prior = Array.isArray(game.allOdds) ? game.allOdds : [];
+      if (!fresh) {
+        // A matched stale feed event must not keep an older worker Pinnacle
+        // row executable. Remove only rows this sharp client added.
+        const withoutWorkerSharp = prior.filter(b => !(b && b.sharpSource === "sportsdata-worker"));
+        if (withoutWorkerSharp.length !== prior.length) {
+          game.allOdds = withoutWorkerSharp;
+          if (typeof options.aggregateMultiBookProviders === "function") {
+            try {
+              const cons = withoutWorkerSharp.length ? options.aggregateMultiBookProviders(withoutWorkerSharp) : null;
+              if (cons) game.oddsConsensus = { ...cons, isSynthetic: true };
+              else if (game.oddsConsensus && game.oddsConsensus.sharpIncluded) {
+                const { sharpIncluded, ...rest } = game.oddsConsensus;
+                game.oddsConsensus = rest;
+              }
+            } catch (_) {}
+          }
+        }
+        continue;
+      }
       const isPinnacleName = (b) => /^pinnacle$/i.test(String(b?.providerName || b?.book || b?.name || ""));
       const existingPinnacle = prior.find(b => b && isPinnacleName(b));
       const base = prior.filter(b => b && !(b.sharp === true || b.sharpSource === "sportsdata-worker" || isPinnacleName(b)));
@@ -226,7 +245,7 @@
         drawMl: ev.latest.drawMl ?? existingPinnacle?.drawMl ?? null,
         spread: ev.latest.spread ?? existingPinnacle?.spread ?? null,
         homeSpreadOdds: ev.latest.spreadOdds ?? existingPinnacle?.homeSpreadOdds ?? null,
-        awaySpreadOdds: existingPinnacle?.awaySpreadOdds ?? null,
+        awaySpreadOdds: ev.latest.awaySpreadOdds ?? existingPinnacle?.awaySpreadOdds ?? null,
         overUnder: ev.latest.total ?? existingPinnacle?.overUnder ?? null,
         overOdds: ev.latest.overOdds ?? existingPinnacle?.overOdds ?? null,
         underOdds: ev.latest.underOdds ?? existingPinnacle?.underOdds ?? null

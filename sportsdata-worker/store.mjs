@@ -1,6 +1,11 @@
 // @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
  * sportsdata-worker/store.mjs — D1 and in-memory snapshot stores
+ *
+ * Raw snapshot histories stay available through getSharpSnapshots and
+ * getOddsSnapshots. getSharpFeedRows and getOddsFeedRows return only the
+ * essential first/last/pre-start rows per event, so feeds can cover the full
+ * retention window without a global raw-row cap dropping older events.
  * ═══════════════════════════════════════════════════════════════════════ */
 
 const SHARP_INSERT = `INSERT OR IGNORE INTO sharp_snapshots
@@ -12,6 +17,90 @@ const ODDS_INSERT = `INSERT OR IGNORE INTO odds_snapshots
   (event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
    home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+const SHARP_FEED_SQL = `WITH filtered AS (
+  SELECT id, event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+    home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
+  FROM sharp_snapshots WHERE %WHERE%
+),
+event_rank AS (
+  SELECT provider, event_key,
+    MIN(COALESCE(start_ms, 9007199254740991)) AS sort_start,
+    MAX(captured_at) AS last_at
+  FROM filtered
+  GROUP BY provider, event_key
+  ORDER BY sort_start ASC, last_at DESC, provider ASC, event_key ASC
+  LIMIT ?
+),
+base AS (
+  SELECT f.*, er.sort_start, er.last_at,
+    MAX(f.start_ms) OVER (PARTITION BY f.provider, f.event_key) AS event_start_ms
+  FROM filtered f
+  JOIN event_rank er ON er.provider = f.provider AND er.event_key = f.event_key
+),
+ranked AS (
+  SELECT b.*,
+    ROW_NUMBER() OVER (PARTITION BY b.provider, b.event_key ORDER BY b.captured_at ASC, b.id ASC) AS rn_first,
+    ROW_NUMBER() OVER (PARTITION BY b.provider, b.event_key ORDER BY b.captured_at DESC, b.id DESC) AS rn_last,
+    ROW_NUMBER() OVER (
+      PARTITION BY b.provider, b.event_key
+      ORDER BY CASE WHEN b.event_start_ms IS NOT NULL AND b.captured_at <= b.event_start_ms THEN 0 ELSE 1 END,
+               b.captured_at DESC, b.id DESC
+    ) AS rn_close,
+    COUNT(*) OVER (PARTITION BY b.provider, b.event_key) AS total_count
+  FROM base b
+)
+SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+  home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing,
+  CASE WHEN rn_first = 1 THEN 1 ELSE 0 END AS is_first,
+  CASE WHEN rn_last = 1 THEN 1 ELSE 0 END AS is_last,
+  CASE WHEN rn_close = 1 THEN 1 ELSE 0 END AS is_close,
+  total_count
+FROM ranked
+WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
+ORDER BY sort_start ASC, last_at DESC, provider ASC, event_key ASC, captured_at ASC, id ASC`;
+
+const ODDS_FEED_SQL = `WITH filtered AS (
+  SELECT id, event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+    home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
+  FROM odds_snapshots WHERE %WHERE%
+),
+event_rank AS (
+  SELECT provider_id, event_key,
+    MIN(COALESCE(start_ms, 9007199254740991)) AS sort_start,
+    MAX(captured_at) AS last_at
+  FROM filtered
+  GROUP BY provider_id, event_key
+  ORDER BY sort_start ASC, last_at DESC, provider_id ASC, event_key ASC
+  LIMIT ?
+),
+base AS (
+  SELECT f.*, er.sort_start, er.last_at,
+    MAX(f.start_ms) OVER (PARTITION BY f.provider_id, f.event_key) AS event_start_ms
+  FROM filtered f
+  JOIN event_rank er ON er.provider_id = f.provider_id AND er.event_key = f.event_key
+),
+ranked AS (
+  SELECT b.*,
+    ROW_NUMBER() OVER (PARTITION BY b.provider_id, b.event_key ORDER BY b.captured_at ASC, b.id ASC) AS rn_first,
+    ROW_NUMBER() OVER (PARTITION BY b.provider_id, b.event_key ORDER BY b.captured_at DESC, b.id DESC) AS rn_last,
+    ROW_NUMBER() OVER (
+      PARTITION BY b.provider_id, b.event_key
+      ORDER BY CASE WHEN b.event_start_ms IS NOT NULL AND b.captured_at <= b.event_start_ms THEN 0 ELSE 1 END,
+               b.captured_at DESC, b.id DESC
+    ) AS rn_close,
+    COUNT(*) OVER (PARTITION BY b.provider_id, b.event_key) AS total_count
+  FROM base b
+)
+SELECT event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+  home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing,
+  CASE WHEN rn_first = 1 THEN 1 ELSE 0 END AS is_first,
+  CASE WHEN rn_last = 1 THEN 1 ELSE 0 END AS is_last,
+  CASE WHEN rn_close = 1 THEN 1 ELSE 0 END AS is_close,
+  total_count
+FROM ranked
+WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
+ORDER BY sort_start ASC, last_at DESC, provider_id ASC, event_key ASC, captured_at ASC, id ASC`;
 
 function sharpValues(r) {
   return [
@@ -57,6 +146,24 @@ function mapOddsRow(r) {
   };
 }
 
+function compactRoleRows(rows, count) {
+  if (!rows.length) return [];
+  const first = rows[0], last = rows[rows.length - 1];
+  const startMs = last.startMs ?? first.startMs ?? null;
+  const close = startMs !== null ? [...rows].reverse().find(r => Number(r.capturedAt) <= startMs) : null;
+  const marked = new Map();
+  const mark = (row, flag) => {
+    if (!row) return;
+    const existing = marked.get(row) || { ...row, isFirst: false, isLast: false, isClose: false, totalCount: count };
+    existing[flag] = true;
+    marked.set(row, existing);
+  };
+  mark(first, "isFirst");
+  mark(last, "isLast");
+  mark(close, "isClose");
+  return Array.from(marked.values());
+}
+
 function mapRunRow(r) {
   if (!r) return null;
   return {
@@ -72,6 +179,41 @@ function chunk(list, size) {
   return out;
 }
 
+function mapCompactSharp(r) {
+  const row = mapSharpRow(r);
+  if (!row) return null;
+  return { ...row, isFirst: Boolean(r.is_first), isLast: Boolean(r.is_last), isClose: Boolean(r.is_close), totalCount: Number(r.total_count) || 0 };
+}
+
+function mapCompactOdds(r) {
+  const row = mapOddsRow(r);
+  if (!row) return null;
+  return { ...row, isFirst: Boolean(r.is_first), isLast: Boolean(r.is_last), isClose: Boolean(r.is_close), totalCount: Number(r.total_count) || 0 };
+}
+
+function compactFeedRows(rows, isMatch, limit) {
+  const groups = new Map();
+  for (const row of rows.filter(isMatch)) {
+    const key = `${row.provider || row.providerId}|${row.eventKey}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  const events = [];
+  for (const group of groups.values()) {
+    const sorted = group.slice().sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
+    const first = sorted[0], last = sorted[sorted.length - 1];
+    const startMs = last.startMs ?? first.startMs ?? null;
+    events.push({
+      sortStart: startMs ?? Number.MAX_SAFE_INTEGER,
+      lastAt: Number(last.capturedAt) || 0,
+      key: `${last.provider || last.providerId}|${last.eventKey}`,
+      rows: compactRoleRows(sorted, sorted.length)
+    });
+  }
+  events.sort((a, b) => a.sortStart - b.sortStart || b.lastAt - a.lastAt || a.key.localeCompare(b.key));
+  return events.slice(0, limit).flatMap(e => e.rows);
+}
+
 export function createMemoryStore(seed = {}) {
   const sharp = Array.isArray(seed.sharp) ? seed.sharp.slice() : [];
   const odds = Array.isArray(seed.odds) ? seed.odds.slice() : [];
@@ -80,32 +222,34 @@ export function createMemoryStore(seed = {}) {
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
   let runId = runs.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
 
-  function filterSharp(filter = {}) {
+  function matchingSharp(filter = {}) {
     const sinceMs = Number(filter.sinceMs) || 0;
     const eventKey = filter.eventKey ? String(filter.eventKey) : "";
     const provider = filter.provider ? String(filter.provider).toLowerCase() : "";
-    const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
+    const sport = filter.sport ? String(filter.sport).toLowerCase() : "";
     return sharp
       .filter(r => Number(r.capturedAt) >= sinceMs &&
         (!eventKey || String(r.eventKey) === eventKey) &&
-        (!provider || String(r.provider).toLowerCase() === provider))
-      .sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt))
-      .slice(-limit)
-      .map(r => ({ ...r }));
+        (!provider || String(r.provider).toLowerCase() === provider) &&
+        (!sport || String(r.sport || "").toLowerCase() === sport))
+      .sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
   }
 
-  function filterOdds(filter = {}) {
+  function matchingOdds(filter = {}) {
     const sinceMs = Number(filter.sinceMs) || 0;
     const eventKey = filter.eventKey ? String(filter.eventKey) : "";
     const providerId = filter.providerId ? String(filter.providerId) : "";
-    const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
+    const sport = filter.sport ? String(filter.sport).toLowerCase() : "";
     return odds
       .filter(r => Number(r.capturedAt) >= sinceMs &&
         (!eventKey || String(r.eventKey) === eventKey) &&
-        (!providerId || String(r.providerId) === providerId))
-      .sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt))
-      .slice(-limit)
-      .map(r => ({ ...r }));
+        (!providerId || String(r.providerId) === providerId) &&
+        (!sport || String(r.sport || "").toLowerCase() === sport))
+      .sort((a, b) => Number(a.capturedAt) - Number(b.capturedAt));
+  }
+
+  function clampFeedLimit(value) {
+    return Math.max(1, Math.min(500, Number(value) || 200));
   }
 
   return {
@@ -134,8 +278,32 @@ export function createMemoryStore(seed = {}) {
       }
       return added;
     },
-    async getSharpSnapshots(filter = {}) { return filterSharp(filter); },
-    async getOddsSnapshots(filter = {}) { return filterOdds(filter); },
+    async getSharpSnapshots(filter = {}) {
+      const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
+      return matchingSharp(filter).slice(-limit).map(r => ({ ...r }));
+    },
+    async getOddsSnapshots(filter = {}) {
+      const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
+      return matchingOdds(filter).slice(-limit).map(r => ({ ...r }));
+    },
+    async getSharpFeedRows(filter = {}) {
+      return compactFeedRows(sharp, r => {
+        if (Number(r.capturedAt) < (Number(filter.sinceMs) || 0)) return false;
+        if (filter.eventKey && String(r.eventKey) !== String(filter.eventKey)) return false;
+        if (filter.provider && String(r.provider).toLowerCase() !== String(filter.provider).toLowerCase()) return false;
+        if (filter.sport && String(r.sport || "").toLowerCase() !== String(filter.sport).toLowerCase()) return false;
+        return true;
+      }, clampFeedLimit(filter.limit));
+    },
+    async getOddsFeedRows(filter = {}) {
+      return compactFeedRows(odds, r => {
+        if (Number(r.capturedAt) < (Number(filter.sinceMs) || 0)) return false;
+        if (filter.eventKey && String(r.eventKey) !== String(filter.eventKey)) return false;
+        if (filter.providerId && String(r.providerId) !== String(filter.providerId)) return false;
+        if (filter.sport && String(r.sport || "").toLowerCase() !== String(filter.sport).toLowerCase()) return false;
+        return true;
+      }, clampFeedLimit(filter.limit));
+    },
     async recordRun(run) {
       const row = { ...run, id: ++runId };
       runs.push(row);
@@ -224,6 +392,28 @@ export function createD1Store(db) {
       const res = await db.prepare(sql).bind(...args).all();
       const rows = Array.isArray(res?.results) ? res.results.map(mapOddsRow).filter(Boolean) : [];
       return rows.reverse();
+    },
+    async getSharpFeedRows(filter = {}) {
+      const where = ["captured_at >= ?"];
+      const args = [Number(filter.sinceMs) || 0];
+      if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
+      if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
+      if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
+      args.push(Math.max(1, Math.min(500, Number(filter.limit) || 200)));
+      const sql = SHARP_FEED_SQL.replace("%WHERE%", where.join(" AND "));
+      const res = await db.prepare(sql).bind(...args).all();
+      return Array.isArray(res?.results) ? res.results.map(mapCompactSharp).filter(Boolean) : [];
+    },
+    async getOddsFeedRows(filter = {}) {
+      const where = ["captured_at >= ?"];
+      const args = [Number(filter.sinceMs) || 0];
+      if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
+      if (filter.providerId) { where.push("provider_id = ?"); args.push(String(filter.providerId)); }
+      if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
+      args.push(Math.max(1, Math.min(500, Number(filter.limit) || 200)));
+      const sql = ODDS_FEED_SQL.replace("%WHERE%", where.join(" AND "));
+      const res = await db.prepare(sql).bind(...args).all();
+      return Array.isArray(res?.results) ? res.results.map(mapCompactOdds).filter(Boolean) : [];
     },
     async recordRun(run) {
       const res = await db.prepare(

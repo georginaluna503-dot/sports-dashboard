@@ -169,4 +169,45 @@ describe("App UI integration (DOM stub)", () => {
       assert.doesNotThrow(() => sandbox.window.renderAll(), `renderAll failed for tab=${tab}`);
     }
   });
+
+  it("shows Pinnacle sharp CLV and draw values in the odds modal for sharp-only snapshots", async () => {
+    const { sandbox, getEl } = loadAppUi();
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    const startTs = Date.UTC(2026, 11, 20, 0, 0);
+    state.scores = [gameFixture({
+      id: "g-sharp-modal", sport: "soccer", league: "EPL",
+      away: "ARS", awayFull: "Arsenal", home: "CHE", homeFull: "Chelsea",
+      startTimestamp: startTs, status: "In Progress", completed: false,
+      allOdds: [{ providerId: "pinnacle", providerName: "Pinnacle", sharp: true, sharpSource: "sportsdata-worker", awayMl: 250, homeMl: 100, drawMl: 280, spread: -0.5, homeSpreadOdds: -115, awaySpreadOdds: -105, overUnder: 2.5 }]
+    })];
+    state.pregameSnapshots = {
+      "g-sharp-modal": {
+        league: "EPL", sport: "soccer", matchup: "Arsenal @ Chelsea", startTimestamp: startTs,
+        openSource: "Sharp Feed", frozen: true, openTs: startTs - 3600000, closeTs: startTs + 600000,
+        openAwayMl: null, openHomeMl: null, openSpread: null, openTotal: null,
+        sharp: {
+          provider: "Pinnacle", source: "sportsdata-worker",
+          openAwayMl: 230, openHomeMl: 120, openDrawMl: 260, openSpread: -0.5, openTotal: 2.5,
+          closeAwayMl: 250, closeHomeMl: 100, closeDrawMl: 280, closeSpread: -0.5, closeTotal: 2.5,
+          clv: { homeClvPct: 3.77, awayClvPct: -2.06, drawClvPct: -1.71 }
+        }
+      }
+    };
+    state.props = []; state.betBetterProps = []; state.betBetterPredictions = []; state.betBetterRankings = []; state.standings = []; state.futures = [];
+    state.activeTab = "markets";
+    sandbox.window.renderAll();
+    const infoBtn = { dataset: { infoGameId: "g-sharp-modal" } };
+    dispatch(getEl("marketsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-game-info" ? infoBtn : null) },
+      stopPropagation() {}
+    });
+    const html = getEl("oddsModalBody").innerHTML;
+    assert.ok(html.includes("Sharp CLV Record"));
+    assert.ok(html.includes("Pinnacle"));
+    assert.ok(html.includes("Draw CLV"));
+    assert.ok(html.includes("260"));
+    assert.ok(html.includes("280"));
+    assert.ok(!html.includes("ESPN CLV Record"));
+  });
 });

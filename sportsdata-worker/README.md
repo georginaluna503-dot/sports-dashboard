@@ -6,9 +6,9 @@ The browser dashboard keeps its own polling and local IndexedDB CLV archive. Set
 
 ## What it does
 
-- Cron `*/5 * * * *` collects pregame ESPN scoreboard odds for configured leagues and Pinnacle straight markets (moneyline, spread, total; period 0 only).
+- Cron `* * * * *` collects Pinnacle straight markets (moneyline, spread, total; period 0 only) every minute and pregame ESPN scoreboard odds for configured leagues every fifth minute. The minute cadence keeps sharp quotes inside the browser's 2-minute freshness window.
 - Stores snapshots in D1 with 14-day retention by default (`RETENTION_DAYS`).
-- Serves read-only feeds plus a token-protected manual collect endpoint.
+- Serves read-only feeds plus a token-protected manual collect endpoint. Feeds return compact per-event rows (first, last and last pre-start snapshot) so older events stay visible across the full retention window instead of a global raw-row cap.
 - If Pinnacle returns an HTML challenge or non-JSON page, the run records the provider error, keeps ESPN rows, and keeps older snapshots. The feed does not claim failed data is current.
 
 ## Endpoints
@@ -16,9 +16,9 @@ The browser dashboard keeps its own polling and local IndexedDB CLV archive. Set
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/v1/health` | Service status, storage kind, last run, provider config. |
-| GET | `/v1/sharp-feed?since=&sport=&provider=&limit=` | Latest Pinnacle sharp snapshot per event, with opening/closing lines and CLV. |
+| GET | `/v1/sharp-feed?since=&sport=&provider=&limit=` | Latest Pinnacle sharp snapshot per event, with opening/closing lines and CLV. Opening and closing are the first and last pregame snapshots captured by this Worker; closing is set only after kickoff and uses the last snapshot captured at or before kickoff. |
 | GET | `/v1/sharp-history?eventKey=&provider=&since=&limit=` | Raw sharp snapshots for one event. |
-| GET | `/v1/odds-snapshots?since=&eventKey=&sport=&limit=` | Latest ESPN odds snapshot per event. |
+| GET | `/v1/odds-snapshots?since=&eventKey=&sport=&limit=` | Latest ESPN odds snapshot per event plus first and last pre-start lines. |
 | POST | `/v1/collect` | Runs a collection now. Requires header `x-collector-token: <COLLECTOR_TOKEN>`. Returns 503 when the token is not configured, 401 when wrong. |
 
 All reads are public with `access-control-allow-origin: *`. `POST /v1/collect` uses the same CORS policy but requires the secret header.
@@ -74,5 +74,7 @@ Migration `migrations/0001_init.sql` creates:
 
 - `sportsdata-mcp` is a Python MCP server and cannot run directly in Workers. This Worker ports its Pinnacle Arcadia flow; it does not run the MCP server itself.
 - Pinnacle can return a Cloudflare challenge page to Worker egress. The Worker detects non-JSON/HTML responses and reports the error. Real deployment and live Pinnacle access are not verified here.
-- Sharp quotes become executable Pinnacle book rows in the browser only when pregame, not live, and at most 2 minutes old. Older quotes stay as `game.sharpBenchmark` metadata.
+- Sharp quotes become executable Pinnacle book rows in the browser only when pregame, not live, and at most 2 minutes old. Older quotes stay as `game.sharpBenchmark` metadata, and a matched stale event removes the older Worker Pinnacle book row.
+- Opening and closing lines in feeds are snapshots captured by this Worker, not official sportsbook opening or closing lines. Closing is absent until after kickoff and requires a pre-start captured snapshot.
+- Every-minute collection writes more D1 rows than a five-minute cron. Free-tier daily write limits can be reached; lower `PINNACLE_MAX_MATCHUPS`, trim `ESPN_LEAGUES`, or slow the cron if needed.
 - Scheduled collection depends on the deployment's Cloudflare plan and limits. Check `/v1/health` `lastRun.errors` after deploy.

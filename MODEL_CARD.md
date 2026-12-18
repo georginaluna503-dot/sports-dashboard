@@ -46,8 +46,10 @@ the dashboard already reads:
   (`pHome`/`mcWinProbHome`) separate; the duplicate `winShareHome` field is
   removed.
 - Market consensus: `computeSyntheticPinnacleConsensus` builds a **synthetic**
-  sharp-weighted consensus from the public ESPN book quotes. There is no live
-  Pinnacle feed; labels say "synthetic consensus" or "single book".
+  sharp-weighted consensus from the public ESPN book quotes. An optional
+  Cloudflare Worker (`sportsdata-worker/`) can collect live Pinnacle quotes and
+  serve a sharp benchmark feed; without a configured Worker there is no live
+  Pinnacle feed, and labels say "synthetic consensus" or "single book".
 - Steam detection: `detectMarketSteamMove` runs on the stored market-implied
   probability history (de-vigged book quotes, not model probabilities) of each
   game during live refresh, and counts books whose quote changed.
@@ -182,7 +184,7 @@ the dashboard already reads:
 - Backtest metrics recorded: Brier score, log-loss, and ECE for the model over
   all evaluated games; the de-vigged ESPN closing market baseline is computed
   over games with valid closing odds, and BSS uses only games present in both.
-- CLV: measured against ESPN closing odds. This is a closing-price proxy, not sharp-book CLV, and is labelled that way.
+- CLV: ESPN snapshot records are measured against ESPN closing odds (a closing-price proxy). When the optional Worker sharp feed is configured, Pinnacle sharp CLV is shown separately and labelled by provider. For both feeds, opening and closing are the first and last pregame snapshots captured by this app or Worker, not official book opening/closing lines. A closing snapshot is used only when it was captured at or before kickoff.
 
 ## Data quality labels
 
@@ -497,5 +499,6 @@ client-side analytics and paper-trading scope above.
   shapes. Playwright covers Simple view, Help, plain status, multi-book fields, encrypted
   backup export/restore and the existing dense Pro workflows.
 - Remaining limits: no proven model edge yet, public feeds can be delayed or incomplete,
-  CLV uses closing prices rather than a verified sharp book, multi-book labels are observed
-  consensus, and the risk gate is a paper-trading control rather than financial advice.
+  ESPN CLV uses closing-price snapshots and sharp CLV depends on the optional Pinnacle Worker
+  feed being reachable and fresh, multi-book labels are observed consensus, and the risk gate
+  is a paper-trading control rather than financial advice.
