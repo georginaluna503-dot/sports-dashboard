@@ -234,7 +234,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
       const provider = String(url.searchParams.get("provider") || "").trim();
       const feedRows = typeof store.getSharpFeedRows === "function"
-        ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit })
+        ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
         : null;
       const events = feedRows
         ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
@@ -271,7 +271,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
       const eventKey = String(url.searchParams.get("eventKey") || "").trim();
       const feedRows = typeof store.getOddsFeedRows === "function"
-        ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit })
+        ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
         : null;
       const events = feedRows
         ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })

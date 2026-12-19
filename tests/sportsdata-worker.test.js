@@ -99,6 +99,83 @@ test("worker provider constants keep sportsdata-mcp Pinnacle flow", async () => 
   assert.equal(P.requestBudget({ MAX_FETCH_REQUESTS: "1" }), 4);
 });
 
+test("selectPinnacleSports respects requested order, aliases and exclusion rules", async () => {
+  const P = await importWorker("providers.mjs");
+  const sports = [
+    { id: 1, name: "Soccer", matchupCount: 5 },
+    { id: 2, name: "Padel Tennis", matchupCount: 5 },
+    { id: 3, name: "Basketball", matchupCount: 5 },
+    { id: 4, name: "Baseball", matchupCount: 5 },
+    { id: 5, name: "Field Hockey", matchupCount: 5 },
+    { id: 6, name: "Tennis", matchupCount: 5 },
+    { id: 7, name: "Mixed Martial Arts", matchupCount: 5 },
+    { id: 8, name: "Boxing", matchupCount: 5 },
+    { id: 9, name: "Football", matchupCount: 5 },
+    { id: 10, name: "Hockey", matchupCount: 5 },
+    { id: 11, name: "Table Tennis", matchupCount: 5 },
+    { id: 12, name: "Cricket", matchupCount: 0 }
+  ];
+  const byNames = P.selectPinnacleSports(sports, {
+    wantedNames: ["Basketball", "Baseball", "Soccer", "Football", "Hockey", "Tennis", "MMA", "Boxing", "Field Hockey", "Cricket"],
+    maxSports: 12
+  });
+  assert.deepEqual(byNames.map(s => s.name), [
+    "Basketball", "Baseball", "Soccer", "Football", "Hockey", "Tennis", "Mixed Martial Arts", "Boxing"
+  ], "configured order must win and excluded or zero-matchup sports must be dropped");
+  const capped = P.selectPinnacleSports(sports, { wantedNames: ["Tennis", "Basketball", "Soccer"], maxSports: 2 });
+  assert.deepEqual(capped.map(s => s.name), ["Tennis", "Basketball"]);
+  const byIds = P.selectPinnacleSports(sports, { wantedIds: [8, 3, 7], maxSports: 5 });
+  assert.deepEqual(byIds.map(s => s.id), [8, 3, 7]);
+  const defaults = P.selectPinnacleSports(sports, { maxSports: 20 });
+  assert.ok(!defaults.some(s => /field hockey|padel tennis|table tennis|cricket/i.test(s.name)));
+  assert.ok(defaults.some(s => s.name === "Mixed Martial Arts"));
+});
+
+test("collectPinnacleSharp skips derivative leagues and puts major leagues first", async () => {
+  const P = await importWorker("providers.mjs");
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.endsWith("/sports")) {
+      return jsonResponse([
+        { id: 4, name: "Basketball", matchupCount: 3 },
+        { id: 5, name: "Field Hockey", matchupCount: 3 },
+        { id: 6, name: "Tennis", matchupCount: 0 },
+        { id: 7, name: "Table Tennis", matchupCount: 3 }
+      ]);
+    }
+    if (u.endsWith("/sports/4/matchups/highlighted")) {
+      return jsonResponse([
+        matchupFixture({ id: 101, league: { name: "Australia - NBL" }, startTime: "2026-12-18T13:00:00.000Z" }),
+        matchupFixture({ id: 102, league: { name: "Player Props" }, startTime: "2026-12-18T12:30:00.000Z" }),
+        matchupFixture({ id: 103, league: { name: "NBA" }, startTime: "2026-12-18T20:00:00.000Z" })
+      ]);
+    }
+    if (u.includes("/matchups/101/markets/related/straight") || u.includes("/matchups/103/markets/related/straight")) {
+      return jsonResponse(marketsFixture());
+    }
+    return jsonResponse({ error: "unexpected" }, 404);
+  };
+  const env = {
+    PINNACLE_BASE_URL: "https://pinnacle.test/0.1",
+    PINNACLE_SPORTS: "Basketball,Field Hockey,Tennis,Table Tennis",
+    PINNACLE_MAX_MATCHUPS: "1"
+  };
+  const limited = await P.collectPinnacleSharp({ env, fetchImpl, nowMs: NOW, maxRequests: 10 });
+  assert.deepEqual(limited.errors, []);
+  assert.deepEqual(limited.rows.map(r => r.eventKey), ["pinnacle:103"], "major league must win the only market slot");
+  const highlighted = calls.filter(u => u.includes("/matchups/highlighted"));
+  assert.deepEqual(highlighted.map(u => u.replace("https://pinnacle.test/0.1/sports/", "").replace("/matchups/highlighted", "")), ["4"], "excluded and zero-matchup sports must not be fetched");
+  assert.ok(!calls.some(u => u.includes("/matchups/102/")), "derivative Player Props league must be excluded");
+  assert.ok(!calls.some(u => u.includes("/matchups/101/")), "minor league must lose the single slot to the major league");
+
+  calls.length = 0;
+  const both = await P.collectPinnacleSharp({ env: { ...env, PINNACLE_MAX_MATCHUPS: "2" }, fetchImpl, nowMs: NOW, maxRequests: 10 });
+  assert.deepEqual(both.rows.map(r => r.eventKey).sort(), ["pinnacle:101", "pinnacle:103"]);
+  assert.ok(!calls.some(u => u.includes("/matchups/102/")));
+});
+
 test("parseAmericanPrice and parseLine handle odds and lines", async () => {
   const P = await importWorker("providers.mjs");
   assert.equal(P.parseAmericanPrice(-110), -110);
@@ -685,7 +762,7 @@ test("compact feed rows keep older events past the 5,000 raw-row cap", async () 
   for (let i = 0; i < 5002; i++) rawOdds.push({ ...baseOB, capturedAt: NOW - 600000 + i, homeMl: -200, awayMl: 170 });
   const store = S.createMemoryStore({ sharp: rawSharp, odds: rawOdds });
   const sinceMs = NOW - 14 * 86400000;
-  const sharpRows = await store.getSharpFeedRows({ sinceMs, limit: 200 });
+  const sharpRows = await store.getSharpFeedRows({ sinceMs, limit: 200, nowMs: NOW });
   assert.ok(sharpRows.length <= 6, `compact sharp rows must stay bounded, got ${sharpRows.length}`);
   const sharpEvents = P.buildSharpFeedFromRows(sharpRows, { nowMs: NOW, sinceMs, limit: 200 });
   assert.equal(sharpEvents.length, 2);
@@ -700,13 +777,41 @@ test("compact feed rows keep older events past the 5,000 raw-row cap", async () 
   const sb = await sharpRes.json();
   assert.equal(sb.count, 2);
   assert.ok(sb.events.some(e => e.eventKey === "pinnacle:old"));
-  const oddsRows = await store.getOddsFeedRows({ sinceMs, limit: 200 });
+  const oddsRows = await store.getOddsFeedRows({ sinceMs, limit: 200, nowMs: NOW });
   assert.ok(oddsRows.length <= 6, `compact odds rows must stay bounded, got ${oddsRows.length}`);
   const oddsEvents = P.buildOddsFeedFromRows(oddsRows, { nowMs: NOW, sinceMs, limit: 200 });
   assert.equal(oddsEvents.length, 2);
   assert.equal(oddsEvents.find(e => e.eventKey === "espn:old").opening.homeMl, -150);
   const oddsRes = await W.handleRequest(new Request("https://worker.test/v1/odds-snapshots"), {}, { store, nowMs: NOW });
   assert.equal((await oddsRes.json()).count, 2);
+});
+
+test("sharp feed puts upcoming events first and keeps them inside a small limit", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const P = await importWorker("providers.mjs");
+  const base = { provider: "Pinnacle", sport: "basketball", league: "NBA", away: "A", home: "H", source: "s" };
+  const oldPast = { ...base, eventKey: "pinnacle:old", startMs: NOW - 4 * 3600000, capturedAt: NOW - 60000, homeMl: -150, awayMl: 130 };
+  const recentPast = { ...base, eventKey: "pinnacle:recent", startMs: NOW - 3600000, capturedAt: NOW - 60000, homeMl: -160, awayMl: 140 };
+  const laterUpcoming = { ...base, eventKey: "pinnacle:later", startMs: NOW + 4 * 3600000, capturedAt: NOW - 60000, homeMl: -170, awayMl: 150 };
+  const soonUpcoming = { ...base, eventKey: "pinnacle:soon", startMs: NOW + 3600000, capturedAt: NOW - 60000, homeMl: -180, awayMl: 160 };
+  const store = S.createMemoryStore({ sharp: [oldPast, recentPast, laterUpcoming, soonUpcoming] });
+  const sinceMs = NOW - 14 * 86400000;
+  const rows = await store.getSharpFeedRows({ sinceMs, limit: 2, nowMs: NOW });
+  const events = P.buildSharpFeedFromRows(rows, { nowMs: NOW, sinceMs, limit: 2 });
+  assert.deepEqual(events.map(e => e.eventKey), ["pinnacle:soon", "pinnacle:later"]);
+  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=2"), {}, { store, nowMs: NOW });
+  assert.equal(res.status, 200);
+  const feed = await res.json();
+  assert.deepEqual(feed.events.map(e => e.eventKey), ["pinnacle:soon", "pinnacle:later"]);
+  const res3 = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=3"), {}, { store, nowMs: NOW });
+  const feed3 = await res3.json();
+  assert.deepEqual(feed3.events.map(e => e.eventKey), ["pinnacle:soon", "pinnacle:later", "pinnacle:recent"]);
+  const mcpRes = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "sharp_feed", arguments: { limit: 2 } }
+  }), {}, { store, nowMs: NOW });
+  const mcpJson = await mcpRes.json();
+  assert.deepEqual(mcpJson.result.structuredContent.events.map(e => e.eventKey), ["pinnacle:soon", "pinnacle:later"]);
 });
 
 test("compact feed builder rejects a closing row captured after kickoff", async () => {
@@ -757,7 +862,7 @@ test("D1 store builds compact role queries and maps feed rows", async () => {
     }
   };
   const store = S.createD1Store(d1);
-  const sharpRows = await store.getSharpFeedRows({ sinceMs: 1000, eventKey: "pinnacle:1", provider: "pinnacle", sport: "Soccer", limit: 7 });
+  const sharpRows = await store.getSharpFeedRows({ sinceMs: 1000, eventKey: "pinnacle:1", provider: "pinnacle", sport: "Soccer", limit: 7, nowMs: NOW });
   const sharpSql = calls[0];
   assert.match(sharpSql.sql, /ROW_NUMBER\(\) OVER/);
   assert.match(sharpSql.sql, /COUNT\(\*\) OVER/);
@@ -766,7 +871,8 @@ test("D1 store builds compact role queries and maps feed rows", async () => {
   assert.match(sharpSql.sql, /lower\(sport\) = \?/);
   assert.match(sharpSql.sql, /event_key = \?/);
   assert.match(sharpSql.sql, /LIMIT \?/);
-  assert.deepEqual(sharpSql.args, [1000, "pinnacle:1", "pinnacle", "soccer", 7]);
+  assert.match(sharpSql.sql, /ORDER BY sort_group ASC, sort_value ASC/);
+  assert.deepEqual(sharpSql.args, [1000, "pinnacle:1", "pinnacle", "soccer", NOW, NOW, 7]);
   assert.equal(sharpRows.length, 2);
   assert.equal(sharpRows[0].isFirst, true);
   assert.equal(sharpRows[0].isLast, false);
@@ -775,12 +881,13 @@ test("D1 store builds compact role queries and maps feed rows", async () => {
   assert.equal(sharpRows[0].drawMl, 240);
   assert.equal(sharpRows[0].spreadOdds, -110);
   assert.equal(sharpRows[1].isClose, true);
-  const oddsRows = await store.getOddsFeedRows({ sinceMs: 1000, eventKey: "espn:1", providerId: "58", sport: "Basketball", limit: 3 });
+  const oddsRows = await store.getOddsFeedRows({ sinceMs: 1000, eventKey: "espn:1", providerId: "58", sport: "Basketball", limit: 3, nowMs: NOW });
   const oddsSql = calls[1];
   assert.match(oddsSql.sql, /FROM odds_snapshots/);
   assert.match(oddsSql.sql, /ROW_NUMBER\(\) OVER/);
   assert.match(oddsSql.sql, /provider_id = \?/);
-  assert.deepEqual(oddsSql.args, [1000, "espn:1", "58", "basketball", 3]);
+  assert.match(oddsSql.sql, /ORDER BY sort_group ASC, sort_value ASC/);
+  assert.deepEqual(oddsSql.args, [1000, "espn:1", "58", "basketball", NOW, NOW, 3]);
   assert.equal(oddsRows.length, 1);
   assert.equal(oddsRows[0].providerName, "ESPN BET");
   assert.equal(oddsRows[0].isFirst, true);

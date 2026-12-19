@@ -30,8 +30,10 @@
       dedupePropsList,
       evaluateAllProps,
       evaluateAllPropsAsync,
+      hydrateDataSettingsFromStorage,
       hydrateSettingsFromCache,
       hydrateSummaryMetrics,
+      persistDataSettings,
       idbReadPayload,
       loadDataCache,
       logTerminal,
@@ -55,15 +57,20 @@
     async function prewarmDixonColesModels() { return prewarmDixonColesModelsForScores(scoresStore.getScores()); }
 
     async function initDashboardData(forceRefresh = false, refreshFromEspn) {
+      if (typeof hydrateDataSettingsFromStorage === "function") hydrateDataSettingsFromStorage();
       let hasCache = false;
       if (!forceRefresh) {
         const idbData = await idbReadPayload();
+        if (idbData && typeof idbData === "object") {
+          hydrateSettingsFromCache(idbData);
+          if (typeof hydrateDataSettingsFromStorage === "function") hydrateDataSettingsFromStorage();
+          if (typeof persistDataSettings === "function") persistDataSettings();
+        }
         if (idbData && (idbData.scores?.length || idbData.props?.length || idbData.standings?.length || idbData.betBetterRankings?.length || idbData.betBetterProps?.length || idbData.betBetterPredictions?.length)) {
           scoresStore.setScores(Array.isArray(idbData.scores) ? dedupeGamesList(idbData.scores.map(sanitizeCachedGame).filter(Boolean)) : []);
           propsStore.setProps(Array.isArray(idbData.props) ? dedupePropsList(idbData.props.map(sanitizeCachedProp).filter(Boolean)) : []);
           propsStore.setBetBetterProps(Array.isArray(idbData.betBetterProps) ? dedupePropsList(idbData.betBetterProps.map(sanitizeCachedProp).filter(Boolean)) : []);
           if (propsStore.getBetBetterProps().length) propsStore.setProps(dedupePropsList([...propsStore.getProps().filter(p => p.sportsbook !== "BetBetter"), ...propsStore.getBetBetterProps()]));
-          hydrateSettingsFromCache(idbData);
           if (idbData.pregameSnapshots && typeof idbData.pregameSnapshots === "object") cacheStore.setPregameSnapshots(idbData.pregameSnapshots);
           if (Array.isArray(idbData.betLedger)) cacheStore.setBetLedger(idbData.betLedger);
           if (idbData.backtestResults) cacheStore.setBacktestResults(idbData.backtestResults);

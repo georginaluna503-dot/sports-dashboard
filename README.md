@@ -50,7 +50,7 @@ npx playwright test
 - **Pro view** exposes all tabs, model internals, backtests, the Data Retrieval Terminal, the Bet Ledger, archive tools and research panels.
 - **Calibration report**: `reports/calibration-report.json` is committed and checked by `npm run report:check`. The checker fails if calibration metrics regress past tolerance.
 - **Backups**: plain JSON exports carry a SHA-256 integrity block. Encrypted backups use PBKDF2-SHA256 and AES-GCM-256 in the browser. Passphrases never leave the device.
-- **Storage**: cache, snapshots and the ledger live in browser IndexedDB/localStorage. Export a backup to move data between browsers.
+- **Storage**: cache, snapshots and the ledger live in browser IndexedDB/localStorage. Data settings, including the SBR Worker token, use a dedicated local key so they survive reloads, Clear Cache and Reset Defaults. The token field has Show and Copy controls. Backups strip the SBR token. Export a backup to move other data between browsers.
 
 ## Optional Cloudflare Worker
 

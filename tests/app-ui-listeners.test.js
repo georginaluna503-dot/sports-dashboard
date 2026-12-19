@@ -541,8 +541,13 @@ describe("App UI listeners (DOM stub)", () => {
     getEl("dsMcTrials").value = "800";
     getEl("dsBetBetterUrl").value = "  https://bb.example  ";
     getEl("dsCorsProxyUrl").value = "  https://proxy.example  ";
+    getEl("dsSbrToken").value = "  saved-sbr-token  ";
     state.autoRefreshOn = true;
     dispatch(getEl("btnSaveDataSettings"), "click");
+    assert.equal(state.dataSettings.sbrProxyToken, "saved-sbr-token");
+    const settingsKey = "apexquant_espn_dashboard_v3__data_settings";
+    const storedSettings = JSON.parse(harness.storage.map.get(settingsKey) || "{}");
+    assert.equal(storedSettings.sbrProxyToken, "saved-sbr-token", "Save & Apply must persist the SBR token synchronously");
     assert.equal(state.dataSettings.enableEspnSite, false);
     assert.equal(state.dataSettings.enableEspnCore, false);
     assert.equal(state.dataSettings.enableEspnStats, true);
@@ -577,6 +582,9 @@ describe("App UI listeners (DOM stub)", () => {
     assert.equal(state.dataSettings.corsProxyUrl, "");
     assert.equal(getEl("dsAutoRefreshSec").value, "60");
     assert.equal(getEl("dsEnableEspnSite").checked, true);
+    assert.equal(state.dataSettings.sbrProxyToken, "saved-sbr-token", "Reset Defaults must keep the SBR token");
+    assert.equal(getEl("dsSbrToken").value, "saved-sbr-token");
+    assert.equal(getEl("dsSbrToken").type, "password");
     assert.equal(getEl("dsSettingsFeedback").textContent, "Data settings reset to defaults.");
 
     // Recalibrate all ESPN data.

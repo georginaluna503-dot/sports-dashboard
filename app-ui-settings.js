@@ -48,6 +48,10 @@
     setVal("dsSbrEndpoint", ds.sbrEndpoint || "");
     setVal("dsSbrProxyUrl", ds.sbrProxyUrl || "");
     setVal("dsSbrToken", ds.sbrProxyToken || "");
+    const sbrTokenEl = document.getElementById("dsSbrToken");
+    if (sbrTokenEl) sbrTokenEl.type = "password";
+    const sbrTokenToggle = document.getElementById("btnToggleSbrToken");
+    if (sbrTokenToggle) sbrTokenToggle.textContent = "Show";
     setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");
   }
 

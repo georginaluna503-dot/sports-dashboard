@@ -159,7 +159,7 @@
       setStatus("syncing", "Fetching...");
       try {
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
-        const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs });
+        const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500 });
         const stats = sharpFeed.applySharpBenchmarkToGames(games, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;

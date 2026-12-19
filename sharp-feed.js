@@ -287,13 +287,19 @@
     }
     const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
     if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
+    let requestUrl = url;
+    const limitRaw = finiteNum(options.limit);
+    if (limitRaw !== null) {
+      const limit = Math.max(1, Math.min(500, Math.round(limitRaw)));
+      requestUrl += `${requestUrl.includes("?") ? "&" : "?"}limit=${limit}`;
+    }
     const timeoutMs = Math.max(1000, Math.min(15000, finiteNum(options.timeoutMs) ?? 6000));
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const init = { method: "GET", headers: { accept: "application/json" }, cache: "no-store" };
       if (ctrl) init.signal = ctrl.signal;
-      const res = await fetchImpl(url, init);
+      const res = await fetchImpl(requestUrl, init);
       if (!res || !res.ok) throw new Error(`Sharp feed HTTP ${res ? res.status : "error"}`);
       let json;
       try { json = await res.json(); } catch (_) { throw new Error("Sharp feed returned non-JSON"); }

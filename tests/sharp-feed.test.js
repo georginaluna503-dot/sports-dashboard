@@ -91,6 +91,22 @@ test("fetchSharpFeed returns JSON and throws on network or payload failures", as
   await assert.rejects(() => S.fetchSharpFeed({ url: "" }), /empty/);
 });
 
+test("fetchSharpFeed sends an explicit limit query when requested", async () => {
+  const S = loadSharpFeed();
+  let seenUrl = "";
+  const res = await S.fetchSharpFeed({
+    url: "https://w.example", limit: 500,
+    fetchImpl: async (url) => { seenUrl = url; return { ok: true, status: 200, json: async () => ({ events: [] }) }; }
+  });
+  assert.equal(seenUrl, "https://w.example/v1/sharp-feed?limit=500");
+  assert.equal(res.events.length, 0);
+  await S.fetchSharpFeed({
+    url: "https://w.example", limit: 9999,
+    fetchImpl: async (url) => { seenUrl = url; return { ok: true, status: 200, json: async () => ({ events: [] }) }; }
+  });
+  assert.equal(seenUrl, "https://w.example/v1/sharp-feed?limit=500", "limit must clamp to the Worker cap");
+});
+
 test("normalizeSharpEvent and team matching handle aliases", () => {
   const S = loadSharpFeed();
   const ev = S.normalizeSharpEvent(feedEvent({ sport: "Basketball" }));

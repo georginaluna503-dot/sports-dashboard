@@ -107,6 +107,33 @@ test("durable ledger survives cache clear and loads when score cache is absent",
   });
 });
 
+test("SBR data settings persist without scores, through cache clear, and from a scoreless cache", async () => {
+  const { DF, state, storage } = loadDataFeeds({
+    dataSettings: { sbrProxyToken: "secret-token-1", sbrProxyUrl: "https://w.example/sbr", enableSbr: true },
+    scores: []
+  });
+  DF.saveDataCache();
+  const settingsKey = DF.getDataSettingsKey();
+  assert.equal(settingsKey, "test-cache__data_settings");
+  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, "secret-token-1");
+  storage.delete("test-cache");
+  state.dataSettings = {};
+  assert.equal(DF.loadDataCache(), false);
+  assert.equal(state.dataSettings.sbrProxyToken, "secret-token-1", "token must load without any cached games");
+  assert.equal(state.dataSettings.sbrProxyUrl, "https://w.example/sbr");
+  await DF.clearDataCache();
+  assert.ok(storage.has(settingsKey), "Clear Cache must keep the dedicated data settings key");
+  assert.equal(state.dataSettings.sbrProxyToken, "secret-token-1");
+
+  // A legacy cache with no games still restores data settings and upgrades to the dedicated key.
+  storage.delete(settingsKey);
+  state.dataSettings = {};
+  storage.set("test-cache", JSON.stringify({ savedAt: Date.now(), scores: [], dataSettings: { sbrProxyToken: "legacy-token" } }));
+  assert.equal(DF.loadDataCache(), false);
+  assert.equal(state.dataSettings.sbrProxyToken, "legacy-token");
+  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, "legacy-token");
+});
+
 test("cache stores the prop evaluation schema version for hydration checks", async () => {
   const { DF, state, storage } = loadDataFeeds({
     propsEvalVersion: "props-eval-v2",

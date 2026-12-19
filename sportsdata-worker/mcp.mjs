@@ -522,7 +522,7 @@ async function callWorkerTool(name, args, deps = {}) {
     const sport = String(args.sport || "").trim().toLowerCase();
     const provider = String(args.provider || "").trim();
     const rows = typeof store.getSharpFeedRows === "function"
-      ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit })
+      ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
       : null;
     const events = rows
       ? buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit })
@@ -556,7 +556,7 @@ async function callWorkerTool(name, args, deps = {}) {
     const sport = String(args.sport || "").trim().toLowerCase();
     const eventKey = String(args.eventKey || "").trim();
     const rows = typeof store.getOddsFeedRows === "function"
-      ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit })
+      ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
       : null;
     const events = rows
       ? buildOddsFeedFromRows(rows, { nowMs, sinceMs, sport, eventKey, limit })

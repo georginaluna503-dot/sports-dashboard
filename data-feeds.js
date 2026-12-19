@@ -1133,9 +1133,43 @@
       dateIso: String(p.dateIso || p.gameTimeUtc || p.game_time_utc || "").trim() || null
     };
   }
+  const DATA_SETTINGS_SUFFIX = "__data_settings";
+  function getDataSettingsKey() {
+    return `${getCacheKey()}${DATA_SETTINGS_SUFFIX}`;
+  }
+  function assignSafeSettings(target, source) {
+    if (!target || typeof target !== "object" || !source || typeof source !== "object" || Array.isArray(source)) return false;
+    let changed = false;
+    for (const key of Object.keys(source)) {
+      if (key === "__proto__" || key === "prototype" || key === "constructor") continue;
+      target[key] = source[key];
+      changed = true;
+    }
+    return changed;
+  }
+  // Data settings live in a dedicated key so the SBR token does not depend on
+  // the score cache and is not removed by Clear Cache.
+  function persistDataSettings() {
+    try {
+      localStorage.setItem(getDataSettingsKey(), JSON.stringify(state.dataSettings || {}));
+      return true;
+    } catch (_) { return false; }
+  }
+  function hydrateDataSettingsFromStorage() {
+    try {
+      const raw = localStorage.getItem(getDataSettingsKey());
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const changed = assignSafeSettings(state.dataSettings, parsed);
+      if (changed) _host.syncDataSettingsForm();
+      return changed;
+    } catch (_) { return false; }
+  }
   function hydrateSettingsFromCache(parsed) {
+    if (!parsed || typeof parsed !== "object") return;
     if (parsed.settings && typeof parsed.settings === "object") {
-      Object.assign(state.settings, parsed.settings);
+      assignSafeSettings(state.settings, parsed.settings);
       const numOrNull = (v) => (v === null || v === undefined || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v))) ? null : Number(v);
       const rawBb = numOrNull(state.settings.bbWeight);
       state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 1) : 0.25;
@@ -1145,8 +1179,8 @@
       state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 2;
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-      Object.assign(state.dataSettings, parsed.dataSettings);
-      _host.syncDataSettingsForm();
+      const changed = assignSafeSettings(state.dataSettings, parsed.dataSettings);
+      if (changed) _host.syncDataSettingsForm();
     }
   }
   let _pendingIdbPayload = null;
@@ -1171,6 +1205,9 @@
 
   function saveDataCache() {
     let durableLedgerSaved = false;
+    // Save data settings synchronously so the SBR token survives an immediate
+    // reload, an empty score cache, or a cache clear.
+    persistDataSettings();
     try {
       // Keep a separate durable ledger mirror before cache writes.
       try {
@@ -1254,6 +1291,7 @@
 
   function loadDataCache() {
     try {
+      hydrateDataSettingsFromStorage();
       let durableLedgerLoaded = false;
       try {
         const durable = localStorage.getItem("sports-dashboard-ledger-v1");
@@ -1265,15 +1303,21 @@
           }
         }
       } catch (_) {}
-      const raw = localStorage.getItem(getCacheKey()); if (!raw) return false;
+      const raw = localStorage.getItem(getCacheKey());
+      if (!raw) return false;
       const parsed = JSON.parse(raw);
-      if (!parsed || !Array.isArray(parsed.scores) || !parsed.scores.length) return false;
+      if (!parsed || typeof parsed !== "object") return false;
+      // Hydrate settings even when no games are cached, then let the dedicated
+      // settings key win over older cache data.
+      hydrateSettingsFromCache(parsed);
+      hydrateDataSettingsFromStorage();
+      persistDataSettings();
+      if (!Array.isArray(parsed.scores) || !parsed.scores.length) return false;
       state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
       if (!state.scores.length) return false;
       state.lastUpdated = parsed.savedAt || Date.now();
       state.cachedPropsEvalVersion = parsed.propsEvalVersion || null;
       state.dataSource = (parsed.dataSource || "Cached").replace(/\s*\(Cached\)$/, "") + " (Cached)";
-      hydrateSettingsFromCache(parsed);
       if (Array.isArray(parsed.playerStats)) { ratingStore.playerStats.clear(); for (const kv of parsed.playerStats) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.playerStats.set(kv[0], kv[1]); rebuildSpforgeAgg(); }
       if (Array.isArray(parsed.injuries)) { ratingStore.injuries.clear(); for (const kv of parsed.injuries) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.injuries.set(kv[0], kv[1]); rebuildTeamInjuriesFromStore(); }
       if (Array.isArray(parsed.lineups)) { ratingStore.lineups.clear(); for (const kv of parsed.lineups) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.lineups.set(kv[0], kv[1]); }
@@ -1349,8 +1393,10 @@
     state.scores = []; state.props = []; state.betBetterProps = [];
     state.betLedger = retainedLedger;
     state.providers = []; state.futures = [];
-    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.slowFeedCache = {}; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {}; state.marketSteamHistory = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
+    state.betBetterRankings = []; state.betBetterPredictions = []; state.standings = []; state.golfTournaments = []; state.news = []; state.slowFeedCache = {}; state.teamHistory = {}; state.leagueStats = {}; state.backtestResults = null; state.pregameSnapshots = {};     state.marketSteamHistory = {}; state.lastIdbBytes = 0; state.liveLastUpdated = 0;
     _host.resetUiState();
+    hydrateDataSettingsFromStorage();
+    persistDataSettings();
     logTerminal("CACHE", "Client-side cache cleared. Fetching live ESPN data...", "warn");
     _host.initDashboardData(true);
   }
@@ -2479,6 +2525,9 @@
     sanitizeCachedProp,
     sanitizeCachedBetBetterPrediction,
     hydrateSettingsFromCache,
+    getDataSettingsKey,
+    persistDataSettings,
+    hydrateDataSettingsFromStorage,
     flushPendingIdbWrite,
     saveDataCache,
     loadDataCache,

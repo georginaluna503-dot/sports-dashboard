@@ -26,6 +26,28 @@
 
     function bindEvents() {
       syncDataSettingsForm();
+      const sbrTokenInput = document.getElementById("dsSbrToken");
+      const sbrTokenToggle = document.getElementById("btnToggleSbrToken");
+      const setSbrTokenVisible = (visible) => {
+        if (sbrTokenInput) sbrTokenInput.type = visible ? "text" : "password";
+        if (sbrTokenToggle) sbrTokenToggle.textContent = visible ? "Hide" : "Show";
+      };
+      sbrTokenToggle?.addEventListener("click", () => {
+        setSbrTokenVisible(sbrTokenInput?.type !== "text");
+      });
+      document.getElementById("btnCopySbrToken")?.addEventListener("click", async () => {
+        const value = String(sbrTokenInput?.value || "").trim();
+        const fb = document.getElementById("dsSettingsFeedback");
+        if (!value) { if (fb) fb.textContent = "No SBR token to copy."; return; }
+        try {
+          if (!window.navigator?.clipboard?.writeText) throw new Error("clipboard unavailable");
+          await window.navigator.clipboard.writeText(value);
+          if (fb) fb.textContent = "SBR token copied to clipboard.";
+        } catch (_) {
+          try { sbrTokenInput?.select?.(); } catch (_) {}
+          if (fb) fb.textContent = "Clipboard blocked. Token selected; copy it manually.";
+        }
+      });
 
       document.getElementById("btnSaveDataSettings")?.addEventListener("click", () => {
         const numVal = (id, def) => { const v = Number(document.getElementById(id)?.value); return Number.isFinite(v) ? v : def; };
@@ -64,10 +86,13 @@
       });
 
       document.getElementById("btnResetDataSettings")?.addEventListener("click", () => {
+        // Keep the SBR token so the user does not need to paste it again after
+        // resetting the other data settings.
+        const retainedSbrToken = String(state.dataSettings?.sbrProxyToken || "").trim();
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 8,
-          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: "", sharpFeedUrl: ""
+          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: retainedSbrToken, sharpFeedUrl: ""
         });
         syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();

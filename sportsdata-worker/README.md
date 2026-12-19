@@ -10,7 +10,7 @@ The browser dashboard keeps its own polling and local IndexedDB CLV archive. Pas
 - Cron `* * * * *` collects Pinnacle straight markets (moneyline, spread, total; period 0 only) every minute and pregame ESPN scoreboard odds every fifth minute. The minute cadence keeps sharp quotes inside the browser's 2-minute freshness window.
 - Each run caps provider fetches so it stays inside Workers Free subrequest limits. `MAX_FETCH_REQUESTS` defaults to 20 external fetches per run. ESPN fetches up to `ESPN_MAX_LEAGUES_PER_RUN` (default 3) leagues per run and rotates the window so all configured leagues are covered over consecutive fifth-minute runs. Pinnacle uses the rest of the budget (default caps: 5 sports, 14 matchups), fetches each sport's highlighted matchups, and prioritizes major leagues (NBA, NFL, NHL, MLB, NCAA, Premier League, Champions League, and top European soccer) so snapshots match the dashboard games.
 - Stores snapshots in D1 with 14-day retention by default (`RETENTION_DAYS`).
-- Serves read-only feeds plus a token-protected manual collect endpoint. Feeds return compact per-event rows (first, last and last pre-start snapshot) so older events stay visible across the full retention window instead of a global raw-row cap.
+- Serves read-only feeds plus a token-protected manual collect endpoint. Feeds return compact per-event rows (first, last and last pre-start snapshot) so older events stay visible across the full retention window instead of a global raw-row cap. Feeds order upcoming events first (soonest start), then recent past events, so a small `limit` does not drop upcoming games or recent closing lines.
 - Partial results are kept when a provider fails. ESPN HTTP 403 blocks and HTML challenge pages are recorded as non-fatal `warnings`; the run can still be `ok` when Pinnacle rows are saved. Pinnacle errors and other failures are recorded in `errors`, and rows from the other provider are still saved. The feed does not claim failed data is current.
 
 ## Endpoints
@@ -101,7 +101,7 @@ curl http://127.0.0.1:8787/v1/health
 - `MAX_FETCH_REQUESTS` (default 20, range 4-200): planned external provider fetch calls per run across ESPN and Pinnacle.
 - `ESPN_MAX_LEAGUES_PER_RUN` (default 3): ESPN leagues fetched per run. Leagues rotate across fifth-minute runs.
 - `ESPN_LEAGUES`: comma list of `sport/league` or `sport/league:LABEL`.
-- `PINNACLE_SPORTS`: comma names to include (default: Basketball, Baseball, Soccer, Football, Hockey, Tennis, MMA, Boxing).
+- `PINNACLE_SPORTS`: comma names to include; the requested order is preserved and excludes zero-matchup or derivative sports (default: Basketball, Baseball, Soccer, Football, Hockey, Tennis, MMA, Boxing).
 - `PINNACLE_MAX_SPORTS` (default 5), `PINNACLE_MAX_MATCHUPS` (default 14), `SHARP_LOOKAHEAD_HOURS` (default 168).
 - `RETENTION_DAYS` (default 14), `PROVIDER_TIMEOUT_MS` (default 8000).
 

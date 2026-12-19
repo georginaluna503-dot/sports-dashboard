@@ -25,15 +25,17 @@ const SHARP_FEED_SQL = `WITH filtered AS (
 ),
 event_rank AS (
   SELECT provider, event_key,
-    MIN(COALESCE(start_ms, 9007199254740991)) AS sort_start,
-    MAX(captured_at) AS last_at
+    MAX(start_ms) AS event_start,
+    MAX(captured_at) AS last_at,
+    CASE WHEN MAX(start_ms) >= ? THEN 0 WHEN MAX(start_ms) IS NOT NULL THEN 1 ELSE 2 END AS sort_group,
+    CASE WHEN MAX(start_ms) >= ? THEN MAX(start_ms) WHEN MAX(start_ms) IS NOT NULL THEN -MAX(start_ms) ELSE 0 END AS sort_value
   FROM filtered
   GROUP BY provider, event_key
-  ORDER BY sort_start ASC, last_at DESC, provider ASC, event_key ASC
+  ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider ASC, event_key ASC
   LIMIT ?
 ),
 base AS (
-  SELECT f.*, er.sort_start, er.last_at,
+  SELECT f.*, er.event_start AS sort_start, er.sort_group, er.sort_value, er.last_at,
     MAX(f.start_ms) OVER (PARTITION BY f.provider, f.event_key) AS event_start_ms
   FROM filtered f
   JOIN event_rank er ON er.provider = f.provider AND er.event_key = f.event_key
@@ -58,7 +60,7 @@ SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, so
   total_count
 FROM ranked
 WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
-ORDER BY sort_start ASC, last_at DESC, provider ASC, event_key ASC, captured_at ASC, id ASC`;
+ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider ASC, event_key ASC, captured_at ASC, id ASC`;
 
 const ODDS_FEED_SQL = `WITH filtered AS (
   SELECT id, event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
@@ -67,15 +69,17 @@ const ODDS_FEED_SQL = `WITH filtered AS (
 ),
 event_rank AS (
   SELECT provider_id, event_key,
-    MIN(COALESCE(start_ms, 9007199254740991)) AS sort_start,
-    MAX(captured_at) AS last_at
+    MAX(start_ms) AS event_start,
+    MAX(captured_at) AS last_at,
+    CASE WHEN MAX(start_ms) >= ? THEN 0 WHEN MAX(start_ms) IS NOT NULL THEN 1 ELSE 2 END AS sort_group,
+    CASE WHEN MAX(start_ms) >= ? THEN MAX(start_ms) WHEN MAX(start_ms) IS NOT NULL THEN -MAX(start_ms) ELSE 0 END AS sort_value
   FROM filtered
   GROUP BY provider_id, event_key
-  ORDER BY sort_start ASC, last_at DESC, provider_id ASC, event_key ASC
+  ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider_id ASC, event_key ASC
   LIMIT ?
 ),
 base AS (
-  SELECT f.*, er.sort_start, er.last_at,
+  SELECT f.*, er.event_start AS sort_start, er.sort_group, er.sort_value, er.last_at,
     MAX(f.start_ms) OVER (PARTITION BY f.provider_id, f.event_key) AS event_start_ms
   FROM filtered f
   JOIN event_rank er ON er.provider_id = f.provider_id AND er.event_key = f.event_key
@@ -100,7 +104,7 @@ SELECT event_key, provider_id, provider_name, sport, league, away, home, start_m
   total_count
 FROM ranked
 WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
-ORDER BY sort_start ASC, last_at DESC, provider_id ASC, event_key ASC, captured_at ASC, id ASC`;
+ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider_id ASC, event_key ASC, captured_at ASC, id ASC`;
 
 function sharpValues(r) {
   return [
@@ -191,7 +195,22 @@ function mapCompactOdds(r) {
   return { ...row, isFirst: Boolean(r.is_first), isLast: Boolean(r.is_last), isClose: Boolean(r.is_close), totalCount: Number(r.total_count) || 0 };
 }
 
-function compactFeedRows(rows, isMatch, limit) {
+function feedStartMs(row) {
+  if (!row || row.startMs === null || row.startMs === undefined || row.startMs === "") return null;
+  const n = Number(row.startMs);
+  return Number.isFinite(n) ? n : null;
+}
+function compareFeedEvents(a, b, nowMs) {
+  const aStart = a.startMs;
+  const bStart = b.startMs;
+  const aGroup = aStart === null ? 2 : (aStart >= nowMs ? 0 : 1);
+  const bGroup = bStart === null ? 2 : (bStart >= nowMs ? 0 : 1);
+  if (aGroup !== bGroup) return aGroup - bGroup;
+  if (aGroup === 0 && aStart !== bStart) return aStart - bStart;
+  if (aGroup === 1 && aStart !== bStart) return bStart - aStart;
+  return (b.lastAt - a.lastAt) || a.key.localeCompare(b.key);
+}
+function compactFeedRows(rows, isMatch, limit, nowMs = Date.now()) {
   const groups = new Map();
   for (const row of rows.filter(isMatch)) {
     const key = `${row.provider || row.providerId}|${row.eventKey}`;
@@ -204,13 +223,14 @@ function compactFeedRows(rows, isMatch, limit) {
     const first = sorted[0], last = sorted[sorted.length - 1];
     const startMs = last.startMs ?? first.startMs ?? null;
     events.push({
-      sortStart: startMs ?? Number.MAX_SAFE_INTEGER,
+      startMs: feedStartMs({ startMs }),
       lastAt: Number(last.capturedAt) || 0,
       key: `${last.provider || last.providerId}|${last.eventKey}`,
       rows: compactRoleRows(sorted, sorted.length)
     });
   }
-  events.sort((a, b) => a.sortStart - b.sortStart || b.lastAt - a.lastAt || a.key.localeCompare(b.key));
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  events.sort((a, b) => compareFeedEvents(a, b, now));
   return events.slice(0, limit).flatMap(e => e.rows);
 }
 
@@ -293,7 +313,7 @@ export function createMemoryStore(seed = {}) {
         if (filter.provider && String(r.provider).toLowerCase() !== String(filter.provider).toLowerCase()) return false;
         if (filter.sport && String(r.sport || "").toLowerCase() !== String(filter.sport).toLowerCase()) return false;
         return true;
-      }, clampFeedLimit(filter.limit));
+      }, clampFeedLimit(filter.limit), filter.nowMs);
     },
     async getOddsFeedRows(filter = {}) {
       return compactFeedRows(odds, r => {
@@ -302,7 +322,7 @@ export function createMemoryStore(seed = {}) {
         if (filter.providerId && String(r.providerId) !== String(filter.providerId)) return false;
         if (filter.sport && String(r.sport || "").toLowerCase() !== String(filter.sport).toLowerCase()) return false;
         return true;
-      }, clampFeedLimit(filter.limit));
+      }, clampFeedLimit(filter.limit), filter.nowMs);
     },
     async recordRun(run) {
       const row = { ...run, id: ++runId };
@@ -399,7 +419,8 @@ export function createD1Store(db) {
       if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
       if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
-      args.push(Math.max(1, Math.min(500, Number(filter.limit) || 200)));
+      const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
+      args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
       const sql = SHARP_FEED_SQL.replace("%WHERE%", where.join(" AND "));
       const res = await db.prepare(sql).bind(...args).all();
       return Array.isArray(res?.results) ? res.results.map(mapCompactSharp).filter(Boolean) : [];
@@ -410,7 +431,8 @@ export function createD1Store(db) {
       if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
       if (filter.providerId) { where.push("provider_id = ?"); args.push(String(filter.providerId)); }
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
-      args.push(Math.max(1, Math.min(500, Number(filter.limit) || 200)));
+      const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
+      args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
       const sql = ODDS_FEED_SQL.replace("%WHERE%", where.join(" AND "));
       const res = await db.prepare(sql).bind(...args).all();
       return Array.isArray(res?.results) ? res.results.map(mapCompactOdds).filter(Boolean) : [];

@@ -45,7 +45,7 @@ const PINNACLE_SPORT_ALIASES = Object.freeze({
 });
 const PINNACLE_EXCLUDED_SPORT_RE = /table tennis|padel tennis|field hockey/i;
 const PINNACLE_DERIVATIVE_LEAGUE_RE = /\b(bookings?|corners?|cards?|specials?|correct score|player props?|team totals?|half[- ]?time)\b/i;
-const PINNACLE_MAJOR_LEAGUE_RE = /\b(NBA|WNBA|NCAA|NFL|NHL|MLB|Premier League|Champions League|Europa League|Conference League|Spain - La Liga|Italy - Serie A|France - Ligue 1)\b/i;
+const PINNACLE_MAJOR_LEAGUE_RE = /\b(NBA|WNBA|NCAAB?|NCAAF?|NFL|NHL|MLB|Premier League|Champions League|Europa League|Conference League|Spain - La Liga|Italy - Serie A|France - Ligue 1)\b/i;
 
 export function clampInt(value, min, max, fallback) {
   if (value === null || value === undefined || value === "") return fallback;
@@ -125,18 +125,43 @@ function normalizePinnacleSportName(name) {
  * often have zero matchups and waste the per-run fetch budget.
  */
 export function selectPinnacleSports(sports, { wantedIds = [], wantedNames = [], maxSports = DEFAULT_PINNACLE_MAX_SPORTS } = {}) {
-  const list = Array.isArray(sports) ? sports : [];
-  const names = wantedNames.map(normalizePinnacleSportName);
-  return list.filter(s => {
+  const list = (Array.isArray(sports) ? sports : []).filter(s => {
     if (!s || s.id === undefined || s.id === null) return false;
     const name = String(s.name || "");
     if (PINNACLE_EXCLUDED_SPORT_RE.test(name)) return false;
     const count = s.matchupCount;
     if (count !== undefined && count !== null && Number(count) <= 0) return false;
-    if (wantedIds.length) return wantedIds.includes(Number(s.id));
-    if (names.length) return names.includes(normalizePinnacleSportName(name));
-    return DEFAULT_PINNACLE_SPORT_RE.test(name);
-  }).slice(0, maxSports);
+    return true;
+  });
+  const cap = Number.isFinite(Number(maxSports)) ? Math.max(0, Math.floor(Number(maxSports))) : DEFAULT_PINNACLE_MAX_SPORTS;
+  let ordered;
+  if (wantedIds.length) {
+    const ids = wantedIds.map(Number);
+    const byId = new Map(list.map(s => [Number(s.id), s]));
+    ordered = [];
+    const seen = new Set();
+    for (const id of ids) {
+      if (!Number.isFinite(id) || seen.has(id) || !byId.has(id)) continue;
+      seen.add(id);
+      ordered.push(byId.get(id));
+    }
+  } else if (wantedNames.length) {
+    const names = wantedNames.map(normalizePinnacleSportName);
+    ordered = [];
+    const seen = new Set();
+    for (const wanted of names) {
+      for (const sport of list) {
+        const id = Number(sport.id);
+        if (seen.has(id)) continue;
+        if (normalizePinnacleSportName(sport.name) !== wanted) continue;
+        seen.add(id);
+        ordered.push(sport);
+      }
+    }
+  } else {
+    ordered = list.filter(s => DEFAULT_PINNACLE_SPORT_RE.test(String(s.name || "")));
+  }
+  return ordered.slice(0, cap);
 }
 
 export function requestBudget(env = {}) {
@@ -611,12 +636,25 @@ function pregameClosing(startMs, nowMs, candidate) {
   return Number.isFinite(ts) && ts <= startMs ? candidate : null;
 }
 
-function sortAndLimit(events, limit) {
-  events.sort((a, b) => {
-    const at = a.startMs ?? Number.MAX_SAFE_INTEGER;
-    const bt = b.startMs ?? Number.MAX_SAFE_INTEGER;
-    return at - bt || Number(b.capturedAt) - Number(a.capturedAt);
-  });
+function feedStartMs(event) {
+  if (!event || event.startMs === null || event.startMs === undefined || event.startMs === "") return null;
+  const n = Number(event.startMs);
+  return Number.isFinite(n) ? n : null;
+}
+function compareFeedEvents(a, b, nowMs) {
+  const aStart = feedStartMs(a);
+  const bStart = feedStartMs(b);
+  const aGroup = aStart === null ? 2 : (aStart >= nowMs ? 0 : 1);
+  const bGroup = bStart === null ? 2 : (bStart >= nowMs ? 0 : 1);
+  if (aGroup !== bGroup) return aGroup - bGroup;
+  if (aGroup === 0 && aStart !== bStart) return aStart - bStart;
+  if (aGroup === 1 && aStart !== bStart) return bStart - aStart;
+  return Number(b.capturedAt || 0) - Number(a.capturedAt || 0) ||
+    `${a.provider || a.providerId || ""}|${a.eventKey || ""}`.localeCompare(`${b.provider || b.providerId || ""}|${b.eventKey || ""}`);
+}
+function sortAndLimit(events, limit, nowMs = Date.now()) {
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  events.sort((a, b) => compareFeedEvents(a, b, now));
   return events.slice(0, limit);
 }
 
@@ -711,7 +749,7 @@ export function buildSharpFeed(snapshots, options = {}) {
     const event = buildSharpEvent(first, last, pre.length ? pre[pre.length - 1] : null, sorted.length, opts);
     if (event) events.push(event);
   }
-  return sortAndLimit(events, opts.limit);
+  return sortAndLimit(events, opts.limit, opts.nowMs);
 }
 
 export function buildSharpFeedFromRows(rows, options = {}) {
@@ -726,7 +764,7 @@ export function buildSharpFeedFromRows(rows, options = {}) {
     const event = buildSharpEvent(first, last, closingCandidate, snapCount, opts);
     if (event) events.push(event);
   }
-  return sortAndLimit(events, opts.limit);
+  return sortAndLimit(events, opts.limit, opts.nowMs);
 }
 
 export function buildOddsFeed(snapshots, options = {}) {
@@ -741,7 +779,7 @@ export function buildOddsFeed(snapshots, options = {}) {
     const event = buildOddsEvent(first, last, pre.length ? pre[pre.length - 1] : null, sorted.length, opts);
     if (event) events.push(event);
   }
-  return sortAndLimit(events, opts.limit);
+  return sortAndLimit(events, opts.limit, opts.nowMs);
 }
 
 export function buildOddsFeedFromRows(rows, options = {}) {
@@ -756,5 +794,5 @@ export function buildOddsFeedFromRows(rows, options = {}) {
     const event = buildOddsEvent(first, last, closingCandidate, snapCount, opts);
     if (event) events.push(event);
   }
-  return sortAndLimit(events, opts.limit);
+  return sortAndLimit(events, opts.limit, opts.nowMs);
 }
