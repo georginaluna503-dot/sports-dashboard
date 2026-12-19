@@ -77,7 +77,7 @@ function makeCollectFetch(calls) {
     calls.push({ url: u, headers: init.headers || {} });
     if (u.includes("espn.test")) return jsonResponse({ events: [espnEventFixture()] });
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
-    if (u.endsWith("/sports/4/matchups")) return jsonResponse([matchupFixture()]);
+    if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture()]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
     return jsonResponse({ error: "unexpected url" }, 404);
   };
@@ -420,7 +420,7 @@ test("ESPN 403 blocks are non-fatal and keep Pinnacle rows", async () => {
     const u = String(url);
     if (u.includes("espn.test")) return htmlResponse("<!DOCTYPE html><html><body>Access Denied</body></html>", 403);
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
-    if (u.endsWith("/sports/4/matchups")) return jsonResponse([matchupFixture()]);
+    if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture()]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
     return jsonResponse({ error: "unexpected url" }, 404);
   };
@@ -466,7 +466,7 @@ function richCollectFetch(calls) {
         { id: 5, name: "Hockey" }
       ]);
     }
-    const mm = u.match(/\/sports\/(\d+)\/matchups$/);
+    const mm = u.match(/\/sports\/(\d+)\/matchups\/highlighted$/);
     if (mm) {
       const sid = Number(mm[1]);
       return jsonResponse([1, 2, 3, 4].map(i => matchupFixture({ id: sid * 100 + i })));
@@ -542,7 +542,7 @@ test("collectOnce keeps partial Pinnacle rows when one market fails", async () =
   const fetchImpl = async (url) => {
     const u = String(url);
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
-    if (u.endsWith("/sports/4/matchups")) return jsonResponse([matchupFixture({ id: 77 }), matchupFixture({ id: 88 })]);
+    if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture({ id: 77 }), matchupFixture({ id: 88 })]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
     if (u.includes("/matchups/88/markets/related/straight")) return htmlResponse("<html>error</html>", 500);
     return jsonResponse({}, 404);

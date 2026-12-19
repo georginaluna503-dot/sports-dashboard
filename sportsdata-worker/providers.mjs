@@ -39,6 +39,13 @@ export const DEFAULT_PINNACLE_MAX_MATCHUPS = 14;
 const ESPN_ROTATION_WINDOW_MS = 5 * 60 * 1000;
 
 const DEFAULT_PINNACLE_SPORT_RE = /basketball|baseball|football|soccer|hockey|tennis|mma|mixed martial|boxing/i;
+const PINNACLE_SPORT_ALIASES = Object.freeze({
+  mma: "mixed martial arts",
+  ufc: "mixed martial arts"
+});
+const PINNACLE_EXCLUDED_SPORT_RE = /table tennis|padel tennis|field hockey/i;
+const PINNACLE_DERIVATIVE_LEAGUE_RE = /\b(bookings?|corners?|cards?|specials?|correct score|player props?|team totals?|half[- ]?time)\b/i;
+const PINNACLE_MAJOR_LEAGUE_RE = /\b(NBA|WNBA|NCAA|NFL|NHL|MLB|Premier League|Champions League|Europa League|Conference League|Spain - La Liga|Italy - Serie A|France - Ligue 1)\b/i;
 
 export function clampInt(value, min, max, fallback) {
   if (value === null || value === undefined || value === "") return fallback;
@@ -105,6 +112,31 @@ export function parseEspnLeagues(raw) {
     });
   }
   return out.length ? out : DEFAULT_ESPN_LEAGUES.slice();
+}
+
+function normalizePinnacleSportName(name) {
+  const key = String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return PINNACLE_SPORT_ALIASES[key] || key;
+}
+
+/**
+ * Choose requested Pinnacle sports by id or exact name. A substring match made
+ * "Hockey" hit "Field Hockey" and "Tennis" hit "Padel Tennis"; those sports
+ * often have zero matchups and waste the per-run fetch budget.
+ */
+export function selectPinnacleSports(sports, { wantedIds = [], wantedNames = [], maxSports = DEFAULT_PINNACLE_MAX_SPORTS } = {}) {
+  const list = Array.isArray(sports) ? sports : [];
+  const names = wantedNames.map(normalizePinnacleSportName);
+  return list.filter(s => {
+    if (!s || s.id === undefined || s.id === null) return false;
+    const name = String(s.name || "");
+    if (PINNACLE_EXCLUDED_SPORT_RE.test(name)) return false;
+    const count = s.matchupCount;
+    if (count !== undefined && count !== null && Number(count) <= 0) return false;
+    if (wantedIds.length) return wantedIds.includes(Number(s.id));
+    if (names.length) return names.includes(normalizePinnacleSportName(name));
+    return DEFAULT_PINNACLE_SPORT_RE.test(name);
+  }).slice(0, maxSports);
 }
 
 export function requestBudget(env = {}) {
@@ -451,14 +483,8 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
     }
     const sports = Array.isArray(sportsJson) ? sportsJson : [];
     const wantedIds = parseList(env.PINNACLE_SPORT_IDS).map(Number).filter(Number.isFinite);
-    const wantedNames = parseList(env.PINNACLE_SPORTS).map(s => s.toLowerCase());
-    const selectedSports = sports.filter(s => {
-      const name = String(s?.name || "");
-      if (/table tennis/i.test(name)) return false;
-      if (wantedIds.length) return wantedIds.includes(Number(s?.id));
-      if (wantedNames.length) return wantedNames.some(n => name.toLowerCase().includes(n));
-      return DEFAULT_PINNACLE_SPORT_RE.test(name);
-    }).slice(0, maxSports);
+    const wantedNames = parseList(env.PINNACLE_SPORTS);
+    const selectedSports = selectPinnacleSports(sports, { wantedIds, wantedNames, maxSports });
     // Reserve one request for a market call after the sport matchup calls.
     const allowedSports = Math.max(0, Math.min(selectedSports.length, budget - requests - 1));
     if (allowedSports === 0) return { rows, errors, warnings, requests };
@@ -467,13 +493,18 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
     await mapLimit(selectedSports.slice(0, allowedSports), 3, async (sport) => {
       requests++;
       try {
-        const matchups = await fetchJson(fetchImpl, `${base}/sports/${encodeURIComponent(sport.id)}/matchups`, { headers, timeoutMs });
+        // Highlighted matchups are Pinnacle's featured board (NBA, NFL, NHL,
+        // NCAA, major soccer). The full matchup list starts with small leagues
+        // and fills the market budget before major games appear.
+        const matchups = await fetchJson(fetchImpl, `${base}/sports/${encodeURIComponent(sport.id)}/matchups/highlighted`, { headers, timeoutMs });
         if (!Array.isArray(matchups)) return;
         for (const m of matchups) {
           if (!m || m.id === undefined || m.id === null) continue;
           if (m.hasMarkets === false || m.isLive === true) continue;
           const type = String(m.type || "").toLowerCase();
           if (type && type !== "matchup") continue;
+          const leagueName = String(m.league?.name || "");
+          if (PINNACLE_DERIVATIVE_LEAGUE_RE.test(leagueName)) continue;
           const startMs = Date.parse(String(m.startTime || ""));
           if (!Number.isFinite(startMs) || startMs <= nowMs || startMs > nowMs + lookaheadHours * 3600000) continue;
           if (!findParticipant(m, "home") || !findParticipant(m, "away")) continue;
@@ -484,7 +515,14 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
       }
     });
 
-    candidates.sort((a, b) => Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
+    const leaguePriority = (m) => {
+      const league = String(m.league?.name || "");
+      if (PINNACLE_MAJOR_LEAGUE_RE.test(league)) return 0;
+      if (/^Germany - Bundesliga$/i.test(league) && /^soccer$/i.test(String(m._sportName || ""))) return 0;
+      if (m.isHighlighted === true) return 1;
+      return 2;
+    };
+    candidates.sort((a, b) => leaguePriority(a) - leaguePriority(b) || Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
     const marketBudget = Math.max(0, budget - requests);
     const selected = candidates.slice(0, Math.min(maxMatchups, marketBudget));
     await mapLimit(selected, 3, async (matchup) => {

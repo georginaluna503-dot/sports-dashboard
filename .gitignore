@@ -2,3 +2,5 @@ node_modules/
 test-results/
 playwright-report/
 .wrangler/
+SBR_PROXY_TOKEN.txt
+.dev.vars
