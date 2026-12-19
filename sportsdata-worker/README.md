@@ -116,6 +116,7 @@ Migration `migrations/0001_init.sql` creates:
 - `odds_snapshots`: ESPN pregame odds snapshots, unique by event/provider/time.
 - `sharp_snapshots`: Pinnacle straight-market snapshots with American odds, spread, total and source.
 - `collector_runs`: run status, counts, errors and non-fatal warnings. Migration `0002_collector_run_warnings.sql` adds the `warnings` column. Run `npx wrangler d1 migrations apply sportsdata_collector --remote` after updating to apply it.
+- Migration `migrations/0003_cleanup_pre_fix_minor_pinnacle_rows.sql` deletes Pinnacle minor/non-major league rows captured before the Pinnacle selection fix went live (`2026-12-19T18:40:13.183Z`). It keeps major-league history and all rows captured at or after the cutoff.
 
 ## Limits
 

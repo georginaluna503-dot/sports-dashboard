@@ -1291,3 +1291,49 @@ test("combined Worker serves the SBR proxy at /sbr and POST / with token and ori
   assert.ok(hb.endpoints.includes("POST /sbr"));
   assert.equal(hb.mcp.endpoint, "/mcp");
 });
+
+test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  try {
+    for (const file of ["0001_init.sql", "0002_collector_run_warnings.sql"]) {
+      db.exec(fs.readFileSync(path.join(root, "sportsdata-worker", "migrations", file), "utf8"));
+    }
+    const cutoff = 1797705613183;
+    const insert = db.prepare(`INSERT INTO sharp_snapshots
+      (event_key, provider, sport, league, away, home, start_ms, captured_at, source, is_closing)
+      VALUES (?, ?, ?, ?, 'Away', 'Home', ?, ?, 's', 0)`);
+    const add = (eventKey, provider, sport, league, capturedAt) => {
+      insert.run(eventKey, provider, sport, league, capturedAt, capturedAt);
+    };
+    const majors = [
+      ["NBA", "basketball"], ["WNBA", "basketball"], ["NCAA", "basketball"],
+      ["NCAAB", "basketball"], ["NCAAF", "football"], ["NCAA", "football"],
+      ["NFL", "football"], ["NHL", "hockey"], ["MLB", "baseball"],
+      ["Premier League", "soccer"], ["Champions League", "soccer"],
+      ["Europa League", "soccer"], ["Conference League", "soccer"],
+      ["Spain - La Liga", "soccer"], ["Italy - Serie A", "soccer"],
+      ["France - Ligue 1", "soccer"], ["Germany - Bundesliga", "soccer"]
+    ];
+    majors.forEach(([league, sport], i) => add(`major:${i}`, "Pinnacle", sport, league, cutoff - 60000));
+    add("pre-minor:1", "Pinnacle", "basketball", "Spain - Segunda FEB", cutoff - 60000);
+    add("pre-minor:2", "Pinnacle", "basketball", "Argentina - La Liga", cutoff - 1);
+    add("pre-minor:3", "Pinnacle", "basketball", "Germany - Bundesliga", cutoff - 60000);
+    add("post-fix:1", "Pinnacle", "basketball", "Australia - NBL", cutoff);
+    add("post-fix:2", "Pinnacle", "basketball", "Portugal - Proliga", cutoff + 60000);
+    add("other-provider", "Other", "basketball", "Spain - Segunda FEB", cutoff - 60000);
+
+    const cleanupSql = fs.readFileSync(path.join(root, "sportsdata-worker", "migrations", "0003_cleanup_pre_fix_minor_pinnacle_rows.sql"), "utf8");
+    db.exec(cleanupSql);
+    const remaining = new Set(db.prepare("SELECT event_key FROM sharp_snapshots").all().map(r => r.event_key));
+    for (let i = 0; i < majors.length; i++) assert.ok(remaining.has(`major:${i}`), `major:${i} must stay`);
+    for (const kept of ["post-fix:1", "post-fix:2", "other-provider"]) assert.ok(remaining.has(kept), `${kept} must stay`);
+    for (const removed of ["pre-minor:1", "pre-minor:2", "pre-minor:3"]) assert.ok(!remaining.has(removed), `${removed} must be deleted`);
+    assert.equal(remaining.size, majors.length + 3);
+
+    db.exec(cleanupSql);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sharp_snapshots").get().n, majors.length + 3, "cleanup must be safe to rerun");
+  } finally {
+    db.close();
+  }
+});
