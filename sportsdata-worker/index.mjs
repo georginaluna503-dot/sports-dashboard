@@ -3,10 +3,12 @@
  * sportsdata-worker/index.mjs — Cloudflare Worker scheduled odds collector
  * and Pinnacle sharp benchmark feed for CLV.
  *
- * Ports the sportsdata-mcp Pinnacle Arcadia provider flow to Workers JS.
- * The Python MCP server cannot run directly in Workers; this Worker keeps
- * the same public guest API endpoints and headers, adds a scheduled ESPN
- * odds collector, and stores snapshots in D1.
+ * Ports the sportsdata-mcp Pinnacle Arcadia provider flow to Workers JS,
+ * serves a remote MCP endpoint (/mcp) with sportsdata-mcp tools, and hosts the
+ * SBR GraphQL proxy (POST /sbr and POST /) in the same Worker. The Python MCP
+ * server cannot run directly in Workers; this Worker keeps the same public
+ * guest API endpoints and headers, adds a scheduled ESPN odds collector, and
+ * stores snapshots in D1.
  *
  * Endpoints:
  *   GET  /v1/health
@@ -14,6 +16,8 @@
  *   GET  /v1/sharp-history?eventKey=&provider=&since=&limit=
  *   GET  /v1/odds-snapshots?since=&eventKey=&sport=&limit=
  *   POST /v1/collect            (requires x-collector-token = COLLECTOR_TOKEN)
+ *   POST /mcp (or /v1/mcp)      Streamable HTTP MCP endpoint (sportsdata-mcp tools)
+ *   POST /sbr (or POST /)       SBR GraphQL proxy (requires allowed Origin and x-proxy-token)
  *
  * Cron: triggers.crons in wrangler.jsonc. The browser keeps its local
  * IndexedDB polling/CLV archive fallback when this Worker is not configured
@@ -25,16 +29,19 @@ import {
   collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues, planEspnLeagueRun, requestBudget
 } from "./providers.mjs";
 import { createD1Store, createMemoryStore } from "./store.mjs";
+import { handleMcpRequest, listMcpTools, MCP_ENDPOINT, MCP_SERVER_INFO } from "./mcp.mjs";
+import { handleSbrProxy, isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
+import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
-export const SERVICE_NAME = "sportsdata-sharp-feed";
-export const SERVICE_VERSION = "1.0.0";
+export { SERVICE_NAME, SERVICE_VERSION };
 export const DEFAULT_RETENTION_DAYS = 14;
 export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
 
 const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "content-type, x-collector-token",
+  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+  "access-control-allow-headers": "content-type, accept, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
+  "access-control-expose-headers": "mcp-session-id, mcp-protocol-version",
   "access-control-max-age": "86400"
 });
 
@@ -176,9 +183,22 @@ export async function handleRequest(request, env = {}, deps = {}) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = String(request.method || "GET").toUpperCase();
 
+  // SBR proxy paths keep their own strict Origin allowlist CORS. The root path
+  // accepts SBR POSTs so one Worker base URL works for both dashboard fields;
+  // GET / stays the health endpoint.
+  const isSbrPath = path === SBR_PROXY_PATH || path === "/sbr-proxy" || path === "/";
+  if (isSbrPath && (path !== "/" || method === "POST" || method === "OPTIONS")) {
+    const fetchImpl = deps.fetchImpl || fetch;
+    return handleSbrProxy(request, fetchImpl, { env });
+  }
+
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   try {
+    if ((path === "/mcp" || path === "/v1/mcp") && method !== "OPTIONS") {
+      return handleMcpRequest(request, env, { ...deps, store, nowMs });
+    }
+
     if (method === "GET" && (path === "/" || path === "/v1/health")) {
       const lastRun = await store.getLatestRun();
       return jsonResponse({
@@ -193,7 +213,18 @@ export async function handleRequest(request, env = {}, deps = {}) {
           pinnacle: { source: "sportsdata-mcp Pinnacle Arcadia port", baseUrl: env.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1" },
           espn: { leagues: parseEspnLeagues(env.ESPN_LEAGUES).map(l => `${l.sport}/${l.league}`) }
         },
-        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "POST /v1/collect"]
+        mcp: {
+          endpoint: MCP_ENDPOINT,
+          transport: "streamable-http",
+          server: MCP_SERVER_INFO,
+          tools: listMcpTools().length
+        },
+        sbrProxy: {
+          endpoints: ["POST /", `POST ${SBR_PROXY_PATH}`],
+          configured: isSbrProxyConfigured(env),
+          requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
+        },
+        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "POST /v1/collect", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
       });
     }
 

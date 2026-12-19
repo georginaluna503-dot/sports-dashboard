@@ -485,13 +485,14 @@ test("enrichGamesWithSbrOdds posts to the Worker proxy URL with query and endpoi
   assert.equal(game.allOdds.length, 3);
 });
 
-test("direct SBR GraphQL calls never send the proxy token header", async () => {
+test("direct SBR GraphQL calls never send the proxy token header even with a sharp feed URL", async () => {
   SBR.resetSbrCaches();
   const calls = [];
   const game = gameFixture();
   const stats = await SBR.enrichGamesWithSbrOdds([game], {
     enableSbr: true,
     sbrEndpoint: "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
+    sharpFeedUrl: "https://third-party-sharp.example.workers.dev",
     sbrProxyToken: "proxy-secret-token"
   }, {
     fetch: makeFetch(calls),
@@ -499,6 +500,7 @@ test("direct SBR GraphQL calls never send the proxy token header", async () => {
   });
   assert.equal(stats.ok, true);
   assert.ok(calls.length > 0);
+  assert.ok(calls.every(c => /bookmakersreview\.com/.test(c.url)), "a sharp feed URL must not become an SBR proxy");
   assert.ok(calls.every(c => !("x-proxy-token" in c.init.headers)), "token must only go to the configured proxy URL");
 });
 

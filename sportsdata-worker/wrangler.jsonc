@@ -1,6 +1,6 @@
 {
   "name": "sportsdata-sharp-feed",
-  "main": "index.mjs",
+  "main": "worker.mjs",
   // Set this to today's date.
   "compatibility_date": "2026-12-18",
   "workers_dev": true,
@@ -19,6 +19,9 @@
       "migrations_dir": "migrations"
     }
   ],
+  // SBR proxy env (set with wrangler secret put or the dashboard):
+  //   SBR_PROXY_TOKEN  shared token required in the x-proxy-token header
+  //   ALLOWED_ORIGINS  comma-separated dashboard origins, no wildcard
   "vars": {
     "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",
     // Workers Free allows 50 external subrequests per invocation (redirects

@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-const WORKER_URL = pathToFileURL(path.join(__dirname, "..", "sbr-proxy-worker", "index.mjs")).href;
+const WORKER_URL = pathToFileURL(path.join(__dirname, "..", "sportsdata-worker", "sbr-proxy.mjs")).href;
+const LEGACY_ENTRY_URL = pathToFileURL(path.join(__dirname, "..", "sbr-proxy-worker", "index.mjs")).href;
 const PRIMARY = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
 const FALLBACK_1 = "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service";
 const FALLBACK_2 = "https://www.oddstrader.com/odds-v2/odds-v2-service";
@@ -37,6 +38,21 @@ function jsonResponse(body, status = 200) {
     headers: { "content-type": "application/json" }
   });
 }
+
+test("legacy sbr-proxy-worker entry exports only the default handler", async () => {
+  const entry = await import(LEGACY_ENTRY_URL);
+  assert.deepEqual(Object.keys(entry), ["default"], "Cloudflare entry modules must not export named helpers");
+  assert.equal(typeof entry.default.fetch, "function");
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse({ data: { events: [] } });
+  try {
+    const res = await entry.default.fetch(post({ query: "query { events }", endpoint: PRIMARY }), ENV);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("access-control-allow-origin"), ORIGIN);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
 
 test("Worker answers CORS preflight only for allowed origins and echoes that origin", async () => {
   const worker = await loadWorker();

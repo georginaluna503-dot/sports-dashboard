@@ -600,6 +600,9 @@ test("handleRequest serves health, feeds, history, odds, auth and options", asyn
   assert.equal(hb.durable, false);
   assert.equal(hb.service, "sportsdata-sharp-feed");
   assert.ok(hb.endpoints.includes("/v1/sharp-feed"));
+  assert.ok(hb.endpoints.includes("POST /sbr"));
+  assert.equal(hb.sbrProxy.configured, false);
+  assert.deepEqual(hb.sbrProxy.requires, ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]);
 
   const feed = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed"), env, { store, nowMs: NOW });
   const fb = await feed.json();
@@ -652,6 +655,12 @@ test("runScheduled and default export wire cron to waitUntil", async () => {
   assert.equal(typeof W.default.scheduled, "function");
   assert.equal(typeof W.default.fetch, "function");
   assert.equal(W.DEFAULT_RETENTION_DAYS, 14);
+  const Entry = await importWorker("worker.mjs");
+  assert.deepEqual(Object.keys(Entry), ["default"], "the Worker entry exports only the default handler");
+  assert.equal(typeof Entry.default.fetch, "function");
+  assert.equal(typeof Entry.default.scheduled, "function");
+  const wrangler = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
+  assert.match(wrangler, /"main":\s*"worker\.mjs"/);
 });
 
 test("compact feed rows keep older events past the 5,000 raw-row cap", async () => {
@@ -803,4 +812,375 @@ test("minute cron runs sharp each minute and ESPN only every fifth minute", asyn
   assert.match(wrangler, /"MAX_FETCH_REQUESTS":\s*"20"/);
   assert.match(wrangler, /"ESPN_MAX_LEAGUES_PER_RUN":\s*"3"/);
   assert.match(wrangler, /"PINNACLE_MAX_MATCHUPS":\s*"14"/);
+});
+
+function mcpPost(body, path = "/mcp") {
+  return new Request(`https://worker.test${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: typeof body === "string" ? body : JSON.stringify(body)
+  });
+}
+
+test("MCP endpoint completes initialize, notification and tools/list", async () => {
+  const W = await importWorker("index.mjs");
+  const initRes = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test-client", version: "1.0" } }
+  }), {}, { nowMs: NOW });
+  assert.equal(initRes.status, 200);
+  assert.equal(initRes.headers.get("access-control-allow-origin"), "*");
+  assert.match(initRes.headers.get("content-type") || "", /application\/json/);
+  const init = await initRes.json();
+  assert.equal(init.jsonrpc, "2.0");
+  assert.equal(init.id, 1);
+  assert.equal(init.result.protocolVersion, "2025-06-18");
+  assert.equal(init.result.serverInfo.name, "sportsdata-mcp");
+  assert.match(init.result.serverInfo.version, /worker/);
+  assert.equal(init.result.capabilities.tools.listChanged, false);
+  assert.match(init.result.instructions, /sportsdata-mcp/);
+
+  const notif = await W.handleRequest(mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }), {}, { nowMs: NOW });
+  assert.equal(notif.status, 202);
+  assert.equal(await notif.text(), "");
+
+  const listRes = await W.handleRequest(mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list" }), {}, { nowMs: NOW });
+  assert.equal(listRes.status, 200);
+  const list = await listRes.json();
+  const tools = list.result.tools;
+  const names = tools.map(t => t.name);
+  assert.equal(new Set(names).size, names.length, "tool names must be unique");
+  assert.ok(names.length >= 100, `expected the ported catalogue, got ${names.length}`);
+  for (const name of [
+    "list_available_groups", "list_tools_by_capability", "collector_health",
+    "sharp_feed", "sharp_history", "odds_snapshots",
+    "pinnacle_sports", "pinnacle_matchup_markets", "espn_scoreboard", "espn_game_summary",
+    "espn_site_call", "espn_core_call", "espn_web_call", "espn_cdn_call",
+    "nhl_scores", "nhl_boxscore", "mlb_schedule", "mlb_boxscore", "nba_scoreboard_today"
+  ]) {
+    assert.ok(names.includes(name), `missing tool ${name}`);
+  }
+  const byName = new Map(tools.map(t => [t.name, t]));
+  assert.deepEqual(byName.get("pinnacle_matchup_markets").inputSchema.required, ["matchupId"]);
+  assert.equal(byName.get("pinnacle_sports").annotations.readOnlyHint, true);
+  assert.ok(byName.get("espn_cdn_call").inputSchema.properties.operation.enum.includes("scoreboard"));
+  assert.deepEqual(byName.get("sharp_history").inputSchema.required, ["eventKey"]);
+  assert.ok(byName.get("mlb_meta").inputSchema.properties.type.enum.includes("positions"));
+
+  const initFallback = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 3, method: "initialize", params: { protocolVersion: "2024-01-01" }
+  }), {}, { nowMs: NOW });
+  assert.equal((await initFallback.json()).result.protocolVersion, "2025-06-18");
+  const initLatest = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 4, method: "initialize", params: { protocolVersion: "2025-11-25" }
+  }), {}, { nowMs: NOW });
+  assert.equal((await initLatest.json()).result.protocolVersion, "2025-11-25");
+
+  const health = await (await W.handleRequest(new Request("https://worker.test/v1/health"), {}, { nowMs: NOW })).json();
+  assert.ok(health.endpoints.includes("POST /mcp"));
+  assert.equal(health.mcp.endpoint, "/mcp");
+  assert.equal(health.mcp.transport, "streamable-http");
+  assert.equal(health.mcp.tools, names.length);
+  assert.equal(health.mcp.server.name, "sportsdata-mcp");
+});
+
+test("MCP tools/call executes ported sportsdata-mcp provider tools", async () => {
+  const W = await importWorker("index.mjs");
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), headers: init.headers || {}, method: init.method });
+    return jsonResponse({ fixture: true, source: "test" });
+  };
+  const call = async (name, args, env = {}) => {
+    const res = await W.handleRequest(mcpPost({
+      jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args }
+    }), env, { fetchImpl, nowMs: NOW });
+    assert.equal(res.status, 200);
+    return (await res.json()).result;
+  };
+
+  let result = await call("pinnacle_matchup_markets", { matchupId: 77 }, { PINNACLE_BASE_URL: "https://pinnacle.test/0.1" });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(JSON.parse(result.content[0].text), { fixture: true, source: "test" });
+  assert.deepEqual(result.structuredContent, { fixture: true, source: "test" });
+  assert.equal(calls.at(-1).url, "https://pinnacle.test/0.1/matchups/77/markets/related/straight");
+  assert.equal(calls.at(-1).method, "GET");
+  assert.equal(calls.at(-1).headers["x-api-key"], "CmX2KcMrXuFmNg6YFbmTxE0y9CIrOi0R");
+  assert.equal(calls.at(-1).headers.origin, "https://www.pinnacle.com");
+
+  await call("pinnacle_sports", {}, { PINNACLE_BASE_URL: "https://pinnacle.test/0.1", PINNACLE_API_KEY: "test-key" });
+  assert.equal(calls.at(-1).url, "https://pinnacle.test/0.1/sports");
+  assert.equal(calls.at(-1).headers["x-api-key"], "test-key");
+
+  await call("espn_scoreboard", { sport: "basketball", league: "nba", dates: "20261219" });
+  assert.equal(calls.at(-1).url, "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20261219");
+  assert.match(calls.at(-1).headers["user-agent"], /sportsdata-mcp/);
+  assert.equal(calls.at(-1).headers.origin, undefined);
+
+  await call("espn_news", { sport: "football", league: "nfl" });
+  assert.equal(calls.at(-1).url, "https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=50");
+
+  await call("espn_site_call", {
+    operation: "team_roster",
+    path_params: { sport: "basketball", league: "nba", teamId: "2" },
+    query_params: { enable: "roster" }
+  });
+  assert.equal(calls.at(-1).url, "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/2/roster?enable=roster");
+
+  await call("espn_cdn_call", {
+    operation: "scoreboard",
+    path_params: { league: "nfl" },
+    query_params: { dates: "20261219" }
+  });
+  assert.equal(calls.at(-1).url, "https://cdn.espn.com/core/nfl/scoreboard?xhr=1&dates=20261219");
+
+  await call("espn_core_call", {
+    operation: "event_odds",
+    path_params: { sport: "football", league: "nfl", eventId: "401", competitionId: "401" }
+  });
+  assert.equal(calls.at(-1).url, "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/401/competitions/401/odds");
+
+  await call("nhl_scores", {});
+  assert.equal(calls.at(-1).url, "https://api-web.nhle.com/v1/score/now");
+  assert.match(calls.at(-1).headers["user-agent"], /sportsdata-mcp/);
+
+  await call("nhl_boxscore", { gameId: 2024020001 });
+  assert.equal(calls.at(-1).url, "https://api-web.nhle.com/v1/gamecenter/2024020001/boxscore");
+
+  await call("mlb_schedule", { sportId: 1, teamId: 147 });
+  assert.equal(calls.at(-1).url, "https://statsapi.mlb.com/api/v1/schedule?sportId=1&teamId=147");
+  await call("mlb_leagues", { leagueIds: "103,104", seasons: [2025, 2026] });
+  assert.equal(calls.at(-1).url, "https://statsapi.mlb.com/api/v1/league?sportId=1&leagueIds=103%2C104&seasons=2025%2C2026");
+  await call("mlb_live_feed", { gamePk: 746123 });
+  assert.equal(calls.at(-1).url, "https://statsapi.mlb.com/api/v1.1/game/746123/feed/live");
+
+  await call("nba_scoreboard_today", {});
+  assert.equal(calls.at(-1).url, "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json");
+  assert.match(calls.at(-1).headers["user-agent"], /Mozilla\/5\.0/);
+  assert.equal(calls.at(-1).headers["sec-fetch-mode"], "cors");
+  assert.equal(calls.at(-1).headers["x-nba-stats-origin"], "stats");
+  assert.equal(calls.at(-1).headers.connection, undefined);
+});
+
+test("MCP tools/call serves worker feeds, collector health and discovery tools", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const start = NOW + 3600000;
+  const store = S.createMemoryStore({
+    sharp: [
+      { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "Los Angeles Lakers", home: "Boston Celtics", startMs: start, capturedAt: NOW - 60000, source: "sportsdata-mcp Pinnacle Arcadia", homeMl: -195, awayMl: 165, spread: -4.5, total: 225.5 },
+      { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "Los Angeles Lakers", home: "Boston Celtics", startMs: start, capturedAt: NOW, source: "sportsdata-mcp Pinnacle Arcadia", homeMl: -205, awayMl: 175, spread: -4.5, total: 226.5 }
+    ],
+    odds: [
+      { eventKey: "espn:1", providerId: "58", providerName: "ESPN BET", sport: "basketball", league: "NBA", away: "Lakers", home: "Celtics", startMs: start, capturedAt: NOW, homeMl: -205, awayMl: 175, spread: -4.5, total: 226.5 }
+    ]
+  });
+  const call = async (name, args) => {
+    const res = await W.handleRequest(mcpPost({
+      jsonrpc: "2.0", id: 11, method: "tools/call", params: { name, arguments: args }
+    }, "/v1/mcp"), {}, { store, nowMs: NOW });
+    assert.equal(res.status, 200);
+    return await res.json();
+  };
+
+  const feed = await call("sharp_feed", { sport: "basketball" });
+  assert.equal(feed.result.isError, undefined);
+  assert.equal(feed.result.structuredContent.schema, "sports-sharp-feed-v1");
+  assert.equal(feed.result.structuredContent.count, 1);
+  assert.equal(feed.result.structuredContent.events[0].opening.homeMl, -195);
+  assert.equal(feed.result.structuredContent.events[0].latest.homeMl, -205);
+
+  const history = await call("sharp_history", { eventKey: "pinnacle:77" });
+  assert.equal(history.result.structuredContent.schema, "sports-sharp-history-v1");
+  assert.equal(history.result.structuredContent.count, 2);
+
+  const odds = await call("odds_snapshots", { sport: "basketball" });
+  assert.equal(odds.result.structuredContent.schema, "sports-odds-collector-v1");
+  assert.equal(odds.result.structuredContent.count, 1);
+  assert.equal(odds.result.structuredContent.events[0].providerName, "ESPN BET");
+
+  const health = await call("collector_health", {});
+  assert.equal(health.result.structuredContent.storage, "memory");
+  assert.equal(health.result.structuredContent.mcp.endpoint, "/mcp");
+  assert.match(health.result.structuredContent.mcp.server.name, /sportsdata-mcp/);
+
+  const groups = await call("list_available_groups", {});
+  const gd = groups.result.structuredContent;
+  assert.equal(gd.source.project, "sportsdata-mcp");
+  assert.equal(gd.source.license, "MIT");
+  assert.ok(gd.groups.some(g => g.id === "pinnacle.sports" && g.provider === "pinnacle"));
+  assert.ok(gd.groups.some(g => g.id === "espn.scores" && g.provider === "espn"));
+  assert.ok(gd.groups.some(g => g.id === "nhl.game"));
+  assert.ok(gd.groups.some(g => g.id === "mlb.game"));
+  assert.ok(gd.groups.some(g => g.id === "nba.public.cdn"));
+  assert.ok(gd.groups.some(g => g.id === "worker.data" && g.provider === "sportsdata-worker"));
+  assert.equal(gd.toolCount, 110);
+
+  const capability = await call("list_tools_by_capability", { capability: "sport.event_markets" });
+  assert.ok(capability.result.structuredContent.tools.some(t => t.tool === "pinnacle_matchup_markets" && t.provider === "pinnacle"));
+  const allCapabilities = await call("list_tools_by_capability", {});
+  assert.ok(Object.keys(allCapabilities.result.structuredContent.capabilities).length > 5);
+
+  const missing = await call("sharp_history", {});
+  assert.equal(missing.error.code, -32602);
+  const unknown = await call("not_a_real_tool", {});
+  assert.equal(unknown.error.code, -32602);
+  const badOperation = await call("espn_site_call", { operation: "no_such_operation" });
+  assert.equal(badOperation.error.code, -32602);
+  const badPath = await call("espn_site_call", { operation: "team_roster", path_params: { sport: "basketball", league: "nba" } });
+  assert.equal(badPath.error.code, -32602);
+  const badEnum = await call("mlb_meta", { type: "not_a_lookup" });
+  assert.equal(badEnum.error.code, -32602);
+  const badArgs = await call("sharp_feed", []);
+  assert.equal(badArgs.error.code, -32602);
+});
+
+test("MCP endpoint returns JSON-RPC errors, CORS and safe method handling", async () => {
+  const W = await importWorker("index.mjs");
+  let res = await W.handleRequest(new Request("https://worker.test/mcp"), {}, { nowMs: NOW });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.match(res.headers.get("allow") || "", /POST/);
+  assert.equal((await res.json()).error.code, -32000);
+
+  res = await W.handleRequest(new Request("https://worker.test/mcp", { method: "DELETE" }), {}, { nowMs: NOW });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+
+  res = await W.handleRequest(new Request("https://worker.test/mcp", { method: "OPTIONS" }), {}, { nowMs: NOW });
+  assert.equal(res.status, 204);
+  assert.match(res.headers.get("access-control-allow-headers") || "", /mcp-protocol-version/);
+  assert.match(res.headers.get("access-control-allow-methods") || "", /DELETE/);
+
+  res = await W.handleRequest(new Request("https://worker.test/mcp", { method: "PUT" }), {}, { nowMs: NOW });
+  assert.equal(res.status, 405);
+
+  res = await W.handleRequest(mcpPost("{bad json"), {}, { nowMs: NOW });
+  assert.equal(res.status, 400);
+  const parseError = await res.json();
+  assert.equal(parseError.error.code, -32700);
+  assert.equal(parseError.id, null);
+
+  res = await W.handleRequest(mcpPost({ jsonrpc: "2.0", id: 1, method: "nope" }), {}, { nowMs: NOW });
+  assert.equal((await res.json()).error.code, -32601);
+
+  res = await W.handleRequest(mcpPost({ jsonrpc: "1.0", id: 1, method: "ping" }), {}, { nowMs: NOW });
+  assert.equal((await res.json()).error.code, -32600);
+
+  res = await W.handleRequest(mcpPost([]), {}, { nowMs: NOW });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error.code, -32600);
+
+  res = await W.handleRequest(mcpPost([
+    { jsonrpc: "2.0", id: 2, method: "ping" },
+    { jsonrpc: "2.0", method: "notifications/initialized" }
+  ]), {}, { nowMs: NOW });
+  const batch = await res.json();
+  assert.equal(Array.isArray(batch), true);
+  assert.equal(batch.length, 1);
+  assert.deepEqual(batch[0].result, {});
+
+  res = await W.handleRequest(mcpPost([{ jsonrpc: "2.0", method: "notifications/initialized" }]), {}, { nowMs: NOW });
+  assert.equal(res.status, 202);
+
+  res = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "nhl_scores", arguments: {} }
+  }), {}, { nowMs: NOW, fetchImpl: async () => htmlResponse("<html>blocked</html>") });
+  const failed = (await res.json()).result;
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /non-JSON|blocked|challenge/i);
+  assert.equal(failed.structuredContent, undefined);
+
+  res = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "pinnacle_sports", arguments: {} }
+  }), {}, { nowMs: NOW, fetchImpl: async () => ({ ok: false, status: 403, text: async () => "Forbidden" }) });
+  const forbidden = (await res.json()).result;
+  assert.equal(forbidden.isError, true);
+  assert.match(forbidden.content[0].text, /HTTP 403/);
+
+  res = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 5, method: "ping", params: { pad: "x".repeat(300 * 1024) }
+  }), {}, { nowMs: NOW });
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error.code, -32600);
+
+  res = await W.handleRequest(mcpPost({
+    jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "list_available_groups" }
+  }), {}, { nowMs: NOW });
+  assert.equal((await res.json()).result.structuredContent.toolCount, 110);
+});
+
+test("combined Worker serves the SBR proxy at /sbr and POST / with token and origin checks", async () => {
+  const W = await importWorker("index.mjs");
+  const origin = "https://dashboard.example";
+  const env = { SBR_PROXY_TOKEN: "sbr-secret", ALLOWED_ORIGINS: `${origin},http://localhost:3001` };
+  const upstream = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ data: { currentLines: [] } }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  const sbrPost = (path, opts = {}) => {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.origin !== null) headers.origin = opts.origin === undefined ? origin : opts.origin;
+    if (opts.token !== null) headers["x-proxy-token"] = opts.token === undefined ? "sbr-secret" : opts.token;
+    const method = opts.method || "POST";
+    const init = { method, headers };
+    if (method !== "GET" && method !== "HEAD") {
+      init.body = opts.body === undefined ? JSON.stringify({ query: "query { currentLines }", endpoint: upstream }) : opts.body;
+    }
+    return new Request(`https://worker.test${path}`, init);
+  };
+  const preflight = (path, requestOrigin) => new Request(`https://worker.test${path}`, {
+    method: "OPTIONS",
+    headers: { origin: requestOrigin }
+  });
+
+  for (const path of ["/sbr", "/sbr-proxy", "/"]) {
+    const pre = await W.handleRequest(preflight(path, origin), env, { fetchImpl, nowMs: NOW });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-allow-origin"), origin);
+    assert.equal(pre.headers.get("vary"), "Origin");
+    assert.match(pre.headers.get("access-control-allow-headers") || "", /x-proxy-token/i);
+  }
+  const evilPre = await W.handleRequest(preflight("/sbr", "https://evil.example"), env, { fetchImpl, nowMs: NOW });
+  assert.equal(evilPre.status, 403);
+  assert.equal(evilPre.headers.get("access-control-allow-origin"), null);
+
+  for (const path of ["/sbr", "/sbr-proxy", "/"]) {
+    const res = await W.handleRequest(sbrPost(path), env, { fetchImpl, nowMs: NOW });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("access-control-allow-origin"), origin);
+    assert.deepEqual(await res.json(), { data: { currentLines: [] } });
+  }
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(c => c.url === upstream));
+  assert.ok(calls.every(c => c.init.headers.origin === "https://www.bookmakersreview.com"));
+  assert.ok(calls.every(c => JSON.stringify(c.body) === JSON.stringify({ query: "query { currentLines }" })));
+
+  const wrongToken = await W.handleRequest(sbrPost("/sbr", { token: "wrong-token" }), env, { fetchImpl, nowMs: NOW });
+  assert.equal(wrongToken.status, 401);
+  assert.equal(wrongToken.headers.get("access-control-allow-origin"), origin);
+  const missingOrigin = await W.handleRequest(sbrPost("/sbr", { origin: null }), env, { fetchImpl, nowMs: NOW });
+  assert.equal(missingOrigin.status, 403);
+  assert.equal(calls.length, 3, "rejected SBR requests must not reach upstream");
+
+  const getSbr = await W.handleRequest(sbrPost("/sbr", { method: "GET", body: undefined, token: null }), env, { fetchImpl, nowMs: NOW });
+  assert.equal(getSbr.status, 405);
+  assert.match(getSbr.headers.get("allow") || "", /POST/);
+
+  const unconfigured = await W.handleRequest(sbrPost("/sbr"), {}, { fetchImpl, nowMs: NOW });
+  assert.equal(unconfigured.status, 503);
+  assert.match((await unconfigured.json()).errors[0].message, /SBR_PROXY_TOKEN/);
+  assert.equal(calls.length, 3);
+
+  const health = await W.handleRequest(new Request("https://worker.test/"), env, { nowMs: NOW });
+  assert.equal(health.status, 200);
+  const hb = await health.json();
+  assert.equal(hb.sbrProxy.configured, true);
+  assert.ok(hb.endpoints.includes("POST /sbr"));
+  assert.equal(hb.mcp.endpoint, "/mcp");
 });

@@ -1,11 +1,12 @@
 # sportsdata-worker
 
-Cloudflare Worker scheduled odds collector and Pinnacle sharp benchmark feed for CLV. It ports the Pinnacle Arcadia guest API flow from `sportsdata-mcp` to Workers JavaScript.
+Cloudflare Worker that combines the SBR GraphQL proxy (`POST /sbr` and `POST /`), a scheduled odds collector, the Pinnacle sharp benchmark feed for CLV, and a remote MCP endpoint (`/mcp`) that ports `sportsdata-mcp` tools to Workers JavaScript. It ports the Pinnacle Arcadia guest API flow and other public provider specs from `sportsdata-mcp`.
 
-The browser dashboard keeps its own polling and local IndexedDB CLV archive. Set a Worker URL in **Data Providers → Sharp Feed Worker URL** to add the scheduled feed. Leave it empty to use browser fallback only.
+The browser dashboard keeps its own polling and local IndexedDB CLV archive. Paste the Worker base URL in **Data Providers → Sharp Feed Worker URL** to use the scheduled feed and the sharp benchmark feed. To enable SBR, paste the same Worker base URL (or `<worker-url>/sbr`) in **SBR Worker / Proxy URL**, enable **Sportsbook Review (SBR) Odds**, and paste the `SBR_PROXY_TOKEN` value in **SBR Worker Shared Token**. The SBR token is sent only to the configured SBR Worker URL. Leave the URLs empty to use browser fallback only.
 
 ## What it does
 
+- Hosts the hardened SBR GraphQL proxy (`POST /sbr`, plus `POST /` and `/sbr-proxy` aliases) in the same Worker. The existing `sbr-proxy-worker/` entry re-exports the shared handler from `sportsdata-worker/sbr-proxy.mjs` for old standalone deploys.
 - Cron `* * * * *` collects Pinnacle straight markets (moneyline, spread, total; period 0 only) every minute and pregame ESPN scoreboard odds every fifth minute. The minute cadence keeps sharp quotes inside the browser's 2-minute freshness window.
 - Each run caps provider fetches so it stays inside Workers Free subrequest limits. `MAX_FETCH_REQUESTS` defaults to 20 external fetches per run. ESPN fetches up to `ESPN_MAX_LEAGUES_PER_RUN` (default 3) leagues per run and rotates the window so all configured leagues are covered over consecutive fifth-minute runs. Pinnacle uses the rest of the budget (default caps: 5 sports, 14 matchups).
 - Stores snapshots in D1 with 14-day retention by default (`RETENTION_DAYS`).
@@ -21,8 +22,47 @@ The browser dashboard keeps its own polling and local IndexedDB CLV archive. Set
 | GET | `/v1/sharp-history?eventKey=&provider=&since=&limit=` | Raw sharp snapshots for one event. |
 | GET | `/v1/odds-snapshots?since=&eventKey=&sport=&limit=` | Latest ESPN odds snapshot per event plus first and last pre-start lines. |
 | POST | `/v1/collect` | Runs a collection now. Requires header `x-collector-token: <COLLECTOR_TOKEN>`. Returns 503 when the token is not configured, 401 when wrong. The response includes `errors` and non-fatal `warnings` arrays. |
+| POST | `/mcp` (or `/v1/mcp`) | Streamable HTTP MCP endpoint with sportsdata-mcp tools. JSON-RPC 2.0, JSON responses. |
+| POST | `/sbr` (also `/` and `/sbr-proxy`) | SBR GraphQL proxy for the dashboard. Body: JSON `{ query, endpoint, fallbacks, timeoutMs }`. Requires an allowed `Origin` header and `x-proxy-token: <SBR_PROXY_TOKEN>`. Accepts only https BookmakersReview and OddsTrader endpoints, forwards `{ query }` with browser-like headers, and fails over to allowed fallbacks. `OPTIONS` returns strict origin-echo CORS. Fails closed with 503 when `SBR_PROXY_TOKEN` or `ALLOWED_ORIGINS` is missing, 403 for a missing or disallowed origin, and 401 for a bad token. |
 
-All reads are public with `access-control-allow-origin: *`. `POST /v1/collect` uses the same CORS policy but requires the secret header.
+All reads are public with `access-control-allow-origin: *`. `POST /v1/collect` uses the same CORS policy but requires the secret header. The SBR proxy path uses its own strict origin allowlist CORS and never uses a wildcard. `GET /` stays the health endpoint; `POST /` is the SBR proxy alias.
+
+## Remote MCP endpoint (`sportsdata-mcp` port)
+
+`POST /mcp` (also `/v1/mcp`) speaks the MCP Streamable HTTP transport with JSON responses. It exposes 110 read-only tools:
+
+- **Provider tools derived from the `sportsdata-mcp` v0.33.0 specs:** Pinnacle (17), ESPN site/core/web/CDN (9), NHL (11), MLB (62), and NBA CDN (5). Tool names and arguments match `sportsdata-mcp`, for example `pinnacle_matchup_markets`, `espn_site_call`, `nhl_boxscore`, `mlb_schedule`, and `nba_scoreboard_today`.
+- **Worker data tools:** `sharp_feed`, `sharp_history`, `odds_snapshots`, and `collector_health`.
+- **Discovery tools:** `list_available_groups` and `list_tools_by_capability`.
+
+No API key is needed because every ported upstream endpoint is public. The MCP endpoint is read-only; `POST /v1/collect` keeps its own token. The Python `sportsdata-mcp` server itself cannot run inside Workers, so this is a JavaScript port of its provider specs and HTTP flow. The NBA `/stats/` dispatcher is not ported.
+
+Connect an MCP client to the Worker URL plus `/mcp`:
+
+```json
+{
+  "mcpServers": {
+    "sportsdata": { "url": "https://sportsdata-sharp-feed.<subdomain>.workers.dev/mcp" }
+  }
+}
+```
+
+Test with curl:
+
+```bash
+curl -s -X POST https://sportsdata-sharp-feed.<subdomain>.workers.dev/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+
+curl -s -X POST https://sportsdata-sharp-feed.<subdomain>.workers.dev/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nhl_scores","arguments":{}}}'
+```
+
+Supported protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. `GET /mcp` returns 405 because the Worker does not open a server-initiated SSE stream. `DELETE /mcp` returns 204 (stateless, no session id). Request bodies are capped at 256 KiB.
+
+Provider base URLs can be overridden for tests: `PINNACLE_BASE_URL`, `MCP_ESPN_SITE_BASE_URL`, `MCP_ESPN_CORE_BASE_URL`, `MCP_ESPN_WEB_BASE_URL`, `MCP_ESPN_CDN_BASE_URL`, `MCP_NHL_BASE_URL`, `MCP_MLB_BASE_URL`, `MCP_MLB_LIVE_BASE_URL`, `MCP_NBA_STATS_BASE_URL`, and `MCP_NBA_CDN_BASE_URL`.
 
 ## Deploy
 
@@ -38,10 +78,14 @@ Paste the returned `database_id` into `wrangler.jsonc` (replace `REPLACE_WITH_D1
 ```bash
 npx wrangler d1 migrations apply sportsdata_collector --remote
 npx wrangler secret put COLLECTOR_TOKEN
+npx wrangler secret put SBR_PROXY_TOKEN
+npx wrangler secret put ALLOWED_ORIGINS
 npx wrangler deploy
 ```
 
-Then open the dashboard, go to **Data Providers**, enable **Cloudflare Sharp Feed (Pinnacle)**, paste the `https://sportsdata-sharp-feed.<subdomain>.workers.dev` URL into **Sharp Feed Worker URL**, and save. The dashboard calls `<worker-url>/v1/sharp-feed`.
+Set `ALLOWED_ORIGINS` to the comma-separated dashboard origins, for example `https://your-dashboard.example,http://localhost:3001`. Wildcards are rejected and the SBR proxy returns 503 until both `SBR_PROXY_TOKEN` and `ALLOWED_ORIGINS` are set. The old `sbr-proxy-worker/` Worker can stay deployed or be removed after clients use the new URL.
+
+Then open the dashboard, go to **Data Providers**, enable **Cloudflare Sharp Feed (Pinnacle)** and **Sportsbook Review (SBR) Odds**, paste the `https://sportsdata-sharp-feed.<subdomain>.workers.dev` URL into **Sharp Feed Worker URL**, paste the same Worker URL (or `<worker-url>/sbr`) into **SBR Worker / Proxy URL**, paste the `SBR_PROXY_TOKEN` value as **SBR Worker Shared Token**, and save. The dashboard calls `<worker-url>/v1/sharp-feed` and posts SBR GraphQL requests to the configured SBR Worker URL (`POST /` or `POST /sbr`). MCP clients use `<worker-url>/mcp`.
 
 To test locally with Wrangler:
 
@@ -61,7 +105,7 @@ curl http://127.0.0.1:8787/v1/health
 - `PINNACLE_MAX_SPORTS` (default 5), `PINNACLE_MAX_MATCHUPS` (default 14), `SHARP_LOOKAHEAD_HOURS` (default 168).
 - `RETENTION_DAYS` (default 14), `PROVIDER_TIMEOUT_MS` (default 8000).
 
-Optional overrides: `PINNACLE_BASE_URL`, `PINNACLE_SPORT_IDS`, `PINNACLE_SPORTS`, `ESPN_SITE_BASE_URL`. Secret: `COLLECTOR_TOKEN` (set with `wrangler secret put`, never commit it).
+Optional overrides: `PINNACLE_BASE_URL`, `PINNACLE_SPORT_IDS`, `PINNACLE_SPORTS`, `ESPN_SITE_BASE_URL`. Secrets: `COLLECTOR_TOKEN`, `SBR_PROXY_TOKEN`, and `ALLOWED_ORIGINS` (set with `wrangler secret put`, never commit them). `/v1/health` reports `sbrProxy.configured` as a boolean and never exposes token values.
 
 The Worker uses the public Pinnacle web guest key from `sportsdata-mcp` and browser-like `Origin`/`Referer` headers. You can override the key with `PINNACLE_API_KEY` if Pinnacle rotates it.
 
@@ -75,7 +119,8 @@ Migration `migrations/0001_init.sql` creates:
 
 ## Limits
 
-- `sportsdata-mcp` is a Python MCP server and cannot run directly in Workers. This Worker ports its Pinnacle Arcadia flow; it does not run the MCP server itself.
+- `sportsdata-mcp` is a Python MCP server and cannot run directly in Workers. This Worker ports its Pinnacle Arcadia flow and selected provider specs (Pinnacle, ESPN, NHL, MLB, NBA CDN) and serves them over `/mcp`; it does not run the Python server itself, and the NBA `/stats/` dispatcher is not ported.
+- Provider reachability depends on the Worker egress IP. Live checks from a local Node process returned data for NHL, MLB and NBA CDN. Pinnacle and ESPN can return HTTP 403 challenge pages from some egress IPs; MCP tool calls then return an `isError` tool result with the upstream error and never touch stored data.
 - Workers Free allows 50 external subrequests per invocation, and each redirect in a chain also counts. It also limits D1 to 50 queries per invocation (a `db.batch()` counts as one query). The default `MAX_FETCH_REQUESTS=20` cap and batched snapshot writes keep one run inside those limits. Do not raise `MAX_FETCH_REQUESTS` above 20 on the Workers Free plan.
 - Pinnacle can return a Cloudflare challenge page to Worker egress. The Worker detects non-JSON/HTML responses and records the error, while keeping rows from other providers and older snapshots. Real deployment and live Pinnacle access are not verified here.
 - ESPN can return HTTP 403 block pages to Worker egress. The Worker records these as non-fatal `warnings` and keeps Pinnacle rows; it does not treat the block as a failed run.

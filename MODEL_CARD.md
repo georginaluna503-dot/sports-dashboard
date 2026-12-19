@@ -21,9 +21,11 @@ the dashboard already reads:
   dashboard games by league and team names, appends the book rows to
   `game.allOdds` beside ESPN rows, and recomputes the synthetic consensus.
   Direct browser POSTs need CORS, so an optional Worker or CORS proxy URL
-  (`sbrProxyUrl`) is supported. `sbr-proxy-worker/` implements this contract
-  and forwards only to BookmakersReview / OddsTrader https hosts. Failures are
-  skipped without touching ESPN data.
+  (`sbrProxyUrl`) is supported. `sportsdata-worker/sbr-proxy.mjs` implements
+  this contract with strict Origin allowlist and shared-token checks (see
+  Security notes below) and forwards only to BookmakersReview / OddsTrader
+  https hosts; the legacy `sbr-proxy-worker/` entry re-exports its default
+  handler. Failures are skipped without touching ESPN data.
 - BetBetter public feeds or manually imported BetBetter JSON.
 - PrizePicks projections imported by the user as JSON (file or paste).
 - User-entered bet ledger, local pregame odds snapshots, and IndexedDB cache.
@@ -371,12 +373,14 @@ the dashboard already reads:
 
 ## Scheduled collector and sharp feed (v1.26.0)
 
-- `sportsdata-worker/` is an optional Cloudflare Worker. It ports the Pinnacle
-  Arcadia guest API flow from `sportsdata-mcp` (same `/sports` → matchups →
-  straight markets path and headers) to Workers JavaScript, adds an every-minute
-  cron that collects pregame ESPN odds every fifth minute, and stores snapshots
-  in D1 with 14-day retention by default. `POST /v1/collect` requires
-  `COLLECTOR_TOKEN`.
+- `sportsdata-worker/` is an optional Cloudflare Worker. It combines the
+  hardened SBR GraphQL proxy (`POST /sbr`, plus `POST /` and `/sbr-proxy`
+  aliases), the sportsdata-mcp port (`POST /mcp`), and the scheduled collector
+  in one Worker. It ports the Pinnacle Arcadia guest API flow from
+  `sportsdata-mcp` (same `/sports` → matchups → straight markets path and
+  headers) to Workers JavaScript, adds an every-minute cron that collects
+  pregame ESPN odds every fifth minute, and stores snapshots in D1 with 14-day
+  retention by default. `POST /v1/collect` requires `COLLECTOR_TOKEN`.
 - Each Worker run caps provider fetches to stay inside Workers Free subrequest
   limits: `MAX_FETCH_REQUESTS` defaults to 20 external fetches, ESPN fetches up
   to `ESPN_MAX_LEAGUES_PER_RUN` (default 3) leagues per run and rotates through
@@ -398,6 +402,16 @@ the dashboard already reads:
   local IndexedDB CLV archive remain active. The Worker still needs a real
   Cloudflare deployment and a reachable Pinnacle endpoint to prove live CLV; no
   sharp edge is claimed from collected snapshots alone.
+- `POST /mcp` (also `/v1/mcp`) is a stateless Streamable HTTP MCP endpoint
+  (JSON-RPC 2.0, JSON responses) that exposes read-only `sportsdata-mcp`-style
+  tools ported to Workers JavaScript: Pinnacle (17), ESPN site/core/web/CDN (9),
+  NHL (11), MLB (62), NBA CDN (5), Worker data tools (`sharp_feed`,
+  `sharp_history`, `odds_snapshots`, `collector_health`), and discovery tools
+  (`list_available_groups`, `list_tools_by_capability`). Provider tools call the
+  same public GET endpoints, headers, and parameters as `sportsdata-mcp` v0.33.0.
+  Provider failures return MCP tool errors (`isError`) and never write to D1.
+  The Python MCP server itself does not run in Workers, and the NBA `/stats/`
+  dispatcher is not ported.
 
 ## Hard limits
 
@@ -495,11 +509,14 @@ client-side analytics and paper-trading scope above.
   odds archive and restore it. Legacy plain backups still import. The SBR proxy token is
   removed from all backup exports and ignored on import. Data Providers can request
   persistent browser storage and shows whether it was granted.
-- SBR Worker (`sbr-proxy-worker/index.mjs`) fails closed unless `SBR_PROXY_TOKEN` and
-  `ALLOWED_ORIGINS` (comma-separated origins, no wildcard) are set. It requires the
-  `x-proxy-token` header with a constant-time comparison and checks Origin on requests and
-  preflight. The dashboard sends the token only to the configured Worker URL and keeps it
-  out of backup exports.
+- The SBR proxy (shared `sportsdata-worker/sbr-proxy.mjs`; the legacy
+  `sbr-proxy-worker/index.mjs` entry re-exports it) fails closed unless
+  `SBR_PROXY_TOKEN` and `ALLOWED_ORIGINS` (comma-separated origins, no wildcard)
+  are set. It requires the `x-proxy-token` header with a constant-time comparison
+  and checks Origin on requests and preflight. The combined `sportsdata-worker`
+  serves it at `POST /sbr` (and `POST /` or `/sbr-proxy`) beside the MCP endpoint
+  at `POST /mcp`. The dashboard sends the token only to the configured SBR
+  Worker URL and keeps it out of backup exports.
 - CI and tests: `.github/workflows/ci.yml` uses `npm ci` and runs `npm run typecheck`.
   `npm run test:vitest` now runs the Node test suite. Saved offline feed fixtures under
   `tests/fixtures/feeds/` guard ESPN scoreboard, ESPN Core odds, SBR lines and ESPN propBets
