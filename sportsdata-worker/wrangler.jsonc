@@ -15,7 +15,7 @@
       "database_name": "sportsdata_collector",
       // Create with: npx wrangler d1 create sportsdata_collector
       // Then paste the returned database_id here.
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "1f8d1606-2bf8-4400-9c75-d2f121004f22",
       "migrations_dir": "migrations"
     }
   ],
