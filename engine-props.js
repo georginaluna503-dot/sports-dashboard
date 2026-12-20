@@ -467,7 +467,7 @@
     const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
     const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
     const mcPricingMethod = useMc ? "MONTE_CARLO" : (exactPmfPricing ? "EXACT_PMF" : "ANALYTIC");
-    let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd], mcmcRhat = 1.000;
+    let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd];
     if (useMc) {
       const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount), rSpecific: row.rSpecific });
       mcOverProb = mcRes.mcOverProb;
@@ -475,8 +475,7 @@
     if (useMcmc) {
       const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
       const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "", rSpecific: row.rSpecific });
-      mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
-      mcmcRhat = mcmcRes.rHat || 1.000;
+      mcmcOverProb = mcmcRes.mcmcOverProb;
       mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];
     }
     // The calibration temperature is fitted on computePropOverUnderProb output
@@ -492,7 +491,7 @@
       const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - bbWinNum) : clampProb(bbWinNum);
       rawEnsembleOver = row.hasProfile ? blendLogitProbability(rawEnsembleOver, bbOverP, 0.40) : bbOverP;
     }
-    return { probRes, mcOverProb, mcmcOverProb, mcmcCi, mcmcRhat, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
+    return { probRes, mcOverProb, mcmcOverProb, mcmcCi, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
   }
 
   function resolvePropMarketProbability({ p, row, model, sharpAnchorMap }) {
@@ -623,7 +622,7 @@
       pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
-      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, mcmcRhat: model.mcmcRhat, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
+      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
       nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,

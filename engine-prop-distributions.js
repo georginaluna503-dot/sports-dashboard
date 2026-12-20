@@ -323,55 +323,14 @@
     return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }
 
-  function computeMcmcDiagnostics(chains) {
-    const trimmed = (Array.isArray(chains) ? chains : []).filter(c => Array.isArray(c) && c.length >= 2).map(c => c.slice());
-    if (trimmed.length < 2) return { rHat: null, ess: 0 };
-    const n = Math.min(...trimmed.map(c => c.length));
-    if (n < 2) return { rHat: null, ess: 0 };
-    const draws = trimmed.map(c => c.slice(0, n));
-    const means = draws.map(c => c.reduce((a, b) => a + b, 0) / n);
-    const vars = draws.map((c, ci) => {
-      let ss = 0;
-      for (let i = 0; i < n; i++) ss += (c[i] - means[ci]) * (c[i] - means[ci]);
-      return ss / Math.max(1, n - 1);
-    });
-    const W = Math.max(1e-12, vars.reduce((a, b) => a + b, 0) / draws.length);
-    const grand = means.reduce((a, b) => a + b, 0) / draws.length;
-    let B = 0;
-    for (const mu of means) B += (mu - grand) * (mu - grand);
-    B = (n / (draws.length - 1)) * B;
-    const varHat = ((n - 1) / n) * W + B / n;
-    const rHat = Number(Math.sqrt(Math.max(0, varHat / W)).toFixed(3));
-    const chainEss = (chain, mean) => {
-      const len = chain.length;
-      let c0 = 0;
-      for (const v of chain) c0 += (v - mean) * (v - mean);
-      c0 /= len;
-      if (!(c0 > 1e-12)) return len;
-      let rhoSum = 0;
-      const maxLag = Math.min(len - 1, 100);
-      for (let lag = 1; lag <= maxLag; lag++) {
-        let cov = 0;
-        for (let i = lag; i < len; i++) cov += (chain[i] - mean) * (chain[i - lag] - mean);
-        const rho = (cov / len) / c0;
-        if (rho <= 0) break;
-        rhoSum += rho;
-      }
-      return Math.max(1, len / (1 + 2 * rhoSum));
-    };
-    const ess = Math.max(1, draws.reduce((s, c, ci) => s + chainEss(c, means[ci]), 0));
-    return { rHat, ess: Number(ess.toFixed(1)) };
-  }
-
   function runMcmcPropPosterior({
-    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "", rSpecific = null,
-    nChains = 2, iterations = 640, burnIn = 160, thin = 1
+    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "", rSpecific = null
   }) {
     if (dist === "POISSON_BINOMIAL") {
       const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market, sport, distOverride: dist });
       return {
         postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd,
-        mcmcOverProb: analytic.overProb, rHat: null, ess: null, converged: true,
+        mcmcOverProb: analytic.overProb, converged: true,
         method: "EXACT_DP_POISSON_BINOMIAL"
       };
     }
@@ -388,8 +347,6 @@
         ciLow: post.mean - z90 * post.sd,
         ciHigh: post.mean + z90 * post.sd,
         mcmcOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
-        rHat: 1,
-        ess: null,
         converged: true,
         method: "conjugate"
       };
@@ -398,16 +355,10 @@
     const priorSd = Math.max(0.5, sd * 1.5);
     const obs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
     const obsSd = Math.max(0.35, sd);
-    const stepSd = Math.max(0.15, obsSd * 0.35);
-    const isDiscrete = dist === "POISSON" || dist === "NEGBIN" || dist === "POISSON_BINOMIAL";
     const isWholeLine = Math.abs(Number(line) - Math.round(Number(line))) < 1e-9;
-    const nChainCount = Math.max(2, Math.min(4, Math.round(Number(nChains) || 2)));
-    const totalIter = Math.max(320, Math.min(1200, Math.round(Number(iterations) || 640)));
-    const burn = Math.max(80, Math.min(totalIter - 40, Math.round(Number(burnIn) || 160)));
-    const thinN = Math.max(1, Math.min(4, Math.round(Number(thin) || 1)));
     const obsKey = obs.map(v => Number(v).toFixed(6)).join(",");
     const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
-    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${nChainCount}|${totalIter}|${burn}|${thinN}|${obsKey}`;
+    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${obsKey}`;
     if (mcmcResultCache.has(cacheKey)) return { ...mcmcResultCache.get(cacheKey) };
 
     const isPoissonLike = dist === "POISSON" || dist === "POISSON_BINOMIAL";
@@ -419,9 +370,9 @@
     const obsLogY = isLogNormal ? obsNum.map(y => Math.log(Math.max(0.05, y))) : null;
     const obsVar = Math.max(0.15, obsSd * obsSd);
     const guardNegTheta = /k\/d/i.test(seedKey);
-    // Precompute observation terms that do not depend on the sampled theta.
+    // Precompute observation terms that do not depend on theta.
     // The NEGBIN branch previously recomputed variance, r, p, and logGamma for
-    // every observation at every iteration, which made one prop cost over 1 ms
+    // every observation at every grid node, which made one prop cost over 1 ms
     // of CPU and caused Workers Free 10 ms chunks to be killed.
     const obsCount = obsInt ? obsInt.length : 0;
     let obsSumK = 0, obsSumLg = 0;
@@ -536,12 +487,12 @@
       if (dist === "LOGNORMAL") return 1 - logNormalCDF(rawLine, safeTh, obsSd);
       return 1 - normalCDF(rawLine, safeTh, obsSd);
     };
-    // A deterministic 1-D grid integrates the same posterior target as the
-    // random-walk sampler. Workers Free has a 10 ms CPU limit: two 640-step
-    // chains cost ~1-3 ms per profile prop, so 80-prop chunks were CPU-killed
-    // and then cascaded into busy retries. Coarse-to-fine grid weights keep
-    // posterior mean, 90% credible interval, and predictive probability while
-    // cutting per-prop CPU by more than an order of magnitude.
+    // A deterministic 1-D grid integrates the posterior target. Workers Free
+    // has a 10 ms CPU limit: per-prop random-walk sampling cost ~1-3 ms and
+    // caused 80-prop chunks to be CPU-killed and to cascade into busy retries.
+    // Nodes are log-spaced, so each weight includes the Jacobian theta to
+    // integrate p(theta) dtheta. Coarse-to-fine weights keep posterior mean,
+    // 90% credible interval, and predictive probability.
     const obsMax = obsNum.length ? Math.max(...obsNum) : bayesMean;
     const center = Math.max(0.05, priorMean);
     const loBase = Math.max(0.02, Math.min(0.05, center * 0.05));
@@ -575,15 +526,15 @@
     let weightSum = 0;
     for (let i = 0; i < fineN; i++) {
       const v = Number.isFinite(lps[i]) ? Math.exp(lps[i] - maxLp) : 0;
-      weights[i] = v;
-      weightSum += v;
+      weights[i] = v * thetas[i];
+      weightSum += weights[i];
     }
     let result;
     if (!(weightSum > 0) || !Number.isFinite(weightSum)) {
       const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd: obsSd, market: market || "", sport, distOverride: dist, rSpecific });
       result = {
         postMean: bayesMean, ciLow: bayesMean - obsSd, ciHigh: bayesMean + obsSd,
-        mcmcOverProb: analytic.overProb, rHat: 1, ess: 1000, converged: true,
+        mcmcOverProb: analytic.overProb, converged: true,
         method: "GRID_QUADRATURE"
       };
     } else {
@@ -615,8 +566,6 @@
         ciLow: Number(weightedQuantile(0.05).toFixed(6)),
         ciHigh: Number(weightedQuantile(0.95).toFixed(6)),
         mcmcOverProb: clampProb(overSum),
-        rHat: 1,
-        ess: 1000,
         converged: true,
         method: "GRID_QUADRATURE"
       };

@@ -168,7 +168,8 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     });
     assert.equal(mcmc.method, "conjugate");
     assert.equal(mcmc.converged, true);
-    assert.equal(mcmc.rHat, 1);
+    assert.equal("rHat" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
+    assert.equal("ess" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
     const priorMean = Math.max(0.05, 21), priorSd = Math.max(0.5, 4 * 1.5);
     const obsSd = Math.max(0.35, 4), obsMean = (19 + 22 + 21 + 20) / 4;
     const expected = QE.computeConjugatePropPosterior(priorMean, priorSd, obsMean, obsSd * obsSd, 4);

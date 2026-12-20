@@ -290,7 +290,6 @@ function propFixture(overrides = {}) {
     mcOverProb: 0.61,
     mcmcOverProb: 0.6,
     mcmcCi: [26, 31],
-    mcmcRhat: 1.01,
     propKelly: 2.1,
     sideLean: "OVER",
     selection: "Jayson Tatum OVER 27.5 Points",

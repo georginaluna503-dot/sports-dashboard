@@ -1213,15 +1213,16 @@ describe("QuantEngine Regression Suite", () => {
     assert.ok(Number.isFinite(ML.evalLgbTree(trees[0], samples[0].feats)));
   });
 
-  it("tightens MCMC convergence with R-hat, ESS, and exact Poisson-Binomial labeling", () => {
+  it("labels grid posterior and exact Poisson-Binomial paths without fake sampler diagnostics", () => {
     const { QE } = loadQuantEngine();
     const mcmc = QE.runMcmcPropPosterior({
       line: 20, bayesMean: 21, sd: 4, dist: "POISSON",
       recentVals: [19, 22, 21, 20, 18, 23], sport: "basketball", seedKey: "mcmc-diag-test"
     });
-    assert.ok(Number.isFinite(mcmc.rHat), "Poisson MCMC must report R-hat");
-    assert.ok(Number.isFinite(mcmc.ess) && mcmc.ess > 0, "Poisson MCMC must report ESS");
-    assert.equal(mcmc.converged, mcmc.rHat <= 1.05 && mcmc.ess >= 60);
+    assert.equal(mcmc.method, "GRID_QUADRATURE");
+    assert.equal(mcmc.converged, true);
+    assert.equal("rHat" in mcmc, false, "Grid path must not report hardcoded R-hat");
+    assert.equal("ess" in mcmc, false, "Grid path must not report hardcoded ESS");
     assert.ok(mcmc.postMean > 15 && mcmc.postMean < 27);
     const pb = QE.runMcmcPropPosterior({
       line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
@@ -1229,6 +1230,8 @@ describe("QuantEngine Regression Suite", () => {
     });
     assert.equal(pb.method, "EXACT_DP_POISSON_BINOMIAL");
     assert.equal(pb.converged, true);
+    assert.equal("rHat" in pb, false, "Exact-DP path must not report sampler diagnostics");
+    assert.equal("ess" in pb, false, "Exact-DP path must not report sampler diagnostics");
     assert.ok(pb.mcmcOverProb > 0 && pb.mcmcOverProb < 1);
     const pbAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "3-PT Made", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
     assert.equal(pb.mcmcOverProb, pbAnalytic.overProb, "Exact-DP branch must use the queried market's trial structure");
@@ -1239,6 +1242,88 @@ describe("QuantEngine Regression Suite", () => {
     const pbQuartersAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "Quarters with 1+", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
     assert.equal(pbQuarters.mcmcOverProb, pbQuartersAnalytic.overProb);
     assert.notEqual(pb.mcmcOverProb, pbQuarters.mcmcOverProb, "Different markets must produce different exact-DP probabilities");
+  });
+
+  it("matches independent dense theta-space quadrature for POISSON, NEGBIN, and LOGNORMAL posteriors", () => {
+    const { QE } = loadQuantEngine();
+    const lg = (z) => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (z < 0.5) return Math.log(Math.PI) - Math.log(Math.abs(Math.sin(Math.PI * z))) - lg(1 - z);
+      const z1 = z - 1;
+      let x = c[0];
+      for (let i = 1; i < c.length; i++) x += c[i] / (z1 + i);
+      const t = z1 + 7.5;
+      return 0.5 * Math.log(2 * Math.PI) + (z1 + 0.5) * Math.log(t) - t + Math.log(x);
+    };
+    const cases = [
+      { dist: "POISSON", line: 0.5, bayesMean: 1.15, sd: 0.75, recentVals: [1, 0, 2, 1, 0, 1, 3, 0], seedKey: "quad-poisson" },
+      { dist: "NEGBIN", line: 5.5, bayesMean: 6.4, sd: 2.2, recentVals: [7, 5, 8, 4, 6, 9, 3, 6], seedKey: "quad-negbin" },
+      { dist: "LOGNORMAL", line: 245.5, bayesMean: 262, sd: 48, recentVals: [288, 241, 305, 226, 270, 250, 312], seedKey: "quad-lognormal" }
+    ];
+    for (const c of cases) {
+      const priorMean = Math.max(0.05, c.bayesMean);
+      const priorSd = Math.max(0.5, c.sd * 1.5);
+      const obs = c.recentVals.slice(-12);
+      const obsSd = Math.max(0.35, c.sd);
+      const obsVar = Math.max(0.15, obsSd * obsSd);
+      const logPost = (th) => {
+        const d = (th - priorMean) / priorSd;
+        let lp = -0.5 * d * d;
+        if (c.dist === "POISSON") {
+          for (const y of obs) { const k = Math.round(y); lp += k * Math.log(th) - th - lg(k + 1); }
+        } else if (c.dist === "NEGBIN") {
+          const v = Math.max(th * 1.000001, obsVar);
+          const r = Math.max(0.05, (th * th) / (v - th));
+          const p = r / (r + th);
+          for (const y of obs) {
+            const k = Math.round(y);
+            lp += lg(k + r) - lg(k + 1) - lg(r) + r * Math.log(p) + k * Math.log(1 - p);
+          }
+        } else {
+          const sig2 = Math.log(1 + obsVar / (th * th));
+          const muL = Math.log(th) - 0.5 * sig2;
+          for (const y of obs) {
+            const ly = Math.log(Math.max(0.05, y));
+            lp += -0.5 * ((ly - muL) * (ly - muL)) / sig2 - ly - 0.5 * Math.log(sig2);
+          }
+        }
+        return lp;
+      };
+      // Dense log-spaced theta grid with the theta Jacobian, so weights are p(theta) dtheta.
+      const lo = Math.log(0.01);
+      const hi = Math.log(Math.max(priorMean, ...obs, 1) * 3 + priorSd * 8 + obsSd * 8 + 20);
+      const N = 4000;
+      const ths = new Float64Array(N), ws = new Float64Array(N);
+      let maxLp = -Infinity;
+      const lps = new Float64Array(N);
+      for (let i = 0; i < N; i++) {
+        const th = Math.exp(lo + (hi - lo) * i / (N - 1));
+        ths[i] = th;
+        lps[i] = logPost(th);
+        if (lps[i] > maxLp) maxLp = lps[i];
+      }
+      let wSum = 0, meanSum = 0;
+      for (let i = 0; i < N; i++) {
+        ws[i] = Math.exp(lps[i] - maxLp) * ths[i];
+        wSum += ws[i];
+        meanSum += ws[i] * ths[i];
+      }
+      let refOver = 0;
+      for (let i = 0; i < N; i++) {
+        if (!(ws[i] > 0)) continue;
+        const res = QE.computePropOverUnderProb({ line: c.line, projection: ths[i], sd: obsSd, distOverride: c.dist });
+        refOver += (ws[i] / wSum) * res.overProb;
+      }
+      const refMean = meanSum / wSum;
+      const got = QE.runMcmcPropPosterior({
+        line: c.line, bayesMean: c.bayesMean, sd: c.sd, dist: c.dist,
+        recentVals: c.recentVals, sport: "basketball", seedKey: c.seedKey
+      });
+      assert.equal(got.method, "GRID_QUADRATURE");
+      const meanRelErr = Math.abs(got.postMean - refMean) / refMean;
+      assert.ok(meanRelErr < 0.01, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
+      assert.ok(Math.abs(got.mcmcOverProb - refOver) < 0.005, `${c.dist} over prob ${got.mcmcOverProb} must match quadrature ${refOver.toFixed(4)}`);
+    }
   });
 
   it("caches deterministic MCMC and Monte Carlo results and keeps them stable after reset", () => {
