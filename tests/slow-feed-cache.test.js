@@ -164,6 +164,31 @@ test("expired cache serves old data and refreshes in background without overlap"
   assert.ok(state.slowFeedCache.teamHistory[LAL_KEY] > OLD);
 });
 
+test("background feed refresh waits for the refresh gate before it starts", async () => {
+  const state = makeState(OLD);
+  let releaseGate;
+  const backgroundGate = new Promise(resolve => { releaseGate = resolve; });
+  const calls = { news: 0, render: 0 };
+  const tools = makeTools(state, {
+    settingsStore: {
+      getDataSettings: () => ({ enableEspnCore: false, enableEspnSite: false, cacheTtlMin: 1 }),
+      getSportCat: () => "all"
+    },
+    fetchEspnNowNews: async () => { calls.news += 1; return [{ id: "news-new" }]; },
+    renderAll: () => { calls.render += 1; },
+    saveDataCache: () => {}
+  });
+  const result = await tools.runSupplementalFeeds({ espnTargets: [], gamesToEnrich: [], dsConc: 2, dsTimeout: 50, backgroundGate });
+  assert.deepEqual(result, { liveProviders: [], liveFutures: [] });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(calls.news, 0, "background feeds must wait while the gate is closed");
+  assert.equal(calls.render, 0);
+  assert.deepEqual(state.news.map(n => n.id), ["news-old"]);
+  releaseGate();
+  assert.equal(await waitFor(() => calls.news === 1 && calls.render === 1, 500), true, "background feeds must start after the gate opens");
+  assert.deepEqual(state.news.map(n => n.id), ["news-new"]);
+});
+
 test("queues new feed groups behind an active background refresh without overlap", async () => {
   const state = makeState(OLD);
   const settings = { enableEspnCore: false, enableEspnSite: false, cacheTtlMin: 1 };

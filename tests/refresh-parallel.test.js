@@ -44,9 +44,10 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
       evaluateAllProps: () => events.push("evaluate-sync"),
       evaluateAllPropsAsync: async () => { events.push("evaluate"); },
       feedsSyncTools: {
-        runSupplementalFeeds: async () => {
+        runSupplementalFeeds: async (options) => {
           started.feeds = true;
           events.push("feeds-start");
+          if (options && typeof options.backgroundGate?.then === "function") options.backgroundGate.then(() => events.push("feed-gate"));
           const value = await feedsGate;
           events.push("feeds-end");
           return value;
@@ -114,6 +115,8 @@ test("refreshFromEspn overlaps odds enrichment with supplemental feeds, keeps me
     releaseFeeds({ liveProviders: [freshProvider], liveFutures: [freshFuture] });
     await refreshPromise;
 
+    assert.ok(events.includes("feed-gate"), "refresh must pass a background gate to the feed stage");
+    assert.ok(events.indexOf("feed-gate") > events.indexOf("tracked"), "background feeds must wait for the tracked player stage");
     assert.equal(bothStartedBeforeEitherFinished, true, "odds enrichment and supplemental feeds must run together");
     assert.equal(limiterResets, 1, "shared request limiter stats must reset once before the parallel stages");
     assert.ok(events.indexOf("scoreboard") < events.indexOf("reset-limiter") && events.indexOf("reset-limiter") < events.indexOf("odds-start-4"), "limiter reset must sit between scoreboards and parallel stages");
