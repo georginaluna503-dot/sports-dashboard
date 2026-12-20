@@ -2090,7 +2090,7 @@ describe("Shared request limiter", () => {
     state.dataSettings.maxConcurrency = -5;
     assert.equal(EHO.getRequestLimiterStats().limit, 2, "negative maxConcurrency must clamp like scoreboard sync");
     state.dataSettings.maxConcurrency = 0;
-    assert.equal(EHO.getRequestLimiterStats().limit, 8, "zero maxConcurrency must use the default limit");
+    assert.equal(EHO.getRequestLimiterStats().limit, 12, "zero maxConcurrency must use the default limit");
     state.dataSettings.maxConcurrency = 99;
     assert.equal(EHO.getRequestLimiterStats().limit, 12, "limiter must clamp high maxConcurrency values");
   });

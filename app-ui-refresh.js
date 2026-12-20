@@ -109,7 +109,7 @@
         espnStats: { status: "syncing", detail: "Pending..." }, propsEval: { status: "syncing", detail: "Pending..." }
       });
       renderProviderSyncBadge();
-      const tStart = nowMs();
+      const tStart = nowMs(); let releaseFeedBackground = () => {};
       try {
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
         const tBoards = nowMs();
@@ -120,8 +120,8 @@
 
         setTerminalProgress(45, `Fetching core odds, props & supplemental feeds (${dsConc} parallel requests)...`, true);
         const tStagesStart = nowMs();
-        let oddsDurationMs = 0;
-        let feedsDurationMs = 0;
+        const feedBackgroundGate = new Promise(resolve => { releaseFeedBackground = () => { resolve(); }; });
+        let oddsDurationMs = 0, feedsDurationMs = 0;
         const oddsStage = (async () => {
           const stageStart = nowMs();
           try {
@@ -133,7 +133,7 @@
         const feedsStage = (async () => {
           const stageStart = nowMs();
           try {
-            return await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout });
+            return await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout, backgroundGate: feedBackgroundGate });
           } finally {
             feedsDurationMs = nowMs() - stageStart;
           }
@@ -165,6 +165,7 @@
         setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Updating tracked player stats");
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
         const tTracked = nowMs();
+        releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         setSyncStatus("syncing", "Evaluating player props...", `Stage 5/6 · ${propsStore.getProps().length} props · Cloudflare Worker path when configured`);
         const propsEvalResult = await evaluatePropsForRefresh();
@@ -216,6 +217,7 @@
         setSyncStatus("warn", "Sync Error", failSummary);
         setTerminalProgress(100, "Sync interrupted", true);
       } finally {
+        releaseFeedBackground();
         if (btn) btn.disabled = false;
         if (icon) icon.classList.remove("animate-spin");
         if (txt) txt.textContent = "Refresh ESPN";

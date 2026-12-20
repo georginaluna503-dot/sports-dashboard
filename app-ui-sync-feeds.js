@@ -189,7 +189,7 @@
       queued.params = params;
       queuedBackground = hasBgWork(queued.tasks) ? queued : null;
     }
-    async function runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout }) {
+    async function runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout, backgroundGate }) {
       const settings = settingsStore.getDataSettings();
       const ttlMs = (Number(settings.cacheTtlMin) || 15) * 60000, now = Date.now();
       const cache = feedsStore.getSlowFeedCache?.() || {};
@@ -270,7 +270,14 @@
         (async () => { if (historyTasks.fg.length) await fetchHistory(historyTasks.fg, dsConc, dsTimeout); })()
       ]);
       const bgTasks = { core: coreBg, standings: stBg, history: historyTasks.bg, news: newsPlan.background };
-      if (hasBgWork(bgTasks)) scheduleBackground({ dsConc, dsTimeout, sportCat: settingsStore.getSportCat() }, bgTasks);
+      if (hasBgWork(bgTasks)) {
+        const bgParams = { dsConc, dsTimeout, sportCat: settingsStore.getSportCat() };
+        const startBackground = () => scheduleBackground(bgParams, bgTasks);
+        // A refresh passes a gate so slow feeds wait until the odds stage has
+        // the request limiter to itself.
+        if (backgroundGate && typeof backgroundGate.then === "function") backgroundGate.then(startBackground, startBackground);
+        else startBackground();
+      }
       return { liveProviders, liveFutures };
     }
     return Object.freeze({ runSupplementalFeeds });

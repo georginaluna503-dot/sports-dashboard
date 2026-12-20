@@ -73,7 +73,7 @@
       const settings = settingsStore.getDataSettings();
       return {
         settings,
-        concurrency: Math.max(2, Math.min(12, Number(settings?.maxConcurrency) || 8)),
+        concurrency: Math.max(2, Math.min(12, Number(settings?.maxConcurrency) || 12)),
         timeoutMs: Math.max(2000, Math.min(15000, Number(settings?.requestTimeoutMs) || 6500)),
         upcomingDays: Math.max(1, Math.min(14, Number(settings?.espnUpcomingDays) || 7))
       };

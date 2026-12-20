@@ -42,7 +42,7 @@
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
       pregameSnapshots: {}, sportCat: "all",
       settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
-      dataSettings: { maxConcurrency: 8, requestTimeoutMs: 6500, corsProxyUrl: "" }
+      dataSettings: { maxConcurrency: 12, requestTimeoutMs: 6500, corsProxyUrl: "" }
     }),
     SPORT_CONFIG: {},
     ALL_ESPN_LEAGUES: [],
@@ -97,7 +97,7 @@
   const SHORT_CACHE_TTL_MS = 30000;
   const requestLimiter = { active: 0, peak: 0, maxQueue: 0, started: 0, queue: [] };
   function getRequestConcurrencyLimit() {
-    const n = Math.floor(Number(state.dataSettings && state.dataSettings.maxConcurrency) || 8);
+    const n = Math.floor(Number(state.dataSettings && state.dataSettings.maxConcurrency) || 12);
     return Math.max(2, Math.min(12, n));
   }
   function pumpRequestQueue() {
@@ -2639,7 +2639,7 @@
         const base = `https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/scoreboard`;
         for (const dt of dates) tasks.push({ cfg, url: `${base}?dates=${dt}&limit=${ESPN_SCOREBOARD_LIMIT}` });
       }
-      const dsConc = Math.max(2, Math.min(12, Number(state.dataSettings?.maxConcurrency) || 8));
+      const dsConc = Math.max(2, Math.min(12, Number(state.dataSettings?.maxConcurrency) || 12));
       const dsTimeout = Math.max(2000, Math.min(15000, Number(state.dataSettings?.requestTimeoutMs) || 6500));
       const fetched = [];
       let done = 0;

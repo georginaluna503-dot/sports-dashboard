@@ -1161,7 +1161,17 @@
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-      const changed = assignSafeSettings(state.dataSettings, parsed);
+      let changed = assignSafeSettings(state.dataSettings, parsed);
+      // One-time move from the old 8-way default to the faster 12-way default.
+      const concKey = "apexquant_max_concurrency_12_migrated";
+      if (!localStorage.getItem(concKey)) {
+        if (Number(state.dataSettings.maxConcurrency) === 8) {
+          state.dataSettings.maxConcurrency = 12;
+          changed = true;
+          localStorage.setItem(getDataSettingsKey(), JSON.stringify(state.dataSettings || {}));
+        }
+        localStorage.setItem(concKey, "1");
+      }
       if (changed) _host.syncDataSettingsForm();
       return changed;
     } catch (_) { return false; }

@@ -189,7 +189,7 @@
         autoRefreshSec: 60,
         espnLookbackDays: 3,
         espnUpcomingDays: 7,
-        maxConcurrency: 8,
+        maxConcurrency: 12,
         requestTimeoutMs: 6500,
         minEvPct: 1.5,
         minWinProbPct: 52.5,

@@ -578,32 +578,35 @@
       try { bookNames = await fetchBookCatalog(config, reqOptions); } catch (err) { log("WARN", `SBR sportsbooks catalog skipped (${err.message}).`, "warn"); }
 
       const matched = [];
+      // Events are claimed before the option fetch so two games never share one
+      // event. A failed or mismatched claim is released for the next game.
       const usedEvents = new Set();
-      for (const c of candidates) {
+      await runBounded(candidates, 6, async (c) => {
         const near = sbrEvents
-          .filter(ev => !usedEvents.has(ev.eid) && ev.dt !== null &&
+          .filter(ev => ev.dt !== null &&
             (ev.lid === null || ev.lid === c.lid) &&
             Math.abs(ev.dt - c.time) <= EVENT_MATCH_WINDOW_MS)
           .sort((a, b) => Math.abs(a.dt - c.time) - Math.abs(b.dt - c.time));
         for (const ev of near) {
+          if (usedEvents.has(ev.eid)) continue;
           const moneylineId = c.marketIds.moneyline;
+          usedEvents.add(ev.eid);
           let opts1;
-          try { opts1 = await fetchEventOptions(config, ev.eid, moneylineId, reqOptions); } catch (_) { continue; }
+          try { opts1 = await fetchEventOptions(config, ev.eid, moneylineId, reqOptions); } catch (_) { usedEvents.delete(ev.eid); continue; }
           const sideByBoid = /** @type {Record<number, any>} */ ({ [moneylineId]: {} });
           for (const [boid, name] of Object.entries(opts1)) {
             const side = classifySelection(name, c.homeName, c.awayName);
             if (side) sideByBoid[moneylineId][boid] = side;
           }
           const sides = Object.values(sideByBoid[moneylineId]);
-          if (!sides.includes("home") || !sides.includes("away")) continue;
-          usedEvents.add(ev.eid);
+          if (!sides.includes("home") || !sides.includes("away")) { usedEvents.delete(ev.eid); continue; }
           matched.push({
             ...c, eid: ev.eid, sideByBoid,
             optionsByMtid: /** @type {Record<number, any>} */ ({ [moneylineId]: opts1 })
           });
-          break;
+          return;
         }
-      }
+      });
       stats.matched = matched.length;
       if (!matched.length) return stats;
 

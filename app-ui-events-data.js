@@ -64,7 +64,7 @@
           autoRefreshSec: clamp(numVal("dsAutoRefreshSec", 60), 15, 600),
           espnLookbackDays: clamp(numVal("dsLookbackDays", 3), 1, 7),
           espnUpcomingDays: clamp(numVal("dsUpcomingDays", 7), 1, 14),
-          maxConcurrency: clamp(numVal("dsConcurrency", 8), 2, 12),
+          maxConcurrency: clamp(numVal("dsConcurrency", 12), 2, 12),
           requestTimeoutMs: clamp(numVal("dsTimeoutMs", 6500), 2000, 15000),
           minEvPct: clamp(numVal("dsMinEvPct", 1.5), 0, 20),
           minWinProbPct: clamp(numVal("dsMinProbPct", 52.5), 50, 80),
@@ -91,7 +91,7 @@
         const retainedSbrToken = String(state.dataSettings?.sbrProxyToken || "").trim();
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
-          cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 8,
+          cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 12,
           requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: retainedSbrToken, sharpFeedUrl: ""
         });
         syncDataSettingsForm();
