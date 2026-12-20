@@ -124,7 +124,6 @@
     clampProb,
     normalCDF,
     probit,
-    logGamma,
     poissonPMF,
     poissonCDF,
     negBinPMF,
@@ -330,7 +329,7 @@
       const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market, sport, distOverride: dist });
       return {
         postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd,
-        mcmcOverProb: analytic.overProb, converged: true,
+        mcmcOverProb: analytic.overProb,
         method: "EXACT_DP_POISSON_BINOMIAL"
       };
     }
@@ -347,7 +346,6 @@
         ciLow: post.mean - z90 * post.sd,
         ciHigh: post.mean + z90 * post.sd,
         mcmcOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
-        converged: true,
         method: "conjugate"
       };
     }
@@ -369,7 +367,6 @@
     const obsLgInt = (isPoissonLike || isNegBin) ? obsInt.map(k => logGammaFast(k + 1)) : null;
     const obsLogY = isLogNormal ? obsNum.map(y => Math.log(Math.max(0.05, y))) : null;
     const obsVar = Math.max(0.15, obsSd * obsSd);
-    const guardNegTheta = /k\/d/i.test(seedKey);
     // Precompute observation terms that do not depend on theta.
     // The NEGBIN branch previously recomputed variance, r, p, and logGamma for
     // every observation at every grid node, which made one prop cost over 1 ms
@@ -379,7 +376,7 @@
     if (obsInt) for (let i = 0; i < obsCount; i++) { obsSumK += obsInt[i]; obsSumLg += obsLgInt[i]; }
     // Group NEGBIN observations by integer value and evaluate logGamma(k+r)
     // with a recurrence across sorted k values. Scratch arrays avoid a Map
-    // allocation at every Metropolis iteration.
+    // allocation at every grid node.
     const negBinGroups = (() => {
       if (!isNegBin) return null;
       const counts = new Map();
@@ -400,8 +397,8 @@
     const obsSdSq = obsSd * obsSd;
 
     const logPost = (th) => {
-      if (th <= 0 && !guardNegTheta) return -1e9;
-      const safeTh = Math.max(0.05, th);
+      if (!(th > 0)) return -1e9;
+      const safeTh = Math.max(1e-6, th);
       const priorD = (th - priorMean) / priorSd;
       let lp = -0.5 * priorD * priorD;
       if (isPoissonLike) {
@@ -450,7 +447,7 @@
       return lp;
     };
     const predictiveOverProb = (th) => {
-      const safeTh = Math.max(0.05, th);
+      const safeTh = Math.max(1e-6, th);
       const rawLine = Number(line);
       const kFloor = Math.floor(rawLine);
       const kInt = Math.round(rawLine);
@@ -487,54 +484,58 @@
       if (dist === "LOGNORMAL") return 1 - logNormalCDF(rawLine, safeTh, obsSd);
       return 1 - normalCDF(rawLine, safeTh, obsSd);
     };
-    // A deterministic 1-D grid integrates the posterior target. Workers Free
-    // has a 10 ms CPU limit: per-prop random-walk sampling cost ~1-3 ms and
-    // caused 80-prop chunks to be CPU-killed and to cascade into busy retries.
-    // Nodes are log-spaced, so each weight includes the Jacobian theta to
-    // integrate p(theta) dtheta. Coarse-to-fine weights keep posterior mean,
-    // 90% credible interval, and predictive probability.
+    // A deterministic 1-D grid integrates the posterior target in u = log(theta).
+    // Workers Free has a 10 ms CPU limit: per-prop random-walk sampling cost
+    // ~1-3 ms and caused 80-prop chunks to be CPU-killed and to cascade into
+    // busy retries. The Jacobian theta turns p(theta) dtheta into p(exp(u)) exp(u) du,
+    // so the integrand is g(u) = p(exp(u)) * exp(u). Both passes select and weight
+    // nodes by g(u), which keeps near-zero and wide posteriors accurate.
     const obsMax = obsNum.length ? Math.max(...obsNum) : bayesMean;
     const center = Math.max(0.05, priorMean);
-    const loBase = Math.max(0.02, Math.min(0.05, center * 0.05));
+    // Start well below the posterior scale so all-zero small-mean posteriors keep
+    // their full mass near zero.
+    const loBase = Math.max(1e-7, Math.min(0.02, center * 1e-4, priorSd * 1e-4, obsSd * 1e-4));
     const hiBase = Math.max(center, obsMax, bayesMean, 1) * 2.5 + priorSd * 5 + obsSd * 5 + 10;
     const logLo = Math.log(loBase), logHi = Math.log(hiBase);
-    const coarseN = 28;
-    const coarse = new Array(coarseN);
-    let bestIdx = 0, bestLp = -Infinity;
+    const coarseN = 32;
+    const coarseU = new Float64Array(coarseN), coarseG = new Float64Array(coarseN);
+    let bestIdx = 0, bestG = -Infinity;
     for (let i = 0; i < coarseN; i++) {
-      const th = Math.exp(logLo + (logHi - logLo) * i / (coarseN - 1));
-      const lp = logPost(th);
-      coarse[i] = { th, lp };
-      if (lp > bestLp) { bestLp = lp; bestIdx = i; }
+      const u = logLo + (logHi - logLo) * i / (coarseN - 1);
+      coarseU[i] = u;
+      coarseG[i] = logPost(Math.exp(u)) + u;
+      if (coarseG[i] > bestG) { bestG = coarseG[i]; bestIdx = i; }
     }
     let firstIdx = bestIdx, lastIdx = bestIdx;
-    while (firstIdx > 0 && coarse[firstIdx - 1].lp >= bestLp - 25) firstIdx--;
-    while (lastIdx < coarseN - 1 && coarse[lastIdx + 1].lp >= bestLp - 25) lastIdx++;
-    if (firstIdx === lastIdx) { firstIdx = Math.max(0, bestIdx - 1); lastIdx = Math.min(coarseN - 1, bestIdx + 1); }
+    while (firstIdx > 0 && coarseG[firstIdx - 1] >= bestG - 18) firstIdx--;
+    while (lastIdx < coarseN - 1 && coarseG[lastIdx + 1] >= bestG - 18) lastIdx++;
     firstIdx = Math.max(0, firstIdx - 1); lastIdx = Math.min(coarseN - 1, lastIdx + 1);
-    const fineLo = Math.log(coarse[firstIdx].th), fineHi = Math.log(coarse[lastIdx].th);
-    const fineN = 23;
+    const fineLo = coarseU[firstIdx], fineHi = coarseU[lastIdx];
+    // The window spans at most ~12 posterior widths in u, so 33 trapezoid nodes
+    // resolve it even for narrow posteriors.
+    const fineN = 33;
     const thetas = new Float64Array(fineN), lps = new Float64Array(fineN);
-    let maxLp = -Infinity;
+    let maxG = -Infinity;
     for (let i = 0; i < fineN; i++) {
-      const th = Math.exp(fineLo + (fineHi - fineLo) * i / (fineN - 1));
-      thetas[i] = th;
-      lps[i] = logPost(th);
-      if (lps[i] > maxLp) maxLp = lps[i];
+      const u = fineLo + (fineHi - fineLo) * i / (fineN - 1);
+      thetas[i] = Math.exp(u);
+      lps[i] = logPost(thetas[i]) + u;
+      if (lps[i] > maxG) maxG = lps[i];
     }
     const weights = new Float64Array(fineN);
     let weightSum = 0;
     for (let i = 0; i < fineN; i++) {
-      const v = Number.isFinite(lps[i]) ? Math.exp(lps[i] - maxLp) : 0;
-      weights[i] = v * thetas[i];
-      weightSum += weights[i];
+      let v = Number.isFinite(lps[i]) ? Math.exp(lps[i] - maxG) : 0;
+      if (i === 0 || i === fineN - 1) v *= 0.5;
+      weights[i] = v;
+      weightSum += v;
     }
     let result;
     if (!(weightSum > 0) || !Number.isFinite(weightSum)) {
       const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd: obsSd, market: market || "", sport, distOverride: dist, rSpecific });
       result = {
         postMean: bayesMean, ciLow: bayesMean - obsSd, ciHigh: bayesMean + obsSd,
-        mcmcOverProb: analytic.overProb, converged: true,
+        mcmcOverProb: analytic.overProb,
         method: "GRID_QUADRATURE"
       };
     } else {
@@ -566,7 +567,6 @@
         ciLow: Number(weightedQuantile(0.05).toFixed(6)),
         ciHigh: Number(weightedQuantile(0.95).toFixed(6)),
         mcmcOverProb: clampProb(overSum),
-        converged: true,
         method: "GRID_QUADRATURE"
       };
     }

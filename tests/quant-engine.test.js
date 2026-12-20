@@ -1220,16 +1220,16 @@ describe("QuantEngine Regression Suite", () => {
       recentVals: [19, 22, 21, 20, 18, 23], sport: "basketball", seedKey: "mcmc-diag-test"
     });
     assert.equal(mcmc.method, "GRID_QUADRATURE");
-    assert.equal(mcmc.converged, true);
     assert.equal("rHat" in mcmc, false, "Grid path must not report hardcoded R-hat");
     assert.equal("ess" in mcmc, false, "Grid path must not report hardcoded ESS");
+    assert.equal("converged" in mcmc, false, "Grid path must not report a fake convergence flag");
     assert.ok(mcmc.postMean > 15 && mcmc.postMean < 27);
     const pb = QE.runMcmcPropPosterior({
       line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
       market: "3-PT Made", sport: "basketball", seedKey: "pb-exact-test"
     });
     assert.equal(pb.method, "EXACT_DP_POISSON_BINOMIAL");
-    assert.equal(pb.converged, true);
+    assert.equal("converged" in pb, false, "Exact-DP path must not report a fake convergence flag");
     assert.equal("rHat" in pb, false, "Exact-DP path must not report sampler diagnostics");
     assert.equal("ess" in pb, false, "Exact-DP path must not report sampler diagnostics");
     assert.ok(pb.mcmcOverProb > 0 && pb.mcmcOverProb < 1);
@@ -1258,7 +1258,14 @@ describe("QuantEngine Regression Suite", () => {
     const cases = [
       { dist: "POISSON", line: 0.5, bayesMean: 1.15, sd: 0.75, recentVals: [1, 0, 2, 1, 0, 1, 3, 0], seedKey: "quad-poisson" },
       { dist: "NEGBIN", line: 5.5, bayesMean: 6.4, sd: 2.2, recentVals: [7, 5, 8, 4, 6, 9, 3, 6], seedKey: "quad-negbin" },
-      { dist: "LOGNORMAL", line: 245.5, bayesMean: 262, sd: 48, recentVals: [288, 241, 305, 226, 270, 250, 312], seedKey: "quad-lognormal" }
+      { dist: "LOGNORMAL", line: 245.5, bayesMean: 262, sd: 48, recentVals: [288, 241, 305, 226, 270, 250, 312], seedKey: "quad-lognormal" },
+      // Near-zero posterior with mass below the old 0.02 floor.
+      { dist: "POISSON", line: 0.5, bayesMean: 0.4, sd: 0.3, recentVals: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], seedKey: "quad-poisson-zero" },
+      // Wide LOGNORMAL posterior with only two observations (sparse fine grid in the old code).
+      { dist: "LOGNORMAL", line: 566.5, bayesMean: 739.2, sd: 106.7, recentVals: [795, 683], seedKey: "quad-lognormal-wide" },
+      { dist: "LOGNORMAL", line: 222.5, bayesMean: 424.7, sd: 155.8, recentVals: [431, 388], seedKey: "quad-lognormal-wide2" },
+      // Whole line: the over probability must exclude the push outcome.
+      { dist: "POISSON", line: 2, bayesMean: 2.4, sd: 1.0, recentVals: [2, 3, 1, 2, 0, 4, 2, 3], seedKey: "quad-poisson-whole" }
     ];
     for (const c of cases) {
       const priorMean = Math.max(0.05, c.bayesMean);
@@ -1289,8 +1296,9 @@ describe("QuantEngine Regression Suite", () => {
         }
         return lp;
       };
-      // Dense log-spaced theta grid with the theta Jacobian, so weights are p(theta) dtheta.
-      const lo = Math.log(0.01);
+      // Dense log-spaced theta grid with the theta Jacobian, so weights are g(u) du = p(theta) dtheta.
+      // Trapezoid endpoints are half-weighted; the grid starts at 1e-6 to cover near-zero posteriors.
+      const lo = Math.log(1e-6);
       const hi = Math.log(Math.max(priorMean, ...obs, 1) * 3 + priorSd * 8 + obsSd * 8 + 20);
       const N = 4000;
       const ths = new Float64Array(N), ws = new Float64Array(N);
@@ -1305,6 +1313,7 @@ describe("QuantEngine Regression Suite", () => {
       let wSum = 0, meanSum = 0;
       for (let i = 0; i < N; i++) {
         ws[i] = Math.exp(lps[i] - maxLp) * ths[i];
+        if (i === 0 || i === N - 1) ws[i] *= 0.5;
         wSum += ws[i];
         meanSum += ws[i] * ths[i];
       }
@@ -1323,6 +1332,7 @@ describe("QuantEngine Regression Suite", () => {
       const meanRelErr = Math.abs(got.postMean - refMean) / refMean;
       assert.ok(meanRelErr < 0.01, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
       assert.ok(Math.abs(got.mcmcOverProb - refOver) < 0.005, `${c.dist} over prob ${got.mcmcOverProb} must match quadrature ${refOver.toFixed(4)}`);
+      assert.ok(got.ciLow <= got.postMean && got.postMean <= got.ciHigh, `${c.dist} credible interval must contain the posterior mean`);
     }
   });
 

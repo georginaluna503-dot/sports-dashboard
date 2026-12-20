@@ -167,7 +167,7 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
       line: 20, bayesMean: 21, sd: 4, dist: "NORMAL", recentVals: [19, 22, 21, 20], sport: "basketball", seedKey: "conj-test"
     });
     assert.equal(mcmc.method, "conjugate");
-    assert.equal(mcmc.converged, true);
+    assert.equal("converged" in mcmc, false, "Conjugate path must not report a fake convergence flag");
     assert.equal("rHat" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
     assert.equal("ess" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
     const priorMean = Math.max(0.05, 21), priorSd = Math.max(0.5, 4 * 1.5);
