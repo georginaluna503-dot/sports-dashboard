@@ -159,6 +159,7 @@ describe("Cloudflare Worker props path", () => {
       const es = body.engineState;
       assert.ok(ps.length <= 4, `snapshot must trim unrelated player stats, got ${ps.length}`);
       assert.ok(!JSON.stringify(ps).includes("Unrelated"), "unrelated profiles must be excluded");
+      assert.ok(!JSON.stringify(ps).includes("keyedVals"), "worker snapshot must omit client-only game-keyed residuals");
       assert.equal(es.injuries.length, 1, "snapshot must keep only injuries for chunk players and teams");
       assert.ok(!JSON.stringify(es).includes("Unrelated Player"), "unrelated injuries must be excluded");
       assert.ok(!JSON.stringify(es).includes("Other Team"), "unrelated teams must be excluded");
@@ -361,9 +362,9 @@ describe("Cloudflare Worker props path", () => {
     assert.equal(remoteRes.source, "worker");
     assert.equal(bodies.length, 2, "102 model props must split across two Worker chunks");
     for (const body of bodies) assert.ok(body.props.length <= 130, `each chunk must stay CPU-safe, got ${body.props.length}`);
-    assert.equal(bodies[0].props.length, 80, "model props cost double, so the first chunk holds 80");
+    assert.equal(bodies[0].props.length, 53, "profile model props cost triple, so the first chunk holds 53");
     const tailBody = bodies[1];
-    assert.equal(tailBody.props[0].id, "book_80");
+    assert.equal(tailBody.props[0].id, "book_53");
     assert.equal(tailBody.props[tailBody.props.length - 1].id, "prizepicks");
     assert.equal(tailBody.options.propBookCounts.length, 1);
     assert.equal(tailBody.options.propBookCounts[0][1], 14, "split chunk must keep the full-slate book count");
@@ -438,6 +439,39 @@ describe("Cloudflare Worker props path", () => {
       allowedWagerTypes: "over", sportsbook: "DraftKings", matchup: "VAN @ SJ", quoteTs: Date.now()
     }]);
     assert.ok(regularOver.projection > 1.0, `non-milestone over-only market must still shrink toward its line, got ${regularOver.projection}`);
+  });
+
+  it("weights profile-bearing posterior props so heavy chunks stay under the CPU budget", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    const game = nbaState()[0];
+    state.scores = [game];
+    seedProfiles(QE);
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    state.props = Array.from({ length: 20 }, (_, i) => ({
+      id: `assist_${i}`, player: "Side Player", team: "Los Angeles Lakers", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: "Assists", line: 5.5, lineDisplay: "5.5",
+      overOdds: -110, underOdds: -110, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    const bodies = [];
+    sandbox.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          schema: "sports-props-eval-v1",
+          props: body.props.map(p => ({ ...p, projection: 5, chosenProb: 0.5, sideLean: "OVER", signal: "PASS", playRec: "SKIP", evPct: 0, propKelly: 0 })),
+          betBetterProps: [], sgpCopulaByGame: null
+        })
+      };
+    };
+    const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(res.source, "worker");
+    assert.equal(bodies.length, 2, "20 NEGBIN profile props must split into two CPU-safe chunks");
+    assert.equal(bodies[0].props.length, 17, "first chunk must stop at the weighted cost cap");
+    assert.equal(bodies[1].props.length, 3);
+    assert.ok(!JSON.stringify(bodies[0].engineState).includes("keyedVals"));
   });
 
   it("falls back to local math when the Worker rejects a chunk, and reports request count on success", async () => {

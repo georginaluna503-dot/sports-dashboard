@@ -813,7 +813,7 @@
   const _evalModule = _EVAL.createEvaluation({
     DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
-    computePropOverUnderProb, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
+    computePropOverUnderProb, selectPropDistribution, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
     getPlayerStatProfile, getStatDispersionCV, getTeamFeature, impliedProb, isGameConcluded, mulberry32,
     getPropCalibrationUncertainty: _PC ? _PC.getPropCalibrationUncertainty : null,

@@ -44,9 +44,9 @@ export const PROPS_EVAL_RATE_LIMIT = 400;
 export const PROPS_EVAL_RATE_WINDOW_MS = 60 * 1000;
 export const PROPS_EVAL_MAX_INFLIGHT = 2;
 // A CPU-killed invocation never runs its finally block, so its in-flight token
-// would otherwise block a slot for 5 s. Keep the stale window short so the
-// 2-slot guard recovers in about a second.
-export const PROPS_EVAL_INFLIGHT_STALE_MS = 1500;
+// would otherwise block a slot. A 0.8 s stale window lets the first 1 s busy
+// retry recover a slot instead of wasting another retry on the same kill.
+export const PROPS_EVAL_INFLIGHT_STALE_MS = 800;
 
 const propsRateBuckets = new Map();
 const propsInflightStarts = new Map();

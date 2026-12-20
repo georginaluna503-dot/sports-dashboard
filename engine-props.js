@@ -50,6 +50,7 @@
     clampProb,
     computePlayerCompositeValue,
     computePropOverUnderProb,
+    selectPropDistribution,
     computeSituationalModifiers,
     expectedValue,
     findGameInIndex,
@@ -843,12 +844,17 @@
   }
 
   const PROPS_WORKER_MAX_BODY_BYTES = 4 * 1024 * 1024;
-  // Workers Free gives each invocation about 10 ms of CPU. Live tail samples
-  // for 90-prop chunks showed 3-5 ms of steady CPU, so a 130-prop cap keeps a
-  // normal chunk near 5-8 ms and cuts requests to about 125 per refresh. A
-  // model-bearing prop adds cost and the client splits any CPU-killed chunk.
+  // Workers Free gives each invocation about 10 ms of CPU. Light chunks stay
+  // near 5-8 ms, so a 130-prop cap keeps request counts near 130-170 per
+  // refresh. Profile-bearing posterior props cost more CPU and are weighted
+  // below; the client also splits any CPU-killed chunk.
   const PROPS_WORKER_MAX_PROPS_PER_CALL = 130;
   const PROPS_WORKER_MODEL_EXTRA_COST = 1;
+  // Profile-bearing props can run Monte Carlo trials plus the posterior grid.
+  // They cost several times more CPU than a light prop, so weight them in the
+  // chunk plan and keep each request near the Workers Free 10 ms CPU budget.
+  const PROPS_WORKER_GRID_MODEL_EXTRA_COST = 8;
+  const PROPS_WORKER_CONJUGATE_MODEL_EXTRA_COST = 2;
   const PROPS_WORKER_MAX_COST_PER_CALL = 160;
   // Client-side guard so retries/splits never burn through the Worker's
   // 400 request/minute rate limit and trigger a long retry-after stall.
@@ -999,11 +1005,14 @@
       const stats = {};
       for (const [sk, sv] of Object.entries(entry.stats || {})) {
         if (!wanted.has(sk) || !sv) continue;
+        // Game-keyed residuals are only used by the cross-market copula, which
+        // runs on the client after merge. Omitting them cuts heavy snapshots
+        // from ~130 KB to ~20 KB and lowers parse/restore CPU.
         stats[sk] = {
           avg: sv.avg, sd: sv.sd, count: sv.count,
           curSeasonAvg: sv.curSeasonAvg, lastSeasonAvg: sv.lastSeasonAvg,
           rSpecific: sv.rSpecific, recentVals: sv.recentVals,
-          keyedVals: sv.keyedVals, source: sv.source
+          source: sv.source
         };
       }
       if (!Object.keys(stats).length) continue;
@@ -1072,21 +1081,51 @@
     } catch (_) {}
     return false;
   }
+  function workerPropPosteriorCost(p) {
+    if (!p) return 0;
+    try {
+      const hasOver = hasValidPropPrice(p.overOdds);
+      const hasUnder = hasValidPropPrice(p.underOdds);
+      const wagerTypes = String(p.allowedWagerTypes || "").toLowerCase();
+      const canPrice = (hasOver && wagerTypes !== "under") || (hasUnder && wagerTypes !== "over");
+      if (!canPrice) return 0;
+      const pk = canonicalPlayerKey(p.player);
+      const inj = ratingStore.injuries instanceof Map ? ratingStore.injuries.get(pk) : null;
+      const injNorm = inj && typeof normalizeInjuryStatus === "function" ? normalizeInjuryStatus(inj.statusCode || inj.status || "") : null;
+      if (injNorm && injNorm.tier === "OUT") return 0;
+      const prof = typeof getPlayerStatProfile === "function" ? getPlayerStatProfile(p.player, p.market, p.sport) : null;
+      if (!prof || !(Number(prof.count) >= 2)) return 0;
+      const dist = typeof selectPropDistribution === "function"
+        ? selectPropDistribution(p.market, "AUTO", Number(p.line), p.sport)
+        : "NORMAL";
+      // Exact Poisson-Binomial pricing skips MC/MCMC entirely.
+      if (dist === "POISSON_BINOMIAL") return 0;
+      // Normal conjugate models still run MC trials but no posterior grid.
+      if (dist === "NORMAL") return PROPS_WORKER_CONJUGATE_MODEL_EXTRA_COST;
+      const lineBonus = Math.min(4, Math.floor(Math.abs(Number(p.line) || 0) / 12));
+      return PROPS_WORKER_GRID_MODEL_EXTRA_COST + lineBonus;
+    } catch (_) {
+      return 0;
+    }
+  }
   function buildPropsWorkerPlan(propsRaw, bbRaw) {
     const propBudget = PROPS_WORKER_MAX_BODY_BYTES - PROPS_WORKER_SNAPSHOT_RESERVE_BYTES;
+    const workerCost = (p) => {
+      const model = workerPropNeedsModel(p);
+      const posterior = workerPropPosteriorCost(p);
+      return 1 + Math.max(model ? PROPS_WORKER_MODEL_EXTRA_COST : 0, posterior);
+    };
     const propsEntries = workerValidEntries(propsRaw).map(e => {
       const p = slimPropForWorker(e.p);
-      const model = workerPropNeedsModel(e.p);
       return {
         idx: e.idx, p, bytes: JSON.stringify(p).length + 1,
-        cost: 1 + (model ? PROPS_WORKER_MODEL_EXTRA_COST : 0),
+        cost: workerCost(e.p),
         group: propGameIdentity(e.p) || `p|${e.idx}`
       };
     });
     const bbEntries = workerValidEntries(bbRaw).map(e => {
       const p = slimPropForWorker(e.p);
-      const model = workerPropNeedsModel(e.p);
-      return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: 1 + (model ? PROPS_WORKER_MODEL_EXTRA_COST : 0) };
+      return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: workerCost(e.p) };
     });
     const groups = new Map(), groupOrder = [];
     for (const e of propsEntries) {

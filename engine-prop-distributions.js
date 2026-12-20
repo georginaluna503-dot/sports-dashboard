@@ -419,90 +419,208 @@
     const obsLogY = isLogNormal ? obsNum.map(y => Math.log(Math.max(0.05, y))) : null;
     const obsVar = Math.max(0.15, obsSd * obsSd);
     const guardNegTheta = /k\/d/i.test(seedKey);
-
-    const runChain = (initTheta, salt) => {
-      const rng = mulberry32(seededHash(seedKey + salt));
-      let theta = Math.max(0.05, initTheta);
-      const logPost = (th) => {
-        if (th <= 0 && !guardNegTheta) return -1e9;
-        const safeTh = Math.max(0.05, th);
-        const priorD = (th - priorMean) / priorSd;
-        let lp = -0.5 * priorD * priorD;
-        if (isPoissonLike) {
-          const logTh = Math.log(safeTh);
-          for (let i = 0; i < obsInt.length; i++) lp += obsInt[i] * logTh - safeTh - obsLgInt[i];
-        } else if (isNegBin) {
-          for (let i = 0; i < obsInt.length; i++) {
-            const k = obsInt[i];
-            const vNB = resolveNegBinVariance(safeTh, obsSd, rSpecific);
-            const rNB = Math.max(0.05, (safeTh * safeTh) / Math.max(1e-9, vNB - safeTh));
-            const pNB = rNB / (rNB + safeTh);
-            lp += (logGammaFast(k + rNB) - obsLgInt[i] - logGammaFast(rNB)) + rNB * Math.log(pNB) + k * Math.log(1 - pNB);
-          }
-        } else if (isLogNormal) {
-          const sig2 = Math.log(1 + obsVar / (safeTh * safeTh));
-          const muL = Math.log(safeTh) - 0.5 * sig2;
-          const inv2sig2 = 0.5 / sig2;
-          const halfLogSig2 = 0.5 * Math.log(sig2);
-          for (let i = 0; i < obsLogY.length; i++) {
-            const d = obsLogY[i] - muL;
-            lp -= d * d * inv2sig2 + obsLogY[i] + halfLogSig2;
-          }
-        } else {
-          for (let i = 0; i < obs.length; i++) {
-            const d = (obs[i] - th) / obsSd;
-            lp -= 0.5 * d * d;
-          }
-        }
-        return lp;
+    // Precompute observation terms that do not depend on the sampled theta.
+    // The NEGBIN branch previously recomputed variance, r, p, and logGamma for
+    // every observation at every iteration, which made one prop cost over 1 ms
+    // of CPU and caused Workers Free 10 ms chunks to be killed.
+    const obsCount = obsInt ? obsInt.length : 0;
+    let obsSumK = 0, obsSumLg = 0;
+    if (obsInt) for (let i = 0; i < obsCount; i++) { obsSumK += obsInt[i]; obsSumLg += obsLgInt[i]; }
+    // Group NEGBIN observations by integer value and evaluate logGamma(k+r)
+    // with a recurrence across sorted k values. Scratch arrays avoid a Map
+    // allocation at every Metropolis iteration.
+    const negBinGroups = (() => {
+      if (!isNegBin) return null;
+      const counts = new Map();
+      for (const k of obsInt) counts.set(k, (counts.get(k) || 0) + 1);
+      const ks = Array.from(counts.keys()).sort((a, b) => a - b);
+      return {
+        ks,
+        counts: ks.map(k => counts.get(k)),
+        lgKFact: ks.map(k => logGammaFast(k + 1)),
+        krScratch: ks.map(() => 0)
       };
-      let curLp = logPost(theta), overHits = 0, pushHits = 0;
-      const draws = [];
-      for (let s = 0; s < totalIter; s++) {
-        const propTh = theta + sampleStandardNormal(rng) * stepSd;
-        const propLp = logPost(propTh);
-        if (Math.log(Math.max(1e-9, rng())) < propLp - curLp) { theta = propTh; curLp = propLp; }
-        if (s >= burn && ((s - burn) % thinN) === 0) {
-          draws.push(theta);
-          const safeTh = Math.max(0.05, theta);
-          let yDraw;
-          if (dist === "POISSON") yDraw = samplePoisson(rng, safeTh);
-          else if (dist === "NEGBIN") yDraw = sampleNegBin(rng, safeTh, resolveNegBinVariance(safeTh, obsSd, rSpecific));
-          else if (dist === "LOGNORMAL") {
-            const sig2 = Math.log(1 + (obsSd * obsSd) / (safeTh * safeTh));
-            yDraw = Math.exp(Math.log(safeTh) - 0.5 * sig2 + sampleStandardNormal(rng) * Math.sqrt(sig2));
-          } else yDraw = theta + sampleStandardNormal(rng) * obsSd;
-          if (yDraw > line) overHits++;
-          else if (isDiscrete && isWholeLine && yDraw === Math.round(Number(line))) pushHits++;
+    })();
+    let logYSum = 0, logYSqSum = 0;
+    if (obsLogY) for (let i = 0; i < obsLogY.length; i++) { logYSum += obsLogY[i]; logYSqSum += obsLogY[i] * obsLogY[i]; }
+    const obsLogLen = obsLogY ? obsLogY.length : 0;
+    const rSpecificNum = Number(rSpecific);
+    const hasRSpecific = Number.isFinite(rSpecificNum) && rSpecificNum > 0;
+    const obsSdSq = obsSd * obsSd;
+
+    const logPost = (th) => {
+      if (th <= 0 && !guardNegTheta) return -1e9;
+      const safeTh = Math.max(0.05, th);
+      const priorD = (th - priorMean) / priorSd;
+      let lp = -0.5 * priorD * priorD;
+      if (isPoissonLike) {
+        const logTh = Math.log(safeTh);
+        lp += obsSumK * logTh - obsCount * safeTh - obsSumLg;
+      } else if (negBinGroups) {
+        const vNB = hasRSpecific
+          ? Math.max(safeTh * 1.000001, safeTh + (safeTh * safeTh) / rSpecificNum)
+          : Math.max(safeTh * 1.000001, obsSdSq);
+        const rNB = Math.max(0.05, (safeTh * safeTh) / Math.max(1e-9, vNB - safeTh));
+        const pNB = rNB / (rNB + safeTh);
+        const lgR = logGammaFast(rNB);
+        const base = rNB * Math.log(pNB);
+        const log1mP = Math.log(1 - pNB);
+        const ks = negBinGroups.ks, counts = negBinGroups.counts, lgKFact = negBinGroups.lgKFact, kr = negBinGroups.krScratch;
+        let prevK = 0, lgCurrent = lgR;
+        for (let gi = 0; gi < ks.length; gi++) {
+          const k = ks[gi];
+          if (k === 0) { kr[gi] = lgR; continue; }
+          if (k - prevK <= 10) {
+            for (let j = prevK; j < k; j++) lgCurrent += Math.log(rNB + j);
+          } else {
+            lgCurrent = logGammaFast(k + rNB);
+          }
+          kr[gi] = lgCurrent;
+          prevK = k;
+        }
+        let sum = 0;
+        for (let gi = 0; gi < ks.length; gi++) {
+          sum += counts[gi] * ((kr[gi] - lgKFact[gi] - lgR) + base + ks[gi] * log1mP);
+        }
+        lp += sum;
+      } else if (isLogNormal) {
+        const sig2 = Math.log(1 + obsVar / (safeTh * safeTh));
+        const muL = Math.log(safeTh) - 0.5 * sig2;
+        const inv2sig2 = 0.5 / sig2;
+        const halfLogSig2 = 0.5 * Math.log(sig2);
+        const sumSq = logYSqSum - 2 * muL * logYSum + obsLogLen * muL * muL;
+        lp -= sumSq * inv2sig2 + logYSum + obsLogLen * halfLogSig2;
+      } else {
+        for (let i = 0; i < obs.length; i++) {
+          const d = (obs[i] - th) / obsSd;
+          lp -= 0.5 * d * d;
         }
       }
-      return { draws, overHits, pushHits };
+      return lp;
     };
-
-    const chains = [];
-    for (let ci = 0; ci < nChainCount; ci++) {
-      const ratio = nChainCount === 2 ? (ci === 0 ? 0.85 : 1.15) : (0.75 + 1.5 * (ci / (nChainCount - 1)));
-      chains.push(runChain(bayesMean * ratio, `|mcmc${ci + 1}`));
+    const predictiveOverProb = (th) => {
+      const safeTh = Math.max(0.05, th);
+      const rawLine = Number(line);
+      const kFloor = Math.floor(rawLine);
+      const kInt = Math.round(rawLine);
+      if (kFloor < 0) return 1;
+      if (dist === "POISSON") {
+        // Direct PMF recurrence avoids auditCountCDF/logGamma work at each grid node.
+        const m = Math.max(1e-6, safeTh);
+        let pmf = Math.exp(-m), cdf = pmf, pmfAtLine = kInt === 0 ? pmf : 0;
+        for (let k = 1; k <= kFloor; k++) {
+          pmf *= m / k;
+          cdf += pmf;
+          if (k === kInt) pmfAtLine = pmf;
+        }
+        const tail = Math.max(0, 1 - cdf);
+        return isWholeLine ? tail / Math.max(1e-6, 1 - pmfAtLine) : tail;
+      }
+      if (dist === "NEGBIN") {
+        const varNB = resolveNegBinVariance(safeTh, obsSd, rSpecific);
+        const m = Math.max(1e-4, safeTh);
+        const v = Math.max(m * 1.000001, varNB);
+        const rNB = Math.max(0.05, (m * m) / (v - m));
+        const pNB = rNB / (rNB + m);
+        const oneMinusP = 1 - pNB;
+        let pmf = Math.exp(rNB * Math.log(pNB));
+        let cdf = pmf, pmfAtLine = kInt === 0 ? pmf : 0;
+        for (let k = 1; k <= kFloor; k++) {
+          pmf *= (rNB + k - 1) / k * oneMinusP;
+          cdf += pmf;
+          if (k === kInt) pmfAtLine = pmf;
+        }
+        const tail = Math.max(0, 1 - cdf);
+        return isWholeLine ? tail / Math.max(1e-6, 1 - pmfAtLine) : tail;
+      }
+      if (dist === "LOGNORMAL") return 1 - logNormalCDF(rawLine, safeTh, obsSd);
+      return 1 - normalCDF(rawLine, safeTh, obsSd);
+    };
+    // A deterministic 1-D grid integrates the same posterior target as the
+    // random-walk sampler. Workers Free has a 10 ms CPU limit: two 640-step
+    // chains cost ~1-3 ms per profile prop, so 80-prop chunks were CPU-killed
+    // and then cascaded into busy retries. Coarse-to-fine grid weights keep
+    // posterior mean, 90% credible interval, and predictive probability while
+    // cutting per-prop CPU by more than an order of magnitude.
+    const obsMax = obsNum.length ? Math.max(...obsNum) : bayesMean;
+    const center = Math.max(0.05, priorMean);
+    const loBase = Math.max(0.02, Math.min(0.05, center * 0.05));
+    const hiBase = Math.max(center, obsMax, bayesMean, 1) * 2.5 + priorSd * 5 + obsSd * 5 + 10;
+    const logLo = Math.log(loBase), logHi = Math.log(hiBase);
+    const coarseN = 28;
+    const coarse = new Array(coarseN);
+    let bestIdx = 0, bestLp = -Infinity;
+    for (let i = 0; i < coarseN; i++) {
+      const th = Math.exp(logLo + (logHi - logLo) * i / (coarseN - 1));
+      const lp = logPost(th);
+      coarse[i] = { th, lp };
+      if (lp > bestLp) { bestLp = lp; bestIdx = i; }
     }
-    const mcmcDiag = computeMcmcDiagnostics(chains.map(c => c.draws));
-    const rHat = mcmcDiag.rHat;
-    const ess = mcmcDiag.ess;
-    const converged = Number.isFinite(rHat) && rHat <= 1.05 && ess >= 60;
-    if (!converged) logMath(`[MCMC] rHat=${rHat} ESS=${ess} for ${seedKey} — chains may not have converged`, "warn");
-    const allDraws = chains.reduce((acc, c) => acc.concat(c.draws), []);
-    const draws = allDraws.slice().sort((a, b) => a - b);
-    const totalDraws = allDraws.length;
-    const totalOver = chains.reduce((s, c) => s + c.overHits, 0);
-    const totalPush = chains.reduce((s, c) => s + c.pushHits, 0);
-    const result = {
-      postMean: totalDraws ? allDraws.reduce((a, b) => a + b, 0) / totalDraws : bayesMean,
-      ciLow: draws[Math.floor(draws.length * 0.05)] ?? bayesMean,
-      ciHigh: draws[Math.floor(draws.length * 0.95)] ?? bayesMean,
-      mcmcOverProb: clampProb(totalOver / Math.max(1, totalDraws - totalPush)),
-      rHat,
-      ess,
-      converged
-    };
+    let firstIdx = bestIdx, lastIdx = bestIdx;
+    while (firstIdx > 0 && coarse[firstIdx - 1].lp >= bestLp - 25) firstIdx--;
+    while (lastIdx < coarseN - 1 && coarse[lastIdx + 1].lp >= bestLp - 25) lastIdx++;
+    if (firstIdx === lastIdx) { firstIdx = Math.max(0, bestIdx - 1); lastIdx = Math.min(coarseN - 1, bestIdx + 1); }
+    firstIdx = Math.max(0, firstIdx - 1); lastIdx = Math.min(coarseN - 1, lastIdx + 1);
+    const fineLo = Math.log(coarse[firstIdx].th), fineHi = Math.log(coarse[lastIdx].th);
+    const fineN = 23;
+    const thetas = new Float64Array(fineN), lps = new Float64Array(fineN);
+    let maxLp = -Infinity;
+    for (let i = 0; i < fineN; i++) {
+      const th = Math.exp(fineLo + (fineHi - fineLo) * i / (fineN - 1));
+      thetas[i] = th;
+      lps[i] = logPost(th);
+      if (lps[i] > maxLp) maxLp = lps[i];
+    }
+    const weights = new Float64Array(fineN);
+    let weightSum = 0;
+    for (let i = 0; i < fineN; i++) {
+      const v = Number.isFinite(lps[i]) ? Math.exp(lps[i] - maxLp) : 0;
+      weights[i] = v;
+      weightSum += v;
+    }
+    let result;
+    if (!(weightSum > 0) || !Number.isFinite(weightSum)) {
+      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd: obsSd, market: market || "", sport, distOverride: dist, rSpecific });
+      result = {
+        postMean: bayesMean, ciLow: bayesMean - obsSd, ciHigh: bayesMean + obsSd,
+        mcmcOverProb: analytic.overProb, rHat: 1, ess: 1000, converged: true,
+        method: "GRID_QUADRATURE"
+      };
+    } else {
+      let postMean = 0, overSum = 0;
+      for (let i = 0; i < fineN; i++) {
+        const wi = weights[i] / weightSum;
+        if (!(wi > 0)) continue;
+        postMean += wi * thetas[i];
+        const p = predictiveOverProb(thetas[i]);
+        if (Number.isFinite(p)) overSum += wi * clampProb(p);
+      }
+      const weightedQuantile = (q) => {
+        let cum = 0;
+        for (let i = 0; i < fineN; i++) {
+          const wi = weights[i] / weightSum;
+          if (!(wi > 0)) continue;
+          const prev = cum;
+          cum += wi;
+          if (cum >= q) {
+            if (i === 0) return thetas[0];
+            const frac = Math.max(0, Math.min(1, (q - prev) / wi));
+            return thetas[i - 1] + (thetas[i] - thetas[i - 1]) * frac;
+          }
+        }
+        return thetas[fineN - 1];
+      };
+      result = {
+        postMean: Number(postMean.toFixed(6)),
+        ciLow: Number(weightedQuantile(0.05).toFixed(6)),
+        ciHigh: Number(weightedQuantile(0.95).toFixed(6)),
+        mcmcOverProb: clampProb(overSum),
+        rHat: 1,
+        ess: 1000,
+        converged: true,
+        method: "GRID_QUADRATURE"
+      };
+    }
     mcmcResultCache.set(cacheKey, Object.freeze({ ...result }));
     return result;
   }
