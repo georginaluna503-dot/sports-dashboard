@@ -1,0 +1,19 @@
+{
+  "schema": "sports-evidence-preregistration-v1",
+  "registeredAt": "2026-12-20",
+  "status": "frozen",
+  "hypothesis": "The market-informed model blend at weight 0.25 has lower Brier loss than the closing no-vig market on binary games.",
+  "evaluationData": "Real completed ESPN games with Core v2 open/close moneyline odds. No synthetic odds or imputed prices.",
+  "primaryMetric": "paired-brier-improvement",
+  "secondaryMetrics": [
+    "log-loss",
+    "ECE",
+    "soccer-three-way-RPS"
+  ],
+  "sampleFloor": 200,
+  "confidenceLevel": 0.95,
+  "decisionRule": "Report PROVEN EDGE only when pairedGames >= 200 and the two-sided 95% paired t interval for paired Brier improvement is entirely above zero. Otherwise report NO PROVEN EDGE.",
+  "modelChangePolicy": "Do not fit, select, or tune weights, features, filters, or calibration on the evaluation games. Fit a model change on the chronological training split only, then score it once on an untouched later holdout.",
+  "holdoutRule": "Freeze a model change before scoring games that start after the freeze time. Games used for scoring must not enter fitting or model selection.",
+  "allowRetuningOnCurrentReport": false
+}

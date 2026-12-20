@@ -1,5 +1,7 @@
 const fs = require("node:fs");
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
+const calibration = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "reports", "calibration-report.json"), "utf8"));
 
 async function mockExternalFeeds(page) {
   await page.route("**/*", route => {
@@ -26,11 +28,15 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
     await expect(page.locator("#searchMarkets")).toBeHidden();
     await expect(page.locator("#retailStatusLine")).not.toBeEmpty();
     await expect(page.locator('#simplePicksPanel [data-simple-evidence="NO PROVEN EDGE"]')).toBeVisible();
-    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText("167/200 paired games");
-    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText("33 more needed");
-    await expect(page.locator('#simplePicksPanel [role="progressbar"]')).toHaveAttribute("aria-valuenow", "167");
+    const paired = calibration.evidence.pairedGames;
+    const minGames = calibration.evidence.minGames;
+    const remaining = Math.max(0, minGames - paired);
+    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText(`${paired}/${minGames} paired games`);
+    await expect(page.locator("#simplePicksPanel [data-simple-gate-count]")).toContainText(remaining > 0 ? `${remaining} more needed` : "sample floor met");
+    await expect(page.locator('#simplePicksPanel [role="progressbar"]')).toHaveAttribute("aria-valuenow", String(paired));
     await expect(page.locator('#simplePicksPanel [data-simple-league-gates]')).toContainText("League sample gates");
-    await expect(page.locator('#simplePicksPanel [data-simple-league="NHL"]')).toContainText("48/30 THIN");
+    const nhl = calibration.leagueReliability.leagues.find(l => l.league === "NHL");
+    await expect(page.locator('#simplePicksPanel [data-simple-league="NHL"]')).toContainText(`${nhl.n}/${calibration.leagueReliability.minGames} ${nhl.reliable ? "OK" : "THIN"}`);
 
     // Inject evaluated market rows. Best spread edge/Kelly must not leak onto a moneyline card.
     await page.evaluate(() => {

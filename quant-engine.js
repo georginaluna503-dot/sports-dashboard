@@ -471,7 +471,7 @@
     return clampProb(rawProb);
   }
 
-  function seedRatingsFromGames(games = []) {
+  function seedRatingsFromGames(games = [], options = {}) {
     _engineVersion++;
     ratingStore.elo.clear(); ratingStore.glicko2.clear(); ratingStore.processedGames.clear();
     ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null; ratingStore.gbdtValidation = null;
@@ -487,7 +487,7 @@
       const savedStandings = state.standings, savedLeagueStats = state.leagueStats;
       try {
         state.standings = []; state.leagueStats = {};
-        buildTeamAndPropFeatureStore(sportPast.filter(p => (Number(p.startTimestamp) || Date.parse(p.date || "")) < ts), [], []);
+        buildTeamAndPropFeatureStore(sportPast.filter(p => (Number(p.startTimestamp) || Date.parse(p.date || "")) < ts), [], [], { asOfTimestamp: ts });
       } finally { state.standings = savedStandings; state.leagueStats = savedLeagueStats; }
       sportPast.push(g);
       auditBySport.set(sportKey, sportPast);
@@ -529,7 +529,7 @@
         if (ratingStore.lgbSamples.length > 2500) ratingStore.lgbSamples.shift();
       }
     }
-    buildTeamAndPropFeatureStore(games, state.props, state.standings);
+    buildTeamAndPropFeatureStore(games, state.props, state.standings, { asOfTimestamp: options && options.asOfTimestamp });
     rebuildSpforgeAgg();
     if (ratingStore.lgbSamples.length >= 30) {
       const splitIdx = Math.floor(ratingStore.lgbSamples.length * 0.8);
@@ -666,7 +666,7 @@
     _engineVersion++;
     return true;
   }
-  function prepareEngine({ scores = null, props = null, recalibrate = true, reset = false, log = false } = {}) {
+  function prepareEngine({ scores = null, props = null, recalibrate = true, reset = false, log = false, asOfTimestamp = null } = {}) {
     if (reset) resetEngine();
     else matchupSimCache.clear();
     const sc = Array.isArray(scores) ? scores : (state.scores || []);
@@ -674,7 +674,7 @@
     const deduped = dedupeGamesList(sc);
     state.scores = deduped;
     state.props = pr;
-    seedRatingsFromGames(deduped);
+    seedRatingsFromGames(deduped, { asOfTimestamp });
     if (recalibrate) runEspnCalibration({ log });
     return {
       games: deduped.length,

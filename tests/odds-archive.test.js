@@ -260,7 +260,7 @@ test("bundled ESPN archive seed contains real historical records and imports ide
   assert.ok(seed.records.length >= 100, `expected a meaningful seed, got ${seed.records.length}`);
   assert.ok(seed.provenance && /ESPN/.test(seed.provenance.source));
   const seedSource = fs.readFileSync(path.join(__dirname, "..", "espn-archive-seed.js"), "utf8");
-  assert.ok(seedSource.split("\n").length < 500, "seed must stay compact (one JSON record per line)");
+  assert.ok(seedSource.split("\n").length <= seed.records.length + 40, "seed must stay compact (one JSON record per line)");
   assert.equal((seedSource.match(/^\s+\{"archiveId":/gm) || []).length, seed.records.length, "each seed record must serialize on one compact line");
   for (const r of seed.records) {
     assert.equal(r.archiveKind, "espn-core-open-close");
@@ -445,7 +445,7 @@ test("seed refresh script parses options, rewrites blocked ESPN hosts and serial
   assert.throws(() => script.validateCoreRecords([]), /no Core v2 archive records/);
   assert.throws(() => script.validateCoreRecords([{ ...seed.records[0], archiveKind: "espn-scoreboard-snapshot" }]), /Core v2 only/);
   const text = script.serializeSeed(payload);
-  assert.ok(text.split("\n").length < 500, "serialized seed must stay compact");
+  assert.ok(text.split("\n").length <= payload.records.length + 40, "serialized seed must stay compact");
   assert.equal((text.match(/^\s+\{"archiveId":/gm) || []).length, payload.records.length);
   const mod = { exports: {} };
   new Function("module", "exports", text)(mod, mod.exports);

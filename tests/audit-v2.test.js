@@ -459,7 +459,7 @@ describe("Dashboard research UI and forward log capture", () => {
       soccerBacktest: { games: 3, meanRps: 0.3 },
       leagueReliability: { leagues: [] }
     });
-    assert.match(app.getEl("separateBacktestBox").innerHTML, /0\.2373/, "an empty live auto-backtest must keep the committed report panels");
+    assert.match(app.getEl("separateBacktestBox").innerHTML, new RegExp(report.baseline.modelOnlyBrier.toFixed(4)), "an empty live auto-backtest must keep the committed report panels");
     assert.match(app.getEl("leagueReliabilityBox").innerHTML, /<svg/);
 
     sandbox.AppUiResearch.paintBacktestExtras({

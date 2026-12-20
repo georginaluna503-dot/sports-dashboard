@@ -18,6 +18,26 @@ function numOrNull(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+function validatePreregistration(prereg) {
+  const failures = [];
+  if (!prereg || typeof prereg !== "object" || Array.isArray(prereg)) {
+    failures.push("Missing evidence preregistration object");
+    return failures;
+  }
+  if (prereg.schema !== "sports-evidence-preregistration-v1") failures.push(`Unexpected preregistration schema: ${prereg.schema}`);
+  if (prereg.primaryMetric !== "paired-brier-improvement") failures.push(`Unexpected primary metric: ${prereg.primaryMetric}`);
+  if (numOrNull(prereg.sampleFloor) !== EVIDENCE_MIN_GAMES) failures.push(`Preregistration sample floor must stay ${EVIDENCE_MIN_GAMES}, got ${prereg.sampleFloor}`);
+  if (numOrNull(prereg.confidenceLevel) !== 0.95) failures.push(`Preregistration confidence level must stay 0.95, got ${prereg.confidenceLevel}`);
+  if (prereg.allowRetuningOnCurrentReport !== false) failures.push("Preregistration must forbid retuning on the current report");
+  if (!/95%/.test(String(prereg.decisionRule || "")) || !/above zero/i.test(String(prereg.decisionRule || ""))) {
+    failures.push("Preregistration decision rule must require a 95% interval entirely above zero");
+  }
+  if (!/training split/i.test(String(prereg.modelChangePolicy || "")) || !/holdout/i.test(String(prereg.modelChangePolicy || ""))) {
+    failures.push("Preregistration must require a train/holdout model-change protocol");
+  }
+  return failures;
+}
+
 function validateReportEvidence(report) {
   const failures = [];
   const ev = report && report.evidence;
@@ -109,6 +129,23 @@ function runCheck(reportPath = path.join(ROOT, "reports", "calibration-report.js
   }
   const committed = JSON.parse(fs.readFileSync(reportPath, "utf8"));
   const fresh = buildReport();
+  const preregPath = path.join(ROOT, "reports", "evidence-preregistration.json");
+  let prereg = null;
+  if (!fs.existsSync(preregPath)) {
+    failures.push("Missing reports/evidence-preregistration.json. Freeze the evaluation protocol before scoring.");
+  } else {
+    try {
+      prereg = JSON.parse(fs.readFileSync(preregPath, "utf8"));
+    } catch (err) {
+      failures.push(`Invalid reports/evidence-preregistration.json: ${err.message}`);
+    }
+  }
+  if (prereg) {
+    for (const f of validatePreregistration(prereg)) failures.push(`Preregistration: ${f}`);
+    if (fresh.evidence && fresh.evidence.minGames !== prereg.sampleFloor) {
+      failures.push(`Report evidence floor ${fresh.evidence.minGames} differs from preregistration ${prereg.sampleFloor}`);
+    }
+  }
   if (committed.schema !== "sports-calibration-report-v1") failures.push(`Unexpected schema: ${committed.schema}`);
   if (fresh.schema !== committed.schema) failures.push("Fresh report schema differs from committed report");
   const cDef = committed.defaults || {}, fDef = fresh.defaults || {};
@@ -180,6 +217,6 @@ function main() {
   console.log("Calibration regression check PASSED.");
 }
 
-module.exports = { validateReportEvidence, validateEvidencePair, runCheck, EVIDENCE_MIN_GAMES };
+module.exports = { validatePreregistration, validateReportEvidence, validateEvidencePair, runCheck, EVIDENCE_MIN_GAMES };
 
 if (require.main === module) main();

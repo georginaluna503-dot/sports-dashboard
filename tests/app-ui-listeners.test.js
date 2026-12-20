@@ -1239,8 +1239,11 @@ describe("App UI listeners (DOM stub)", () => {
       stopPropagation() {}
     });
     const body = getEl("propModalBody").innerHTML;
-    assert.match(body, /Posterior Over %/, "prop modal must show the Posterior Over label");
-    assert.ok(body.includes("60.0%"), `prop modal must show the posterior over value (posteriorOverProb 0.6), got: ${body}`);
-    assert.ok(body.includes("[26–31]"), `prop modal must show the posterior CI text [26–31], got: ${body}`);
+    const cell = body.match(/<div class="rounded-lg bg-slate-800\/60 p-2\.5"><div class="text-\[10px\] text-slate-400">Posterior Over %<\/div><div[^>]*>([\s\S]*?)<\/div><\/div>/);
+    assert.ok(cell, `prop modal must render the Posterior Over cell, got: ${body}`);
+    const cellText = cell[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    assert.match(cellText, /60\.0%/, `Posterior Over cell must show 60.0%, got: ${cellText}`);
+    assert.ok(cellText.includes("[26–31]"), `Posterior Over cell must show the CI text [26–31], got: ${cellText}`);
+    assert.ok(!/Posterior Over %/.test(cellText), "value assertion must stay inside the Posterior Over cell");
   });
 });

@@ -14,7 +14,7 @@
  * - Usage: npm run seed:espn
  *          node scripts/fetch-espn-archive-seed.js [--days 7] [--max-odds-games 500]
  *               [--category all] [--out espn-archive-seed.js] [--allow-partial]
- * - Requires Node 18+ (built-in fetch). The output is written atomically and
+ * - Requires Node 22.5+ (built-in fetch). The output is written atomically and
  *   is left untouched when no Core records are returned or when a fetch error
  *   or --max-odds-games cap makes the snapshot incomplete (use --allow-partial
  *   to override that fail-closed check intentionally). Dates use UTC.
@@ -121,7 +121,7 @@ function rewriteEspnUrl(rawUrl) {
 
 function installFetchWrapper(fetchImpl = globalThis.fetch) {
   if (typeof fetchImpl !== "function") {
-    throw new Error("Node 18+ with built-in fetch() is required");
+    throw new Error("Node 22.5+ with built-in fetch() is required");
   }
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {

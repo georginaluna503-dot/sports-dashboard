@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const FT = require("../forward-test.js");
-const { validateReportEvidence, validateEvidencePair } = require("../scripts/check-calibration-report.js");
+const { validatePreregistration, validateReportEvidence, validateEvidencePair } = require("../scripts/check-calibration-report.js");
 const { loadAppUi, waitReady, settle } = require("./app-ui-harness.js");
 
 const root = path.join(__dirname, "..");
@@ -170,6 +170,16 @@ test("committed calibration report carries honest evidence and check script reje
   assert.ok(validateEvidencePair(report, passedReport).some(f => /Evidence drift/.test(f)));
 });
 
+test("evidence preregistration freezes the gate and forbids retuning on the evaluation report", () => {
+  const prereg = JSON.parse(fs.readFileSync(path.join(root, "reports", "evidence-preregistration.json"), "utf8"));
+  assert.deepEqual(validatePreregistration(prereg), []);
+  assert.equal(prereg.sampleFloor, report.evidence.minGames);
+  assert.equal(prereg.allowRetuningOnCurrentReport, false);
+  const bad = { ...prereg, allowRetuningOnCurrentReport: true };
+  assert.ok(validatePreregistration(bad).some(f => /forbid retuning/i.test(f)));
+  assert.ok(validatePreregistration({ ...prereg, sampleFloor: 100 }).some(f => /sample floor/i.test(f)));
+});
+
 test("dashboard report and forward box render record, CLV, sample progress and NO PROVEN EDGE", async () => {
   const app = loadAppUi({
     fetch: async (url) => {
@@ -185,7 +195,7 @@ test("dashboard report and forward box render record, CLV, sample progress and N
   const { sandbox } = app;
   const state = sandbox.__QUANT_STATE__;
   assert.match(app.getEl("calibrationReportBox").innerHTML, /EVIDENCE: NO PROVEN EDGE/);
-  assert.match(app.getEl("calibrationReportBox").innerHTML, /167\/200 paired games/);
+  assert.match(app.getEl("calibrationReportBox").innerHTML, new RegExp(`${report.evidence.pairedGames}/${report.evidence.minGames} paired games`));
   assert.doesNotMatch(app.getEl("calibrationReportBox").innerHTML, />PROVEN EDGE</);
 
   const now = Date.now();

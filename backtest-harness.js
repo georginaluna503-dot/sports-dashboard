@@ -472,9 +472,9 @@
       const baseProbHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : 0.5;
 
       if (QE && typeof QE.prepareEngine === "function") {
-        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: false, reset: true });
+        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: false, reset: true, asOfTimestamp: gDateMs });
       } else if (QE && typeof QE.buildTeamAndPropFeatureStore === "function") {
-        QE.buildTeamAndPropFeatureStore(priorGames, [], state.standings);
+        QE.buildTeamAndPropFeatureStore(priorGames, [], state.standings, { asOfTimestamp: gDateMs });
       }
 
       const sim = QE.runEnsembleSimulationForMatchup({

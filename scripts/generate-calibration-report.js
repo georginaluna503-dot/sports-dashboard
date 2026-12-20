@@ -91,8 +91,9 @@ function buildReport() {
 
   return {
     schema: "sports-calibration-report-v1",
-    generatedAt: "2026-12-16",
+    generatedAt: "2026-12-20",
     generatedBy: "scripts/generate-calibration-report.js",
+    evidencePreregistration: "reports/evidence-preregistration.json",
     sources: {
       seed: "espn-archive-seed.js",
       seedExportedAt: seed && seed.exportedAt ? seed.exportedAt : null,
@@ -130,6 +131,7 @@ function buildReport() {
       "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
       "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
       "Evidence is NO PROVEN EDGE unless at least 200 paired games exist and the paired Brier improvement 95% CI is entirely above zero.",
+      "The evaluation protocol is frozen in reports/evidence-preregistration.json. Do not tune a model on evaluation games.",
       "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
       "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."
     ]

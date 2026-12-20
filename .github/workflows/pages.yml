@@ -25,14 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Stage runtime site
-        run: |
-          mkdir -p _site/reports
-          cp index.html manifest.webmanifest sw.js _site/
-          for f in *.js; do
-            if [ "$f" != "playwright.config.js" ]; then cp "$f" _site/; fi
-          done
-          cp -r vendor fonts _site/
-          cp reports/calibration-report.json _site/reports/
+        run: node scripts/stage-pages-site.js --out _site
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:

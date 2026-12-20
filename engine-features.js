@@ -450,7 +450,7 @@
     }
     return cleanedProfiles;
   }
-  function buildTeamAndPropFeatureStore(games = state.scores, props = state.props, standings = state.standings) {
+  function buildTeamAndPropFeatureStore(games = state.scores, props = state.props, standings = state.standings, options = {}) {
     bumpEngineVersion();
     ratingStore.standingsMap.clear();
     for (const st of (standings || [])) {
@@ -477,7 +477,9 @@
         if (k) ratingStore.standingsMap.set(`${st.sport}|${k}`, rec);
       }
     }
-    const stats = new Map(), marketSeries = new Map(), nowMs = Date.now();
+    const asOfRaw = Number(options && options.asOfTimestamp);
+    const nowMs = Number.isFinite(asOfRaw) && asOfRaw > 0 ? asOfRaw : Date.now();
+    const stats = new Map(), marketSeries = new Map();
     const hasScoreValue = _MATH.hasNum;
     const firstFinite = (...vals) => { for (const v of vals) { if (hasScoreValue(v)) return Number(v); } return NaN; };
     const addMarketSeries = (tk, sport, gameId, homeSpread, total) => {
