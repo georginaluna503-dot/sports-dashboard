@@ -843,13 +843,13 @@
   }
 
   const PROPS_WORKER_MAX_BODY_BYTES = 4 * 1024 * 1024;
-  // Workers Free gives each invocation about 10 ms of CPU. Warm measurements
-  // of the worker payload show ~0.05-0.08 ms per prop in Node and about
-  // 1.5-2x that inside workerd. A 90-prop cap keeps a normal chunk near
-  // 6-9 ms CPU; a model-bearing prop adds cost, so cost caps the chunk too.
-  const PROPS_WORKER_MAX_PROPS_PER_CALL = 90;
+  // Workers Free gives each invocation about 10 ms of CPU. Live tail samples
+  // for 90-prop chunks showed 3-5 ms of steady CPU, so a 130-prop cap keeps a
+  // normal chunk near 5-8 ms and cuts requests to about 125 per refresh. A
+  // model-bearing prop adds cost and the client splits any CPU-killed chunk.
+  const PROPS_WORKER_MAX_PROPS_PER_CALL = 130;
   const PROPS_WORKER_MODEL_EXTRA_COST = 1;
-  const PROPS_WORKER_MAX_COST_PER_CALL = 105;
+  const PROPS_WORKER_MAX_COST_PER_CALL = 160;
   // Client-side guard so retries/splits never burn through the Worker's
   // 400 request/minute rate limit and trigger a long retry-after stall.
   const PROPS_WORKER_RATE_GUARD = 396;

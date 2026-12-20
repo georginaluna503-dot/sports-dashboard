@@ -1443,6 +1443,54 @@ test("two 70-request prop refreshes inside one minute stay under the 400 request
   }
 });
 
+test("busy prop evaluations refund rate budget and stale slots free after the short window", async () => {
+  const W = await importWorker("index.mjs");
+  W.resetPropsAbuseState();
+  const endpoint = "https://worker.test/v1/props/evaluate";
+  const headers = { "content-type": "application/json", "cf-connecting-ip": "198.51.100.88" };
+  let started = 0;
+  const makeGate = () => {
+    let rel;
+    const p = new Promise((resolve) => { rel = resolve; });
+    return { p, rel: () => rel() };
+  };
+  let gate = makeGate();
+  const stubQE = {
+    configure() {}, restoreEngineState() {}, resetEngine() {},
+    evaluateAllPropsAsync: async () => { started += 1; await gate.p; return {}; }
+  };
+  const body = JSON.stringify({ props: [], betBetterProps: [] });
+  const post = (nowMs) => W.handleRequest(new Request(endpoint, { method: "POST", headers, body }), {}, { nowMs, QE: stubQE });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const waitStarted = async (n) => { for (let i = 0; i < 200 && started < n; i++) await tick(); };
+  const r1 = post(NOW);
+  const r2 = post(NOW);
+  await waitStarted(2);
+  const busy = await post(NOW + 100);
+  assert.equal(busy.status, 429);
+  assert.equal(busy.headers.get("retry-after"), "1");
+  assert.equal(busy.headers.get("x-ratelimit-remaining"), "398", "a busy reject must not spend rate budget");
+  gate.rel();
+  const [res1, res2] = await Promise.all([r1, r2]);
+  assert.equal(res1.status, 200);
+  assert.equal(res2.status, 200);
+  assert.equal(res2.headers.get("x-ratelimit-remaining"), "398");
+
+  gate = makeGate();
+  const hangStart = NOW + 1000;
+  const h1 = post(hangStart);
+  const h2 = post(hangStart);
+  await waitStarted(4);
+  const busyNow = await post(hangStart + 50);
+  assert.equal(busyNow.status, 429, "both in-flight slots must be guarded inside the stale window");
+  const h3 = post(hangStart + W.PROPS_EVAL_INFLIGHT_STALE_MS + 1);
+  gate.rel();
+  const [r3, r4, r5] = await Promise.all([h1, h2, h3]);
+  assert.equal(r3.status, 200);
+  assert.equal(r4.status, 200);
+  assert.equal(r5.status, 200, "in-flight slots must free after the stale window");
+});
+
 test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(":memory:");

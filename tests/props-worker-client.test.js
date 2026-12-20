@@ -153,7 +153,7 @@ describe("Cloudflare Worker props path", () => {
     assert.ok(bodies.length >= 2, "more than 5000 props must be split across Worker requests");
     for (const { bytes, body } of bodies) {
       assert.ok(bytes <= 4 * 1024 * 1024, `request body must stay under 4 MiB, got ${bytes}`);
-      assert.ok(body.props.length + body.betBetterProps.length <= 90, `chunks must stay CPU-safe, got ${body.props.length + body.betBetterProps.length} props`);
+      assert.ok(body.props.length + body.betBetterProps.length <= 130, `chunks must stay CPU-safe, got ${body.props.length + body.betBetterProps.length} props`);
       assert.ok(!body.props.some(p => p.extraUiField), "UI-only fields must not be sent to the Worker");
       const ps = body.engineState.playerStats;
       const es = body.engineState;
@@ -360,9 +360,10 @@ describe("Cloudflare Worker props path", () => {
     const remoteRes = await remote.QE.evaluateAllPropsAsync({ copulaTrials: 200 });
     assert.equal(remoteRes.source, "worker");
     assert.equal(bodies.length, 2, "102 model props must split across two Worker chunks");
-    for (const body of bodies) assert.ok(body.props.length <= 90, `each chunk must stay CPU-safe, got ${body.props.length}`);
+    for (const body of bodies) assert.ok(body.props.length <= 130, `each chunk must stay CPU-safe, got ${body.props.length}`);
+    assert.equal(bodies[0].props.length, 80, "model props cost double, so the first chunk holds 80");
     const tailBody = bodies[1];
-    assert.equal(tailBody.props[0].id, "book_52");
+    assert.equal(tailBody.props[0].id, "book_80");
     assert.equal(tailBody.props[tailBody.props.length - 1].id, "prizepicks");
     assert.equal(tailBody.options.propBookCounts.length, 1);
     assert.equal(tailBody.options.propBookCounts[0][1], 14, "split chunk must keep the full-slate book count");

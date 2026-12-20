@@ -98,6 +98,15 @@ function takePropsRateLimit(key, nowMs) {
   };
 }
 
+// A busy rejection does no evaluation work, so it must not spend rate budget.
+// Refund the count and report the restored remaining value in the response.
+function refundPropsRateLimit(key, nowMs) {
+  const bucket = propsRateBuckets.get(key);
+  if (!bucket || nowMs >= bucket.resetAt || bucket.count <= 0) return 0;
+  bucket.count -= 1;
+  return Math.max(0, PROPS_EVAL_RATE_LIMIT - bucket.count);
+}
+
 async function readBodyLimited(request, maxBytes) {
   const rawLength = request.headers.get("content-length");
   if (rawLength !== null && rawLength !== "") {
@@ -395,7 +404,8 @@ export async function handleRequest(request, env = {}, deps = {}) {
     if (path === "/v1/props" || path.startsWith("/v1/props/")) {
       if (path !== "/v1/props/evaluate") return jsonResponse({ error: "Not found" }, 404);
       if (method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
-      const rate = takePropsRateLimit(propsClientKey(request), nowMs);
+      const clientKey = propsClientKey(request);
+      const rate = takePropsRateLimit(clientKey, nowMs);
       const rateHeaders = {
         "x-ratelimit-limit": String(rate.limit),
         "x-ratelimit-remaining": String(rate.remaining),
@@ -412,7 +422,8 @@ export async function handleRequest(request, env = {}, deps = {}) {
       if (!bodyRead.ok) return jsonResponse({ error: bodyRead.error || "Invalid request body" }, bodyRead.status || 400, rateHeaders);
       prunePropsInflight(nowMs);
       if (propsInflightStarts.size >= PROPS_EVAL_MAX_INFLIGHT) {
-        return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "retry-after": "1" });
+        const remaining = refundPropsRateLimit(clientKey, nowMs);
+        return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "x-ratelimit-remaining": String(remaining), "retry-after": "1" });
       }
       const inflightToken = ++propsInflightSeq;
       propsInflightStarts.set(inflightToken, nowMs);
