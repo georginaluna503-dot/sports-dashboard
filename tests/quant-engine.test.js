@@ -1275,7 +1275,9 @@ describe("QuantEngine Regression Suite", () => {
       { dist: "LOGNORMAL", line: 62, bayesMean: 62, sd: 3, recentVals: [61, 63, 62], seedKey: "quad-lognormal-narrow-5pct" },
       { dist: "LOGNORMAL", line: 62, bayesMean: 62, sd: 1.5, recentVals: [61, 63, 62], seedKey: "quad-lognormal-narrow-2pct" },
       // One-observation wide LOGNORMAL posterior: long left tail in log(theta) with a steep right side.
-      { dist: "LOGNORMAL", line: 453, bayesMean: 394.72, sd: 150.57, recentVals: [520], seedKey: "quad-lognormal-one-obs-wide" }
+      { dist: "LOGNORMAL", line: 453, bayesMean: 394.72, sd: 150.57, recentVals: [520], seedKey: "quad-lognormal-one-obs-wide" },
+      // Sparse whole-line POISSON: an adaptive panel must not be accepted early on the flat left shoulder.
+      { dist: "POISSON", line: 5, bayesMean: 5.03, sd: 1.05, recentVals: [1, 5, 2], seedKey: "quad-poisson-sparse-whole" }
     ];
     for (const c of cases) {
       const priorMean = Math.max(0.05, c.bayesMean);
@@ -1406,8 +1408,8 @@ describe("QuantEngine Regression Suite", () => {
       });
       assert.equal(got.method, "GRID_QUADRATURE");
       const meanRelErr = Math.abs(got.postMean - refMean) / refMean;
-      assert.ok(meanRelErr < 0.01, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
-      assert.ok(Math.abs(got.posteriorOverProb - refOver) < 0.005, `${c.dist} over prob ${got.posteriorOverProb} must match quadrature ${refOver.toFixed(4)}`);
+      assert.ok(meanRelErr < 0.0025, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
+      assert.ok(Math.abs(got.posteriorOverProb - refOver) < 0.002, `${c.dist} over prob ${got.posteriorOverProb} must match quadrature ${refOver.toFixed(4)}`);
       assert.ok(got.ciLow <= got.postMean && got.postMean <= got.ciHigh, `${c.dist} credible interval must contain the posterior mean`);
       const lowRelErr = Math.abs(got.ciLow - refLow) / refLow;
       const highRelErr = Math.abs(got.ciHigh - refHigh) / refHigh;

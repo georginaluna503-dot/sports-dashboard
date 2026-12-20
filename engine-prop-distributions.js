@@ -515,7 +515,7 @@
   }
 
   function buildAdaptivePosteriorGrid(logPost, { uPeak, maxG, bracketWidth, logLo, logHi }) {
-    const EPS_BASE = 1e-4;
+    const EPS_BASE = 3e-5;
     const scaledDensity = (u) => {
       const g = logPost(Math.exp(u)) + u - maxG;
       return g < -745 ? 0 : Math.exp(g);
