@@ -790,7 +790,7 @@
   });
   const {
     selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, evalExactDiscretePropLine, bayesianPropShrinkage,
-    runMcmcPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula, computeConjugatePropPosterior
+    runPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula, computeConjugatePropPosterior
   } = _propsModule;
 
   const _simModule = _SIMD.createSimulation({
@@ -819,7 +819,7 @@
     getPropCalibrationUncertainty: _PC ? _PC.getPropCalibrationUncertainty : null,
     noVigMultiWay, noVigTwoWay, normalCDF, normalizePlayerStatKey, parseAmericanOdds, probToAmerican,
     quantKellySizing, ratingStore, resolveGameTimeForProp, resolveGameTimestampForProp,
-    runEnsembleSimulationForMatchup, runMcmcPropPosterior, runPropMonteCarlo, safeLogit, sampleStandardNormal,
+    runEnsembleSimulationForMatchup, runPropPosterior, runPropMonteCarlo, safeLogit, sampleStandardNormal,
     seededHash, SHARP_BOOK_RANK: _SM ? _SM.SHARP_BOOK_RANK : {},
     shinNoVig, sigmoid, solvePortfolioKelly, solvePortfolioKellyAsync, spreadCoverProb, state, toPointsShare,
     simulateCorrelatedPropsCopula, simulateCorrelatedPropsCopulaAsync,
@@ -1168,7 +1168,7 @@
     computePropOverUnderProb,
     bayesianPropShrinkage,
     computeConjugatePropPosterior,
-    runMcmcPropPosterior,
+    runPropPosterior,
     runPropMonteCarlo,
     runGameMonteCarloSimulator,
     simulateFootballSim,

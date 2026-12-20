@@ -986,7 +986,7 @@ describe("UI & HTML Regression Suite", () => {
         gamesPlayed: 24, seasonAvg: null, sd: null, recentVals: [],
         market: "To Record a Double Double", line: 0.5, lineDisplay: "Yes", overOdds: 620, underOdds: null,
         sportsbook: "DraftKings", projection: 0.52, dist: "Normal", chosenProb: null, sideLean: "OVER",
-        confidenceLabel: "", hitRate: null, sampleLabel: "", evPct: 186.6, mcOverProb: 0.4, mcmcOverProb: 0.4,
+        confidenceLabel: "", hitRate: null, sampleLabel: "", evPct: 186.6, mcOverProb: 0.4, posteriorOverProb: 0.4,
         missingModelData: true, playRec: "MISSING MODEL DATA"
       }
     ]);

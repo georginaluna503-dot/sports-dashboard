@@ -1215,16 +1215,16 @@ describe("QuantEngine Regression Suite", () => {
 
   it("labels grid posterior and exact Poisson-Binomial paths without fake sampler diagnostics", () => {
     const { QE } = loadQuantEngine();
-    const mcmc = QE.runMcmcPropPosterior({
+    const posterior = QE.runPropPosterior({
       line: 20, bayesMean: 21, sd: 4, dist: "POISSON",
-      recentVals: [19, 22, 21, 20, 18, 23], sport: "basketball", seedKey: "mcmc-diag-test"
+      recentVals: [19, 22, 21, 20, 18, 23], sport: "basketball", seedKey: "posterior-diag-test"
     });
-    assert.equal(mcmc.method, "GRID_QUADRATURE");
-    assert.equal("rHat" in mcmc, false, "Grid path must not report hardcoded R-hat");
-    assert.equal("ess" in mcmc, false, "Grid path must not report hardcoded ESS");
-    assert.equal("converged" in mcmc, false, "Grid path must not report a fake convergence flag");
-    assert.ok(mcmc.postMean > 15 && mcmc.postMean < 27);
-    const pb = QE.runMcmcPropPosterior({
+    assert.equal(posterior.method, "GRID_QUADRATURE");
+    assert.equal("rHat" in posterior, false, "Grid path must not report hardcoded R-hat");
+    assert.equal("ess" in posterior, false, "Grid path must not report hardcoded ESS");
+    assert.equal("converged" in posterior, false, "Grid path must not report a fake convergence flag");
+    assert.ok(posterior.postMean > 15 && posterior.postMean < 27);
+    const pb = QE.runPropPosterior({
       line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
       market: "3-PT Made", sport: "basketball", seedKey: "pb-exact-test"
     });
@@ -1232,16 +1232,16 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal("converged" in pb, false, "Exact-DP path must not report a fake convergence flag");
     assert.equal("rHat" in pb, false, "Exact-DP path must not report sampler diagnostics");
     assert.equal("ess" in pb, false, "Exact-DP path must not report sampler diagnostics");
-    assert.ok(pb.mcmcOverProb > 0 && pb.mcmcOverProb < 1);
+    assert.ok(pb.posteriorOverProb > 0 && pb.posteriorOverProb < 1);
     const pbAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "3-PT Made", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
-    assert.equal(pb.mcmcOverProb, pbAnalytic.overProb, "Exact-DP branch must use the queried market's trial structure");
-    const pbQuarters = QE.runMcmcPropPosterior({
+    assert.equal(pb.posteriorOverProb, pbAnalytic.overProb, "Exact-DP branch must use the queried market's trial structure");
+    const pbQuarters = QE.runPropPosterior({
       line: 2.5, bayesMean: 2.1, sd: 0.8, dist: "POISSON_BINOMIAL",
       market: "Quarters with 1+", sport: "basketball", seedKey: "pb-exact-test"
     });
     const pbQuartersAnalytic = QE.computePropOverUnderProb({ line: 2.5, projection: 2.1, sd: 0.8, market: "Quarters with 1+", sport: "basketball", distOverride: "POISSON_BINOMIAL" });
-    assert.equal(pbQuarters.mcmcOverProb, pbQuartersAnalytic.overProb);
-    assert.notEqual(pb.mcmcOverProb, pbQuarters.mcmcOverProb, "Different markets must produce different exact-DP probabilities");
+    assert.equal(pbQuarters.posteriorOverProb, pbQuartersAnalytic.overProb);
+    assert.notEqual(pb.posteriorOverProb, pbQuarters.posteriorOverProb, "Different markets must produce different exact-DP probabilities");
   });
 
   it("matches independent dense theta-space quadrature for POISSON, NEGBIN, and LOGNORMAL posteriors", () => {
@@ -1269,7 +1269,13 @@ describe("QuantEngine Regression Suite", () => {
       // NEGBIN with r-specific variance, fractional line.
       { dist: "NEGBIN", line: 3.5, bayesMean: 4.2, sd: 1.8, recentVals: [4, 3, 5, 2, 4, 3, 6, 2], rSpecific: 6, seedKey: "quad-negbin-rspecific" },
       // NEGBIN whole line: over probability excludes the push outcome.
-      { dist: "NEGBIN", line: 4, bayesMean: 4.2, sd: 1.8, recentVals: [4, 3, 5, 2, 4, 3, 6, 2], rSpecific: 6, seedKey: "quad-negbin-whole" }
+      { dist: "NEGBIN", line: 4, bayesMean: 4.2, sd: 1.8, recentVals: [4, 3, 5, 2, 4, 3, 6, 2], rSpecific: 6, seedKey: "quad-negbin-whole" },
+      // Narrow LOGNORMAL posteriors (observed relative sd 4.8% and 2.4%): the peak is
+      // narrower than a coarse scan spacing, so the grid must adapt to the posterior width.
+      { dist: "LOGNORMAL", line: 62, bayesMean: 62, sd: 3, recentVals: [61, 63, 62], seedKey: "quad-lognormal-narrow-5pct" },
+      { dist: "LOGNORMAL", line: 62, bayesMean: 62, sd: 1.5, recentVals: [61, 63, 62], seedKey: "quad-lognormal-narrow-2pct" },
+      // One-observation wide LOGNORMAL posterior: long left tail in log(theta) with a steep right side.
+      { dist: "LOGNORMAL", line: 453, bayesMean: 394.72, sd: 150.57, recentVals: [520], seedKey: "quad-lognormal-one-obs-wide" }
     ];
     for (const c of cases) {
       const priorMean = Math.max(0.05, c.bayesMean);
@@ -1393,7 +1399,7 @@ describe("QuantEngine Regression Suite", () => {
       };
       const refLow = refQuantile(0.05), refHigh = refQuantile(0.95);
       const refMean = meanSum / wSum;
-      const got = QE.runMcmcPropPosterior({
+      const got = QE.runPropPosterior({
         line: c.line, bayesMean: c.bayesMean, sd: c.sd, dist: c.dist,
         recentVals: c.recentVals, sport: "basketball", seedKey: c.seedKey,
         rSpecific: rSpec > 0 ? rSpec : null
@@ -1401,7 +1407,7 @@ describe("QuantEngine Regression Suite", () => {
       assert.equal(got.method, "GRID_QUADRATURE");
       const meanRelErr = Math.abs(got.postMean - refMean) / refMean;
       assert.ok(meanRelErr < 0.01, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
-      assert.ok(Math.abs(got.mcmcOverProb - refOver) < 0.005, `${c.dist} over prob ${got.mcmcOverProb} must match quadrature ${refOver.toFixed(4)}`);
+      assert.ok(Math.abs(got.posteriorOverProb - refOver) < 0.005, `${c.dist} over prob ${got.posteriorOverProb} must match quadrature ${refOver.toFixed(4)}`);
       assert.ok(got.ciLow <= got.postMean && got.postMean <= got.ciHigh, `${c.dist} credible interval must contain the posterior mean`);
       const lowRelErr = Math.abs(got.ciLow - refLow) / refLow;
       const highRelErr = Math.abs(got.ciHigh - refHigh) / refHigh;
@@ -1410,22 +1416,22 @@ describe("QuantEngine Regression Suite", () => {
     }
   });
 
-  it("caches deterministic MCMC and Monte Carlo results and keeps them stable after reset", () => {
+  it("caches deterministic posterior grid and Monte Carlo results and keeps them stable after reset", () => {
     const { QE } = loadQuantEngine();
     const input = {
       line: 4.5, bayesMean: 5.2, sd: 2.1, dist: "NEGBIN",
       recentVals: [4, 5, 3, 6, 7, 2, 5, 4], sport: "basketball",
       seedKey: "cache-test|Assists|4.5|basketball", market: "Assists"
     };
-    const first = QE.runMcmcPropPosterior(input);
-    const firstOver = first.mcmcOverProb, firstMean = first.postMean;
-    assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Repeated MCMC inputs must reuse the same result");
-    const mutatedMcmc = QE.runMcmcPropPosterior(input);
-    mutatedMcmc.mcmcOverProb = 0.123;
-    mutatedMcmc.postMean = -999;
-    const afterMcmcMutation = QE.runMcmcPropPosterior(input);
-    assert.equal(afterMcmcMutation.mcmcOverProb, firstOver, "Mutating an MCMC result must not poison the cache");
-    assert.equal(afterMcmcMutation.postMean, firstMean);
+    const first = QE.runPropPosterior(input);
+    const firstOver = first.posteriorOverProb, firstMean = first.postMean;
+    assert.deepEqual(QE.runPropPosterior(input), first, "Repeated posterior grid inputs must reuse the same result");
+    const mutatedPosterior = QE.runPropPosterior(input);
+    mutatedPosterior.posteriorOverProb = 0.123;
+    mutatedPosterior.postMean = -999;
+    const afterPosteriorMutation = QE.runPropPosterior(input);
+    assert.equal(afterPosteriorMutation.posteriorOverProb, firstOver, "Mutating a posterior grid result must not poison the cache");
+    assert.equal(afterPosteriorMutation.postMean, firstMean);
     const mcInput = { line: 1.5, projection: 1.8, sd: 0.9, sport: "hockey", dist: "POISSON", seedKey: "cache-test|Goals|1.5|hockey", market: "Goals", trials: 450 };
     const mcFirst = QE.runPropMonteCarlo(mcInput);
     const mcOver = mcFirst.mcOverProb;
@@ -1439,7 +1445,7 @@ describe("QuantEngine Regression Suite", () => {
     cdfFirst.overProb = 0.111;
     assert.equal(QE.computePropOverUnderProb(cdfInput).overProb, cdfOver, "Mutating a CDF result must not poison the cache");
     QE.resetEngine();
-    assert.deepEqual(QE.runMcmcPropPosterior(input), first, "Clearing caches must not change deterministic MCMC output");
+    assert.deepEqual(QE.runPropPosterior(input), first, "Clearing caches must not change deterministic posterior grid output");
   });
 
   it("adds ROI/CLV standard errors, t-stats, and 95% confidence intervals to matchup backtests", () => {

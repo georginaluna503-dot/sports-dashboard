@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════
- * engine-prop-distributions.js — Prop Distributions, Bayes Shrinkage, MCMC & Copula (UMD)
+ * engine-prop-distributions.js — Prop Distributions, Bayes Shrinkage, Posterior Grid & Copula (UMD)
  *
  * Developer Notes:
  * - Extracted from quant-engine.js. Requires math, betting math, and player-key helpers from ctx.
@@ -140,7 +140,7 @@
     studentTQuantile
   } = ctx;
   const cdfMemoCache = new LruMap(8000);
-  const mcmcResultCache = new LruMap(4096);
+  const posteriorResultCache = new LruMap(4096);
   const mcResultCache = new LruMap(4096);
   const LANCZOS_COEFFS = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
   function logGammaFast(z) {
@@ -322,47 +322,16 @@
     return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }
 
-  function runMcmcPropPosterior({
-    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "", rSpecific = null
-  }) {
-    if (dist === "POISSON_BINOMIAL") {
-      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market, sport, distOverride: dist });
-      return {
-        postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd,
-        mcmcOverProb: analytic.overProb,
-        method: "EXACT_DP_POISSON_BINOMIAL"
-      };
-    }
-    if (dist === "NORMAL") {
-      const normalPriorMean = Math.max(0.05, bayesMean);
-      const normalPriorSd = Math.max(0.5, sd * 1.5);
-      const normalObs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
-      const normalObsSd = Math.max(0.35, sd);
-      const normalObsMean = normalObs.reduce((a, b) => a + Number(b), 0) / Math.max(1, normalObs.length);
-      const post = computeConjugatePropPosterior(normalPriorMean, normalPriorSd, normalObsMean, normalObsSd * normalObsSd, normalObs.length);
-      const z90 = 1.6448536269514722;
-      return {
-        postMean: post.mean,
-        ciLow: post.mean - z90 * post.sd,
-        ciHigh: post.mean + z90 * post.sd,
-        mcmcOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
-        method: "conjugate"
-      };
-    }
+  function buildPropPosteriorModel({ line, bayesMean, sd, dist, recentVals, rSpecific }) {
     const priorMean = Math.max(0.05, bayesMean);
     const priorSd = Math.max(0.5, sd * 1.5);
     const obs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
     const obsSd = Math.max(0.35, sd);
-    const isWholeLine = Math.abs(Number(line) - Math.round(Number(line))) < 1e-9;
-    const obsKey = obs.map(v => Number(v).toFixed(6)).join(",");
-    const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
-    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${obsKey}`;
-    if (mcmcResultCache.has(cacheKey)) return { ...mcmcResultCache.get(cacheKey) };
-
-    const isPoissonLike = dist === "POISSON" || dist === "POISSON_BINOMIAL";
+    const isPoissonLike = dist === "POISSON";
     const isNegBin = dist === "NEGBIN";
     const isLogNormal = dist === "LOGNORMAL";
     const obsNum = obs.map(v => Math.max(0, Number(v)));
+    const obsMean = obsNum.reduce((a, b) => a + b, 0) / Math.max(1, obsNum.length);
     const obsInt = (isPoissonLike || isNegBin) ? obsNum.map(y => Math.round(y)) : null;
     const obsLgInt = (isPoissonLike || isNegBin) ? obsInt.map(k => logGammaFast(k + 1)) : null;
     const obsLogY = isLogNormal ? obsNum.map(y => Math.log(Math.max(0.05, y))) : null;
@@ -446,11 +415,19 @@
       }
       return lp;
     };
-    const predictiveOverProb = (th) => {
+    return {
+      dist, line, priorMean, priorSd, obsSd, obsNum, obsCount, obsMean, obsSdSq, obsVar,
+      rSpecificNum, hasRSpecific, isPoissonLike, isNegBin, isLogNormal, logPost
+    };
+  }
+
+  function buildPropPredictiveOverProb({ dist, line, obsSd, rSpecific }) {
+    const rawLine = Number(line);
+    const kFloor = Math.floor(rawLine);
+    const kInt = Math.round(rawLine);
+    const isWholeLine = Math.abs(rawLine - kInt) < 1e-9;
+    return (th) => {
       const safeTh = Math.max(1e-6, th);
-      const rawLine = Number(line);
-      const kFloor = Math.floor(rawLine);
-      const kInt = Math.round(rawLine);
       if (kFloor < 0) return 1;
       if (dist === "POISSON") {
         // Direct PMF recurrence avoids auditCountCDF/logGamma work at each grid node.
@@ -484,107 +461,257 @@
       if (dist === "LOGNORMAL") return 1 - logNormalCDF(rawLine, safeTh, obsSd);
       return 1 - normalCDF(rawLine, safeTh, obsSd);
     };
-    // A deterministic 1-D grid integrates the posterior target in u = log(theta).
-    // Workers Free has a 10 ms CPU limit: per-prop random-walk sampling cost
-    // ~1-3 ms and caused 80-prop chunks to be CPU-killed and to cascade into
-    // busy retries. The Jacobian theta turns p(theta) dtheta into p(exp(u)) exp(u) du,
-    // so the integrand is g(u) = p(exp(u)) * exp(u). Both passes select and weight
-    // nodes by g(u), which keeps near-zero and wide posteriors accurate.
-    const obsMax = obsNum.length ? Math.max(...obsNum) : bayesMean;
-    const center = Math.max(0.05, priorMean);
+  }
+
+  // A deterministic adaptive grid integrates the posterior target in u = log(theta).
+  // Workers Free has a 10 ms CPU limit: per-prop random-walk sampling cost
+  // ~1-3 ms and caused 80-prop chunks to be CPU-killed and to cascade into
+  // busy retries. The Jacobian theta turns p(theta) dtheta into p(exp(u)) exp(u) du,
+  // so the integrand is g(u) = p(exp(u)) * exp(u). Candidate seeds cover the full
+  // range plus tight clusters near the prior mean and the observed mean, so narrow
+  // posteriors never fall between coarse nodes. Golden-section search then finds
+  // the mode, and adaptive Simpson panels start at the mode at its own width and
+  // grow outward, so both narrow and wide left-skewed posteriors keep accuracy.
+  function findPropPosteriorPeak(logPost, { priorMean, priorSd, obsSd, obsMean, logLo, logHi }) {
+    const candidates = [];
+    const pushGrid = (center, half, n) => {
+      for (let i = 0; i < n; i++) candidates.push(center - half + (2 * half * i) / (n - 1));
+    };
+    pushGrid((logLo + logHi) / 2, (logHi - logLo) / 2, 15);
+    const priorRel = Math.min(3, priorSd / priorMean);
+    pushGrid(Math.log(priorMean), 2 * priorRel, 9);
+    const obsBase = Math.max(0.05, obsMean > 0 ? obsMean : priorMean);
+    const obsRel = Math.min(3, obsSd / obsBase);
+    pushGrid(Math.log(obsBase), 2 * Math.max(obsRel, 0.02), 9);
+    candidates.sort((a, b) => a - b);
+    const seeds = [];
+    for (const raw of candidates) {
+      const u = Math.max(logLo, Math.min(logHi, raw));
+      if (!seeds.length || u - seeds[seeds.length - 1] > 1e-9) seeds.push(u);
+    }
+    const f = (u) => logPost(Math.exp(u)) + u;
+    let bestIdx = 0, bestG = -Infinity;
+    for (let i = 0; i < seeds.length; i++) {
+      const g = f(seeds[i]);
+      if (g > bestG) { bestG = g; bestIdx = i; }
+    }
+    let a = seeds[Math.max(0, bestIdx - 1)], b = seeds[Math.min(seeds.length - 1, bestIdx + 1)];
+    const bracketWidth = Math.max(1e-9, b - a);
+    const tol = Math.max(1e-7, 2e-4 * bracketWidth);
+    const phi = (Math.sqrt(5) - 1) / 2;
+    let x1 = b - phi * (b - a), x2 = a + phi * (b - a);
+    let f1 = f(x1), f2 = f(x2);
+    for (let it = 0; it < 32 && b - a > tol; it++) {
+      if (f1 < f2) {
+        a = x1; x1 = x2; f1 = f2;
+        x2 = a + phi * (b - a); f2 = f(x2);
+      } else {
+        b = x2; x2 = x1; f2 = f1;
+        x1 = b - phi * (b - a); f1 = f(x1);
+      }
+    }
+    const uPeak = (a + b) / 2;
+    return { uPeak, maxG: f(uPeak), bracketWidth };
+  }
+
+  function buildAdaptivePosteriorGrid(logPost, { uPeak, maxG, bracketWidth, logLo, logHi }) {
+    const EPS_BASE = 1e-4;
+    const scaledDensity = (u) => {
+      const g = logPost(Math.exp(u)) + u - maxG;
+      return g < -745 ? 0 : Math.exp(g);
+    };
+    const sideScale = (dir) => {
+      const limit = dir < 0 ? (uPeak - logLo) : (logHi - uPeak);
+      let delta = Math.min(limit, Math.max(bracketWidth * 0.5, 1e-6));
+      for (let it = 0; it < 14; it++) {
+        const d = maxG - (logPost(Math.exp(uPeak + dir * delta)) + uPeak + dir * delta);
+        if (d >= 0.5 && d <= 2.0) break;
+        const mult = Math.max(0.1, Math.min(3, Math.sqrt(1 / Math.max(d, 0.02))));
+        const next = Math.min(limit, delta * mult);
+        if (Math.abs(next - delta) <= 1e-13) break;
+        delta = next;
+      }
+      return Math.max(1e-8, delta);
+    };
+    const hL = sideScale(-1), hR = sideScale(1);
+    const panels = [];
+    const totalRange = Math.max(1e-9, logHi - logLo);
+    const adapt = (a, b, fa, fm, fb, whole, eps, depth) => {
+      const m = (a + b) / 2, lm = (a + m) / 2, rm = (m + b) / 2;
+      const fl = scaledDensity(lm), fr = scaledDensity(rm);
+      const left = (m - a) / 6 * (fa + 4 * fl + fm);
+      const right = (b - m) / 6 * (fm + 4 * fr + fb);
+      const delta = left + right - whole;
+      if (depth <= 0 || Math.abs(delta) <= 15 * eps) {
+        panels.push([a, m, b, fa, fm, fb]);
+        return;
+      }
+      adapt(a, m, fa, fl, fm, left, eps / 2, depth - 1);
+      adapt(m, b, fm, fr, fb, right, eps / 2, depth - 1);
+    };
+    const integrateInterval = (a, b, fa, fb) => {
+      const m = (a + b) / 2;
+      const fm = scaledDensity(m);
+      const whole = (b - a) / 6 * (fa + 4 * fm + fb);
+      adapt(a, b, fa, fm, fb, whole, EPS_BASE * (b - a) / totalRange, 26);
+    };
+    const CUTOFF = maxG - 32;
+    let cur = uPeak, curF = 1, step = hL;
+    for (let k = 0; k < 80 && cur > logLo; k++) {
+      const nxt = Math.max(logLo, cur - step);
+      const lgNxt = logPost(Math.exp(nxt)) + nxt;
+      const nxtF = lgNxt < -745 ? 0 : Math.exp(lgNxt - maxG);
+      integrateInterval(nxt, cur, nxtF, curF);
+      if (nxt <= logLo || lgNxt < CUTOFF) break;
+      cur = nxt; curF = nxtF; step *= 2;
+    }
+    cur = uPeak; curF = 1; step = hR;
+    for (let k = 0; k < 80 && cur < logHi; k++) {
+      const nxt = Math.min(logHi, cur + step);
+      const lgNxt = logPost(Math.exp(nxt)) + nxt;
+      const nxtF = lgNxt < -745 ? 0 : Math.exp(lgNxt - maxG);
+      integrateInterval(cur, nxt, curF, nxtF);
+      if (nxt >= logHi || lgNxt < CUTOFF) break;
+      cur = nxt; curF = nxtF; step *= 2;
+    }
+    panels.sort((p, q) => p[0] - q[0]);
+    const nodeU = [], nodeG = [], nodeMass = [];
+    const addNode = (u, g, w) => {
+      const n = nodeU.length;
+      if (n && Math.abs(nodeU[n - 1] - u) < 1e-15) { nodeMass[n - 1] += w * g; return; }
+      nodeU.push(u); nodeG.push(g); nodeMass.push(w * g);
+    };
+    for (const [a, m, b, fa, fm, fb] of panels) {
+      const h = b - a;
+      addNode(a, fa, h / 6); addNode(m, fm, 4 * h / 6); addNode(b, fb, h / 6);
+    }
+    let weightSum = 0;
+    for (let i = 0; i < nodeMass.length; i++) weightSum += nodeMass[i];
+    return { panels, nodeU, nodeMass, weightSum, maxG };
+  }
+
+  // Invert the Simpson CDF. The panel that holds the quantile is refined with
+  // eight sub-panels, then the polynomial fit is solved inside one sub-panel pair.
+  function posteriorGridQuantile(q, grid, logPost, maxG) {
+    const { panels, weightSum } = grid;
+    const targetAll = q * weightSum;
+    let cum = 0;
+    for (const [a, m, b, fa, fm, fb] of panels) {
+      const h = b - a;
+      const panelMass = (fa + 4 * fm + fb) * h / 6;
+      if (!(panelMass > 0)) continue;
+      if (cum + panelMass >= targetAll) {
+        const target = targetAll - cum;
+        const sub = [fa, 0, 0, 0, fm, 0, 0, 0, fb];
+        for (const k of [1, 2, 3, 5, 6, 7]) {
+          const u = a + h * k / 8;
+          const g = logPost(Math.exp(u)) + u - maxG;
+          sub[k] = g < -745 ? 0 : Math.exp(g);
+        }
+        const pairWidth = h / 4;
+        const scale = pairWidth / 2;
+        let acc = 0;
+        for (let s = 0; s < 4; s++) {
+          const k0 = 2 * s, k1 = k0 + 1, k2 = k0 + 2;
+          const pairMass = (sub[k0] + 4 * sub[k1] + sub[k2]) * pairWidth / 6;
+          if (!(pairMass > 0)) continue;
+          if (acc + pairMass >= target) {
+            const local = target - acc;
+            const A = 0.5 * (sub[k2] - 2 * sub[k1] + sub[k0]);
+            const B = sub[k1] - sub[k0] - A;
+            let lo = 0, hi = 2;
+            for (let it = 0; it < 36; it++) {
+              const mid = 0.5 * (lo + hi);
+              const area = scale * mid * (sub[k0] + mid * (0.5 * B + mid * (A / 3)));
+              if (area < local) lo = mid; else hi = mid;
+            }
+            const t = 0.5 * (lo + hi);
+            return Math.exp(a + h * k0 / 8 + scale * t);
+          }
+          acc += pairMass;
+        }
+        return Math.exp(b);
+      }
+      cum += panelMass;
+    }
+    return Math.exp(grid.nodeU[grid.nodeU.length - 1]);
+  }
+
+  function runPropPosterior({
+    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "", rSpecific = null
+  }) {
+    if (dist === "POISSON_BINOMIAL") {
+      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd, market, sport, distOverride: dist });
+      return {
+        postMean: bayesMean, ciLow: bayesMean - sd, ciHigh: bayesMean + sd,
+        posteriorOverProb: analytic.overProb,
+        method: "EXACT_DP_POISSON_BINOMIAL"
+      };
+    }
+    if (dist === "NORMAL") {
+      const normalPriorMean = Math.max(0.05, bayesMean);
+      const normalPriorSd = Math.max(0.5, sd * 1.5);
+      const normalObs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
+      const normalObsSd = Math.max(0.35, sd);
+      const normalObsMean = normalObs.reduce((a, b) => a + Number(b), 0) / Math.max(1, normalObs.length);
+      const post = computeConjugatePropPosterior(normalPriorMean, normalPriorSd, normalObsMean, normalObsSd * normalObsSd, normalObs.length);
+      const z90 = 1.6448536269514722;
+      return {
+        postMean: post.mean,
+        ciLow: post.mean - z90 * post.sd,
+        ciHigh: post.mean + z90 * post.sd,
+        posteriorOverProb: clampProb(1 - normalCDF(line, post.mean, post.predictiveSd)),
+        method: "conjugate"
+      };
+    }
+    const model = buildPropPosteriorModel({ line, bayesMean, sd, dist, recentVals, rSpecific });
+    const obsKey = model.obsNum.map(v => Number(v).toFixed(6)).join(",");
+    const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
+    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${obsKey}`;
+    if (posteriorResultCache.has(cacheKey)) return { ...posteriorResultCache.get(cacheKey) };
+
+    const obsMax = model.obsNum.length ? Math.max(...model.obsNum) : bayesMean;
+    const center = Math.max(0.05, model.priorMean);
     // Start well below the posterior scale so all-zero small-mean posteriors keep
     // their full mass near zero.
-    const loBase = Math.max(1e-7, Math.min(0.02, center * 1e-4, priorSd * 1e-4, obsSd * 1e-4));
-    const hiBase = Math.max(center, obsMax, bayesMean, 1) * 2.5 + priorSd * 5 + obsSd * 5 + 10;
+    const loBase = Math.max(1e-7, Math.min(0.02, center * 1e-4, model.priorSd * 1e-4, model.obsSd * 1e-4));
+    const hiBase = Math.max(center, obsMax, bayesMean, 1) * 2.5 + model.priorSd * 5 + model.obsSd * 5 + 10;
     const logLo = Math.log(loBase), logHi = Math.log(hiBase);
-    const coarseN = 28;
-    const coarseU = new Float64Array(coarseN), coarseG = new Float64Array(coarseN);
-    let bestIdx = 0, bestG = -Infinity;
-    for (let i = 0; i < coarseN; i++) {
-      const u = logLo + (logHi - logLo) * i / (coarseN - 1);
-      coarseU[i] = u;
-      coarseG[i] = logPost(Math.exp(u)) + u;
-      if (coarseG[i] > bestG) { bestG = coarseG[i]; bestIdx = i; }
-    }
-    let firstIdx = bestIdx, lastIdx = bestIdx;
-    while (firstIdx > 0 && coarseG[firstIdx - 1] >= bestG - 18) firstIdx--;
-    while (lastIdx < coarseN - 1 && coarseG[lastIdx + 1] >= bestG - 18) lastIdx++;
-    firstIdx = Math.max(0, firstIdx - 1); lastIdx = Math.min(coarseN - 1, lastIdx + 1);
-    const fineLo = coarseU[firstIdx], fineHi = coarseU[lastIdx];
-    // An odd node count lets composite Simpson weights give fourth-order accuracy
-    // for mean, CDF and quantiles, including steep wide LOGNORMAL posteriors.
-    const fineN = 45;
-    const fineU = new Float64Array(fineN), thetas = new Float64Array(fineN), dens = new Float64Array(fineN);
-    let maxG = -Infinity;
-    for (let i = 0; i < fineN; i++) {
-      const u = fineLo + (fineHi - fineLo) * i / (fineN - 1);
-      fineU[i] = u;
-      thetas[i] = Math.exp(u);
-      dens[i] = logPost(thetas[i]) + u;
-      if (dens[i] > maxG) maxG = dens[i];
-    }
-    const weights = new Float64Array(fineN);
-    let weightSum = 0;
-    for (let i = 0; i < fineN; i++) {
-      const g = Number.isFinite(dens[i]) ? Math.exp(dens[i] - maxG) : 0;
-      dens[i] = g;
-      const s = (i === 0 || i === fineN - 1) ? 1 : (i % 2 === 1 ? 4 : 2);
-      weights[i] = g * s;
-      weightSum += weights[i];
-    }
+    const peak = findPropPosteriorPeak(model.logPost, {
+      priorMean: center, priorSd: model.priorSd, obsSd: model.obsSd, obsMean: model.obsMean, logLo, logHi
+    });
+    const grid = buildAdaptivePosteriorGrid(model.logPost, {
+      uPeak: peak.uPeak, maxG: peak.maxG, bracketWidth: peak.bracketWidth, logLo, logHi
+    });
     let result;
-    if (!(weightSum > 0) || !Number.isFinite(weightSum)) {
-      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd: obsSd, market: market || "", sport, distOverride: dist, rSpecific });
+    if (!(grid.weightSum > 0) || !Number.isFinite(grid.weightSum)) {
+      const analytic = computePropOverUnderProb({ line, projection: bayesMean, sd: model.obsSd, market: market || "", sport, distOverride: dist, rSpecific });
       result = {
-        postMean: bayesMean, ciLow: bayesMean - obsSd, ciHigh: bayesMean + obsSd,
-        mcmcOverProb: analytic.overProb,
+        postMean: bayesMean, ciLow: bayesMean - model.obsSd, ciHigh: bayesMean + model.obsSd,
+        posteriorOverProb: analytic.overProb,
         method: "GRID_QUADRATURE"
       };
     } else {
+      const predictiveOverProb = buildPropPredictiveOverProb({ dist, line, obsSd: model.obsSd, rSpecific });
       let postMean = 0, overSum = 0;
-      for (let i = 0; i < fineN; i++) {
-        const wi = weights[i] / weightSum;
-        if (!(wi > 0)) continue;
-        postMean += wi * thetas[i];
-        const p = predictiveOverProb(thetas[i]);
+      for (let i = 0; i < grid.nodeU.length; i++) {
+        const mass = grid.nodeMass[i];
+        if (!(mass > 0)) continue;
+        const wi = mass / grid.weightSum;
+        const th = Math.exp(grid.nodeU[i]);
+        postMean += wi * th;
+        const p = predictiveOverProb(th);
         if (Number.isFinite(p)) overSum += wi * clampProb(p);
       }
-      // Invert the Simpson CDF. Even node pairs [k, k+2] carry the exact Simpson
-      // mass (g_k + 4 g_{k+1} + g_{k+2}) / 3. Inside a pair, fit g(u) with the
-      // quadratic through the three nodes and solve its integral in u = log(theta).
-      const weightedQuantile = (q) => {
-        // Simpson pair masses below carry the 1/3 factor, so scale the target too.
-        const targetAll = q * weightSum / 3;
-        let cum = 0;
-        for (let k = 0; k < fineN - 1; k += 2) {
-          const g0 = dens[k], g1 = dens[k + 1], g2 = dens[k + 2];
-          const pair = (g0 + 4 * g1 + g2) / 3;
-          if (!(pair > 0)) continue;
-          if (cum + pair >= targetAll) {
-            const target = targetAll - cum;
-            const a = 0.5 * (g2 - 2 * g1 + g0), b = g1 - g0 - a;
-            let lo = 0, hi = 2;
-            for (let it = 0; it < 32; it++) {
-              const mid = 0.5 * (lo + hi);
-              const area = mid * (g0 + mid * (0.5 * b + mid * (a / 3)));
-              if (area < target) lo = mid; else hi = mid;
-            }
-            const t = 0.5 * (lo + hi);
-            return Math.exp(fineU[k] + (fineU[k + 2] - fineU[k]) * 0.5 * t);
-          }
-          cum += pair;
-        }
-        return thetas[fineN - 1];
-      };
       result = {
         postMean: Number(postMean.toFixed(6)),
-        ciLow: Number(weightedQuantile(0.05).toFixed(6)),
-        ciHigh: Number(weightedQuantile(0.95).toFixed(6)),
-        mcmcOverProb: clampProb(overSum),
+        ciLow: Number(posteriorGridQuantile(0.05, grid, model.logPost, peak.maxG).toFixed(6)),
+        ciHigh: Number(posteriorGridQuantile(0.95, grid, model.logPost, peak.maxG).toFixed(6)),
+        posteriorOverProb: clampProb(overSum),
         method: "GRID_QUADRATURE"
       };
     }
-    mcmcResultCache.set(cacheKey, Object.freeze({ ...result }));
+    posteriorResultCache.set(cacheKey, Object.freeze({ ...result }));
     return result;
   }
 
@@ -761,7 +888,7 @@
       };
     }
 
-    function clearCaches() { cdfMemoCache.clear(); mcmcResultCache.clear(); mcResultCache.clear(); }
+    function clearCaches() { cdfMemoCache.clear(); posteriorResultCache.clear(); mcResultCache.clear(); }
     return Object.freeze({
       selectPropDistribution,
       applyTeammateUsageRedistribution,
@@ -769,7 +896,7 @@
       evalExactDiscretePropLine,
       bayesianPropShrinkage,
       computeConjugatePropPosterior,
-      runMcmcPropPosterior,
+      runPropPosterior,
       runPropMonteCarlo,
       simulateCorrelatedPropsCopula,
       clearCaches

@@ -58,12 +58,14 @@ the dashboard already reads:
 - Quarter lines: `expectedValueAsianQuarterLine` prices basketball and football
   quarter spreads with half-win and half-loss settlement.
 - Props: Bayesian shrinkage, teammate usage redistribution after injuries
-  (applied once; role-specific QB effects are separate), Monte Carlo, MCMC,
-  Student-t copula for correlated legs, and asymmetric Kelly haircuts for stale
-  or illiquid quotes. Normal-Normal props use a closed-form conjugate posterior
-  (posterior and predictive SD); discrete and lognormal props keep the MCMC
-  sampler. `bayesianPropShrinkage` exposes the same posterior mean plus
-  `posteriorSd` and `predictiveSd`.
+  (applied once; role-specific QB effects are separate), Monte Carlo, adaptive
+  posterior-grid quadrature, Student-t copula for correlated legs, and asymmetric
+  Kelly haircuts for stale or illiquid quotes. Normal-Normal props use a
+  closed-form conjugate posterior (posterior and predictive SD); discrete and
+  lognormal props use a deterministic adaptive Simpson grid in log(theta) that
+  starts at the posterior mode and scales to the posterior width.
+  `bayesianPropShrinkage` exposes the same posterior mean plus `posteriorSd`
+  and `predictiveSd`.
 - De-vigging: `noVigMultiWay` fits a power-probability model with Newton-Raphson;
   `noVigTwoWay` uses the same method. Asymmetric odds keep the overround without
   the equal-margin shortcut.

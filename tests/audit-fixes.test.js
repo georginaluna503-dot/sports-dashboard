@@ -163,19 +163,19 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.ok(Math.abs(shrink.posteriorSd - Math.sqrt(1 / (1 + 4 / kappa))) < 1e-12);
     assert.ok(Math.abs(shrink.predictiveSd - Math.sqrt(1 / (1 + 4 / kappa) + kappa)) < 1e-12);
 
-    const mcmc = QE.runMcmcPropPosterior({
+    const posterior = QE.runPropPosterior({
       line: 20, bayesMean: 21, sd: 4, dist: "NORMAL", recentVals: [19, 22, 21, 20], sport: "basketball", seedKey: "conj-test"
     });
-    assert.equal(mcmc.method, "conjugate");
-    assert.equal("converged" in mcmc, false, "Conjugate path must not report a fake convergence flag");
-    assert.equal("rHat" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
-    assert.equal("ess" in mcmc, false, "Conjugate path must not report fake sampler diagnostics");
+    assert.equal(posterior.method, "conjugate");
+    assert.equal("converged" in posterior, false, "Conjugate path must not report a fake convergence flag");
+    assert.equal("rHat" in posterior, false, "Conjugate path must not report fake sampler diagnostics");
+    assert.equal("ess" in posterior, false, "Conjugate path must not report fake sampler diagnostics");
     const priorMean = Math.max(0.05, 21), priorSd = Math.max(0.5, 4 * 1.5);
     const obsSd = Math.max(0.35, 4), obsMean = (19 + 22 + 21 + 20) / 4;
     const expected = QE.computeConjugatePropPosterior(priorMean, priorSd, obsMean, obsSd * obsSd, 4);
     const expectedOver = QE.clampProb(1 - QE.normalCDF(20, expected.mean, expected.predictiveSd));
-    assert.ok(Math.abs(mcmc.postMean - expected.mean) < 1e-12);
-    assert.ok(Math.abs(mcmc.mcmcOverProb - expectedOver) < 1e-12);
+    assert.ok(Math.abs(posterior.postMean - expected.mean) < 1e-12);
+    assert.ok(Math.abs(posterior.posteriorOverProb - expectedOver) < 1e-12);
   });
 
   it("preserves a zero Kelly multiplier when hydrating cached settings", () => {

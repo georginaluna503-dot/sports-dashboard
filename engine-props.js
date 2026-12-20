@@ -68,7 +68,7 @@
     ratingStore,
     resolveGameTimeForProp,
     resolveGameTimestampForProp,
-    runMcmcPropPosterior,
+    runPropPosterior,
     runPropMonteCarlo,
     SHARP_BOOK_RANK,
     shinNoVig,
@@ -456,7 +456,7 @@
     const seedKey = `${p.player}|${p.market}|${row.line}|${p.sport}`;
     const exactPmfPricing = probRes.exactPmf === true;
     // A prop cannot signal without two-sided prices, and an OUT player is forced
-    // to PASS. Skip the expensive MC/MCMC ensemble when it cannot affect a decision.
+    // to PASS. Skip the expensive MC/posterior-grid ensemble when it cannot affect a decision.
     const hasOverOdds = hasValidPropPrice(p.overOdds);
     const hasUnderOdds = hasValidPropPrice(p.underOdds);
     const wagerTypes = String(p.allowedWagerTypes || "").toLowerCase();
@@ -465,18 +465,18 @@
     const canPriceProp = (hasOverOdds && overAllowed) || (hasUnderOdds && underAllowed);
     const skipEnsemble = row.isOut || !canPriceProp;
     const useMc = !exactPmfPricing && !skipEnsemble && (row.hasProfile || useFullSim);
-    const useMcmc = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
+    const usePosteriorGrid = !skipEnsemble && row.hasProfile && probRes.dist !== "POISSON_BINOMIAL";
     const mcPricingMethod = useMc ? "MONTE_CARLO" : (exactPmfPricing ? "EXACT_PMF" : "ANALYTIC");
-    let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd];
+    let mcOverProb = probRes.overProb, posteriorOverProb = probRes.overProb, posteriorCi = [row.projection - row.sd, row.projection + row.sd];
     if (useMc) {
       const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount), rSpecific: row.rSpecific });
       mcOverProb = mcRes.mcOverProb;
     }
-    if (useMcmc) {
+    if (usePosteriorGrid) {
       const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
-      const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "", rSpecific: row.rSpecific });
-      mcmcOverProb = mcmcRes.mcmcOverProb;
-      mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];
+      const posteriorRes = runPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "", rSpecific: row.rSpecific });
+      posteriorOverProb = posteriorRes.posteriorOverProb;
+      posteriorCi = [Number(posteriorRes.ciLow.toFixed(2)), Number(posteriorRes.ciHigh.toFixed(2))];
     }
     // The calibration temperature is fitted on computePropOverUnderProb output
     // (prop-calibration.js), so calibrate that analytic probability first.
@@ -485,13 +485,13 @@
     const bbWinNum = hasFiniteValue(p.bbWinProb) ? Number(p.bbWinProb) : NaN;
     const hasBbProb = p.source === "BetBetter" && Number.isFinite(bbWinNum) && bbWinNum > 0 && bbWinNum < 1;
     let rawEnsembleOver = row.hasProfile
-      ? blendLogitProbability(calibratedAnalyticOver, blendLogitProbability(mcOverProb, mcmcOverProb, 0.45), 0.50)
+      ? blendLogitProbability(calibratedAnalyticOver, blendLogitProbability(mcOverProb, posteriorOverProb, 0.45), 0.50)
       : blendLogitProbability(calibratedAnalyticOver, mcOverProb, 0.35);
     if (hasBbProb) {
       const bbOverP = p.bbSignal === "UNDER" ? clampProb(1 - bbWinNum) : clampProb(bbWinNum);
       rawEnsembleOver = row.hasProfile ? blendLogitProbability(rawEnsembleOver, bbOverP, 0.40) : bbOverP;
     }
-    return { probRes, mcOverProb, mcmcOverProb, mcmcCi, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
+    return { probRes, mcOverProb, posteriorOverProb, posteriorCi, calibratedAnalyticOver, hasBbProb, rawEnsembleOver, mcPricingMethod };
   }
 
   function resolvePropMarketProbability({ p, row, model, sharpAnchorMap }) {
@@ -566,7 +566,7 @@
     const injSdPenalty = row.isDoubtful ? 0.06 : (row.isQuestionable ? 0.03 : 0);
     const zProb = (row.projection - row.line) / Math.max(0.35, row.sd);
     const phiZ = Math.exp(-0.5 * zProb * zProb) / Math.sqrt(2 * Math.PI);
-    const postSd = clamp(((model.mcmcCi[1] - model.mcmcCi[0]) / (3.29 * Math.max(0.35, row.sd))) * phiZ, 0.01, 0.25) + injSdPenalty;
+    const postSd = clamp(((model.posteriorCi[1] - model.posteriorCi[0]) / (3.29 * Math.max(0.35, row.sd))) * phiZ, 0.01, 0.25) + injSdPenalty;
     // Parameter-risk Kelly: widen posterior SD from actual out-of-sample prop
     // sample size and calibration error when prop calibration is active.
     const propUnc = typeof getPropCalibrationUncertainty === "function" ? getPropCalibrationUncertainty(ratingStore, p.sport) : null;
@@ -622,7 +622,7 @@
       pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
-      mcOverProb: model.mcOverProb, mcmcOverProb: model.mcmcOverProb, mcmcCi: model.mcmcCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
+      mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
       nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
@@ -1097,7 +1097,7 @@
       const dist = typeof selectPropDistribution === "function"
         ? selectPropDistribution(p.market, "AUTO", Number(p.line), p.sport)
         : "NORMAL";
-      // Exact Poisson-Binomial pricing skips MC/MCMC entirely.
+      // Exact Poisson-Binomial pricing skips MC and the posterior grid entirely.
       if (dist === "POISSON_BINOMIAL") return 0;
       // Normal conjugate models still run MC trials but no posterior grid.
       if (dist === "NORMAL") return PROPS_WORKER_CONJUGATE_MODEL_EXTRA_COST;
