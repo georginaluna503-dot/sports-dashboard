@@ -48,7 +48,8 @@
     buildScoreLookupIndex, impliedProb, noVigTwoWay, buildTeamAndPropFeatureStore,
     evaluateAllProps, evaluateAllPropsAsync, evaluateAllMatchups, evaluateAllMatchupsProgressive,
     evaluateAllMatchupsAsync, isGameConcluded, isPropGameConcluded,
-    rebuildSpforgeAgg, runEspnCalibration, seedRatingsFromGames, getEngineVersion
+    rebuildSpforgeAgg, runEspnCalibration, seedRatingsFromGames, getEngineVersion,
+    stripEspnLeaderSamplesFromPlayerStats
   } = QE;
 
   const {
@@ -151,6 +152,7 @@
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
     cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
+    stripEspnLeaderSamplesFromPlayerStats,
     renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state
   }));
 

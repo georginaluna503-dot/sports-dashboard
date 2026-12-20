@@ -279,6 +279,8 @@
   }
 
   function recordPlayerStatSample({ player, team = "", sport = "other", league = "", marketKey, value, source = "ESPN API", isSeasonAvg = false, isPrevSeason = false, gamesPlayed = null, espnAthleteId = null, espnResolved = false, sampleKey = "" }) {
+    // Scoreboard leaders are season totals. They must never enter per-game profiles.
+    if (String(source || "") === "ESPN Leader" || /^ldr\|/.test(String(sampleKey || ""))) return;
     const pk = canonicalPlayerKey(player), mk = normalizePlayerStatKey(marketKey, sport), val = Number(value);
     if (!pk || !mk || !Number.isFinite(val) || val < 0) return;
     if (!ratingStore.playerStats.has(pk)) {
@@ -369,6 +371,63 @@
       sigA: ratingStore.propTeamSignals.get(aKey)?.ratio || 1.0,
       sigH: ratingStore.propTeamSignals.get(hKey)?.ratio || 1.0
     };
+  }
+  /**
+   * Remove old ESPN Leader season totals from cached player profiles. Older
+   * IndexedDB caches recorded cumulative season leaders as game samples, which
+   * inflated counting-stat projections (especially NHL goal milestones).
+   */
+  function stripLeaderSamplesFromPlayerStats() {
+    let cleanedProfiles = 0;
+    for (const entry of ratingStore.playerStats.values()) {
+      if (!entry || !entry.stats || typeof entry.stats !== "object") continue;
+      let touched = false;
+      for (const key of Object.keys(entry.stats)) {
+        const st = entry.stats[key];
+        if (!st || typeof st !== "object") continue;
+        const seen = Array.isArray(st.seenKeys) ? st.seenKeys.map(String) : [];
+        const hasLeaderSeen = seen.some(k => k.startsWith("ldr|"));
+        const hasLeaderKeyed = Boolean(st.keyedVals && Object.prototype.hasOwnProperty.call(st.keyedVals, "ldr"));
+        if (!hasLeaderSeen && !hasLeaderKeyed && st.source !== "ESPN Leader") continue;
+        touched = true;
+        const leaderVal = hasLeaderKeyed ? Number(st.keyedVals.ldr) : NaN;
+        const recent = (Array.isArray(st.recentVals) ? st.recentVals : [])
+          .map(Number)
+          .filter(v => Number.isFinite(v) && !(Number.isFinite(leaderVal) && v === leaderVal));
+        const keptKeys = Object.keys(st.keyedVals || {}).filter(k => k !== "ldr");
+        const stripped = { ...st };
+        if (!recent.length) { delete entry.stats[key]; continue; }
+        const n = recent.length;
+        const mean = recent.reduce((a, b) => a + b, 0) / n;
+        const variance = n >= 2 ? recent.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (n - 1) : 0;
+        stripped.recentVals = recent;
+        stripped.count = n;
+        stripped.sum = recent.reduce((a, b) => a + b, 0);
+        stripped.sumSq = recent.reduce((a, b) => a + b * b, 0);
+        stripped.avg = Number(mean.toFixed(2));
+        stripped.sd = Number(Math.sqrt(Math.max(0, variance)).toFixed(2));
+        stripped.seenKeys = seen.filter(k => !k.startsWith("ldr|")).slice(-80);
+        if (keptKeys.length) {
+          const kv = {};
+          for (const k of keptKeys) kv[k] = st.keyedVals[k];
+          stripped.keyedVals = kv;
+        } else {
+          delete stripped.keyedVals;
+        }
+        if (n >= 3 && mean > 0.05) {
+          const rMean = mean;
+          const rVar = recent.reduce((a, v) => a + (v - rMean) * (v - rMean), 0) / Math.max(1, n - 1);
+          const effVar = Math.max(rMean * 1.12, rVar);
+          stripped.rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
+        } else {
+          stripped.rSpecific = null;
+        }
+        stripped.source = keptKeys.length ? "ESPN Box" : (st.source === "ESPN Leader" ? "ESPN Box" : st.source);
+        entry.stats[key] = stripped;
+      }
+      if (touched) cleanedProfiles += 1;
+    }
+    return cleanedProfiles;
   }
   function buildTeamAndPropFeatureStore(games = state.scores, props = state.props, standings = state.standings) {
     bumpEngineVersion();
@@ -602,6 +661,7 @@
       normalizePlayerStatKey,
       parseStatNumericValue,
       recordPlayerStatSample,
+      stripLeaderSamplesFromPlayerStats,
       getPlayerStatProfile,
       getPropSignalForMatchup,
       buildTeamAndPropFeatureStore,

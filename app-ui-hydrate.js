@@ -40,6 +40,7 @@
       ratingStore,
       rebuildSpforgeAgg,
       rebuildTeamInjuriesFromStore,
+      stripEspnLeaderSamplesFromPlayerStats,
       recoverLedgerWal,
       cacheStore,
       feedsStore,
@@ -141,6 +142,10 @@
           if (Array.isArray(idbData.playerStats)) {
             ratingStore.playerStats.clear();
             for (const kv of idbData.playerStats) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.playerStats.set(kv[0], kv[1]);
+            if (typeof stripEspnLeaderSamplesFromPlayerStats === "function") {
+              const cleanedProfiles = stripEspnLeaderSamplesFromPlayerStats();
+              if (cleanedProfiles > 0) logTerminal("CACHE", `Removed ESPN Leader season totals from ${cleanedProfiles} cached player profiles.`);
+            }
             rebuildSpforgeAgg();
           }
           if (Array.isArray(idbData.injuries)) {

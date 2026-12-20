@@ -142,8 +142,36 @@
     return clamp(1 + Math.min(0.12, totalImpact * elas), 0.88, 1.12);
   }
 
-  function preparePropEvaluationContext(rawProps) {
-    const useFullSim = rawProps.length <= 1500;
+  function computePropLineContext(lineProps) {
+    const propBookCounts = new Map();
+    for (const rp of lineProps) {
+      if (!rp || !rp.player || !Number.isFinite(Number(rp.line))) continue;
+      const bKey = propLineIdentity(rp, rp.line);
+      if (!propBookCounts.has(bKey)) propBookCounts.set(bKey, new Set());
+      propBookCounts.get(bKey).add(String(rp.sportsbook || rp.source || "Unknown"));
+    }
+    const sharpAnchorMap = new Map();
+    for (const p of lineProps) {
+      if (!p || !p.player || !Number.isFinite(Number(p.line))) continue;
+      const bKey = String(p.sportsbook || "").toLowerCase();
+      const rank = SHARP_BOOK_RANK[bKey] || 99;
+      if (rank >= 99) continue;
+      const hasO = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
+      const hasU = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
+      if (!hasO || !hasU) continue;
+      const k = propLineIdentity(p, p.line);
+      const cur = sharpAnchorMap.get(k);
+      if (!cur || rank < cur.rank) {
+        const [pwr] = noVigTwoWay(p.overOdds, p.underOdds);
+        const [shn] = shinNoVig([p.overOdds, p.underOdds]);
+        sharpAnchorMap.set(k, { rank, nvOver: 0.5 * (pwr + shn), book: p.sportsbook });
+      }
+    }
+    return { propBookCounts, sharpAnchorMap };
+  }
+
+  function preparePropEvaluationContext(rawProps, options = {}) {
+    const useFullSim = typeof options.fullSim === "boolean" ? options.fullSim : rawProps.length <= 1500;
     const scoreIdx = buildScoreLookupIndex(state.scores);
     const outByTeam = new Map();
     if (ratingStore.injuries.size > 0) {
@@ -161,29 +189,26 @@
         outByTeam.get(tk).push({ pk: injPk, impact, pos: injObj.position || pStat?.position || "", teamName: injObj.team || tk });
       }
     }
-    const propBookCounts = new Map();
-    for (const rp of rawProps) {
-      if (!rp || !rp.player || !Number.isFinite(Number(rp.line))) continue;
-      const bKey = propLineIdentity(rp, rp.line);
-      if (!propBookCounts.has(bKey)) propBookCounts.set(bKey, new Set());
-      propBookCounts.get(bKey).add(String(rp.sportsbook || rp.source || "Unknown"));
-    }
-    const sharpAnchorMap = new Map();
-    for (const p of rawProps) {
-      if (!p || !p.player || !Number.isFinite(Number(p.line))) continue;
-      const bKey = String(p.sportsbook || "").toLowerCase();
-      const rank = SHARP_BOOK_RANK[bKey] || 99;
-      if (rank >= 99) continue;
-      const hasO = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
-      const hasU = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
-      if (!hasO || !hasU) continue;
-      const k = propLineIdentity(p, p.line);
-      const cur = sharpAnchorMap.get(k);
-      if (!cur || rank < cur.rank) {
-        const [pwr] = noVigTwoWay(p.overOdds, p.underOdds);
-        const [shn] = shinNoVig([p.overOdds, p.underOdds]);
-        sharpAnchorMap.set(k, { rank, nvOver: 0.5 * (pwr + shn), book: p.sportsbook });
+    let propBookCounts, sharpAnchorMap;
+    if (Array.isArray(options.propBookCounts) && Array.isArray(options.sharpAnchors)) {
+      // Worker chunks receive the full-slate line context from the client so a
+      // split game keeps the same book count and sharp anchor as local.
+      propBookCounts = new Map();
+      for (const entry of options.propBookCounts) {
+        if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
+        propBookCounts.set(entry[0], Math.max(1, Math.floor(Number(entry[1]) || 1)));
       }
+      sharpAnchorMap = new Map();
+      for (const entry of options.sharpAnchors) {
+        if (!Array.isArray(entry) || typeof entry[0] !== "string" || !entry[1] || typeof entry[1] !== "object") continue;
+        sharpAnchorMap.set(entry[0], {
+          rank: Number.isFinite(Number(entry[1].rank)) ? Number(entry[1].rank) : 99,
+          nvOver: Number(entry[1].nvOver),
+          book: String(entry[1].book || "")
+        });
+      }
+    } else {
+      ({ propBookCounts, sharpAnchorMap } = computePropLineContext(rawProps));
     }
     const teammateInjuries = [];
     if (ratingStore.injuries.size > 0) {
@@ -279,7 +304,8 @@
     const isDoubtful = injNorm ? injNorm.tier === "DOUBTFUL" : injCode === "doubtful";
     const isQuestionable = injNorm ? injNorm.tier === "QUESTIONABLE" : /^(questionable|game_time_decision|day_to_day)$/.test(injCode);
     const injMult = isOut ? 0.0 : (isDoubtful ? 0.93 : (isQuestionable ? 0.975 : 1.0));
-    const propBookCount = (env.propBookCounts.get(propLineIdentity(p, line))?.size) || 1;
+    const bookEntry = env.propBookCounts.get(propLineIdentity(p, line));
+    const propBookCount = bookEntry instanceof Set ? bookEntry.size : Math.max(1, Number(bookEntry) || 1);
     let oddsTs = Number(p.quoteTs || p.oddsUpdatedAt || p.sourceQuoteAt || 0) || 0;
     if (oddsTs > 0 && oddsTs < 1e12) oddsTs *= 1000;
     const quoteAgeExactMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
@@ -326,7 +352,7 @@
     const contextMult = isOut ? 1.0 : clamp(oppDefMult * paceMult * homeMult * starterMult * injMult * usageShock * blowoutMult * sitPropMult, 0.75, 1.25);
 
     if (hasProfile) {
-      const bayes = bayesianPropShrinkage({ line, profile, sport: p.sport, market: p.market });
+      const bayes = bayesianPropShrinkage({ line, profile, sport: p.sport, market: p.market, lineDisplay: p.lineDisplay, allowedWagerTypes: p.allowedWagerTypes });
       const rawBayes = bayes.bayesMean * contextMult;
       const bbProjNum = hasFiniteValue(p.bbProjection) ? Number(p.bbProjection) : NaN;
       projection = Number((Number.isFinite(bbProjNum) && bbProjNum > 0 ? (0.70 * rawBayes + 0.30 * bbProjNum) : rawBayes).toFixed(2));
@@ -782,7 +808,7 @@
     if (!list.length) return [];
     const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
     const now = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
-    const env = preparePropEvaluationContext(list);
+    const env = preparePropEvaluationContext(list, options);
     env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
     const evaluated = new Array(list.length);
     let sliceStart = now();
@@ -796,8 +822,8 @@
     }
     if (list.length > 250) await _MATH.yieldToMain();
     if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
-    await attachSameGameCopula(evaluated, options);
-    await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
+    if (options.skipCopula !== true) await attachSameGameCopula(evaluated, options);
+    if (options.skipPortfolio !== true) await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
     return evaluated;
   }
 
@@ -816,49 +842,207 @@
     return base ? `${base}/v1/props/evaluate` : "";
   }
 
-  function serializeEngineSnapshot(snapshot) {
-    if (!snapshot || typeof snapshot !== "object") return null;
-    const entries = (m) => (m instanceof Map ? Array.from(m.entries()) : Array.isArray(m) ? m : []);
-    return {
-      ...snapshot,
-      elo: entries(snapshot.elo),
-      glicko2: entries(snapshot.glicko2),
-      processedGames: snapshot.processedGames instanceof Set ? Array.from(snapshot.processedGames) : Array.isArray(snapshot.processedGames) ? snapshot.processedGames : [],
-      teamStats: entries(snapshot.teamStats),
-      propTeamSignals: entries(snapshot.propTeamSignals),
-      playerStats: entries(snapshot.playerStats),
-      spforgeAgg: entries(snapshot.spforgeAgg),
-      betBetterSrs: entries(snapshot.betBetterSrs),
-      standingsMap: entries(snapshot.standingsMap),
-      injuries: entries(snapshot.injuries),
-      teamInjuries: entries(snapshot.teamInjuries),
-      lineups: entries(snapshot.lineups),
-      teamEfficiency: entries(snapshot.teamEfficiency),
-      espnPredictor: entries(snapshot.espnPredictor)
-    };
+  const PROPS_WORKER_MAX_BODY_BYTES = 4 * 1024 * 1024;
+  const PROPS_WORKER_MAX_PROPS_PER_CALL = 4000;
+  // Workers Free gives each invocation about 10 ms of CPU. Model-bearing props
+  // run MCMC and cost about 12x a missing-profile prop, so chunks are capped by
+  // estimated CPU cost as well as count and bytes.
+  const PROPS_WORKER_MODEL_COST = 12;
+  const PROPS_WORKER_MAX_COST_PER_CALL = 300;
+  const PROPS_WORKER_SNAPSHOT_RESERVE_BYTES = 1536 * 1024;
+  const PROPS_WORKER_PROP_FIELDS = Object.freeze([
+    "id", "player", "team", "sport", "league", "market", "line", "lineDisplay",
+    "overOdds", "underOdds", "allowedWagerTypes", "oddsType", "sportsbook", "source",
+    "quoteTs", "oddsUpdatedAt", "sourceQuoteAt", "importedBb", "importedPp", "hasBookOdds",
+    "bbProjection", "bbHitRate", "bbSignal", "bbWinProb", "bbFairOdds", "bbConfidence", "bbVerdict",
+    "gameId", "matchup", "game", "date", "dateIso", "startTimestamp", "gameDateTime"
+  ]);
+  const PROPS_WORKER_COMBO_DEPS = Object.freeze({
+    pra: ["points", "rebounds", "assists"],
+    pts_rebs: ["points", "rebounds"],
+    pts_asts: ["points", "assists"],
+    rebs_asts: ["rebounds", "assists"],
+    blks_stls: ["blocks", "steals"],
+    goal_assist: ["goals", "assists"],
+    rush_rec_yards: ["rushing_yards", "receiving_yards"]
+  });
+  const PROPS_WORKER_COMPOSITE_STATS = Object.freeze({
+    basketball: ["points", "rebounds", "assists", "steals", "blocks", "threes", "turnovers"],
+    football: ["passing_yards", "passing_tds", "rushing_yards", "receiving_yards", "receptions", "points"],
+    hockey: ["goals", "assists", "shots_on_goal", "saves", "points"],
+    baseball: ["hits", "home_runs", "total_bases", "strikeouts", "points"],
+    soccer: ["goals", "assists", "shots_on_target", "saves", "points"],
+    tennis: ["aces", "winners", "break_points", "first_serve_pct", "double_faults", "points"],
+    mma: ["significant_strikes", "landed_punches", "takedowns", "knockdowns", "control_time", "points"],
+    boxing: ["significant_strikes", "landed_punches", "takedowns", "knockdowns", "control_time", "points"],
+    golf: ["birdies", "eagles", "strokes_gained", "gir_pct", "driving_distance"],
+    racing: ["avg_finish", "laps_led", "fastest_laps", "positions_gained"],
+    esports: ["kills", "assists", "cs_per_min", "acs", "deaths", "points"]
+  });
+  const workerBodyBytes = (text) => (typeof TextEncoder === "function" ? new TextEncoder().encode(text).byteLength : text.length);
+  function propWorkerValid(p) {
+    return Boolean(p && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
   }
-
-  function buildPropsWorkerPayload(propsRaw, bbRaw, options) {
+  function slimPropForWorker(p) {
+    const out = {};
+    for (const field of PROPS_WORKER_PROP_FIELDS) if (p[field] !== undefined) out[field] = p[field];
+    return out;
+  }
+  function workerValidEntries(rawProps) {
+    const out = [];
+    for (let idx = 0; idx < (Array.isArray(rawProps) ? rawProps.length : 0); idx++) {
+      const p = rawProps[idx];
+      if (propWorkerValid(p)) out.push({ idx, p });
+    }
+    return out;
+  }
+  function buildSlimWorkerLeagueStats(rawLeagueStats, rawProps) {
+    const src = rawLeagueStats && typeof rawLeagueStats === "object" ? rawLeagueStats : {};
+    const keys = Object.keys(src);
+    const wanted = new Set();
+    for (const p of rawProps) {
+      if (!p) continue;
+      const sc = String(p.sport || "other").toLowerCase();
+      const exact = `${sc}:${String(p.league || "").toLowerCase()}`;
+      if (Object.prototype.hasOwnProperty.call(src, exact)) wanted.add(exact);
+      else {
+        const first = keys.find(k => k.startsWith(`${sc}:`));
+        if (first) wanted.add(first);
+      }
+    }
+    const out = {};
+    for (const k of wanted) {
+      const candidate = src[k];
+      const cats = Array.isArray(candidate?.categories) ? candidate.categories : [];
+      out[k] = {
+        categories: cats.map(cat => ({
+          name: cat?.name,
+          displayName: cat?.displayName,
+          leaders: (Array.isArray(cat?.leaders) ? cat.leaders : []).slice(0, 8).map(ld => ({ value: ld?.value }))
+        }))
+      };
+    }
+    return out;
+  }
+  function buildPropsWorkerBase(propsRaw, bbRaw, options) {
     const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
     const settings = state.settings && typeof state.settings === "object" ? state.settings : {};
     const ds = state.dataSettings && typeof state.dataSettings === "object" ? state.dataSettings : {};
+    const allProps = [...(Array.isArray(propsRaw) ? propsRaw : []), ...(Array.isArray(bbRaw) ? bbRaw : [])];
+    const neededStats = new Map();
+    for (const p of allProps) {
+      if (!p || !p.player) continue;
+      const pk = canonicalPlayerKey(p.player);
+      if (!pk) continue;
+      if (!neededStats.has(pk)) neededStats.set(pk, new Set());
+      const mk = normalizePlayerStatKey(p.market, p.sport);
+      if (!mk) continue;
+      neededStats.get(pk).add(mk);
+      for (const dep of (PROPS_WORKER_COMBO_DEPS[mk] || [])) neededStats.get(pk).add(dep);
+    }
+    const propPlayerKeys = new Set(neededStats.keys());
+    const teams = new Set(), sports = new Set();
+    const addTeam = (name, sport) => {
+      const tk = canonicalTeamKey(name || "");
+      if (tk) teams.add(tk);
+      const sc = String(sport || "").toLowerCase();
+      if (sc) sports.add(sc);
+    };
+    const scoreIdx = buildScoreLookupIndex(Array.isArray(state.scores) ? state.scores : []);
+    const matchedGames = new Map();
+    for (const p of allProps) {
+      if (!p) continue;
+      addTeam(p.team, p.sport);
+      const matched = findGameInIndex(scoreIdx, p.gameId, p.sport, p.matchup, canonicalTeamKey(p.team || ""));
+      if (!matched) continue;
+      matchedGames.set(String(matched.id || matched.espnEventId || `${matched.away || ""}@${matched.home || ""}`), matched);
+      addTeam(matched.homeFull || matched.home, matched.sport || p.sport);
+      addTeam(matched.awayFull || matched.away, matched.sport || p.sport);
+    }
+    const injuryMap = ratingStore.injuries instanceof Map ? ratingStore.injuries : new Map();
+    const relevantInjuries = [];
+    const injuredPks = new Set();
+    for (const [k, inj] of injuryMap.entries()) {
+      const pk = String(k).split("|").pop();
+      const injPk = inj && inj.player ? canonicalPlayerKey(inj.player) : "";
+      const tk = canonicalTeamKey((inj && inj.team) || "");
+      const keep = propPlayerKeys.has(pk) || (injPk && propPlayerKeys.has(injPk)) || (tk && teams.has(tk));
+      if (!keep) continue;
+      relevantInjuries.push([k, inj]);
+      if (pk) injuredPks.add(pk);
+      if (injPk) injuredPks.add(injPk);
+    }
+    const psMap = ratingStore.playerStats instanceof Map ? ratingStore.playerStats : new Map();
+    for (const [k, entry] of psMap.entries()) {
+      const pk = String(k).split("|").pop();
+      if (!entry) continue;
+      if (neededStats.has(pk) || injuredPks.has(pk)) {
+        if (!neededStats.has(pk)) neededStats.set(pk, new Set());
+        const wanted = neededStats.get(pk);
+        if (injuredPks.has(pk)) {
+          for (const comp of (PROPS_WORKER_COMPOSITE_STATS[String(entry.sport || "").toLowerCase()] || [])) wanted.add(comp);
+        }
+        if (neededStats.has(pk) && !injuredPks.has(pk)) addTeam(entry.team, entry.sport);
+      }
+    }
+    const playerStats = [];
+    for (const [k, entry] of psMap.entries()) {
+      const pk = String(k).split("|").pop();
+      const wanted = neededStats.get(pk);
+      if (!wanted || !entry) continue;
+      const stats = {};
+      for (const [sk, sv] of Object.entries(entry.stats || {})) {
+        if (!wanted.has(sk) || !sv) continue;
+        stats[sk] = {
+          avg: sv.avg, sd: sv.sd, count: sv.count,
+          curSeasonAvg: sv.curSeasonAvg, lastSeasonAvg: sv.lastSeasonAvg,
+          rSpecific: sv.rSpecific, recentVals: sv.recentVals,
+          keyedVals: sv.keyedVals, source: sv.source
+        };
+      }
+      if (!Object.keys(stats).length) continue;
+      playerStats.push([k, {
+        player: entry.player, team: entry.team, sport: entry.sport, league: entry.league,
+        espnAthleteId: entry.espnAthleteId, espnResolved: Boolean(entry.espnResolved),
+        gamesPlayed: entry.gamesPlayed, stats
+      }]);
+    }
+    const entriesOf = (m) => (m instanceof Map ? Array.from(m.entries()) : Array.isArray(m) ? m : []);
+    const keepTeam = ([k]) => {
+      const suffix = String(k).split("|").pop();
+      return teams.has(suffix);
+    };
+    const keepPlayer = ([k]) => propPlayerKeys.has(String(k).split("|").pop());
+    const slimStandings = (Array.isArray(state.standings) ? state.standings : [])
+      .filter(r => r && sports.has(String(r.sport || "").toLowerCase()))
+      .map(r => ({ sport: r.sport, league: r.league, games: r.games, wins: r.wins, losses: r.losses, ties: r.ties, pf: r.pf }));
     return {
-      props: propsRaw,
-      betBetterProps: bbRaw,
       options: {
         copulaTrials: num(options.copulaTrials ?? ds.copulaTrials, undefined),
         maxCopulaGroups: num(options.maxCopulaGroups, undefined),
         sliceBudgetMs: num(options.sliceBudgetMs, 25)
       },
-      engineState: typeof snapshotEngineState === "function" ? serializeEngineSnapshot(snapshotEngineState()) : null,
+      engineState: {
+        calibration: ratingStore.calibration,
+        dcParams: ratingStore.dcParams,
+        teamStats: entriesOf(ratingStore.teamStats).filter(keepTeam),
+        propTeamSignals: entriesOf(ratingStore.propTeamSignals).filter(keepTeam),
+        playerStats,
+        standingsMap: entriesOf(ratingStore.standingsMap).filter(keepTeam),
+        injuries: relevantInjuries,
+        teamInjuries: entriesOf(ratingStore.teamInjuries).filter(keepTeam),
+        lineups: entriesOf(ratingStore.lineups).filter(keepPlayer),
+        teamEfficiency: entriesOf(ratingStore.teamEfficiency).filter(keepTeam),
+        situationalScales: ratingStore.situationalScales
+      },
       state: {
-        scores: Array.isArray(state.scores) ? state.scores : [],
-        standings: Array.isArray(state.standings) ? state.standings : [],
-        leagueStats: state.leagueStats && typeof state.leagueStats === "object" ? state.leagueStats : {},
-        teamHistory: state.teamHistory && typeof state.teamHistory === "object" ? state.teamHistory : {},
-        betBetterPredictions: Array.isArray(state.betBetterPredictions) ? state.betBetterPredictions : [],
-        betBetterRankings: Array.isArray(state.betBetterRankings) ? state.betBetterRankings : [],
-        pregameSnapshots: state.pregameSnapshots && typeof state.pregameSnapshots === "object" ? state.pregameSnapshots : {},
+        scores: Array.from(matchedGames.values()),
+        standings: slimStandings,
+        leagueStats: buildSlimWorkerLeagueStats(state.leagueStats, allProps),
+        teamHistory: {},
+        betBetterPredictions: [],
+        betBetterRankings: [],
+        pregameSnapshots: {},
         betLedger: Array.isArray(state.betLedger) ? state.betLedger : [],
         filters: { sportsbook: (state.filters && state.filters.sportsbook) || "PRIMARY" },
         settings: { bbWeight: num(settings.bbWeight, 0.25), kellyMult: num(settings.kellyMult, 0.25), minEdge: num(settings.minEdge, 2) },
@@ -872,46 +1056,269 @@
       }
     };
   }
-
+  function workerPropNeedsModel(p) {
+    if (p && p.missingModelData === false) return true;
+    try {
+      if (typeof getPlayerStatProfile === "function") {
+        const prof = getPlayerStatProfile(p && p.player, p && p.market, p && p.sport);
+        if (prof && Number(prof.count) >= 2) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  function buildPropsWorkerPlan(propsRaw, bbRaw) {
+    const propBudget = PROPS_WORKER_MAX_BODY_BYTES - PROPS_WORKER_SNAPSHOT_RESERVE_BYTES;
+    const propsEntries = workerValidEntries(propsRaw).map(e => {
+      const p = slimPropForWorker(e.p);
+      const model = workerPropNeedsModel(e.p);
+      return {
+        idx: e.idx, p, bytes: JSON.stringify(p).length + 1,
+        cost: model ? PROPS_WORKER_MODEL_COST : 1,
+        group: propGameIdentity(e.p) || `p|${e.idx}`
+      };
+    });
+    const bbEntries = workerValidEntries(bbRaw).map(e => {
+      const p = slimPropForWorker(e.p);
+      const model = workerPropNeedsModel(e.p);
+      return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: model ? PROPS_WORKER_MODEL_COST : 1 };
+    });
+    const groups = new Map(), groupOrder = [];
+    for (const e of propsEntries) {
+      if (!groups.has(e.group)) { groups.set(e.group, []); groupOrder.push(e.group); }
+      groups.get(e.group).push(e);
+    }
+    const plan = [];
+    let cur = [], curCount = 0, curCost = 0, curBytes = 0;
+    const flush = () => {
+      if (!cur.length) return;
+      plan.push({ props: cur, bb: [] });
+      cur = []; curCount = 0; curCost = 0; curBytes = 0;
+    };
+    const tryPush = (e) => {
+      if (cur.length && (curCount + 1 > PROPS_WORKER_MAX_PROPS_PER_CALL || curCost + e.cost > PROPS_WORKER_MAX_COST_PER_CALL || curBytes + e.bytes > propBudget)) flush();
+      cur.push(e); curCount += 1; curCost += e.cost; curBytes += e.bytes;
+    };
+    // Flatten in game order, but split at prop boundaries. The client passes
+    // full-slate line context and recomputes the global same-game copula later,
+    // so leftover capacity is used instead of flushed into extra requests.
+    for (const g of groupOrder) {
+      for (const e of groups.get(g)) {
+        if (e.bytes > propBudget) return null;
+        tryPush(e);
+      }
+    }
+    flush();
+    if (bbEntries.length) {
+      const bbCount = bbEntries.length;
+      const bbCost = bbEntries.reduce((s, e) => s + e.cost, 0);
+      const bbBytes = bbEntries.reduce((s, e) => s + e.bytes, 0);
+      if (bbCount > PROPS_WORKER_MAX_PROPS_PER_CALL || bbCost > PROPS_WORKER_MAX_COST_PER_CALL || bbBytes > propBudget) return null;
+      let target = null;
+      for (const chunk of plan) {
+        const cCount = chunk.props.length + chunk.bb.length;
+        const cCost = chunk.props.reduce((s, e) => s + e.cost, 0) + chunk.bb.reduce((s, e) => s + e.cost, 0);
+        const cBytes = chunk.props.reduce((s, e) => s + e.bytes, 0) + chunk.bb.reduce((s, e) => s + e.bytes, 0);
+        if (cCount + bbCount <= PROPS_WORKER_MAX_PROPS_PER_CALL && cCost + bbCost <= PROPS_WORKER_MAX_COST_PER_CALL && cBytes + bbBytes <= propBudget) {
+          target = chunk;
+          break;
+        }
+      }
+      if (target) {
+        target.bb.push(...bbEntries);
+      } else {
+        let curBb = [], curBbCost = 0, curBbBytes = 0;
+        const flushBb = () => {
+          if (!curBb.length) return;
+          plan.push({ props: [], bb: curBb });
+          curBb = []; curBbCost = 0; curBbBytes = 0;
+        };
+        for (const e of bbEntries) {
+          if (e.bytes > propBudget) return null;
+          if (curBb.length && (curBb.length >= PROPS_WORKER_MAX_PROPS_PER_CALL || curBbCost + e.cost > PROPS_WORKER_MAX_COST_PER_CALL || curBbBytes + e.bytes > propBudget)) flushBb();
+          curBb.push(e); curBbCost += e.cost; curBbBytes += e.bytes;
+        }
+        flushBb();
+      }
+    }
+    if (!plan.length) plan.push({ props: [], bb: [] });
+    return { plan };
+  }
   async function evaluatePropsViaCloudWorker(propsRaw, bbRaw, options) {
     const endpoint = resolvePropsWorkerEndpoint();
     const fetchImpl = typeof fetch === "function" ? fetch : null;
     if (!endpoint || !fetchImpl) return null;
     if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return null;
-    let body;
-    try { body = JSON.stringify(buildPropsWorkerPayload(propsRaw, bbRaw, options)); }
-    catch (err) { logProps(`Props worker payload failed; using local fallback: ${err?.message || err}`, "warn"); return null; }
-    const bodyBytes = typeof TextEncoder === "function" ? new TextEncoder().encode(body).byteLength : body.length;
-    const maxBodyBytes = 4 * 1024 * 1024;
-    if (bodyBytes > maxBodyBytes) {
-      logProps(`Props worker payload too large (${bodyBytes} bytes); using local fallback`, "warn");
+    const prepared = buildPropsWorkerPlan(propsRaw, bbRaw);
+    if (!prepared) {
+      logProps("Props worker payload too large even after snapshot trimming; using local fallback", "warn");
       return null;
     }
-    const timeoutMs = 12000;
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs) : null;
+    const { plan } = prepared;
+    const validPropsCount = plan.reduce((s, c) => s + c.props.length, 0);
+    const validBbCount = plan.reduce((s, c) => s + c.bb.length, 0);
+    const fullSimProps = typeof options.fullSim === "boolean" ? options.fullSim : validPropsCount <= 1500;
+    const fullSimBb = typeof options.fullSim === "boolean" ? options.fullSim : validBbCount <= 1500;
+    const propsLineContext = computePropLineContext(Array.isArray(propsRaw) ? propsRaw : []);
+    const bbLineContext = computePropLineContext(Array.isArray(bbRaw) ? bbRaw : []);
+    const pickLineContext = (lineContext, rawList, entries) => {
+      const bookCounts = [], sharpAnchors = [];
+      if (!entries.length) return { bookCounts, sharpAnchors };
+      const keys = new Set();
+      for (const e of entries) { const p = rawList[e.idx]; if (p) keys.add(propLineIdentity(p, p.line)); }
+      for (const k of keys) {
+        const bc = lineContext.propBookCounts.get(k);
+        if (bc instanceof Set) bookCounts.push([k, bc.size]);
+        const sa = lineContext.sharpAnchorMap.get(k);
+        if (sa) sharpAnchors.push([k, sa]);
+      }
+      return { bookCounts, sharpAnchors };
+    };
+    const sleep = (ms) => new Promise(resolve => {
+      if (typeof setTimeout === "function") setTimeout(resolve, Math.max(0, ms)); else resolve();
+    });
+    const timeoutMs = 15000;
+    let requestCount = 0;
+    /** @type {any} */ let firstFailure = null;
     try {
-      const res = await fetchImpl(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body,
-        signal: controller ? controller.signal : undefined
-      });
-      if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "error"}`);
-      const data = await res.json();
-      if (!data || data.schema !== "sports-props-eval-v1") throw new Error("invalid schema");
-      const expectedProps = filterValidProps(propsRaw).length;
-      const expectedBb = filterValidProps(bbRaw).length;
-      if (!Array.isArray(data.props) || !Array.isArray(data.betBetterProps)) throw new Error("missing prop arrays");
-      if (data.props.length !== expectedProps || data.betBetterProps.length !== expectedBb) throw new Error("prop count mismatch");
-      logProps(`Props evaluated in Cloudflare Worker (${data.props.length + data.betBetterProps.length} props)`, "info");
-      return data;
+      const responses = [];
+      const sendChunk = async (chunk) => {
+        const chunkPropsRaw = chunk.props.map(e => propsRaw[e.idx]);
+        const chunkBbRaw = chunk.bb.map(e => bbRaw[e.idx]);
+        const base = buildPropsWorkerBase(chunkPropsRaw, chunkBbRaw, options);
+        const chunkContext = pickLineContext(propsLineContext, propsRaw, chunk.props);
+        const chunkBbContext = pickLineContext(bbLineContext, bbRaw, chunk.bb);
+        const payload = {
+          ...base,
+          options: {
+            ...base.options,
+            fullSim: fullSimProps && fullSimBb, fullSimProps, fullSimBb,
+            skipPortfolio: true, skipCopula: true,
+            propBookCounts: chunkContext.bookCounts, sharpAnchors: chunkContext.sharpAnchors,
+            bbPropBookCounts: chunkBbContext.bookCounts, bbSharpAnchors: chunkBbContext.sharpAnchors
+          },
+          props: chunk.props.map(e => e.p),
+          betBetterProps: chunk.bb.map(e => e.p)
+        };
+        const body = JSON.stringify(payload);
+        if (workerBodyBytes(body) > PROPS_WORKER_MAX_BODY_BYTES) throw new Error(`payload too large (${workerBodyBytes(body)} bytes)`);
+        requestCount += 1;
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs) : null;
+        try {
+          const res = await fetchImpl(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body,
+            signal: controller ? controller.signal : undefined
+          });
+          if (!res || !res.ok) {
+            let detail = "";
+            try {
+              const txt = await res.text();
+              const match = txt && txt.match(/"error"\s*:\s*"([^"]+)"/);
+              if (match) detail = ` (${match[1]})`;
+            } catch (_) {}
+            const retryAfterRaw = res && res.headers && typeof res.headers.get === "function" ? res.headers.get("retry-after") : null;
+            const err = /** @type {any} */ (new Error(`HTTP ${res ? res.status : "error"}${detail}`));
+            err.status = res ? res.status : 0;
+            err.retryAfterSec = Number(retryAfterRaw);
+            throw err;
+          }
+          const data = await res.json();
+          if (!data || data.schema !== "sports-props-eval-v1") throw new Error("invalid schema");
+          if (!Array.isArray(data.props) || !Array.isArray(data.betBetterProps)) throw new Error("missing prop arrays");
+          if (data.props.length !== chunk.props.length || data.betBetterProps.length !== chunk.bb.length) throw new Error("prop count mismatch");
+          responses.push({ data, chunk });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+      const recordFailure = (err, chunk) => {
+        if (firstFailure) return;
+        firstFailure = {
+          msg: err?.message || String(err),
+          n: chunk.props.length + chunk.bb.length,
+          model: chunk.props.filter(e => e.cost > 1).length + chunk.bb.filter(e => e.cost > 1).length
+        };
+      };
+      const busyDelayMs = (err) => {
+        const sec = Number(err?.retryAfterSec);
+        if (Number.isFinite(sec) && sec >= 0) return Math.min(6000, Math.max(0, Math.round(sec * 1000)));
+        return 1500;
+      };
+      // Workers Free kills a request that uses too much CPU. Retry busy slots
+      // after retry-after, retry tiny chunks, and split larger failed chunks so
+      // one transient failure never forces a local fallback.
+      const runChunk = async (chunk, depth = 0) => {
+        let busyRetries = 0, transientRetries = 0;
+        for (;;) {
+          try {
+            await sendChunk(chunk);
+            return;
+          } catch (err) {
+            recordFailure(err, chunk);
+            const status = Number(err && err.status) || 0;
+            if (status === 429) {
+              if (busyRetries < 2) {
+                busyRetries += 1;
+                await sleep(busyDelayMs(err));
+                continue;
+              }
+              throw err;
+            }
+            if (status >= 400 && status < 500 && status !== 413) throw err;
+            const total = chunk.props.length + chunk.bb.length;
+            if (total <= 1) {
+              if (transientRetries < 2) {
+                transientRetries += 1;
+                await sleep(transientRetries === 1 ? 750 : 2500);
+                continue;
+              }
+              throw err;
+            }
+            if (depth >= 10) throw err;
+            if (chunk.props.length > 1) {
+              const mid = Math.ceil(chunk.props.length / 2);
+              await runChunk({ props: chunk.props.slice(0, mid), bb: chunk.bb }, depth + 1);
+              await runChunk({ props: chunk.props.slice(mid), bb: [] }, depth + 1);
+              return;
+            }
+            if (chunk.bb.length > 1) {
+              const mid = Math.ceil(chunk.bb.length / 2);
+              await runChunk({ props: chunk.props, bb: chunk.bb.slice(0, mid) }, depth + 1);
+              await runChunk({ props: [], bb: chunk.bb.slice(mid) }, depth + 1);
+              return;
+            }
+            if (chunk.props.length === 1 && chunk.bb.length === 1) {
+              await runChunk({ props: chunk.props, bb: [] }, depth + 1);
+              await runChunk({ props: [], bb: chunk.bb }, depth + 1);
+              return;
+            }
+            throw err;
+          }
+        }
+      };
+      for (const chunk of plan) await runChunk(chunk);
+      const mergedProps = Array.isArray(propsRaw) ? propsRaw.slice() : [];
+      const mergedBb = Array.isArray(bbRaw) ? bbRaw.slice() : [];
+      for (const { data, chunk } of responses) {
+        data.props.forEach((row, i) => { const entry = chunk.props[i]; mergedProps[entry.idx] = { ...propsRaw[entry.idx], ...row }; });
+        data.betBetterProps.forEach((row, i) => { const entry = chunk.bb[i]; mergedBb[entry.idx] = { ...bbRaw[entry.idx], ...row }; });
+      }
+      const propsCopula = await attachSameGameCopula(mergedProps, options);
+      const bbCopula = await attachSameGameCopula(mergedBb, options);
+      const sgp = { ...propsCopula, ...bbCopula };
+      const total = mergedProps.length + mergedBb.length;
+      logProps(`Props evaluated in Cloudflare Worker (${total} props across ${requestCount} request${requestCount === 1 ? "" : "s"})`, "info");
+      return { props: mergedProps, betBetterProps: mergedBb, sgpCopulaByGame: Object.keys(sgp).length ? sgp : null, appliedPortfolio: false };
     } catch (err) {
-      const msg = err && err.name === "AbortError" ? "timeout" : (err?.message || err);
-      logProps(`Props worker unavailable (${msg}); using local fallback`, "warn");
+      const baseMsg = err && err.name === "AbortError" ? "timeout" : (err?.message || err);
+      const retryInfo = requestCount ? ` after ${requestCount} request${requestCount === 1 ? "" : "s"}` : "";
+      const firstInfo = firstFailure && firstFailure.msg !== baseMsg
+        ? `; first failed chunk: ${firstFailure.msg} (${firstFailure.n} props, ${firstFailure.model} model)`
+        : "";
+      logProps(`Props worker unavailable (${baseMsg}${retryInfo}${firstInfo}); using local fallback`, "warn");
       return null;
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
 
@@ -923,6 +1330,11 @@
     const workerRes = await evaluatePropsViaCloudWorker(propsRaw, bbRaw, options);
     if (workerRes) {
       if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
+      if (!workerRes.appliedPortfolio) {
+        const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
+        await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);
+        await applyPropPortfolioAndLineShoppingAsync(workerRes.betBetterProps, ledgerFeedback);
+      }
       state.props = workerRes.props;
       state.betBetterProps = workerRes.betBetterProps;
       state.sgpCopulaByGame = workerRes.sgpCopulaByGame && typeof workerRes.sgpCopulaByGame === "object"
@@ -930,10 +1342,25 @@
         : mergeCopulaSummaries([...workerRes.props, ...workerRes.betBetterProps]);
       return { props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker" };
     }
-    const props = await buildEvaluatedPropsAsync(propsRaw, options);
+    const opts = /** @type {any} */ (options);
+    const listOptions = (isBb) => {
+      /** @type {any} */
+      const next = { ...opts };
+      delete next.propBookCounts; delete next.sharpAnchors;
+      delete next.bbPropBookCounts; delete next.bbSharpAnchors;
+      delete next.fullSimProps; delete next.fullSimBb;
+      const bc = isBb ? opts.bbPropBookCounts : opts.propBookCounts;
+      const sa = isBb ? opts.bbSharpAnchors : opts.sharpAnchors;
+      if (Array.isArray(bc)) next.propBookCounts = bc;
+      if (Array.isArray(sa)) next.sharpAnchors = sa;
+      const fs = isBb ? opts.fullSimBb : opts.fullSimProps;
+      if (typeof fs === "boolean") next.fullSim = fs;
+      return next;
+    };
+    const props = await buildEvaluatedPropsAsync(propsRaw, listOptions(false));
     if (props === null) return null;
     if (state.props !== propsRef) return null;
-    const betBetterProps = await buildEvaluatedPropsAsync(bbRaw, options);
+    const betBetterProps = await buildEvaluatedPropsAsync(bbRaw, listOptions(true));
     if (betBetterProps === null) return null;
     if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
     state.props = props;

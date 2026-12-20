@@ -302,7 +302,7 @@
     };
   }
 
-  function bayesianPropShrinkage({ line, profile, sport, market }) {
+  function bayesianPropShrinkage({ line, profile, sport, market, lineDisplay = "", allowedWagerTypes = "" }) {
     const kappa = SPORT_BAYES_KAPPA[sport] || 4.5;
     if (!profile || profile.count < 1) {
       return { bayesMean: line, priorWeight: 1.0, obsWeight: 0.0 };
@@ -312,7 +312,13 @@
     const obsMean = recent.length ? (0.65 * ewma + 0.35 * profile.avg) : profile.avg;
     const nEff = Math.min(24, Math.max(profile.count, recent.length));
     const obsWeight = nEff / (nEff + kappa);
-    const posterior = computeConjugatePropPosterior(line, 1, obsMean, kappa, nEff);
+    // A milestone line (for example 3+ goals -> line 2.5) is a tail threshold,
+    // not the expected value. Shrinking an observed 0.5-goal rate toward 2.5
+    // would invent a 15% chance for a 3+ goal game and a huge false EV edge.
+    const isMilestone = /^\s*\d+(?:\.\d+)?\s*\+\s*$/.test(String(lineDisplay || "")) ||
+      /\bmilestones?\b/i.test(String(market || ""));
+    const priorMean = isMilestone ? Math.max(0.01, Number.isFinite(obsMean) ? obsMean : profile.avg) : line;
+    const posterior = computeConjugatePropPosterior(priorMean, 1, obsMean, kappa, nEff);
     const bayesMean = posterior.mean;
     return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }

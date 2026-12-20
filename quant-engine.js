@@ -632,29 +632,33 @@
       situationalScales: cloneEngineValue(ratingStore.situationalScales)
     };
   }
-  function restoreEngineState(snapshot) {
+  function restoreEngineState(snapshot, options = {}) {
     if (!snapshot || typeof snapshot !== "object") return false;
+    // Worker requests revive a fresh JSON snapshot per call, so they can skip
+    // the defensive clone and save CPU on the Workers Free budget.
+    const keepClone = options.clone !== false;
+    const restoreValue = (v) => (keepClone ? cloneEngineValue(v) : v);
     const restoreMap = (target, source) => {
       if (!(source instanceof Map)) return;
       target.clear();
-      for (const [k, v] of source) target.set(k, cloneEngineValue(v));
+      for (const [k, v] of source) target.set(k, restoreValue(v));
     };
     restoreMap(ratingStore.elo, snapshot.elo); restoreMap(ratingStore.glicko2, snapshot.glicko2);
     ratingStore.processedGames.clear();
     for (const id of (snapshot.processedGames || [])) ratingStore.processedGames.add(id);
-    ratingStore.calibration = cloneEngineValue(snapshot.calibration) || _CAL.createDefaultCalibration();
-    ratingStore.lgbSamples = cloneEngineValue(snapshot.lgbSamples) || [];
-    ratingStore.lgbTrees = cloneEngineValue(snapshot.lgbTrees);
-    ratingStore.xgbTrees = cloneEngineValue(snapshot.xgbTrees);
-    ratingStore.gbdtValidation = cloneEngineValue(snapshot.gbdtValidation);
-    ratingStore.dcParams = cloneEngineValue(snapshot.dcParams) || {};
+    ratingStore.calibration = restoreValue(snapshot.calibration) || _CAL.createDefaultCalibration();
+    ratingStore.lgbSamples = restoreValue(snapshot.lgbSamples) || [];
+    ratingStore.lgbTrees = restoreValue(snapshot.lgbTrees);
+    ratingStore.xgbTrees = restoreValue(snapshot.xgbTrees);
+    ratingStore.gbdtValidation = restoreValue(snapshot.gbdtValidation);
+    ratingStore.dcParams = restoreValue(snapshot.dcParams) || {};
     restoreMap(ratingStore.teamStats, snapshot.teamStats); restoreMap(ratingStore.propTeamSignals, snapshot.propTeamSignals);
     restoreMap(ratingStore.playerStats, snapshot.playerStats); restoreMap(ratingStore.spforgeAgg, snapshot.spforgeAgg);
     restoreMap(ratingStore.betBetterSrs, snapshot.betBetterSrs); restoreMap(ratingStore.standingsMap, snapshot.standingsMap);
     restoreMap(ratingStore.injuries, snapshot.injuries); restoreMap(ratingStore.teamInjuries, snapshot.teamInjuries);
     restoreMap(ratingStore.lineups, snapshot.lineups); restoreMap(ratingStore.teamEfficiency, snapshot.teamEfficiency);
     restoreMap(ratingStore.espnPredictor, snapshot.espnPredictor);
-    ratingStore.situationalScales = cloneEngineValue(snapshot.situationalScales) || { weather: 1.0, altitude: 1.0, qbInjury: 1.0 };
+    ratingStore.situationalScales = restoreValue(snapshot.situationalScales) || { weather: 1.0, altitude: 1.0, qbInjury: 1.0 };
     if (_evalModule && typeof _evalModule.resetCaches === "function") _evalModule.resetCaches();
     if (_MATH && typeof _MATH.clearCaches === "function") _MATH.clearCaches();
     if (_propsModule && typeof _propsModule.clearCaches === "function") _propsModule.clearCaches();
@@ -769,6 +773,7 @@
   });
   const {
     canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue, recordPlayerStatSample,
+    stripLeaderSamplesFromPlayerStats,
     getPlayerStatProfile, getPropSignalForMatchup, buildTeamAndPropFeatureStore,
     getTeamFeature, getTeamEfficiencyAdj, computePlayerCompositeValue, computeRosterScratchEloDelta,
     rebuildSpforgeAgg, getSpforgeTeamAggAdjustment, predictLightGBM, predictXGBoost, getEmpiricalWeights,
@@ -1177,6 +1182,7 @@
     trainLightGBMModel,
     fitDixonColesForSport,
     recordPlayerStatSample,
+    stripEspnLeaderSamplesFromPlayerStats: stripLeaderSamplesFromPlayerStats,
     getPlayerStatProfile,
     rebuildSpforgeAgg,
     buildTeamAndPropFeatureStore,

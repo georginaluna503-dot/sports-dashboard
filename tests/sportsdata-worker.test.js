@@ -1387,6 +1387,15 @@ test("POST /v1/props/evaluate validates input and evaluates props with the share
   assert.equal(body.props[0].signal, "PASS");
   const tooMany = await post({ props: Array.from({ length: 5001 }, () => prop) });
   assert.equal(tooMany.status, 413);
+
+  const skipped = await post({ props: [prop], betBetterProps: [], options: { sliceBudgetMs: 2, skipPortfolio: true, skipCopula: true, fullSimProps: true }, state: { scores: [], settings: {}, dataSettings: {} } });
+  assert.equal(skipped.status, 200);
+  const skippedBody = await skipped.json();
+  assert.equal(skippedBody.counts.props, 1);
+  assert.equal(skippedBody.props[0].missingModelData, true);
+  assert.equal(skippedBody.props[0].bestBook, undefined, "skipPortfolio must leave global line shopping to the client");
+  assert.equal(skippedBody.props[0].sgpCopula, undefined, "skipCopula must leave global same-game copula to the client");
+
 });
 
 test("props endpoint guards body size, content type, paths and request rate", async () => {

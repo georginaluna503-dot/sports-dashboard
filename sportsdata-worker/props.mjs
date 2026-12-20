@@ -58,6 +58,36 @@ function clampNumber(value, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+function sanitizeBookCounts(raw) {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [];
+  for (const entry of raw.slice(0, 6000)) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
+    const n = Number(entry[1]);
+    if (!Number.isFinite(n)) continue;
+    out.push([entry[0], Math.max(1, Math.min(50, Math.floor(n)))]);
+  }
+  return out;
+}
+
+function sanitizeSharpAnchors(raw) {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [];
+  for (const entry of raw.slice(0, 6000)) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !entry[1] || typeof entry[1] !== "object") continue;
+    const anchor = entry[1];
+    const rank = Number(anchor.rank);
+    const nvOver = Number(anchor.nvOver);
+    if (!Number.isFinite(rank) || !Number.isFinite(nvOver)) continue;
+    out.push([entry[0], {
+      rank: Math.max(0, Math.min(99, Math.floor(rank))),
+      nvOver: Math.max(0, Math.min(1, nvOver)),
+      book: String(anchor.book || "").slice(0, 80)
+    }]);
+  }
+  return out;
+}
+
 function sanitizeOptions(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const out = {};
@@ -65,6 +95,19 @@ function sanitizeOptions(raw) {
   if (src.maxCopulaGroups !== undefined) out.maxCopulaGroups = Math.floor(clampNumber(src.maxCopulaGroups, 1, 24, 12));
   if (src.sliceBudgetMs !== undefined) out.sliceBudgetMs = Math.floor(clampNumber(src.sliceBudgetMs, 2, 100, 25));
   else out.sliceBudgetMs = 25;
+  if (typeof src.fullSim === "boolean") out.fullSim = src.fullSim;
+  if (typeof src.fullSimProps === "boolean") out.fullSimProps = src.fullSimProps;
+  if (typeof src.fullSimBb === "boolean") out.fullSimBb = src.fullSimBb;
+  if (src.skipPortfolio === true) out.skipPortfolio = true;
+  if (src.skipCopula === true) out.skipCopula = true;
+  const bookCounts = sanitizeBookCounts(src.propBookCounts);
+  const sharpAnchors = sanitizeSharpAnchors(src.sharpAnchors);
+  const bbBookCounts = sanitizeBookCounts(src.bbPropBookCounts);
+  const bbSharpAnchors = sanitizeSharpAnchors(src.bbSharpAnchors);
+  if (bookCounts) out.propBookCounts = bookCounts;
+  if (sharpAnchors) out.sharpAnchors = sharpAnchors;
+  if (bbBookCounts) out.bbPropBookCounts = bbBookCounts;
+  if (bbSharpAnchors) out.bbSharpAnchors = bbSharpAnchors;
   return out;
 }
 
@@ -145,7 +188,7 @@ export async function evaluatePropsPayload(payload, deps = {}) {
       dedupeGamesList: (list = []) => list
     });
     if (snapshot && typeof qe.restoreEngineState === "function") {
-      qe.restoreEngineState(snapshot);
+      qe.restoreEngineState(snapshot, { clone: false });
     } else if (typeof qe.resetEngine === "function") {
       qe.resetEngine();
     }

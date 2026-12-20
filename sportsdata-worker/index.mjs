@@ -40,17 +40,26 @@ export { SERVICE_NAME, SERVICE_VERSION };
 export const DEFAULT_RETENTION_DAYS = 14;
 export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
 export const PROPS_EVAL_MAX_BODY_BYTES = 4 * 1024 * 1024;
-export const PROPS_EVAL_RATE_LIMIT = 30;
+export const PROPS_EVAL_RATE_LIMIT = 400;
 export const PROPS_EVAL_RATE_WINDOW_MS = 60 * 1000;
 export const PROPS_EVAL_MAX_INFLIGHT = 2;
+export const PROPS_EVAL_INFLIGHT_STALE_MS = 5000;
 
 const propsRateBuckets = new Map();
-let propsInflight = 0;
+const propsInflightStarts = new Map();
+let propsInflightSeq = 0;
 
 /** Reset in-memory abuse counters. Used by tests. */
 export function resetPropsAbuseState() {
   propsRateBuckets.clear();
-  propsInflight = 0;
+  propsInflightStarts.clear();
+  propsInflightSeq = 0;
+}
+
+function prunePropsInflight(nowMs) {
+  for (const [token, startedAt] of propsInflightStarts) {
+    if (nowMs - startedAt > PROPS_EVAL_INFLIGHT_STALE_MS) propsInflightStarts.delete(token);
+  }
 }
 
 function prunePropsRateBuckets(nowMs) {
@@ -130,7 +139,7 @@ const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
   "access-control-allow-headers": "content-type, accept, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
-  "access-control-expose-headers": "mcp-session-id, mcp-protocol-version",
+  "access-control-expose-headers": "mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
   "access-control-max-age": "86400"
 });
 
@@ -398,10 +407,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
       }
       const bodyRead = await readBodyLimited(request, PROPS_EVAL_MAX_BODY_BYTES);
       if (!bodyRead.ok) return jsonResponse({ error: bodyRead.error || "Invalid request body" }, bodyRead.status || 400, rateHeaders);
-      if (propsInflight >= PROPS_EVAL_MAX_INFLIGHT) {
+      prunePropsInflight(nowMs);
+      if (propsInflightStarts.size >= PROPS_EVAL_MAX_INFLIGHT) {
         return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "retry-after": "5" });
       }
-      propsInflight += 1;
+      const inflightToken = ++propsInflightSeq;
+      propsInflightStarts.set(inflightToken, nowMs);
       try {
         let body = null;
         try { body = JSON.parse(bodyRead.text); } catch (_) { return jsonResponse({ error: "Invalid JSON body" }, 400, rateHeaders); }
@@ -411,7 +422,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         const status = Number(err?.status) >= 400 && Number(err?.status) <= 599 ? Number(err.status) : 500;
         return jsonResponse({ schema: PROPS_EVAL_SCHEMA, error: String(err?.message || err) }, status, rateHeaders);
       } finally {
-        propsInflight = Math.max(0, propsInflight - 1);
+        propsInflightStarts.delete(inflightToken);
       }
     }
 

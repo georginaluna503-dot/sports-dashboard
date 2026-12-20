@@ -1424,24 +1424,9 @@
           })(),
           source: "ESPN"
         });
-        for (const compSide of [home, away]) {
-          const tName = compSide?.team?.displayName || compSide?.team?.abbreviation || "";
-          for (const ldrGrp of (compSide?.leaders || [])) {
-            const cat = String(ldrGrp?.shortDisplayName || ldrGrp?.name || ldrGrp?.displayName || "").trim();
-            const topLdr = ldrGrp?.leaders?.[0];
-            const pName = topLdr?.athlete?.displayName || topLdr?.athlete?.shortName;
-            const pId = topLdr?.athlete?.id ? String(topLdr.athlete.id) : null;
-            const val = Number(topLdr?.value);
-            if (pName && cat && Number.isFinite(val) && typeof recordPlayerStatSample === "function") {
-              recordPlayerStatSample({
-                player: pName, team: tName, sport: sportCat, league: league.toUpperCase(),
-                marketKey: cat, value: val, source: "ESPN Leader",
-                espnAthleteId: pId, espnResolved: Boolean(pId),
-                sampleKey: `ldr|${gameId}|${cat}|${pId || pName}`
-              });
-            }
-          }
-        }
+        // ESPN scoreboard leaders are cumulative season totals, not per-game samples.
+        // Never record them in playerStats: mixing 14 season goals into a goals-per-game
+        // average turns a 0.5-goal player into a 12-goal projection.
       }
     }
     return games;
