@@ -1227,4 +1227,20 @@ describe("App UI listeners (DOM stub)", () => {
     assert.ok(body.includes("— vs —"), "Missing model probability and break-even must display dashes");
     assert.ok(!body.includes("vs 0.0%"), "Missing break-even must not display 0.0%");
   });
+
+  it("shows the posterior over value and CI text in the prop modal", async () => {
+    const harness = loadAppUi();
+    const { sandbox, getEl } = harness;
+    await waitReady(harness);
+    const state = sandbox.window.__QUANT_STATE__;
+    state.props = [propFixture({ id: "prop-posterior", posteriorOverProb: 0.6, posteriorCi: [26, 31] })];
+    dispatch(getEl("propsTableBody"), "click", {
+      target: { closest: (sel) => (sel === ".btn-prop-info" ? { dataset: { infoPropId: "prop-posterior" } } : null) },
+      stopPropagation() {}
+    });
+    const body = getEl("propModalBody").innerHTML;
+    assert.match(body, /Posterior Over %/, "prop modal must show the Posterior Over label");
+    assert.ok(body.includes("60.0%"), `prop modal must show the posterior over value (posteriorOverProb 0.6), got: ${body}`);
+    assert.ok(body.includes("[26–31]"), `prop modal must show the posterior CI text [26–31], got: ${body}`);
+  });
 });

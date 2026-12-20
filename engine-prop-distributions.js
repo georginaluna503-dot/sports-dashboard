@@ -415,10 +415,7 @@
       }
       return lp;
     };
-    return {
-      dist, line, priorMean, priorSd, obsSd, obsNum, obsCount, obsMean, obsSdSq, obsVar,
-      rSpecificNum, hasRSpecific, isPoissonLike, isNegBin, isLogNormal, logPost
-    };
+    return { priorMean, priorSd, obsSd, obsNum, obsMean, logPost };
   }
 
   function buildPropPredictiveOverProb({ dist, line, obsSd, rSpecific }) {
@@ -575,11 +572,11 @@
       cur = nxt; curF = nxtF; step *= 2;
     }
     panels.sort((p, q) => p[0] - q[0]);
-    const nodeU = [], nodeG = [], nodeMass = [];
+    const nodeU = [], nodeMass = [];
     const addNode = (u, g, w) => {
       const n = nodeU.length;
       if (n && Math.abs(nodeU[n - 1] - u) < 1e-15) { nodeMass[n - 1] += w * g; return; }
-      nodeU.push(u); nodeG.push(g); nodeMass.push(w * g);
+      nodeU.push(u); nodeMass.push(w * g);
     };
     for (const [a, m, b, fa, fm, fb] of panels) {
       const h = b - a;
