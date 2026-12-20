@@ -43,7 +43,10 @@ export const PROPS_EVAL_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const PROPS_EVAL_RATE_LIMIT = 400;
 export const PROPS_EVAL_RATE_WINDOW_MS = 60 * 1000;
 export const PROPS_EVAL_MAX_INFLIGHT = 2;
-export const PROPS_EVAL_INFLIGHT_STALE_MS = 5000;
+// A CPU-killed invocation never runs its finally block, so its in-flight token
+// would otherwise block a slot for 5 s. Keep the stale window short so the
+// 2-slot guard recovers in about a second.
+export const PROPS_EVAL_INFLIGHT_STALE_MS = 1500;
 
 const propsRateBuckets = new Map();
 const propsInflightStarts = new Map();
@@ -409,7 +412,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       if (!bodyRead.ok) return jsonResponse({ error: bodyRead.error || "Invalid request body" }, bodyRead.status || 400, rateHeaders);
       prunePropsInflight(nowMs);
       if (propsInflightStarts.size >= PROPS_EVAL_MAX_INFLIGHT) {
-        return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "retry-after": "5" });
+        return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "retry-after": "1" });
       }
       const inflightToken = ++propsInflightSeq;
       propsInflightStarts.set(inflightToken, nowMs);

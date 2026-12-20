@@ -47,15 +47,24 @@
       const espnItem = (ps.espnSite?.detail && /%/.test(ps.espnSite.detail)) ? ps.espnSite : { status: espnLoadedLeagues > 0 ? "ok" : (ps.espnSite?.status || "idle"), detail: `${espnFallbackPct}% (${espnLoadedLeagues}/${ALL_ESPN_LEAGUES.length})` };
       const hasBbCached = (state.betBetterRankings?.length || 0) > 0 || (state.betBetterProps?.length || 0) > 0 || (state.betBetterPredictions?.length || 0) > 0;
       const bbItem = (ps.betbetter?.detail && /%/.test(ps.betbetter.detail)) ? ps.betbetter : { status: hasBbCached ? "ok" : "warn", detail: hasBbCached ? `Cached (${state.betBetterRankings?.length || 0} SRS)` : "0% (ESPN Fallback)" };
+      const propsItem = ps.propsEval || { status: "idle", detail: "Local fallback" };
       el.innerHTML = [
         chip("ESPN", espnItem),
         chip("Core v2", ps.espnCore),
         chip("Stats", ps.espnStats),
-        chip("BetBetter", bbItem)
+        chip("BetBetter", bbItem),
+        chip("Props", propsItem)
       ].join('<span class="text-slate-600"> | </span>');
     }
 
-    function setSyncStatus(mode, text) {
+    function setSyncDetail(text) {
+      const el = document.getElementById("syncDetailText");
+      if (!el) return;
+      el.textContent = String(text || "");
+    }
+
+    function setSyncStatus(mode, text, detail) {
+      if (detail !== undefined) setSyncDetail(detail);
       const dot = document.getElementById("syncStatusDot");
       const lbl = document.getElementById("syncStatusText");
       if (!dot || !lbl) return;
@@ -67,6 +76,8 @@
             ? "h-1.5 w-1.5 rounded-full bg-rose-400"
             : "h-1.5 w-1.5 rounded-full bg-slate-400";
       lbl.textContent = text;
+      const pill = document.getElementById("syncStatusPill");
+      if (pill) pill.title = String(text || "");
     }
 
     function renderTerminal(forceReset = false) {
@@ -82,6 +93,7 @@
         PARSE: "bg-emerald-500/20 text-emerald-300",
         CACHE: "bg-amber-500/20 text-amber-300",
         ENGINE: "bg-purple-500/20 text-purple-300",
+        PERF: "bg-cyan-500/20 text-cyan-300",
         WARN: "bg-rose-500/20 text-rose-300"
       };
       const newEntries = state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
@@ -134,7 +146,8 @@
       setTerminalProgress,
       renderTerminal,
       renderProviderSyncBadge,
-      setSyncStatus
+      setSyncStatus,
+      setSyncDetail
     });
   }
 

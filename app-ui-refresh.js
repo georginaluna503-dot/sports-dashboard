@@ -54,15 +54,24 @@
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
-    const persistRefreshCache = () => {
-      if (typeof saveDataCache !== "function") return;
-      try { saveDataCache(); } catch (_) {}
-    };
+    const persistRefreshCache = () => { if (typeof saveDataCache !== "function") return; try { saveDataCache(); } catch (_) {} };
     const prewarmDixonColesModels = () => {
       if (hydrateTools && typeof hydrateTools.prewarmDixonColesModels === "function") return hydrateTools.prewarmDixonColesModels();
       const hydrate = (typeof globalThis !== "undefined" && globalThis.AppUiHydrate) || (typeof require === "function" ? require("./app-ui-hydrate.js") : null);
       if (hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function") return hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores());
       return null;
+    };
+
+    const fmtMs = (ms) => `${Math.max(0, Math.round(Number(ms) || 0))} ms`;
+    const propsLabel = (source, requests) => (source === "worker" ? `Worker${requests ? `, ${requests} req` : ""}` : "local fallback");
+    const publishPropsEval = (result) => {
+      const source = result && result.source === "worker" ? "worker" : (result && result.source === "local" ? "local" : null);
+      const requests = result && Number.isFinite(Number(result.requests)) ? Math.max(0, Math.round(Number(result.requests))) : 0;
+      if (source && providersStore && typeof providersStore.setProviderSyncEntry === "function") {
+        providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req` } : { status: "warn", detail: "Local fallback" });
+        renderProviderSyncBadge();
+      }
+      return { source, requests };
     };
 
     async function evaluatePropsForRefresh() {
@@ -80,8 +89,7 @@
         if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") return true;
         if (sportCat !== "all" && p.sport !== sportCat) return true;
         const gid = String(p.gameId || p.eventId || "");
-        // Keep cached ESPN props for games not returned by a partial refresh.
-        return !(gid && freshGameIds.has(gid));
+        return !(gid && freshGameIds.has(gid)); // keep cached ESPN props for partial refresh misses
       });
       return dedupePropsList([...fresh, ...preserved]);
     }
@@ -94,18 +102,18 @@
       if (btn) btn.disabled = true;
       if (icon) icon.classList.add("animate-spin");
       if (txt) txt.textContent = "Refreshing...";
-      setSyncStatus("syncing", "Syncing ESPN...");
+      setSyncStatus("syncing", "Syncing ESPN: scoreboards...", "Stage 1/6 · Fetching league scoreboards");
       providersStore.setProviderSync({
         ...providersStore.getProviderSync(),
-        espnSite: { status: "syncing", detail: "Fetching..." },
-        espnCore: { status: "syncing", detail: "Fetching..." },
-        espnStats: { status: "syncing", detail: "Pending..." }
+        espnSite: { status: "syncing", detail: "Fetching..." }, espnCore: { status: "syncing", detail: "Fetching..." },
+        espnStats: { status: "syncing", detail: "Pending..." }, propsEval: { status: "syncing", detail: "Pending..." }
       });
       renderProviderSyncBadge();
+      const tStart = nowMs();
       try {
-        const tStart = nowMs();
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
         const tBoards = nowMs();
+        setSyncStatus("syncing", "Syncing ESPN: odds & props...", `Stage 2/6 · Scoreboards ${fmtMs(tBoards - tStart)} · ${scoresStore.getScores().length} games · fetching odds & props`);
 
         const gamesToEnrich = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
         if (typeof resetRequestLimiterStats === "function") resetRequestLimiterStats();
@@ -136,15 +144,12 @@
         if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
         const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
         const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
-        if (typeof hydrateSummaryMetrics === "function") {
-          await hydrateSummaryMetrics(scoresStore.getScores());
-        }
+        setSyncStatus("syncing", "Syncing ESPN: summaries & players...", `Stage 3/6 · Odds ${fmtMs(oddsDurationMs)} · feeds ${fmtMs(feedsDurationMs)} · ${liveProps.length} props fetched`);
+        if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
         const tSummaries = nowMs();
         const coreBooksCount = liveProviders.length || providersStore.getProviders().length;
         const coreOddsGames = scoresStore.getScores().filter(g => Array.isArray(g.allOdds) && g.allOdds.length && /ESPN/i.test(String(g.source || ""))).length;
-        providersStore.setProviderSyncEntry("espnCore", (coreBooksCount > 0 || coreOddsGames > 0 || liveProps.length > 0)
-          ? { status: "ok", detail: `${coreBooksCount}B · ${liveProps.length}P` }
-          : { status: "warn", detail: "0 lines" });
+        providersStore.setProviderSyncEntry("espnCore", (coreBooksCount > 0 || coreOddsGames > 0 || liveProps.length > 0) ? { status: "ok", detail: `${coreBooksCount}B · ${liveProps.length}P` } : { status: "warn", detail: "0 lines" });
         const sportCat = settingsStore.getSportCat();
         if (liveProviders.length) {
           if (typeof providersStore.mergeProviders === "function") providersStore.mergeProviders(liveProviders, sportCat);
@@ -152,24 +157,20 @@
         }
         if (liveFutures.length) {
           if (typeof providersStore.mergeFutures === "function") providersStore.mergeFutures(liveFutures, sportCat);
-          else {
-            const preservedFutures = sportCat !== "all" ? providersStore.getFutures().filter(f => f.sport !== sportCat) : [];
-            providersStore.setFutures(dedupeFuturesList([...liveFutures, ...preservedFutures]));
-          }
+          else providersStore.setFutures(dedupeFuturesList([...liveFutures, ...(sportCat !== "all" ? providersStore.getFutures().filter(f => f.sport !== sportCat) : [])]));
         }
         renderProviderSyncBadge();
-
-        if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) {
-          propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
-        }
+        if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         const tTrackedStart = nowMs();
+        setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Updating tracked player stats");
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
         const tTracked = nowMs();
-        const limiterStats = typeof getRequestLimiterStats === "function"
-          ? getRequestLimiterStats()
-          : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
-        await evaluatePropsForRefresh();
+        const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
+        setSyncStatus("syncing", "Evaluating player props...", `Stage 5/6 · ${propsStore.getProps().length} props · Cloudflare Worker path when configured`);
+        const propsEvalResult = await evaluatePropsForRefresh();
+        const { source: evalSource, requests: evalRequests } = publishPropsEval(propsEvalResult);
         const tEval = nowMs();
+        setSyncStatus("syncing", "Saving & rendering...", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · saving cache`);
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         scoresStore.setLastUpdated(Date.now());
         seedRatingsFromGames(scoresStore.getScores());
@@ -188,19 +189,31 @@
           oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
           requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages),
           setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart),
-          evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart)
+          evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart),
+          propsSource: evalSource || "local", propsRequests: evalRequests
         };
         if (state) state.lastSyncTimings = timings;
+        const propsTxt = timings.propsSource === "worker" ? `Worker, ${timings.propsRequests} request${timings.propsRequests === 1 ? "" : "s"}` : "local fallback";
+        const summary = `Last sync ${timings.totalMs} ms · scoreboards ${timings.scoreboardMs} · odds ${timings.oddsMs} · feeds ${timings.feedsMs} · players ${timings.trackedPlayersMs} · props ${timings.evaluateMs} (${propsTxt}) · finalize ${timings.finalizeMs}`;
+        if (state) state.lastSyncSummary = summary;
         if (typeof logTerminal === "function") {
-          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
         }
 
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
-        setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events");
+        setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
       } catch (err) {
         persistRefreshCache();
         logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
-        setSyncStatus("warn", "Sync Error");
+        try {
+          const ps = providersStore.getProviderSync();
+          let changed = false;
+          for (const key of ["espnSite", "espnCore", "espnStats", "propsEval"]) if (ps && ps[key] && ps[key].status === "syncing") { ps[key] = { status: "warn", detail: "Sync interrupted" }; changed = true; }
+          if (changed) renderProviderSyncBadge();
+        } catch (_) {}
+        const failSummary = `Last sync failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
+        if (state) state.lastSyncSummary = failSummary;
+        setSyncStatus("warn", "Sync Error", failSummary);
         setTerminalProgress(100, "Sync interrupted", true);
       } finally {
         if (btn) btn.disabled = false;
@@ -218,10 +231,12 @@
       const btn = document.getElementById("btnRefreshOdds"), txt = document.getElementById("refreshOddsText");
       if (btn) btn.disabled = true;
       if (txt) txt.textContent = "Refreshing Odds...";
-      setSyncStatus("syncing", "Refreshing ML & Odds...");
+      setSyncStatus("syncing", "Refreshing ML & Odds...", "Odds refresh · scoreboards");
       setTerminalProgress(15, "Refreshing ESPN Scoreboard & Core v2 ML/Odds...", true);
+      const tStart = nowMs();
       try {
         const { liveHits } = await scoreboardSyncTools.fetchOddsScoreboards();
+        setSyncStatus("syncing", "Refreshing ML & Odds: lines...");
         setTerminalProgress(55, "Pulling multi-sportsbook lines (Core v2 /odds)...", true);
         const upcoming = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
         const updatedBooks = await oddsSyncTools.enrichGamesOddsOnly(upcoming);
@@ -233,7 +248,9 @@
         if (updatedBooks > 0) {
           providersStore.setProviderSyncEntry("espnCore", { status: "ok", detail: `${providersStore.getProviders().length}B · ${updatedBooks}G` });
         }
-        await evaluatePropsForRefresh();
+        setSyncStatus("syncing", "Evaluating player props...", "Odds refresh · evaluating props");
+        const propsEvalResult = await evaluatePropsForRefresh();
+        const { source: evalSource, requests: evalRequests } = publishPropsEval(propsEvalResult);
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         seedRatingsFromGames(scoresStore.getScores());
         await prewarmDixonColesModels();
@@ -243,13 +260,17 @@
         renderProviderSyncBadge();
         saveDataCache();
         renderAll();
+        const summary = `Last odds refresh ${fmtMs(nowMs() - tStart)} · ${liveHits} feeds · ${updatedBooks} games · props (${propsLabel(evalSource, evalRequests)})`;
+        if (state) state.lastSyncSummary = summary;
         setTerminalProgress(100, `ML & Odds refreshed (${liveHits} feeds · ${updatedBooks} games)`, true);
-        setSyncStatus("ok", `Odds Updated (${new Date().toLocaleTimeString()})`);
+        setSyncStatus("ok", `Odds Updated (${new Date().toLocaleTimeString()})`, summary);
         logTerminal("PARSE", `ML & Odds refresh complete: ${liveHits} scoreboards, ${updatedBooks} multi-book odds lines.`);
       } catch (err) {
         persistRefreshCache();
         logTerminal("WARN", `ML & Odds refresh error: ${err.message}`, "warn");
-        setSyncStatus("warn", "Odds Refresh Error");
+        const failSummary = `Last odds refresh failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
+        if (state) state.lastSyncSummary = failSummary;
+        setSyncStatus("warn", "Odds Refresh Error", failSummary);
         setTerminalProgress(100, "Odds refresh interrupted", true);
       } finally {
         if (btn) btn.disabled = false;

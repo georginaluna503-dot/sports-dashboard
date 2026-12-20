@@ -843,12 +843,18 @@
   }
 
   const PROPS_WORKER_MAX_BODY_BYTES = 4 * 1024 * 1024;
-  const PROPS_WORKER_MAX_PROPS_PER_CALL = 4000;
-  // Workers Free gives each invocation about 10 ms of CPU. Model-bearing props
-  // run MCMC and cost about 12x a missing-profile prop, so chunks are capped by
-  // estimated CPU cost as well as count and bytes.
-  const PROPS_WORKER_MODEL_COST = 12;
-  const PROPS_WORKER_MAX_COST_PER_CALL = 300;
+  // Workers Free gives each invocation about 10 ms of CPU. Warm measurements
+  // of the worker payload show ~0.05-0.08 ms per prop in Node and about
+  // 1.5-2x that inside workerd. A 90-prop cap keeps a normal chunk near
+  // 6-9 ms CPU; a model-bearing prop adds cost, so cost caps the chunk too.
+  const PROPS_WORKER_MAX_PROPS_PER_CALL = 90;
+  const PROPS_WORKER_MODEL_EXTRA_COST = 1;
+  const PROPS_WORKER_MAX_COST_PER_CALL = 105;
+  // Client-side guard so retries/splits never burn through the Worker's
+  // 400 request/minute rate limit and trigger a long retry-after stall.
+  const PROPS_WORKER_RATE_GUARD = 396;
+  const PROPS_WORKER_RATE_WINDOW_MS = 60 * 1000;
+  const propsWorkerRequestTimes = [];
   const PROPS_WORKER_SNAPSHOT_RESERVE_BYTES = 1536 * 1024;
   const PROPS_WORKER_PROP_FIELDS = Object.freeze([
     "id", "player", "team", "sport", "league", "market", "line", "lineDisplay",
@@ -1073,14 +1079,14 @@
       const model = workerPropNeedsModel(e.p);
       return {
         idx: e.idx, p, bytes: JSON.stringify(p).length + 1,
-        cost: model ? PROPS_WORKER_MODEL_COST : 1,
+        cost: 1 + (model ? PROPS_WORKER_MODEL_EXTRA_COST : 0),
         group: propGameIdentity(e.p) || `p|${e.idx}`
       };
     });
     const bbEntries = workerValidEntries(bbRaw).map(e => {
       const p = slimPropForWorker(e.p);
       const model = workerPropNeedsModel(e.p);
-      return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: model ? PROPS_WORKER_MODEL_COST : 1 };
+      return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: 1 + (model ? PROPS_WORKER_MODEL_EXTRA_COST : 0) };
     });
     const groups = new Map(), groupOrder = [];
     for (const e of propsEntries) {
@@ -1156,6 +1162,9 @@
     const { plan } = prepared;
     const validPropsCount = plan.reduce((s, c) => s + c.props.length, 0);
     const validBbCount = plan.reduce((s, c) => s + c.bb.length, 0);
+    // Nothing to price: skip the network round trip and let the local path
+    // return empty lists.
+    if (!validPropsCount && !validBbCount) return null;
     const fullSimProps = typeof options.fullSim === "boolean" ? options.fullSim : validPropsCount <= 1500;
     const fullSimBb = typeof options.fullSim === "boolean" ? options.fullSim : validBbCount <= 1500;
     const propsLineContext = computePropLineContext(Array.isArray(propsRaw) ? propsRaw : []);
@@ -1177,6 +1186,8 @@
       if (typeof setTimeout === "function") setTimeout(resolve, Math.max(0, ms)); else resolve();
     });
     const timeoutMs = 15000;
+    const clockMs = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+    const evalStartedAt = clockMs();
     let requestCount = 0;
     /** @type {any} */ let firstFailure = null;
     try {
@@ -1201,6 +1212,14 @@
         };
         const body = JSON.stringify(payload);
         if (workerBodyBytes(body) > PROPS_WORKER_MAX_BODY_BYTES) throw new Error(`payload too large (${workerBodyBytes(body)} bytes)`);
+        const nowMs = Date.now();
+        while (propsWorkerRequestTimes.length && nowMs - propsWorkerRequestTimes[0] >= PROPS_WORKER_RATE_WINDOW_MS) propsWorkerRequestTimes.shift();
+        if (propsWorkerRequestTimes.length >= PROPS_WORKER_RATE_GUARD) {
+          const guardErr = /** @type {any} */ (new Error(`Worker request budget guard (${propsWorkerRequestTimes.length} requests in 60 s)`));
+          guardErr.rateBudget = true;
+          throw guardErr;
+        }
+        propsWorkerRequestTimes.push(nowMs);
         requestCount += 1;
         const controller = typeof AbortController === "function" ? new AbortController() : null;
         const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs) : null;
@@ -1243,12 +1262,13 @@
       };
       const busyDelayMs = (err) => {
         const sec = Number(err?.retryAfterSec);
-        if (Number.isFinite(sec) && sec >= 0) return Math.min(6000, Math.max(0, Math.round(sec * 1000)));
-        return 1500;
+        if (Number.isFinite(sec) && sec >= 0) return Math.min(4000, Math.max(0, Math.round(sec * 1000)));
+        return 1000;
       };
-      // Workers Free kills a request that uses too much CPU. Retry busy slots
-      // after retry-after, retry tiny chunks, and split larger failed chunks so
-      // one transient failure never forces a local fallback.
+      // Workers Free kills a request that uses too much CPU (503, often surfaced
+      // as a CORS-less TypeError). Retry brief busy slots, retry tiny chunks, and
+      // split larger failed chunks. Rate-limit 429s and the local request-budget
+      // guard fall back to local math right away instead of sleeping for a reset.
       const runChunk = async (chunk, depth = 0) => {
         let busyRetries = 0, transientRetries = 0;
         for (;;) {
@@ -1258,8 +1278,10 @@
           } catch (err) {
             recordFailure(err, chunk);
             const status = Number(err && err.status) || 0;
+            const msg = String(err?.message || "");
+            if (err?.rateBudget || (status === 429 && /rate limit/i.test(msg) && !/busy/i.test(msg))) throw err;
             if (status === 429) {
-              if (busyRetries < 2) {
+              if (busyRetries < 3) {
                 busyRetries += 1;
                 await sleep(busyDelayMs(err));
                 continue;
@@ -1269,14 +1291,14 @@
             if (status >= 400 && status < 500 && status !== 413) throw err;
             const total = chunk.props.length + chunk.bb.length;
             if (total <= 1) {
-              if (transientRetries < 2) {
+              if (transientRetries < 1) {
                 transientRetries += 1;
-                await sleep(transientRetries === 1 ? 750 : 2500);
+                await sleep(800);
                 continue;
               }
               throw err;
             }
-            if (depth >= 10) throw err;
+            if (depth >= 6) throw err;
             if (chunk.props.length > 1) {
               const mid = Math.ceil(chunk.props.length / 2);
               await runChunk({ props: chunk.props.slice(0, mid), bb: chunk.bb }, depth + 1);
@@ -1309,8 +1331,9 @@
       const bbCopula = await attachSameGameCopula(mergedBb, options);
       const sgp = { ...propsCopula, ...bbCopula };
       const total = mergedProps.length + mergedBb.length;
-      logProps(`Props evaluated in Cloudflare Worker (${total} props across ${requestCount} request${requestCount === 1 ? "" : "s"})`, "info");
-      return { props: mergedProps, betBetterProps: mergedBb, sgpCopulaByGame: Object.keys(sgp).length ? sgp : null, appliedPortfolio: false };
+      const evalMs = Math.round(clockMs() - evalStartedAt);
+      logProps(`Props evaluated in Cloudflare Worker (${total} props across ${requestCount} request${requestCount === 1 ? "" : "s"} in ${evalMs} ms)`, "info");
+      return { props: mergedProps, betBetterProps: mergedBb, sgpCopulaByGame: Object.keys(sgp).length ? sgp : null, appliedPortfolio: false, workerRequests: requestCount, workerMs: evalMs };
     } catch (err) {
       const baseMsg = err && err.name === "AbortError" ? "timeout" : (err?.message || err);
       const retryInfo = requestCount ? ` after ${requestCount} request${requestCount === 1 ? "" : "s"}` : "";
@@ -1340,7 +1363,10 @@
       state.sgpCopulaByGame = workerRes.sgpCopulaByGame && typeof workerRes.sgpCopulaByGame === "object"
         ? workerRes.sgpCopulaByGame
         : mergeCopulaSummaries([...workerRes.props, ...workerRes.betBetterProps]);
-      return { props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker" };
+      return {
+        props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker",
+        requests: Number(workerRes.workerRequests) || 0, ms: Number(workerRes.workerMs) || 0
+      };
     }
     const opts = /** @type {any} */ (options);
     const listOptions = (isBb) => {

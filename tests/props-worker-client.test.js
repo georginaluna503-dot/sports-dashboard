@@ -148,10 +148,12 @@ describe("Cloudflare Worker props path", () => {
     const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
     assert.equal(res.source, "worker");
     assert.equal(res.props, 5200);
+    assert.equal(res.requests, bodies.length, "result must report the Worker request count");
+    assert.ok(Number.isFinite(res.ms) && res.ms >= 0, "result must report the Worker duration");
     assert.ok(bodies.length >= 2, "more than 5000 props must be split across Worker requests");
     for (const { bytes, body } of bodies) {
       assert.ok(bytes <= 4 * 1024 * 1024, `request body must stay under 4 MiB, got ${bytes}`);
-      assert.ok(body.props.length + body.betBetterProps.length <= 4000);
+      assert.ok(body.props.length + body.betBetterProps.length <= 90, `chunks must stay CPU-safe, got ${body.props.length + body.betBetterProps.length} props`);
       assert.ok(!body.props.some(p => p.extraUiField), "UI-only fields must not be sent to the Worker");
       const ps = body.engineState.playerStats;
       const es = body.engineState;
@@ -316,11 +318,11 @@ describe("Cloudflare Worker props path", () => {
     const game = nbaState()[0];
     const makeProps = () => {
       const props = [];
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 100; i++) {
         props.push({
           id: `book_${i}`, player: "Batch Player", team: "Boston Celtics", sport: "basketball", league: "NBA",
           gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 24.5, lineDisplay: "24.5",
-          overOdds: -110 - (i % 3), underOdds: -110 + (i % 3), sportsbook: `Book ${i}`, quoteTs: Date.now()
+          overOdds: -110 - (i % 3), underOdds: -110 + (i % 3), sportsbook: `Book ${i % 12}`, quoteTs: Date.now()
         });
       }
       props.push({
@@ -357,20 +359,26 @@ describe("Cloudflare Worker props path", () => {
     };
     const remoteRes = await remote.QE.evaluateAllPropsAsync({ copulaTrials: 200 });
     assert.equal(remoteRes.source, "worker");
-    assert.equal(bodies.length, 2, "26 model props must split across two Worker chunks");
+    assert.equal(bodies.length, 2, "102 model props must split across two Worker chunks");
+    for (const body of bodies) assert.ok(body.props.length <= 90, `each chunk must stay CPU-safe, got ${body.props.length}`);
     const tailBody = bodies[1];
-    assert.equal(tailBody.props[0].id, "prizepicks");
+    assert.equal(tailBody.props[0].id, "book_52");
+    assert.equal(tailBody.props[tailBody.props.length - 1].id, "prizepicks");
     assert.equal(tailBody.options.propBookCounts.length, 1);
-    assert.equal(tailBody.options.propBookCounts[0][1], 26, "split chunk must keep the full-slate book count");
+    assert.equal(tailBody.options.propBookCounts[0][1], 14, "split chunk must keep the full-slate book count");
     assert.equal(tailBody.options.sharpAnchors.length, 1, "split chunk must keep the full-slate sharp anchor");
     for (let i = 0; i < local.state.props.length; i++) {
       for (const key of ["projection", "chosenProb", "evPct", "signal", "playRec", "sideLean", "breakEvenProb", "nvOver", "propBookCount"]) {
         assert.equal(remote.state.props[i][key], local.state.props[i][key], `${key} must match local for split prop ${i}`);
       }
+      assert.equal(Boolean(remote.state.props[i].sgpCopula), Boolean(local.state.props[i].sgpCopula), `copula attachment must match local for split prop ${i}`);
+      if (local.state.props[i].sgpCopula) {
+        assert.equal(remote.state.props[i].sgpCopula.legCount, local.state.props[i].sgpCopula.legCount);
+        assert.equal(remote.state.props[i].sgpCopula.jointWinProb, local.state.props[i].sgpCopula.jointWinProb);
+      }
     }
     assert.equal(remote.state.sgpCopulaByGame.g1.legCount, local.state.sgpCopulaByGame.g1.legCount);
     assert.equal(remote.state.sgpCopulaByGame.g1.jointWinProb, local.state.sgpCopulaByGame.g1.jointWinProb);
-    assert.equal(remote.state.props[25].sgpCopula, undefined, "game copula attaches only to the planned leg group like local");
   });
 
   it("ignores ESPN Leader season totals and cleans polluted cached profiles", () => {
@@ -429,5 +437,84 @@ describe("Cloudflare Worker props path", () => {
       allowedWagerTypes: "over", sportsbook: "DraftKings", matchup: "VAN @ SJ", quoteTs: Date.now()
     }]);
     assert.ok(regularOver.projection > 1.0, `non-milestone over-only market must still shrink toward its line, got ${regularOver.projection}`);
+  });
+
+  it("falls back to local math when the Worker rejects a chunk, and reports request count on success", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    const game = nbaState()[0];
+    state.scores = [game];
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    state.props = [0, 1].map(i => ({
+      id: `fb_${i}`, player: `Fallback Player ${i}`, team: "Boston Celtics", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 20.5, lineDisplay: "20.5",
+      overOdds: -110, underOdds: -110, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    let calls = 0;
+    sandbox.fetch = async () => {
+      calls += 1;
+      return { ok: false, status: 400, headers: { get: () => null }, text: async () => JSON.stringify({ error: "Bad request" }) };
+    };
+    const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(res.source, "local", "a fatal Worker error must fall back to local math");
+    assert.equal(calls, 1, "a fatal 4xx must not retry or split");
+    assert.equal(state.props.length, 2);
+    assert.ok(state.props.every(p => Number.isFinite(Number(p.projection))), "local fallback must price every prop");
+
+    sandbox.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          schema: "sports-props-eval-v1",
+          props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
+          betBetterProps: [], sgpCopulaByGame: null
+        })
+      };
+    };
+    const ok = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(ok.source, "worker");
+    assert.equal(ok.requests, 1);
+    assert.ok(Number.isFinite(ok.ms) && ok.ms >= 0);
+  });
+
+  it("falls back to local math at once on a rate-limit 429 without sleeping for the reset", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    const game = nbaState()[0];
+    state.scores = [game];
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    state.props = [0, 1].map(i => ({
+      id: `rl_${i}`, player: `Rate Player ${i}`, team: "Boston Celtics", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 20.5, lineDisplay: "20.5",
+      overOdds: -110, underOdds: -110, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    let calls = 0;
+    sandbox.fetch = async () => {
+      calls += 1;
+      return {
+        ok: false, status: 429,
+        headers: { get: (name) => (String(name).toLowerCase() === "retry-after" ? "45" : null) },
+        text: async () => JSON.stringify({ error: "Rate limit exceeded" })
+      };
+    };
+    const t0 = Date.now();
+    const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(res.source, "local", "rate limit must fall back to local math");
+    assert.equal(calls, 1, "rate limit must not retry or split");
+    assert.ok(Date.now() - t0 < 5000, "rate limit fallback must not sleep for retry-after");
+    assert.ok(state.props.every(p => Number.isFinite(Number(p.projection))));
+  });
+
+  it("skips Worker requests when there are no valid props", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    state.props = [{ id: "bad", player: "No Line", line: null }];
+    let calls = 0;
+    sandbox.fetch = async () => { calls += 1; throw new Error("must not call"); };
+    const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(calls, 0, "no network request is needed without valid props");
+    assert.equal(res.source, "local");
   });
 });

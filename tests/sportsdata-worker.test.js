@@ -1425,6 +1425,24 @@ test("props endpoint guards body size, content type, paths and request rate", as
   assert.equal(afterWindow.status, 400, "rate window must reset after the window expires");
 });
 
+test("two 70-request prop refreshes inside one minute stay under the 400 request rate limit", async () => {
+  const W = await importWorker("index.mjs");
+  W.resetPropsAbuseState();
+  const endpoint = "https://worker.test/v1/props/evaluate";
+  const headers = { "content-type": "application/json", "cf-connecting-ip": "198.51.100.77" };
+  const stubQE = {
+    configure() {}, restoreEngineState() {}, resetEngine() {},
+    evaluateAllPropsAsync: async () => ({})
+  };
+  const body = JSON.stringify({ props: [], betBetterProps: [] });
+  for (let i = 0; i < 140; i++) {
+    const res = await W.handleRequest(new Request(endpoint, { method: "POST", headers, body }), {}, { nowMs: NOW, QE: stubQE });
+    assert.equal(res.status, 200, `request ${i + 1} must pass the rate guard`);
+    if (i === 69) assert.equal(res.headers.get("x-ratelimit-remaining"), "330");
+    if (i === 139) assert.equal(res.headers.get("x-ratelimit-remaining"), "260");
+  }
+});
+
 test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(":memory:");

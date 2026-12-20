@@ -150,7 +150,8 @@
         espnStats: { status: "idle", detail: "Idle" },
         betbetter: { status: "idle", detail: "Idle" },
         sbrWorker: { status: "idle", detail: "100,000 remaining" },
-        sharpFeed: { status: "idle", detail: "Browser fallback" }
+        sharpFeed: { status: "idle", detail: "Browser fallback" },
+        propsEval: { status: "idle", detail: "Local fallback" }
       },
       betBetterRankings: [],
       betBetterPredictions: [],

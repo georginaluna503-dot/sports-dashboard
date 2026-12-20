@@ -128,8 +128,15 @@
     return { simTrials: Math.min(budget, Math.max(120, Math.round(simCap))), mcTrials: Math.max(150, Math.min(2000, budget)) };
   }
 
+  const teamKeyCache = new Map();
   function canonicalTeamKey(name = "") {
-    return String(name || "").toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
+    const raw = String(name || "");
+    const hit = teamKeyCache.get(raw);
+    if (hit !== undefined) return hit;
+    const val = raw.toLowerCase().replace(/\b(the|fc|sc|cf|afc|club)\b/g, "").replace(/[^a-z0-9]/g, "");
+    if (teamKeyCache.size >= 5000) teamKeyCache.clear();
+    teamKeyCache.set(raw, val);
+    return val;
   }
 
   function normalizeTeamKey(name = "") { return canonicalTeamKey(name); }

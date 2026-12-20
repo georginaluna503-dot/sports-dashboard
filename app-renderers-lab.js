@@ -69,6 +69,13 @@
     const sharpSub = sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · scheduled collector`
       : "No worker URL · browser polling + local CLV archive fallback";
+    const propsUrl = String(state.dataSettings?.propsWorkerUrl || state.dataSettings?.sharpFeedUrl || "").trim();
+    const propsSync = ps.propsEval || {};
+    const propsDetail = propsUrl ? (propsSync.detail || "Idle") : "Local fallback";
+    const propsStatus = propsUrl ? (propsSync.status === "syncing" ? "idle" : (propsSync.status || "idle")) : "idle";
+    const propsSub = propsUrl
+      ? "Shared quant-engine · chunked requests · retries before local fallback"
+      : "No worker URL · props run in the browser (local fallback)";
     const cards = [
       { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
       { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
@@ -76,6 +83,7 @@
       { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${(state.betBetterPredictions || []).length} pred` },
       { title: "Cloudflare SBR Worker", status: workerStatus, detail: workerDetail, sub: workerSub },
       { title: "Cloudflare Sharp Feed", status: sharpStatus, detail: sharpDetail, sub: sharpSub },
+      { title: "Cloudflare Props Worker", status: propsStatus, detail: propsDetail, sub: propsSub },
       { title: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", detail: `${ppCount} props`, sub: "Chunked O(N) parser · sport-scoped team IDs" },
       { title: "IndexedDB Cache", status: state.lastUpdated ? "ok" : "idle", detail: state.lastUpdated ? new Date(state.lastUpdated).toLocaleTimeString() : "Empty", sub: "Offline persistence (SportsAnalyticsDB)" }
     ];
@@ -98,6 +106,7 @@
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
       ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
       ["Cloudflare Sharp Feed", sharpUrl || "sportsdata-worker (cron + /v1/sharp-feed)", "Pinnacle sharp benchmark for CLV; browser polling remains fallback", ps.sharpFeed?.detail || (sharpUrl ? "Idle" : "Browser fallback")],
+      ["Cloudflare Props Worker", propsUrl ? `${propsUrl.replace(/\/+$/, "")}/v1/props/evaluate` : "Local browser prop math (fallback)", "Chunked prop evaluation on the shared quant-engine; local math is the fallback", propsDetail],
       ["PrizePicks JSON", "Local file upload / paste (projections JSON)", "Player prop lines with league-scoped team_data.data.id resolution", `${ppCount} props`]
     ];
     const se = state.tableSort.sourcesEndpoints, seDir = se.dir === "asc" ? 1 : -1;

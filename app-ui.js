@@ -33,9 +33,7 @@
   const statusTools = window.AppUiStatus.createStatusTools(wire({
     state, ALL_ESPN_LEAGUES, escapeHtml
   }));
-  const {
-    logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus
-  } = statusTools;
+  const { logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus } = statusTools;
 
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;

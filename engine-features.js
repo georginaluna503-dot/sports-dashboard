@@ -206,8 +206,29 @@
     return g > 0 ? { winPct: (w + 0.5 * t + 3) / (g + 6) } : null;
   }
 
-  function canonicalPlayerKey(name = "") { return String(name || "").toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z0-9]/g, ""); }
+  // Key normalization runs once per prop and per stored stat. Memoize these
+  // pure string functions to cut Worker CPU on large slates.
+  const playerKeyCache = new Map();
+  function canonicalPlayerKey(name = "") {
+    const raw = String(name || "");
+    const hit = playerKeyCache.get(raw);
+    if (hit !== undefined) return hit;
+    const val = raw.toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
+    if (playerKeyCache.size >= 5000) playerKeyCache.clear();
+    playerKeyCache.set(raw, val);
+    return val;
+  }
+  const statKeyCache = new Map();
   function normalizePlayerStatKey(rawLabel = "", sportCat = "") {
+    const cacheKey = `${rawLabel}\u0000${sportCat}`;
+    const hit = statKeyCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+    const val = computeNormalizePlayerStatKey(rawLabel, sportCat);
+    if (statKeyCache.size >= 5000) statKeyCache.clear();
+    statKeyCache.set(cacheKey, val);
+    return val;
+  }
+  function computeNormalizePlayerStatKey(rawLabel = "", sportCat = "") {
     const s = String(rawLabel || "").trim().toLowerCase(), sc = String(sportCat || "").toLowerCase();
     if (!s) return "";
     if (/^(points_per_minute|points_per_36|rebounds_per_minute|assists_per_minute|usage_proxy)$/.test(s)) return s;
