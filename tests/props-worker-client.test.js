@@ -507,6 +507,57 @@ describe("Cloudflare Worker props path", () => {
     assert.ok(state.props.every(p => Number.isFinite(Number(p.projection))));
   });
 
+  it("splits forced CPU-killed 130-prop chunks and keeps two 15,000-prop refreshes under 400 requests", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    const game = nbaState()[0];
+    state.scores = [game];
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    state.dataSettings = { ...state.dataSettings, mcTrials: 80 };
+    state.props = Array.from({ length: 15000 }, (_, i) => ({
+      id: `bulk_${i}`, player: `Bulk Player ${i % 40}`, team: "Boston Celtics", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 20.5, lineDisplay: "20.5",
+      overOdds: -110, underOdds: -110, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    const attempts = [];
+    let failNext = 0;
+    sandbox.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      const n = body.props.length + body.betBetterProps.length;
+      const forced = n === 130 && failNext > 0;
+      if (forced) failNext -= 1;
+      attempts.push({ n, forced });
+      if (forced) throw new TypeError("Failed to fetch");
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          schema: "sports-props-eval-v1",
+          props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
+          betBetterProps: body.betBetterProps.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
+          sgpCopulaByGame: null
+        })
+      };
+    };
+    let total = 0;
+    for (const kills of [6, 8]) {
+      const before = attempts.length;
+      failNext = kills;
+      const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+      assert.equal(res.source, "worker", "forced CPU kills must not cause a local fallback");
+      const round = attempts.slice(before);
+      const forcedCount = round.filter(a => a.forced).length;
+      assert.equal(forcedCount, kills, "all forced 130-prop failures must be exercised");
+      assert.equal(res.requests, round.length, "result must count every attempt, including splits");
+      const plan = Math.ceil(15000 / 130);
+      assert.equal(round.length, plan + kills * 2, "each CPU-killed plan chunk adds its failed attempt plus two half-chunk requests");
+      total += round.length;
+      assert.ok(round.every(a => a.forced || a.n <= 130), "every chunk must stay at or under the 130-prop cap");
+    }
+    assert.ok(total <= 400, `two refreshes with forced kills must stay under 400 requests, got ${total}`);
+    assert.equal(state.props.length, 15000);
+    assert.ok(state.props.every(p => Number.isFinite(Number(p.projection))));
+  });
+
   it("skips Worker requests when there are no valid props", async () => {
     const { QE, state, sandbox } = loadQuantEngine();
     sandbox.fetch = null;
