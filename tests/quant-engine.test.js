@@ -1265,7 +1265,11 @@ describe("QuantEngine Regression Suite", () => {
       { dist: "LOGNORMAL", line: 566.5, bayesMean: 739.2, sd: 106.7, recentVals: [795, 683], seedKey: "quad-lognormal-wide" },
       { dist: "LOGNORMAL", line: 222.5, bayesMean: 424.7, sd: 155.8, recentVals: [431, 388], seedKey: "quad-lognormal-wide2" },
       // Whole line: the over probability must exclude the push outcome.
-      { dist: "POISSON", line: 2, bayesMean: 2.4, sd: 1.0, recentVals: [2, 3, 1, 2, 0, 4, 2, 3], seedKey: "quad-poisson-whole" }
+      { dist: "POISSON", line: 2, bayesMean: 2.4, sd: 1.0, recentVals: [2, 3, 1, 2, 0, 4, 2, 3], seedKey: "quad-poisson-whole" },
+      // NEGBIN with r-specific variance, fractional line.
+      { dist: "NEGBIN", line: 3.5, bayesMean: 4.2, sd: 1.8, recentVals: [4, 3, 5, 2, 4, 3, 6, 2], rSpecific: 6, seedKey: "quad-negbin-rspecific" },
+      // NEGBIN whole line: over probability excludes the push outcome.
+      { dist: "NEGBIN", line: 4, bayesMean: 4.2, sd: 1.8, recentVals: [4, 3, 5, 2, 4, 3, 6, 2], rSpecific: 6, seedKey: "quad-negbin-whole" }
     ];
     for (const c of cases) {
       const priorMean = Math.max(0.05, c.bayesMean);
@@ -1279,7 +1283,7 @@ describe("QuantEngine Regression Suite", () => {
         if (c.dist === "POISSON") {
           for (const y of obs) { const k = Math.round(y); lp += k * Math.log(th) - th - lg(k + 1); }
         } else if (c.dist === "NEGBIN") {
-          const v = Math.max(th * 1.000001, obsVar);
+          const v = Number(c.rSpecific) > 0 ? Math.max(th * 1.000001, th + (th * th) / c.rSpecific) : Math.max(th * 1.000001, obsSd * obsSd);
           const r = Math.max(0.05, (th * th) / (v - th));
           const p = r / (r + th);
           for (const y of obs) {
@@ -1317,22 +1321,92 @@ describe("QuantEngine Regression Suite", () => {
         wSum += ws[i];
         meanSum += ws[i] * ths[i];
       }
+      const ncdf = (z) => {
+        const t = 1 / (1 + 0.2316419 * Math.abs(z));
+        const d = 0.3989422804014327 * Math.exp(-0.5 * z * z);
+        const p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+        return z >= 0 ? 1 - p : p;
+      };
+      const kFloor = Math.floor(c.line), kInt = Math.round(c.line);
+      const isWhole = Math.abs(c.line - kInt) < 1e-9;
+      const rSpec = Number(c.rSpecific) > 0 ? Number(c.rSpecific) : 0;
+      // Independent predictive tail: direct PMF recurrences for POISSON/NEGBIN
+      // and a normal CDF approximation for LOGNORMAL (no engine helpers).
+      const refTail = (th) => {
+        const s = Math.max(1e-6, th), sdSafe = Math.max(0.35, c.sd);
+        if (c.dist === "POISSON") {
+          const m = Math.max(1e-6, s);
+          let pmf = Math.exp(-m), tail = kFloor < 0 ? 1 : 0, pmfAt = kInt === 0 ? pmf : 0;
+          for (let k = 1; k < 4000; k++) {
+            pmf *= m / k;
+            if (k > kFloor) tail += pmf;
+            if (k === kInt) pmfAt = pmf;
+            if (k > kFloor && k > kInt && pmf < 1e-17) break;
+          }
+          tail = Math.min(1, Math.max(0, tail));
+          return isWhole ? tail / Math.max(1e-6, 1 - pmfAt) : tail;
+        }
+        if (c.dist === "NEGBIN") {
+          const muV = Math.max(0.01, s);
+          const varNB = rSpec > 0 ? Math.max(muV * 1.000001, muV + (muV * muV) / rSpec) : Math.max(muV * 1.000001, sdSafe * sdSafe);
+          const m = Math.max(1e-4, s);
+          const v = Math.max(m * 1.000001, varNB);
+          const r = Math.max(0.05, (m * m) / (v - m));
+          const p = r / (r + m), q = 1 - p;
+          let pmf = Math.exp(r * Math.log(p)), tail = kFloor < 0 ? 1 : 0, pmfAt = kInt === 0 ? pmf : 0;
+          for (let k = 1; k < 8000; k++) {
+            pmf *= ((r + k - 1) / k) * q;
+            if (k > kFloor) tail += pmf;
+            if (k === kInt) pmfAt = pmf;
+            if (k > kFloor && k > kInt && pmf < 1e-17) break;
+          }
+          tail = Math.min(1, Math.max(0, tail));
+          return isWhole ? tail / Math.max(1e-6, 1 - pmfAt) : tail;
+        }
+        const m = Math.max(1e-4, s), v = Math.max(1e-4, sdSafe * sdSafe);
+        const sig2 = Math.log(1 + v / (m * m));
+        const muL = Math.log(m) - 0.5 * sig2;
+        const z = (muL - Math.log(c.line)) / Math.sqrt(sig2);
+        return Math.min(1, Math.max(0, ncdf(z)));
+      };
       let refOver = 0;
       for (let i = 0; i < N; i++) {
         if (!(ws[i] > 0)) continue;
-        const res = QE.computePropOverUnderProb({ line: c.line, projection: ths[i], sd: obsSd, distOverride: c.dist });
-        refOver += (ws[i] / wSum) * res.overProb;
+        refOver += (ws[i] / wSum) * refTail(ths[i]);
       }
+      // Reference quantiles invert the dense CDF with interpolation in log(theta).
+      const refQuantile = (q) => {
+        let cum = 0;
+        for (let i = 0; i < N; i++) {
+          const wi = ws[i] / wSum;
+          if (!(wi > 0)) continue;
+          const prev = cum;
+          cum += wi;
+          if (cum >= q) {
+            if (i === 0) return ths[0];
+            const frac = Math.max(0, Math.min(1, (q - prev) / wi));
+            const u0 = Math.log(ths[i - 1]), u1 = Math.log(ths[i]);
+            return Math.exp(u0 + (u1 - u0) * frac);
+          }
+        }
+        return ths[N - 1];
+      };
+      const refLow = refQuantile(0.05), refHigh = refQuantile(0.95);
       const refMean = meanSum / wSum;
       const got = QE.runMcmcPropPosterior({
         line: c.line, bayesMean: c.bayesMean, sd: c.sd, dist: c.dist,
-        recentVals: c.recentVals, sport: "basketball", seedKey: c.seedKey
+        recentVals: c.recentVals, sport: "basketball", seedKey: c.seedKey,
+        rSpecific: rSpec > 0 ? rSpec : null
       });
       assert.equal(got.method, "GRID_QUADRATURE");
       const meanRelErr = Math.abs(got.postMean - refMean) / refMean;
       assert.ok(meanRelErr < 0.01, `${c.dist} posterior mean ${got.postMean} must match quadrature ${refMean.toFixed(4)} (rel err ${meanRelErr})`);
       assert.ok(Math.abs(got.mcmcOverProb - refOver) < 0.005, `${c.dist} over prob ${got.mcmcOverProb} must match quadrature ${refOver.toFixed(4)}`);
       assert.ok(got.ciLow <= got.postMean && got.postMean <= got.ciHigh, `${c.dist} credible interval must contain the posterior mean`);
+      const lowRelErr = Math.abs(got.ciLow - refLow) / refLow;
+      const highRelErr = Math.abs(got.ciHigh - refHigh) / refHigh;
+      assert.ok(lowRelErr < 0.02, `${c.dist} ciLow ${got.ciLow} must match quadrature ${refLow.toFixed(4)} (rel err ${lowRelErr})`);
+      assert.ok(highRelErr < 0.02, `${c.dist} ciHigh ${got.ciHigh} must match quadrature ${refHigh.toFixed(4)} (rel err ${highRelErr})`);
     }
   });
 

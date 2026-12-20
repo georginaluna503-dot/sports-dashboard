@@ -497,7 +497,7 @@
     const loBase = Math.max(1e-7, Math.min(0.02, center * 1e-4, priorSd * 1e-4, obsSd * 1e-4));
     const hiBase = Math.max(center, obsMax, bayesMean, 1) * 2.5 + priorSd * 5 + obsSd * 5 + 10;
     const logLo = Math.log(loBase), logHi = Math.log(hiBase);
-    const coarseN = 32;
+    const coarseN = 28;
     const coarseU = new Float64Array(coarseN), coarseG = new Float64Array(coarseN);
     let bestIdx = 0, bestG = -Infinity;
     for (let i = 0; i < coarseN; i++) {
@@ -511,24 +511,26 @@
     while (lastIdx < coarseN - 1 && coarseG[lastIdx + 1] >= bestG - 18) lastIdx++;
     firstIdx = Math.max(0, firstIdx - 1); lastIdx = Math.min(coarseN - 1, lastIdx + 1);
     const fineLo = coarseU[firstIdx], fineHi = coarseU[lastIdx];
-    // The window spans at most ~12 posterior widths in u, so 33 trapezoid nodes
-    // resolve it even for narrow posteriors.
-    const fineN = 33;
-    const thetas = new Float64Array(fineN), lps = new Float64Array(fineN);
+    // An odd node count lets composite Simpson weights give fourth-order accuracy
+    // for mean, CDF and quantiles, including steep wide LOGNORMAL posteriors.
+    const fineN = 45;
+    const fineU = new Float64Array(fineN), thetas = new Float64Array(fineN), dens = new Float64Array(fineN);
     let maxG = -Infinity;
     for (let i = 0; i < fineN; i++) {
       const u = fineLo + (fineHi - fineLo) * i / (fineN - 1);
+      fineU[i] = u;
       thetas[i] = Math.exp(u);
-      lps[i] = logPost(thetas[i]) + u;
-      if (lps[i] > maxG) maxG = lps[i];
+      dens[i] = logPost(thetas[i]) + u;
+      if (dens[i] > maxG) maxG = dens[i];
     }
     const weights = new Float64Array(fineN);
     let weightSum = 0;
     for (let i = 0; i < fineN; i++) {
-      let v = Number.isFinite(lps[i]) ? Math.exp(lps[i] - maxG) : 0;
-      if (i === 0 || i === fineN - 1) v *= 0.5;
-      weights[i] = v;
-      weightSum += v;
+      const g = Number.isFinite(dens[i]) ? Math.exp(dens[i] - maxG) : 0;
+      dens[i] = g;
+      const s = (i === 0 || i === fineN - 1) ? 1 : (i % 2 === 1 ? 4 : 2);
+      weights[i] = g * s;
+      weightSum += weights[i];
     }
     let result;
     if (!(weightSum > 0) || !Number.isFinite(weightSum)) {
@@ -547,18 +549,30 @@
         const p = predictiveOverProb(thetas[i]);
         if (Number.isFinite(p)) overSum += wi * clampProb(p);
       }
+      // Invert the Simpson CDF. Even node pairs [k, k+2] carry the exact Simpson
+      // mass (g_k + 4 g_{k+1} + g_{k+2}) / 3. Inside a pair, fit g(u) with the
+      // quadratic through the three nodes and solve its integral in u = log(theta).
       const weightedQuantile = (q) => {
+        // Simpson pair masses below carry the 1/3 factor, so scale the target too.
+        const targetAll = q * weightSum / 3;
         let cum = 0;
-        for (let i = 0; i < fineN; i++) {
-          const wi = weights[i] / weightSum;
-          if (!(wi > 0)) continue;
-          const prev = cum;
-          cum += wi;
-          if (cum >= q) {
-            if (i === 0) return thetas[0];
-            const frac = Math.max(0, Math.min(1, (q - prev) / wi));
-            return thetas[i - 1] + (thetas[i] - thetas[i - 1]) * frac;
+        for (let k = 0; k < fineN - 1; k += 2) {
+          const g0 = dens[k], g1 = dens[k + 1], g2 = dens[k + 2];
+          const pair = (g0 + 4 * g1 + g2) / 3;
+          if (!(pair > 0)) continue;
+          if (cum + pair >= targetAll) {
+            const target = targetAll - cum;
+            const a = 0.5 * (g2 - 2 * g1 + g0), b = g1 - g0 - a;
+            let lo = 0, hi = 2;
+            for (let it = 0; it < 32; it++) {
+              const mid = 0.5 * (lo + hi);
+              const area = mid * (g0 + mid * (0.5 * b + mid * (a / 3)));
+              if (area < target) lo = mid; else hi = mid;
+            }
+            const t = 0.5 * (lo + hi);
+            return Math.exp(fineU[k] + (fineU[k + 2] - fineU[k]) * 0.5 * t);
           }
+          cum += pair;
         }
         return thetas[fineN - 1];
       };
