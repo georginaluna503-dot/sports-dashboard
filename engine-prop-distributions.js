@@ -322,7 +322,7 @@
     return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
   }
 
-  function buildPropPosteriorModel({ line, bayesMean, sd, dist, recentVals, rSpecific }) {
+  function buildPropPosteriorModel({ bayesMean, sd, dist, recentVals, rSpecific }) {
     const priorMean = Math.max(0.05, bayesMean);
     const priorSd = Math.max(0.5, sd * 1.5);
     const obs = Array.isArray(recentVals) && recentVals.length ? recentVals.slice(-12) : [bayesMean];
@@ -407,11 +407,6 @@
         const halfLogSig2 = 0.5 * Math.log(sig2);
         const sumSq = logYSqSum - 2 * muL * logYSum + obsLogLen * muL * muL;
         lp -= sumSq * inv2sig2 + logYSum + obsLogLen * halfLogSig2;
-      } else {
-        for (let i = 0; i < obs.length; i++) {
-          const d = (obs[i] - th) / obsSd;
-          lp -= 0.5 * d * d;
-        }
       }
       return lp;
     };
@@ -661,7 +656,7 @@
         method: "conjugate"
       };
     }
-    const model = buildPropPosteriorModel({ line, bayesMean, sd, dist, recentVals, rSpecific });
+    const model = buildPropPosteriorModel({ bayesMean, sd, dist, recentVals, rSpecific });
     const obsKey = model.obsNum.map(v => Number(v).toFixed(6)).join(",");
     const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
     const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${obsKey}`;

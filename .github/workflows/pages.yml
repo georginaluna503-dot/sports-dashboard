@@ -1,5 +1,6 @@
 name: Deploy GitHub Pages
 
+# One-time repo setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 on:
   push:
     branches: [ main ]
@@ -23,14 +24,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      - name: Stage runtime site
+        run: |
+          mkdir -p _site/reports
+          cp index.html manifest.webmanifest sw.js _site/
+          for f in *.js; do
+            if [ "$f" != "playwright.config.js" ]; then cp "$f" _site/; fi
+          done
+          cp -r vendor fonts _site/
+          cp reports/calibration-report.json _site/reports/
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
