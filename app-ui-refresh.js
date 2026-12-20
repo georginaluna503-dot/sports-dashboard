@@ -54,6 +54,10 @@
     const getIsRefreshing = () => isRefreshing;
     const setIsRefreshing = (v) => { isRefreshing = v; };
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+    const persistRefreshCache = () => {
+      if (typeof saveDataCache !== "function") return;
+      try { saveDataCache(); } catch (_) {}
+    };
     const prewarmDixonColesModels = () => {
       if (hydrateTools && typeof hydrateTools.prewarmDixonColesModels === "function") return hydrateTools.prewarmDixonColesModels();
       const hydrate = (typeof globalThis !== "undefined" && globalThis.AppUiHydrate) || (typeof require === "function" ? require("./app-ui-hydrate.js") : null);
@@ -194,6 +198,7 @@
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events");
       } catch (err) {
+        persistRefreshCache();
         logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
         setSyncStatus("warn", "Sync Error");
         setTerminalProgress(100, "Sync interrupted", true);
@@ -242,6 +247,7 @@
         setSyncStatus("ok", `Odds Updated (${new Date().toLocaleTimeString()})`);
         logTerminal("PARSE", `ML & Odds refresh complete: ${liveHits} scoreboards, ${updatedBooks} multi-book odds lines.`);
       } catch (err) {
+        persistRefreshCache();
         logTerminal("WARN", `ML & Odds refresh error: ${err.message}`, "warn");
         setSyncStatus("warn", "Odds Refresh Error");
         setTerminalProgress(100, "Odds refresh interrupted", true);

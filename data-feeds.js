@@ -1312,9 +1312,9 @@
       hydrateSettingsFromCache(parsed);
       hydrateDataSettingsFromStorage();
       persistDataSettings();
-      if (!Array.isArray(parsed.scores) || !parsed.scores.length) return false;
-      state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
-      if (!state.scores.length) return false;
+      if (Array.isArray(parsed.scores)) {
+        state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
+      }
       state.lastUpdated = parsed.savedAt || Date.now();
       state.cachedPropsEvalVersion = parsed.propsEvalVersion || null;
       state.dataSource = (parsed.dataSource || "Cached").replace(/\s*\(Cached\)$/, "") + " (Cached)";
@@ -1365,6 +1365,15 @@
           };
         }
       }
+      const hasAny = Boolean(
+        (state.scores?.length) || (state.props?.length) || (state.betBetterProps?.length) ||
+        (state.providers?.length) || (state.futures?.length) || (state.standings?.length) ||
+        (state.news?.length) || (state.golfTournaments?.length) ||
+        (state.betBetterRankings?.length) || (state.betBetterPredictions?.length) || (state.betLedger?.length) ||
+        ratingStore.playerStats.size || ratingStore.injuries.size || ratingStore.lineups.size ||
+        (ratingStore.teamEfficiency?.size || 0) || Object.keys(state.leagueStats || {}).length || Object.keys(state.teamHistory || {}).length
+      );
+      if (!hasAny) return false;
       logTerminal("WARN", `IndexedDB unavailable; hydrated truncated localStorage fallback (${state.scores.length}G, ${state.props.length}P).`, "warn");
       return true;
     } catch (_) { return false; }

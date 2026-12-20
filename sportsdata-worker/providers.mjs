@@ -17,6 +17,18 @@ export const PINNACLE_HEADERS = Object.freeze({
   "x-api-key": "CmX2KcMrXuFmNg6YFbmTxE0y9CIrOi0R"
 });
 
+export const ESPN_SITE_BASE_URLS = Object.freeze([
+  "https://site.api.espn.com",
+  "https://site.web.api.espn.com"
+]);
+
+// Same headers that the working MCP espn_scoreboard tool sends. The Worker
+// egress is blocked on site.web.api.espn.com but not on site.api.espn.com.
+export const ESPN_HEADERS = Object.freeze({
+  "user-agent": "sportsdata-mcp (+https://github.com/DanielTomaro13/sportsdata-mcp)",
+  accept: "application/json, text/plain, */*"
+});
+
 export const DEFAULT_ESPN_LEAGUES = Object.freeze([
   { sport: "basketball", league: "nba", label: "NBA" },
   { sport: "basketball", league: "wnba", label: "WNBA" },
@@ -449,8 +461,19 @@ function isEspnBlockError(err) {
   return Number(err.status) === 403 || /HTTP 403\b|HTML challenge or block page|non-JSON response \(blocked or challenge page\)/i.test(msg);
 }
 
+function espnBaseUrls(env = {}) {
+  const urls = [];
+  const add = (raw) => {
+    const url = String(raw || "").trim().replace(/\/+$/, "");
+    if (url && !urls.includes(url)) urls.push(url);
+  };
+  add(env?.ESPN_SITE_BASE_URL);
+  for (const url of ESPN_SITE_BASE_URLS) add(url);
+  return urls;
+}
+
 export async function collectEspnOdds({ env = {}, fetchImpl, nowMs, leagues, maxRequests }) {
-  const base = String(env.ESPN_SITE_BASE_URL || "https://site.web.api.espn.com").replace(/\/+$/, "");
+  const bases = espnBaseUrls(env);
   const budget = Number.isFinite(Number(maxRequests))
     ? Math.max(0, Math.min(50, Math.round(Number(maxRequests))))
     : clampInt(env.ESPN_MAX_LEAGUES_PER_RUN, 1, 50, DEFAULT_ESPN_MAX_LEAGUES_PER_RUN);
@@ -461,19 +484,27 @@ export async function collectEspnOdds({ env = {}, fetchImpl, nowMs, leagues, max
   const warnings = [];
   let requests = 0;
   const results = await mapLimit(selected, 4, async (cfg) => {
-    requests++;
-    const url = `${base}/apis/site/v2/sports/${encodeURIComponent(cfg.sport)}/${encodeURIComponent(cfg.league)}/scoreboard`;
-    try {
-      const json = await fetchJson(fetchImpl, url, { timeoutMs });
-      return parseEspnScoreboard(json, cfg, nowMs);
-    } catch (err) {
-      const msg = String(err?.message || err);
-      // ESPN can block Worker egress with HTTP 403 or an HTML challenge page.
-      // Treat that as a non-fatal warning so the run still saves other data.
-      if (isEspnBlockError(err)) warnings.push(`ESPN ${cfg.label || cfg.league}: ${msg}`);
-      else errors.push(`ESPN ${cfg.label || cfg.league}: ${msg}`);
-      return [];
+    const path = `/apis/site/v2/sports/${encodeURIComponent(cfg.sport)}/${encodeURIComponent(cfg.league)}/scoreboard`;
+    let lastError = null;
+    const failures = [];
+    for (const base of bases) {
+      requests++;
+      try {
+        const json = await fetchJson(fetchImpl, `${base}${path}`, { headers: { ...ESPN_HEADERS }, timeoutMs });
+        return parseEspnScoreboard(json, cfg, nowMs);
+      } catch (err) {
+        lastError = err;
+        const host = base.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+        failures.push(`${host}: ${String(err?.message || err)}`);
+      }
     }
+    const msg = String(lastError?.message || lastError);
+    const detail = failures.length ? ` [${failures.join("; ")}]` : "";
+    // ESPN can block Worker egress with HTTP 403 or an HTML challenge page on
+    // one host. Only warn after every host fallback fails.
+    if (isEspnBlockError(lastError)) warnings.push(`ESPN ${cfg.label || cfg.league}: ${msg}${detail}`);
+    else errors.push(`ESPN ${cfg.label || cfg.league}: ${msg}${detail}`);
+    return [];
   });
   return { rows: results.flat(), errors: errors.slice(0, 8), warnings: warnings.slice(0, 8), requests };
 }

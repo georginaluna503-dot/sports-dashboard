@@ -89,7 +89,7 @@
       }
     } else {
       const vEff = Math.max(mu * 1.000001, v);
-      const r = Math.max(0.25, (mu * mu) / Math.max(1e-9, vEff - mu));
+      const r = Math.max(0.05, (mu * mu) / Math.max(1e-9, vEff - mu));
       const p = r / (r + mu);
       const q = 1 - p;
       let logPk = r * Math.log(p);
@@ -192,6 +192,15 @@
     return probs;
   }
 
+  function resolveNegBinVariance(mean, sd, rSpecific) {
+    const mu = Math.max(0.01, Number(mean) || 0.01);
+    const r = Number(rSpecific);
+    if (Number.isFinite(r) && r > 0) return Math.max(mu * 1.000001, mu + (mu * mu) / r);
+    const s = Number(sd);
+    const rawVar = Number.isFinite(s) && s > 0 ? s * s : mu * 1.25;
+    return Math.max(mu * 1.000001, rawVar);
+  }
+
   function computePropOverUnderProb({ line, projection, sd, market, sport = "", distOverride = "AUTO", rSpecific = null }) {
     const safeLine = Number.isFinite(Number(line)) ? Number(line) : 0;
     const safeProj = Number.isFinite(Number(projection)) ? Math.max(0.01, Number(projection)) : Math.max(0.01, safeLine);
@@ -224,12 +233,7 @@
       // guarded only at variance > mean instead of the old 1.2x floor.
       let variance = safeSd * safeSd;
       if (dist === "POISSON") variance = safeProj;
-      else if (dist === "NEGBIN") {
-        const spfR = Number(rSpecific);
-        variance = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0)
-          ? Math.max(safeProj * 1.000001, safeProj + (safeProj * safeProj) / spfR)
-          : Math.max(safeProj * 1.000001, safeSd * safeSd);
-      }
+      else if (dist === "NEGBIN") variance = resolveNegBinVariance(safeProj, safeSd, rSpecific);
       exact = evalExactDiscretePropLine(safeProj, variance, safeLine, String(dist).toLowerCase());
       if (exact) {
         overProb = exact.pOverConditionalNoPush;
@@ -241,8 +245,7 @@
         else overProb = 1 - poissonCDF(kFloor, safeProj);
         distributionUsed = "Poisson_CDF";
       } else if (dist === "NEGBIN") {
-        const spfR = Number(rSpecific);
-        const varNB = (Number.isFinite(spfR) && spfR > 0 && safeProj > 0) ? Math.max(safeProj * 1.000001, safeProj + (safeProj * safeProj) / spfR) : Math.max(safeProj * 1.000001, safeSd * safeSd);
+        const varNB = resolveNegBinVariance(safeProj, safeSd, rSpecific);
         if (isWholeLine) { const kInt = Math.round(safeLine); pushProb = negBinPMF(kInt, safeProj, varNB); overProb = Math.max(0, 1 - negBinomialCDF(kInt, safeProj, varNB)) / Math.max(1e-6, 1 - pushProb); }
         else overProb = 1 - negBinomialCDF(kFloor, safeProj, varNB);
         distributionUsed = "NegativeBinomial_CDF";
@@ -355,7 +358,7 @@
   }
 
   function runMcmcPropPosterior({
-    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "",
+    line, bayesMean, sd, dist = "NORMAL", recentVals = [], sport = "", seedKey = "", market = "", rSpecific = null,
     nChains = 2, iterations = 640, burnIn = 160, thin = 1
   }) {
     if (dist === "POISSON_BINOMIAL") {
@@ -397,7 +400,8 @@
     const burn = Math.max(80, Math.min(totalIter - 40, Math.round(Number(burnIn) || 160)));
     const thinN = Math.max(1, Math.min(4, Math.round(Number(thin) || 1)));
     const obsKey = obs.map(v => Number(v).toFixed(6)).join(",");
-    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${seedKey}|${nChainCount}|${totalIter}|${burn}|${thinN}|${obsKey}`;
+    const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
+    const cacheKey = `${dist}|${sport}|${market}|${line}|${bayesMean}|${sd}|${rTag}|${seedKey}|${nChainCount}|${totalIter}|${burn}|${thinN}|${obsKey}`;
     if (mcmcResultCache.has(cacheKey)) return { ...mcmcResultCache.get(cacheKey) };
 
     const isPoissonLike = dist === "POISSON" || dist === "POISSON_BINOMIAL";
@@ -424,8 +428,8 @@
         } else if (isNegBin) {
           for (let i = 0; i < obsInt.length; i++) {
             const k = obsInt[i];
-            const vNB = Math.max(safeTh * 1.15, obsVar);
-            const rNB = Math.max(0.05, (safeTh * safeTh) / (vNB - safeTh));
+            const vNB = resolveNegBinVariance(safeTh, obsSd, rSpecific);
+            const rNB = Math.max(0.05, (safeTh * safeTh) / Math.max(1e-9, vNB - safeTh));
             const pNB = rNB / (rNB + safeTh);
             lp += (logGammaFast(k + rNB) - obsLgInt[i] - logGammaFast(rNB)) + rNB * Math.log(pNB) + k * Math.log(1 - pNB);
           }
@@ -457,7 +461,7 @@
           const safeTh = Math.max(0.05, theta);
           let yDraw;
           if (dist === "POISSON") yDraw = samplePoisson(rng, safeTh);
-          else if (dist === "NEGBIN") yDraw = sampleNegBin(rng, safeTh, obsSd * obsSd);
+          else if (dist === "NEGBIN") yDraw = sampleNegBin(rng, safeTh, resolveNegBinVariance(safeTh, obsSd, rSpecific));
           else if (dist === "LOGNORMAL") {
             const sig2 = Math.log(1 + (obsSd * obsSd) / (safeTh * safeTh));
             yDraw = Math.exp(Math.log(safeTh) - 0.5 * sig2 + sampleStandardNormal(rng) * Math.sqrt(sig2));
@@ -497,8 +501,9 @@
     return result;
   }
 
-  function runPropMonteCarlo({ line, projection, sd, sport, dist, market = "", seedKey, trials = 500 }) {
-    const cacheKey = `${dist}|${sport}|${market}|${Number(line)}|${Number(projection)}|${Number(sd)}|${Number(trials)}|${seedKey}`;
+  function runPropMonteCarlo({ line, projection, sd, sport, dist, market = "", seedKey, trials = 500, rSpecific = null }) {
+    const rTag = Number.isFinite(Number(rSpecific)) && Number(rSpecific) > 0 ? Number(rSpecific).toFixed(3) : "";
+    const cacheKey = `${dist}|${sport}|${market}|${Number(line)}|${Number(projection)}|${Number(sd)}|${rTag}|${Number(trials)}|${seedKey}`;
     if (mcResultCache.has(cacheKey)) return { ...mcResultCache.get(cacheKey) };
     const rng = mulberry32(seededHash(seedKey + "|mc"));
     let overCount = 0, pushCount = 0, sumY = 0;
@@ -523,7 +528,7 @@
       } else if (dist === "POISSON") {
         y = samplePoisson(rng, safeMean);
       } else if (dist === "NEGBIN") {
-        y = sampleNegBin(rng, safeMean, safeSd * safeSd);
+        y = sampleNegBin(rng, safeMean, resolveNegBinVariance(safeMean, safeSd, rSpecific));
       } else if (dist === "POISSON_BINOMIAL") {
         let s = 0;
         for (const p of pbTrials) if (rng() < p) s++;

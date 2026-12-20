@@ -79,8 +79,11 @@
     teamNamesMatch,
     normalizeInjuryStatus,
     getLedgerExecutionFeedback,
+    snapshotEngineState,
+    logMath,
     state
   } = ctx;
+  const logProps = typeof logMath === "function" ? logMath : () => {};
 
   function propGameIdentity(p) {
     if (!p) return "";
@@ -439,12 +442,12 @@
     const mcPricingMethod = useMc ? "MONTE_CARLO" : (exactPmfPricing ? "EXACT_PMF" : "ANALYTIC");
     let mcOverProb = probRes.overProb, mcmcOverProb = probRes.overProb, mcmcCi = [row.projection - row.sd, row.projection + row.sd], mcmcRhat = 1.000;
     if (useMc) {
-      const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount) });
+      const mcRes = runPropMonteCarlo({ line: row.line, projection: row.projection, sd: row.sd, sport: p.sport, dist: probRes.dist, market: p.market || "", seedKey, trials: row.hasProfile ? mcCount : Math.min(200, mcCount), rSpecific: row.rSpecific });
       mcOverProb = mcRes.mcOverProb;
     }
     if (useMcmc) {
       const ctxRecentVals = (row.profile?.recentVals || []).map(v => Math.max(0, Number((v * row.contextMult).toFixed(2))));
-      const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "" });
+      const mcmcRes = runMcmcPropPosterior({ line: row.line, bayesMean: row.projection, sd: row.sd, dist: probRes.dist, recentVals: ctxRecentVals, sport: p.sport, seedKey, market: p.market || "", rSpecific: row.rSpecific });
       mcmcOverProb = mcmcRes.converged ? mcmcRes.mcmcOverProb : probRes.overProb;
       mcmcRhat = mcmcRes.rHat || 1.000;
       mcmcCi = [Number(mcmcRes.ciLow.toFixed(2)), Number(mcmcRes.ciHigh.toFixed(2))];
@@ -466,8 +469,8 @@
   }
 
   function resolvePropMarketProbability({ p, row, model, sharpAnchorMap }) {
-    const hasOverOdds = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
-    const hasUnderOdds = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
+    const hasOverOdds = hasValidPropPrice(p.overOdds);
+    const hasUnderOdds = hasValidPropPrice(p.underOdds);
     const hasBothOdds = hasOverOdds && hasUnderOdds;
     let ownNvOver = model.rawEnsembleOver;
     if (hasBothOdds) {
@@ -494,8 +497,11 @@
     const overAllowed = wagerTypes !== "under" && hasOverOdds;
     const underAllowed = wagerTypes !== "over" && hasUnderOdds;
     const canPrice = overAllowed || underAllowed;
-    const evOverRaw = overAllowed ? expectedValue(blendedOver, p.overOdds) : null;
-    const evUnderRaw = underAllowed ? expectedValue(blendedUnder, p.underOdds) : null;
+    // expectedValue() treats win probability as conditional on no push. Multiply
+    // by the no-push mass so pushes do not count as losses or inflate EV.
+    const noPushFactor = Math.max(0, Math.min(1, 1 - (Number(model.probRes?.pPush) || 0)));
+    const evOverRaw = overAllowed ? expectedValue(blendedOver, p.overOdds) * noPushFactor : null;
+    const evUnderRaw = underAllowed ? expectedValue(blendedUnder, p.underOdds) * noPushFactor : null;
     const evOver = Number.isFinite(evOverRaw) ? evOverRaw * 100 : null;
     const evUnder = Number.isFinite(evUnderRaw) ? evUnderRaw * 100 : null;
 
@@ -618,7 +624,7 @@
     // Cross-book line shopping deltas (same player + market + line across books)
     const bookGroups = new Map();
     for (const p of evaluated) {
-      const k = `${propGameIdentity(p)}|${canonicalPlayerKey(p.player)}|${String(p.market || "").toUpperCase()}|${p.line}`;
+      const k = propLineIdentity(p, p.line);
       if (!bookGroups.has(k)) bookGroups.set(k, []);
       bookGroups.get(k).push(p);
     }
@@ -800,11 +806,130 @@
     state.betBetterProps = buildEvaluatedProps(state.betBetterProps || []);
   }
 
+  function resolvePropsWorkerEndpoint() {
+    const ds = state && state.dataSettings && typeof state.dataSettings === "object" ? state.dataSettings : {};
+    const raw = String(ds.propsWorkerUrl || ds.sharpFeedUrl || "").trim();
+    if (!raw) return "";
+    let base = raw;
+    if (/\/v1\/props\/evaluate\/?$/i.test(base)) return base.replace(/\/$/, "");
+    base = base.replace(/\/(?:v1\/sharp-feed|sbr-proxy|sbr)\/?$/i, "").replace(/\/v1\/?$/i, "").replace(/\/+$/, "");
+    return base ? `${base}/v1/props/evaluate` : "";
+  }
+
+  function serializeEngineSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return null;
+    const entries = (m) => (m instanceof Map ? Array.from(m.entries()) : Array.isArray(m) ? m : []);
+    return {
+      ...snapshot,
+      elo: entries(snapshot.elo),
+      glicko2: entries(snapshot.glicko2),
+      processedGames: snapshot.processedGames instanceof Set ? Array.from(snapshot.processedGames) : Array.isArray(snapshot.processedGames) ? snapshot.processedGames : [],
+      teamStats: entries(snapshot.teamStats),
+      propTeamSignals: entries(snapshot.propTeamSignals),
+      playerStats: entries(snapshot.playerStats),
+      spforgeAgg: entries(snapshot.spforgeAgg),
+      betBetterSrs: entries(snapshot.betBetterSrs),
+      standingsMap: entries(snapshot.standingsMap),
+      injuries: entries(snapshot.injuries),
+      teamInjuries: entries(snapshot.teamInjuries),
+      lineups: entries(snapshot.lineups),
+      teamEfficiency: entries(snapshot.teamEfficiency),
+      espnPredictor: entries(snapshot.espnPredictor)
+    };
+  }
+
+  function buildPropsWorkerPayload(propsRaw, bbRaw, options) {
+    const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+    const settings = state.settings && typeof state.settings === "object" ? state.settings : {};
+    const ds = state.dataSettings && typeof state.dataSettings === "object" ? state.dataSettings : {};
+    return {
+      props: propsRaw,
+      betBetterProps: bbRaw,
+      options: {
+        copulaTrials: num(options.copulaTrials ?? ds.copulaTrials, undefined),
+        maxCopulaGroups: num(options.maxCopulaGroups, undefined),
+        sliceBudgetMs: num(options.sliceBudgetMs, 25)
+      },
+      engineState: typeof snapshotEngineState === "function" ? serializeEngineSnapshot(snapshotEngineState()) : null,
+      state: {
+        scores: Array.isArray(state.scores) ? state.scores : [],
+        standings: Array.isArray(state.standings) ? state.standings : [],
+        leagueStats: state.leagueStats && typeof state.leagueStats === "object" ? state.leagueStats : {},
+        teamHistory: state.teamHistory && typeof state.teamHistory === "object" ? state.teamHistory : {},
+        betBetterPredictions: Array.isArray(state.betBetterPredictions) ? state.betBetterPredictions : [],
+        betBetterRankings: Array.isArray(state.betBetterRankings) ? state.betBetterRankings : [],
+        pregameSnapshots: state.pregameSnapshots && typeof state.pregameSnapshots === "object" ? state.pregameSnapshots : {},
+        betLedger: Array.isArray(state.betLedger) ? state.betLedger : [],
+        filters: { sportsbook: (state.filters && state.filters.sportsbook) || "PRIMARY" },
+        settings: { bbWeight: num(settings.bbWeight, 0.25), kellyMult: num(settings.kellyMult, 0.25), minEdge: num(settings.minEdge, 2) },
+        dataSettings: {
+          mcTrials: num(ds.mcTrials, undefined),
+          copulaTrials: num(ds.copulaTrials, undefined),
+          minEvPct: num(ds.minEvPct, 1.5),
+          minWinProbPct: num(ds.minWinProbPct, 52.5),
+          strongHitRatePct: num(ds.strongHitRatePct, 60)
+        }
+      }
+    };
+  }
+
+  async function evaluatePropsViaCloudWorker(propsRaw, bbRaw, options) {
+    const endpoint = resolvePropsWorkerEndpoint();
+    const fetchImpl = typeof fetch === "function" ? fetch : null;
+    if (!endpoint || !fetchImpl) return null;
+    if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return null;
+    let body;
+    try { body = JSON.stringify(buildPropsWorkerPayload(propsRaw, bbRaw, options)); }
+    catch (err) { logProps(`Props worker payload failed; using local fallback: ${err?.message || err}`, "warn"); return null; }
+    const bodyBytes = typeof TextEncoder === "function" ? new TextEncoder().encode(body).byteLength : body.length;
+    const maxBodyBytes = 4 * 1024 * 1024;
+    if (bodyBytes > maxBodyBytes) {
+      logProps(`Props worker payload too large (${bodyBytes} bytes); using local fallback`, "warn");
+      return null;
+    }
+    const timeoutMs = 12000;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs) : null;
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body,
+        signal: controller ? controller.signal : undefined
+      });
+      if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "error"}`);
+      const data = await res.json();
+      if (!data || data.schema !== "sports-props-eval-v1") throw new Error("invalid schema");
+      const expectedProps = filterValidProps(propsRaw).length;
+      const expectedBb = filterValidProps(bbRaw).length;
+      if (!Array.isArray(data.props) || !Array.isArray(data.betBetterProps)) throw new Error("missing prop arrays");
+      if (data.props.length !== expectedProps || data.betBetterProps.length !== expectedBb) throw new Error("prop count mismatch");
+      logProps(`Props evaluated in Cloudflare Worker (${data.props.length + data.betBetterProps.length} props)`, "info");
+      return data;
+    } catch (err) {
+      const msg = err && err.name === "AbortError" ? "timeout" : (err?.message || err);
+      logProps(`Props worker unavailable (${msg}); using local fallback`, "warn");
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function evaluateAllPropsAsync(options = {}) {
     const propsRef = state.props;
     const bbRef = state.betBetterProps;
     const propsRaw = propsRef || [];
     const bbRaw = bbRef || [];
+    const workerRes = await evaluatePropsViaCloudWorker(propsRaw, bbRaw, options);
+    if (workerRes) {
+      if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
+      state.props = workerRes.props;
+      state.betBetterProps = workerRes.betBetterProps;
+      state.sgpCopulaByGame = workerRes.sgpCopulaByGame && typeof workerRes.sgpCopulaByGame === "object"
+        ? workerRes.sgpCopulaByGame
+        : mergeCopulaSummaries([...workerRes.props, ...workerRes.betBetterProps]);
+      return { props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker" };
+    }
     const props = await buildEvaluatedPropsAsync(propsRaw, options);
     if (props === null) return null;
     if (state.props !== propsRef) return null;
@@ -814,7 +939,7 @@
     state.props = props;
     state.betBetterProps = betBetterProps;
     state.sgpCopulaByGame = mergeCopulaSummaries([...props, ...betBetterProps]);
-    return { props: props.length, betBetterProps: betBetterProps.length };
+    return { props: props.length, betBetterProps: betBetterProps.length, source: "local" };
   }
     return Object.freeze({
       computeInjuryUsageShock,

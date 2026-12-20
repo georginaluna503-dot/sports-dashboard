@@ -213,6 +213,8 @@
     if (/^(points_per_minute|points_per_36|rebounds_per_minute|assists_per_minute|usage_proxy)$/.test(s)) return s;
     if (/^(yards_per_target|catch_rate|yards_per_carry|yards_per_attempt|opportunity_rate)$/.test(s)) return s;
     if (/^(goals_per_shot|shots_per_90|goals_per_90)$/.test(s)) return s;
+    if (/^quarters?\b.*\b(?:3|three)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_3pt";
+    if (/^quarters?\b.*\b(?:5|five)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_5pt";
     if (/points\s*\+\s*rebounds\s*\+\s*assists|\bpra\b|pts\+?rebs?\+?asts?/.test(s)) return "pra";
     if (/pts\+?rebs?|points\s*[+&]\s*rebounds/.test(s)) return "pts_rebs";
     if (/pts\+?asts?|points\s*[+&]\s*assists/.test(s)) return "pts_asts";
@@ -318,7 +320,7 @@
       const nR = st.recentVals.length, rMean = st.recentVals.reduce((a, b) => a + b, 0) / nR;
       const rVar = st.recentVals.reduce((a, b) => a + Math.pow(b - rMean, 2), 0) / Math.max(1, nR - 1);
       const effVar = Math.max(rMean * 1.12, rVar);
-      st.rSpecific = Number(Math.max(0.25, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
+      st.rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
     }
     st.source = source; entry.lastSeen = Date.now();
   }
@@ -326,12 +328,19 @@
   function combineStatProfiles(parts = [], baseMeta = {}) {
     if (parts.some(p => !p || p.count <= 0)) return null;
     const avg = Number(parts.reduce((s, p) => s + p.avg, 0).toFixed(2));
-    const sd = Number(Math.sqrt(parts.reduce((s, p) => s + p.sd * p.sd, 0)).toFixed(2));
     const count = Math.min(...parts.map(p => p.count));
     const minLen = Math.min(...parts.map(p => (p.recentVals || []).length));
     const recentVals = [];
     for (let i = 0; i < minLen; i++) {
       recentVals.push(Number(parts.reduce((s, p) => s + p.recentVals[p.recentVals.length - minLen + i], 0).toFixed(2)));
+    }
+    // Compute combo SD from the aligned summed series so correlated components
+    // (for example points+rebounds+assists) keep their covariance.
+    let sd = Number(Math.sqrt(parts.reduce((s, p) => s + p.sd * p.sd, 0)).toFixed(2));
+    if (recentVals.length >= 2) {
+      const mean = recentVals.reduce((a, b) => a + b, 0) / recentVals.length;
+      const variance = recentVals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (recentVals.length - 1);
+      sd = Number(Math.sqrt(Math.max(0, variance)).toFixed(2));
     }
     return { avg, sd, count, recentVals, source: parts[0].source, ...baseMeta };
   }

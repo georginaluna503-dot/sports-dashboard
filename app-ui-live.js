@@ -19,6 +19,7 @@
       ALL_ESPN_LEAGUES,
       ESPN_SCOREBOARD_LIMIT,
       autoGradeBetLedger,
+      fetchEspnScoreboardWithFallback,
       fetchJsonWithTimeout,
       getActiveOddsModalGameId,
       getIsRefreshing,
@@ -29,11 +30,16 @@
       parseEspnScoreboard,
       recordClientOddsSnapshots,
       renderLiveScoresTab,
+      saveDataCache,
       scoresStore,
       state,
       evaluateAllMatchups,
       evaluateAllMatchupsAsync
     } = ctx;
+    const persistLiveCache = () => {
+      if (typeof saveDataCache !== "function") return;
+      try { saveDataCache(); } catch (_) {}
+    };
 
     let liveRefreshInFlight = false;
     let liveCountdownSec = 60;
@@ -67,7 +73,9 @@
         await mapWithConcurrency(targets, dsConc, async (cfg) => {
           try {
             const url = `https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/scoreboard?limit=${ESPN_SCOREBOARD_LIMIT}`;
-            const json = await fetchJsonWithTimeout(url, dsTimeout);
+            const json = typeof fetchEspnScoreboardWithFallback === "function"
+              ? await fetchEspnScoreboardWithFallback(cfg, { limit: ESPN_SCOREBOARD_LIMIT, timeoutMs: dsTimeout })
+              : await fetchJsonWithTimeout(url, dsTimeout);
             const parsed = parseEspnScoreboard(json, cfg.sportCat, cfg.label, cfg.league);
             if (parsed.length) fresh.push(...parsed);
           } catch (_) {}
@@ -128,6 +136,7 @@
           } catch (_) {}
           recordClientOddsSnapshots(scoresStore.getScores());
           recorded = true;
+          persistLiveCache();
           if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
           if (!silent) logTerminal("LIVE", `Live ESPN scoreboard refreshed (${fresh.filter(isGameLive).length} live games).`, "ok");
         }
@@ -159,7 +168,7 @@
       navigator.serviceWorker.addEventListener("message", (ev) => {
         if (ev?.data?.type !== "CLV_CLOSING_SNAPSHOT_TICK") return;
         refreshLiveScoresFromEspn({ silent: true })
-          .then((recorded) => { if (!recorded) recordClientOddsSnapshots(scoresStore.getScores()); })
+          .then((recorded) => { if (!recorded) { recordClientOddsSnapshots(scoresStore.getScores()); persistLiveCache(); } })
           .catch(() => {});
       });
     }

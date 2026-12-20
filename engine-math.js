@@ -90,7 +90,7 @@
 
   function sampleNegBin(rng, mu, variance) {
     const m = Math.max(1e-4, Number(mu) || 1e-4);
-    const v = Math.max(m * 1.15, Number(variance) || m * 1.25);
+    const v = Math.max(m * 1.000001, Number(variance) || m * 1.25);
     const r = Math.max(0.05, (m * m) / (v - m));
     const theta = (v - m) / m;
     const lam = sampleGamma(rng, r, theta);
@@ -180,7 +180,7 @@
   function poissonCDF(k, lambda) { return auditCountCDF(k, lambda); }
   function negBinPMF(k, mu, variance) {
     if (k < 0 || !Number.isInteger(k)) return 0;
-    const m = Math.max(1e-4, Number(mu) || 1e-4), v = Math.max(m * 1.15, Number(variance) || m * 1.25);
+    const m = Math.max(1e-4, Number(mu) || 1e-4), v = Math.max(m * 1.000001, Number(variance) || m * 1.25);
     const r = Math.max(0.05, (m * m) / (v - m)), p = r / (r + m);
     const lp = (logGamma(k + r) - logGamma(k + 1) - logGamma(r)) + r * Math.log(p) + k * Math.log(1 - p);
     return lp < -700 ? 0 : Math.exp(lp);

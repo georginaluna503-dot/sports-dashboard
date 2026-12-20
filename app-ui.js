@@ -167,10 +167,10 @@
   const { scheduleAutoRefresh, toggleAutoRefresh } = autoRefreshTools;
 
   const liveTools = window.AppUiLive.createLiveTools(wire({
-    ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, fetchJsonWithTimeout,
+    ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, autoGradeBetLedger, fetchEspnScoreboardWithFallback, fetchJsonWithTimeout,
     getActiveOddsModalGameId, getIsRefreshing, isGameLive, logTerminal, mapWithConcurrency,
     openOddsModalForGameId, parseEspnScoreboard, recordClientOddsSnapshots, renderLiveScoresTab,
-    scoresStore, state, evaluateAllMatchups: (list) => QE.evaluateAllMatchups(list),
+    saveDataCache, scoresStore, state, evaluateAllMatchups: (list) => QE.evaluateAllMatchups(list),
     evaluateAllMatchupsAsync
   }));
   const {

@@ -429,6 +429,10 @@ test("collectOnce runs ESPN and Pinnacle collectors with provider headers", asyn
     assert.equal(c.headers.origin, "https://www.pinnacle.com");
     assert.match(c.headers.referer, /pinnacle\.com/);
   }
+  const espnCalls = calls.filter(c => c.url.includes("espn.test"));
+  assert.equal(espnCalls.length, 1);
+  assert.equal(espnCalls[0].headers["user-agent"], "sportsdata-mcp (+https://github.com/DanielTomaro13/sportsdata-mcp)");
+  assert.equal(espnCalls[0].headers.accept, "application/json, text/plain, */*");
   assert.equal((await store.getSharpSnapshots({})).length, 1);
   assert.equal((await store.getOddsSnapshots({})).length, 1);
   assert.equal((await store.getLatestRun()).ok, true);
@@ -495,7 +499,7 @@ test("ESPN 403 blocks are non-fatal and keep Pinnacle rows", async () => {
   const store = S.createMemoryStore();
   const fetchImpl = async (url) => {
     const u = String(url);
-    if (u.includes("espn.test")) return htmlResponse("<!DOCTYPE html><html><body>Access Denied</body></html>", 403);
+    if (u.includes("espn.test") || u.includes("site.api.espn.com") || u.includes("site.web.api.espn.com")) return htmlResponse("<!DOCTYPE html><html><body>Access Denied</body></html>", 403);
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
     if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture()]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
@@ -523,6 +527,41 @@ test("ESPN 403 blocks are non-fatal and keep Pinnacle rows", async () => {
   const hb = await health.json();
   assert.equal(hb.lastRun.ok, true);
   assert.match(hb.lastRun.warnings, /ESPN NBA/);
+});
+
+test("collectEspnOdds uses site.api.espn.com with MCP headers and falls back to the next host", async () => {
+  const P = await importWorker("providers.mjs");
+  const calls = [];
+  let blockPrimary = false;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, headers: init.headers || {} });
+    if (u.startsWith("https://site.api.espn.com/")) {
+      if (blockPrimary) return htmlResponse("<!DOCTYPE html><html><body>Access Denied</body></html>", 403);
+      return jsonResponse({ events: [espnEventFixture()] });
+    }
+    if (u.startsWith("https://site.web.api.espn.com/")) return jsonResponse({ events: [espnEventFixture()] });
+    return jsonResponse({}, 404);
+  };
+  const env = { ESPN_LEAGUES: "basketball/nba" };
+  const ok = await P.collectEspnOdds({ env, fetchImpl, nowMs: NOW });
+  assert.equal(ok.rows.length, 1);
+  assert.equal(ok.requests, 1);
+  assert.equal(calls[0].url, "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard");
+  assert.equal(calls[0].headers["user-agent"], "sportsdata-mcp (+https://github.com/DanielTomaro13/sportsdata-mcp)");
+  assert.equal(calls[0].headers.accept, "application/json, text/plain, */*");
+
+  calls.length = 0;
+  blockPrimary = true;
+  const fallback = await P.collectEspnOdds({ env, fetchImpl, nowMs: NOW });
+  assert.equal(fallback.rows.length, 1);
+  assert.deepEqual(fallback.errors, []);
+  assert.deepEqual(fallback.warnings, []);
+  assert.equal(fallback.requests, 2);
+  assert.deepEqual(calls.map(c => c.url), [
+    "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+    "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
+  ]);
 });
 
 function richCollectFetch(calls) {
@@ -1290,6 +1329,91 @@ test("combined Worker serves the SBR proxy at /sbr and POST / with token and ori
   assert.equal(hb.sbrProxy.configured, true);
   assert.ok(hb.endpoints.includes("POST /sbr"));
   assert.equal(hb.mcp.endpoint, "/mcp");
+});
+
+test("ESPN_COLLECTION_ENABLED=false keeps ESPN off while Pinnacle still collects", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const env = {
+    ESPN_COLLECTION_ENABLED: "false",
+    PINNACLE_BASE_URL: "https://pinnacle.test/0.1",
+    ESPN_SITE_BASE_URL: "https://espn.test",
+    ESPN_LEAGUES: "basketball/nba"
+  };
+  const calls = [];
+  const store = S.createMemoryStore();
+  const res = await W.collectOnce(env, { store, fetchImpl: makeCollectFetch(calls), nowMs: NOW });
+  assert.equal(res.ok, true);
+  assert.equal(res.oddsCount, 0);
+  assert.equal(res.sharpCount, 1);
+  assert.equal(calls.some(c => c.url.includes("espn.test")), false);
+  const scheduledCalls = [];
+  const scheduled = await W.runScheduled({ scheduledTime: NOW, cron: "* * * * *" }, env, null, { store: S.createMemoryStore(), fetchImpl: makeCollectFetch(scheduledCalls) });
+  assert.equal(scheduled.oddsCount, 0);
+  assert.equal(scheduled.sharpCount, 1);
+  assert.equal(scheduledCalls.some(c => c.url.includes("espn.test")), false);
+  const health = await W.handleRequest(new Request("https://worker.test/v1/health"), env, { store, nowMs: NOW });
+  const hb = await health.json();
+  assert.equal(hb.providers.espn.enabled, false);
+  assert.ok(hb.endpoints.includes("POST /v1/props/evaluate"));
+});
+
+test("POST /v1/props/evaluate validates input and evaluates props with the shared engine", async () => {
+  const W = await importWorker("index.mjs");
+  W.resetPropsAbuseState();
+  const reqHeaders = { "content-type": "application/json", "cf-connecting-ip": "203.0.113.10" };
+  const get = await W.handleRequest(new Request("https://worker.test/v1/props/evaluate"), {}, { nowMs: NOW });
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get("allow"), "POST");
+  const badJson = await W.handleRequest(new Request("https://worker.test/v1/props/evaluate", { method: "POST", headers: reqHeaders, body: "{bad" }), {}, { nowMs: NOW });
+  assert.equal(badJson.status, 400);
+  const badShape = await W.handleRequest(new Request("https://worker.test/v1/props/evaluate", { method: "POST", headers: reqHeaders, body: JSON.stringify({ options: {} }) }), {}, { nowMs: NOW });
+  assert.equal(badShape.status, 400);
+  const post = (body) => W.handleRequest(new Request("https://worker.test/v1/props/evaluate", {
+    method: "POST", headers: reqHeaders, body: JSON.stringify(body)
+  }), {}, { nowMs: NOW });
+  const prop = { id: "p1", player: "Test Player", sport: "basketball", league: "NBA", team: "BOS", gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 20.5, overOdds: -110, underOdds: -110, sportsbook: "ESPN BET" };
+  const res = await post({ props: [prop], betBetterProps: [], options: { sliceBudgetMs: 2 }, state: { scores: [], settings: {}, dataSettings: {} } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.equal(res.headers.get("x-ratelimit-limit"), String(W.PROPS_EVAL_RATE_LIMIT));
+  const body = await res.json();
+  assert.equal(body.schema, "sports-props-eval-v1");
+  assert.equal(body.counts.props, 1);
+  assert.equal(body.counts.betBetterProps, 0);
+  assert.equal(body.props.length, 1);
+  assert.equal(body.props[0].player, "Test Player");
+  assert.equal(body.props[0].missingModelData, true);
+  assert.equal(body.props[0].signal, "PASS");
+  const tooMany = await post({ props: Array.from({ length: 5001 }, () => prop) });
+  assert.equal(tooMany.status, 413);
+});
+
+test("props endpoint guards body size, content type, paths and request rate", async () => {
+  const W = await importWorker("index.mjs");
+  W.resetPropsAbuseState();
+  const endpoint = "https://worker.test/v1/props/evaluate";
+  const baseHeaders = { "content-type": "application/json", "cf-connecting-ip": "198.51.100.20" };
+  const unknown = await W.handleRequest(new Request("https://worker.test/v1/props/other", { method: "POST", headers: baseHeaders, body: "{}" }), {}, { nowMs: NOW });
+  assert.equal(unknown.status, 404);
+  const wrongType = await W.handleRequest(new Request(endpoint, { method: "POST", headers: { "cf-connecting-ip": "198.51.100.21" }, body: "{}" }), {}, { nowMs: NOW });
+  assert.equal(wrongType.status, 415);
+  const bigBody = JSON.stringify({ props: [], padding: "x".repeat(W.PROPS_EVAL_MAX_BODY_BYTES) });
+  const tooLarge = await W.handleRequest(new Request(endpoint, { method: "POST", headers: { ...baseHeaders, "cf-connecting-ip": "198.51.100.22" }, body: bigBody }), {}, { nowMs: NOW });
+  assert.equal(tooLarge.status, 413);
+  const tooManyProps = await W.handleRequest(new Request(endpoint, { method: "POST", headers: { ...baseHeaders, "cf-connecting-ip": "198.51.100.23" }, body: JSON.stringify({ props: Array.from({ length: 5001 }, () => ({ player: "P", market: "Points", line: 1.5 })) }) }), {}, { nowMs: NOW });
+  assert.equal(tooManyProps.status, 413);
+  const limitedHeaders = { ...baseHeaders, "cf-connecting-ip": "198.51.100.30" };
+  for (let i = 0; i < W.PROPS_EVAL_RATE_LIMIT; i++) {
+    const res = await W.handleRequest(new Request(endpoint, { method: "POST", headers: limitedHeaders, body: "{" }), {}, { nowMs: NOW });
+    assert.equal(res.status, 400, `request ${i + 1} must pass the rate guard and fail JSON parsing`);
+  }
+  const blocked = await W.handleRequest(new Request(endpoint, { method: "POST", headers: limitedHeaders, body: "{" }), {}, { nowMs: NOW });
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
+  assert.equal(blocked.headers.get("x-ratelimit-remaining"), "0");
+  const afterWindow = await W.handleRequest(new Request(endpoint, { method: "POST", headers: limitedHeaders, body: "{" }), {}, { nowMs: NOW + W.PROPS_EVAL_RATE_WINDOW_MS + 1 });
+  assert.equal(afterWindow.status, 400, "rate window must reset after the window expires");
 });
 
 test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {

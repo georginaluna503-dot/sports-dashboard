@@ -821,6 +821,8 @@
     applyTeammateUsageRedistribution, computeSyntheticPinnacleConsensus, expectedValueAsianQuarterLine,
     aggregateMultiBookProviders: getOptionalMultiBookConsensus,
     getLedgerExecutionFeedback,
+    snapshotEngineState,
+    logMath,
     detectMarketSteamMove, teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {

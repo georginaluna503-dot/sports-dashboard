@@ -23,6 +23,9 @@
   //   SBR_PROXY_TOKEN  shared token required in the x-proxy-token header
   //   ALLOWED_ORIGINS  comma-separated dashboard origins, no wildcard
   "vars": {
+    // ESPN data is fetched in the browser and stored in IndexedDB. Keep the
+    // Worker collector off unless an operator explicitly enables it.
+    "ESPN_COLLECTION_ENABLED": "false",
     "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",
     // Workers Free allows 50 external subrequests per invocation (redirects
     // count too). Cap planned provider fetches per run and rotate ESPN leagues

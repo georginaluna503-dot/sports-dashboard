@@ -183,7 +183,7 @@
             const empVar = Math.max(0, (sumSq / cnt) - mean * mean);
             const priorSd = Math.max(0.4, Math.abs(mean) * cv);
             const sd = Math.max(0.35, Math.sqrt(0.6 * empVar + 0.4 * priorSd * priorSd));
-            const line = Math.round(mean * 2) / 2 + 0.5;
+            const line = Math.floor(mean) + 0.5;
             const actualVal = vals[t];
             if (actualVal !== line && mean > 0) {
               const res = computePropOverUnderProb({ line, projection: mean, sd, market: mk, sport });

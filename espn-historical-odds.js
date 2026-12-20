@@ -194,6 +194,17 @@
   }
   function sleepMs(ms) { return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); }
 
+  function espnSiteFallbackUrl(url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === "site.api.espn.com") {
+        parsed.hostname = "site.web.api.espn.com";
+        return parsed.toString();
+      }
+    } catch (_) {}
+    return "";
+  }
+
   async function fetchJsonWithTimeout(url, timeoutMs = Number(state.dataSettings?.requestTimeoutMs) || 8000, useCache = true) {
     const cacheTtlMs = resolveCacheTtlForUrl(url, SHORT_CACHE_TTL_MS);
     if (useCache && shortJsonCache.has(url)) {
@@ -220,19 +231,43 @@
                 if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
                 const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
                 const proxy = (rawProxy && isValidHttpUrl(rawProxy)) ? rawProxy : "";
-                let res;
+                const fbUrl = espnSiteFallbackUrl(url);
+                let res = null;
+                let netErr = null;
                 try {
                   res = await fetch(url, { signal: ctrl.signal });
-                  if ((res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
+                } catch (err) {
+                  if (err?.name === "AbortError") throw err;
+                  netErr = err;
+                }
+                if (!res && proxy && !url.startsWith(proxy)) {
+                  try {
                     res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
-                  }
-                } catch (netErr) {
-                  if (netErr?.name !== "AbortError" && proxy && !url.startsWith(proxy)) {
-                    res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
-                  } else {
-                    throw netErr;
+                  } catch (err) {
+                    if (err?.name === "AbortError") throw err;
+                    netErr = err;
                   }
                 }
+                if (res && (res.status === 403 || res.status === 429) && proxy && !url.startsWith(proxy)) {
+                  try {
+                    res = await fetch(`${proxy}${encodeURIComponent(url)}`, { signal: ctrl.signal });
+                  } catch (err) {
+                    if (err?.name === "AbortError") throw err;
+                    netErr = err;
+                    res = null;
+                  }
+                }
+                // Client-side fallback: site.api may be blocked by Akamai/CORS.
+                // site.web.api serves the same ESPN JSON payloads for most paths.
+                if (fbUrl && (!res || res.status === 403)) {
+                  try {
+                    const fbRes = await fetch(fbUrl, { signal: ctrl.signal });
+                    if (fbRes && fbRes.ok) res = fbRes;
+                  } catch (err) {
+                    if (err?.name === "AbortError") throw err;
+                  }
+                }
+                if (!res) throw netErr || new Error("Fetch failed");
                 if (!res.ok) {
                   const ra = res.headers.get("Retry-After");
                   /** @type {any} */

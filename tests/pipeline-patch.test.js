@@ -771,4 +771,67 @@ describe("Pipeline patch regressions", () => {
     assert.ok(state.providerSync.sbrWorker, "state must initialize an SBR worker status entry");
     sandbox.window.SbrOdds.resetWorkerUsage();
   });
+
+  it("client ESPN fetch falls back to site.web.api.espn.com on 403 and network errors", async () => {
+    const calls = [];
+    const failingFetch = async (url) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.startsWith("https://site.api.espn.com/")) return { ok: false, status: 403, headers: { get: () => null }, json: async () => ({}) };
+      if (u.startsWith("https://site.web.api.espn.com/")) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ events: [{ id: "fallback-event" }], leagues: [] }) };
+      return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+    };
+    const { EHO } = loadEngineWithFetch(failingFetch);
+    const scoreboardUrl = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?limit=50";
+    const json = await EHO.fetchJsonWithTimeout(scoreboardUrl, 1000, false);
+    assert.equal(json.events[0].id, "fallback-event");
+    assert.deepEqual(calls, [scoreboardUrl, scoreboardUrl.replace("site.api.espn.com", "site.web.api.espn.com")]);
+
+    const corsCalls = [];
+    const corsFetch = async (url) => {
+      const u = String(url);
+      corsCalls.push(u);
+      if (u.startsWith("https://site.api.espn.com/")) throw new TypeError("Failed to fetch");
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ teams: [{ id: "1" }] }) };
+    };
+    const corsEngine = loadEngineWithFetch(corsFetch);
+    const teams = await corsEngine.EHO.fetchJsonWithTimeout(
+      "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams?limit=100",
+      1000,
+      false
+    );
+    assert.equal(teams.teams[0].id, "1");
+    assert.deepEqual(corsCalls, [
+      "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams?limit=100",
+      "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/teams?limit=100"
+    ]);
+  });
+
+  it("live scoreboard refresh uses the scoreboard fallback helper", async () => {
+    const { loadAppUi } = require("./app-ui-harness.js");
+    const harness = loadAppUi();
+    const { sandbox } = harness;
+    const fallbackCalls = [];
+    const store = { scores: [], getScores() { return this.scores; }, setScores(next) { this.scores = next; } };
+    const live = sandbox.window.AppUiLive.createLiveTools({
+      ALL_ESPN_LEAGUES: [{ sportCat: "basketball", sport: "basketball", league: "nba", label: "NBA" }],
+      ESPN_SCOREBOARD_LIMIT: 50, autoGradeBetLedger: () => {},
+      fetchJsonWithTimeout: async () => { throw new Error("direct fetch must not run when fallback helper is provided"); },
+      fetchEspnScoreboardWithFallback: async (cfg, options) => { fallbackCalls.push({ cfg, options }); return { events: [{ id: "1" }] }; },
+      getActiveOddsModalGameId: () => null, getIsRefreshing: () => false, isGameLive: () => false,
+      logTerminal: () => {}, mapWithConcurrency: async (items, _n, fn) => { for (const it of items) await fn(it); },
+      openOddsModalForGameId: () => {}, parseEspnScoreboard: () => [{
+        id: "nba-live-1", sport: "basketball", league: "NBA", homeScore: 1, awayScore: 2,
+        status: "In Progress", statusState: "in", completed: false
+      }],
+      recordClientOddsSnapshots: () => {}, renderLiveScoresTab: () => {}, scoresStore: store,
+      state: { dataSettings: {}, liveLastUpdated: 0 },
+      evaluateAllMatchups: () => [], evaluateAllMatchupsAsync: async () => []
+    });
+    const recorded = await live.refreshLiveScoresFromEspn({ silent: true });
+    assert.equal(recorded, true);
+    assert.equal(fallbackCalls.length, 1);
+    assert.equal(fallbackCalls[0].cfg.league, "nba");
+    assert.equal(fallbackCalls[0].options.limit, 50);
+  });
 });

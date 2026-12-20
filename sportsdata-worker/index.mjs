@@ -16,12 +16,14 @@
  *   GET  /v1/sharp-history?eventKey=&provider=&since=&limit=
  *   GET  /v1/odds-snapshots?since=&eventKey=&sport=&limit=
  *   POST /v1/collect            (requires x-collector-token = COLLECTOR_TOKEN)
+ *   POST /v1/props/evaluate     Player props evaluation using shared quant-engine.js
  *   POST /mcp (or /v1/mcp)      Streamable HTTP MCP endpoint (sportsdata-mcp tools)
  *   POST /sbr (or POST /)       SBR GraphQL proxy (requires allowed Origin and x-proxy-token)
  *
- * Cron: triggers.crons in wrangler.jsonc. The browser keeps its local
- * IndexedDB polling/CLV archive fallback when this Worker is not configured
- * or when Pinnacle blocks the request.
+ * ESPN data is fetched by the browser and stored in IndexedDB. Scheduled ESPN
+ * collection is opt-in with ESPN_COLLECTION_ENABLED=true. The browser keeps
+ * its local IndexedDB polling/CLV archive and local prop math fallback when
+ * this Worker is not configured or unavailable.
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import {
@@ -31,11 +33,98 @@ import {
 import { createD1Store, createMemoryStore } from "./store.mjs";
 import { handleMcpRequest, listMcpTools, MCP_ENDPOINT, MCP_SERVER_INFO } from "./mcp.mjs";
 import { handleSbrProxy, isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
+import { evaluatePropsPayload, PROPS_EVAL_SCHEMA } from "./props.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
 export { SERVICE_NAME, SERVICE_VERSION };
 export const DEFAULT_RETENTION_DAYS = 14;
 export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
+export const PROPS_EVAL_MAX_BODY_BYTES = 4 * 1024 * 1024;
+export const PROPS_EVAL_RATE_LIMIT = 30;
+export const PROPS_EVAL_RATE_WINDOW_MS = 60 * 1000;
+export const PROPS_EVAL_MAX_INFLIGHT = 2;
+
+const propsRateBuckets = new Map();
+let propsInflight = 0;
+
+/** Reset in-memory abuse counters. Used by tests. */
+export function resetPropsAbuseState() {
+  propsRateBuckets.clear();
+  propsInflight = 0;
+}
+
+function prunePropsRateBuckets(nowMs) {
+  if (propsRateBuckets.size < 1024) return;
+  for (const [key, bucket] of propsRateBuckets) {
+    if (!bucket || nowMs >= bucket.resetAt) propsRateBuckets.delete(key);
+  }
+  if (propsRateBuckets.size > 4096) propsRateBuckets.clear();
+}
+
+function propsClientKey(request) {
+  const cf = String(request.headers.get("cf-connecting-ip") || "").trim();
+  if (cf) return cf;
+  const forwarded = String(request.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+  return forwarded || "anonymous";
+}
+
+function takePropsRateLimit(key, nowMs) {
+  prunePropsRateBuckets(nowMs);
+  let bucket = propsRateBuckets.get(key);
+  if (!bucket || nowMs >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: nowMs + PROPS_EVAL_RATE_WINDOW_MS };
+    propsRateBuckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  const allowed = bucket.count <= PROPS_EVAL_RATE_LIMIT;
+  return {
+    allowed,
+    limit: PROPS_EVAL_RATE_LIMIT,
+    remaining: Math.max(0, PROPS_EVAL_RATE_LIMIT - bucket.count),
+    resetAt: bucket.resetAt,
+    retryAfter: Math.max(1, Math.ceil((bucket.resetAt - nowMs) / 1000))
+  };
+}
+
+async function readBodyLimited(request, maxBytes) {
+  const rawLength = request.headers.get("content-length");
+  if (rawLength !== null && rawLength !== "") {
+    const declared = Number(rawLength);
+    if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, status: 413, error: "Request body too large" };
+  }
+  try {
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength || value.length || 0;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch (_) {}
+          return { ok: false, status: 413, error: "Request body too large" };
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        const arr = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        bytes.set(arr, offset);
+        offset += arr.byteLength;
+      }
+      return { ok: true, text: new TextDecoder().decode(bytes) };
+    }
+    const text = await request.text();
+    const size = new TextEncoder().encode(text).byteLength;
+    if (size > maxBytes) return { ok: false, status: 413, error: "Request body too large" };
+    return { ok: true, text };
+  } catch (_) {
+    return { ok: false, status: 400, error: "Unable to read request body" };
+  }
+}
 
 const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
@@ -45,13 +134,14 @@ const CORS_HEADERS = Object.freeze({
   "access-control-max-age": "86400"
 });
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      ...CORS_HEADERS
+      ...CORS_HEADERS,
+      ...(extraHeaders && typeof extraHeaders === "object" ? extraHeaders : {})
     }
   });
 }
@@ -82,11 +172,16 @@ export function createStore(env = {}, deps = {}) {
   return createMemoryStore();
 }
 
+/** ESPN collection is disabled by default in deployments; tests without the flag keep it on. */
+export function espnCollectionEnabled(env = {}) {
+  return String(env?.ESPN_COLLECTION_ENABLED ?? "").trim().toLowerCase() !== "false";
+}
+
 export async function collectOnce(env = {}, deps = {}) {
   const nowMs = Number.isFinite(Number(deps.nowMs)) ? Number(deps.nowMs) : Date.now();
   const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
   const store = createStore(env, deps);
-  const includeOdds = deps.includeOdds !== false;
+  const includeOdds = deps.includeOdds !== false && espnCollectionEnabled(env);
   const includeSharp = deps.includeSharp !== false;
   const errors = [];
   const warnings = [];
@@ -170,7 +265,7 @@ export function runScheduled(controller, env, ctx, deps = {}) {
   // Minute cron refreshes sharp quotes so snapshots stay inside the 2-minute
   // executable window. ESPN odds run every fifth minute to cap D1 writes.
   const minuteOdds = cron === "* * * * *" ? new Date(timeMs).getUTCMinutes() % 5 === 0 : true;
-  const includeOdds = typeof deps.includeOdds === "boolean" ? deps.includeOdds : minuteOdds;
+  const includeOdds = espnCollectionEnabled(env) && (typeof deps.includeOdds === "boolean" ? deps.includeOdds : minuteOdds);
   const run = collectOnce(env, { ...deps, nowMs, includeOdds, includeSharp: deps.includeSharp !== false });
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(run);
   return run;
@@ -211,7 +306,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         lastRun,
         providers: {
           pinnacle: { source: "sportsdata-mcp Pinnacle Arcadia port", baseUrl: env.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1" },
-          espn: { leagues: parseEspnLeagues(env.ESPN_LEAGUES).map(l => `${l.sport}/${l.league}`) }
+          espn: { enabled: espnCollectionEnabled(env), leagues: parseEspnLeagues(env.ESPN_LEAGUES).map(l => `${l.sport}/${l.league}`) }
         },
         mcp: {
           endpoint: MCP_ENDPOINT,
@@ -224,7 +319,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           configured: isSbrProxyConfigured(env),
           requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
         },
-        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "POST /v1/collect", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
+        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
       });
     }
 
@@ -283,6 +378,41 @@ export async function handleRequest(request, env = {}, deps = {}) {
         count: events.length,
         events
       });
+    }
+
+    if (path === "/v1/props" || path.startsWith("/v1/props/")) {
+      if (path !== "/v1/props/evaluate") return jsonResponse({ error: "Not found" }, 404);
+      if (method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      const rate = takePropsRateLimit(propsClientKey(request), nowMs);
+      const rateHeaders = {
+        "x-ratelimit-limit": String(rate.limit),
+        "x-ratelimit-remaining": String(rate.remaining),
+        "x-ratelimit-reset": String(Math.ceil(rate.resetAt / 1000))
+      };
+      if (!rate.allowed) {
+        return jsonResponse({ error: "Rate limit exceeded" }, 429, { ...rateHeaders, "retry-after": String(rate.retryAfter) });
+      }
+      const contentType = String(request.headers.get("content-type") || "").toLowerCase();
+      if (!contentType.includes("application/json")) {
+        return jsonResponse({ error: "Content-Type must be application/json" }, 415, rateHeaders);
+      }
+      const bodyRead = await readBodyLimited(request, PROPS_EVAL_MAX_BODY_BYTES);
+      if (!bodyRead.ok) return jsonResponse({ error: bodyRead.error || "Invalid request body" }, bodyRead.status || 400, rateHeaders);
+      if (propsInflight >= PROPS_EVAL_MAX_INFLIGHT) {
+        return jsonResponse({ error: "Server busy; try again shortly" }, 429, { ...rateHeaders, "retry-after": "5" });
+      }
+      propsInflight += 1;
+      try {
+        let body = null;
+        try { body = JSON.parse(bodyRead.text); } catch (_) { return jsonResponse({ error: "Invalid JSON body" }, 400, rateHeaders); }
+        const result = await evaluatePropsPayload(body, { QE: deps.QE });
+        return jsonResponse(result, 200, rateHeaders);
+      } catch (err) {
+        const status = Number(err?.status) >= 400 && Number(err?.status) <= 599 ? Number(err.status) : 500;
+        return jsonResponse({ schema: PROPS_EVAL_SCHEMA, error: String(err?.message || err) }, status, rateHeaders);
+      } finally {
+        propsInflight = Math.max(0, propsInflight - 1);
+      }
     }
 
     if (method === "POST" && path === "/v1/collect") {
