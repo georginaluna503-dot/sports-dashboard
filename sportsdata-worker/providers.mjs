@@ -827,3 +827,16 @@ export function buildOddsFeedFromRows(rows, options = {}) {
   }
   return sortAndLimit(events, opts.limit, opts.nowMs);
 }
+
+// The Fly mirror collects Pinnacle sharp snapshots only. Serve those rows in
+// the odds feed shape so /v1/odds-snapshots shows Pinnacle lines instead of an
+// empty ESPN table.
+export function buildOddsFeedFromSharpRows(rows, options = {}) {
+  const list = (Array.isArray(rows) ? rows : []).map((row) => ({
+    ...row,
+    providerId: String(row?.provider || "Pinnacle").toLowerCase(),
+    providerName: String(row?.provider || "Pinnacle")
+  }));
+  const marked = list.some((row) => row.isFirst || row.isLast);
+  return marked ? buildOddsFeedFromRows(list, options) : buildOddsFeed(list, options);
+}

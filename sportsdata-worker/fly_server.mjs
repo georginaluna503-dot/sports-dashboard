@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { createSqliteD1 } from "./fly_sqlite.mjs";
 import {
-  buildOddsFeedFromRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
+  buildOddsFeedFromSharpRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
@@ -139,14 +139,17 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
     const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
     const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-    const rows = await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs });
-    const events = buildOddsFeedFromRows(rows, { nowMs, sinceMs, sport, eventKey, limit });
+    // This mirror collects Pinnacle only, so the odds feed is built from the
+    // Pinnacle sharp snapshots. The ESPN odds table here stays empty.
+    const rows = await store.getSharpFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, provider: "pinnacle", limit, nowMs });
+    const events = buildOddsFeedFromSharpRows(rows, { nowMs, sinceMs, sport, eventKey: eventKey || undefined, limit });
     return {
       status: 200,
       body: {
         schema: "sports-odds-collector-v1",
         generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-sharp-fallback (Fly.io mirror)",
+        source: "sportsdata-sharp-fallback (Fly.io mirror, Pinnacle odds)",
+        provider: "Pinnacle",
         fallback: true,
         count: events.length,
         events

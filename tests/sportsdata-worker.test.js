@@ -1762,3 +1762,31 @@ test("health and odds snapshots prefer the Fly mirror in fly mode", async () => 
   assert.equal(fb.lastRunSource, "d1");
   assert.equal(fb.sharpMirror, null);
 });
+
+test("Fly mirror odds feed serves Pinnacle sharp snapshots", async () => {
+  const { handleFlyRequest } = await import("../sportsdata-worker/fly_server.mjs");
+  const rows = [{
+    eventKey: "pinnacle:1642215998", provider: "Pinnacle", sport: "hockey", league: "NHL",
+    away: "Columbus Blue Jackets", home: "Philadelphia Flyers", startMs: NOW + 3600000, capturedAt: NOW - 5000,
+    source: "sportsdata-mcp Pinnacle Arcadia", homeMl: -101, awayMl: -109, drawMl: null,
+    spread: -1.5, spreadOdds: -267, total: 6, overOdds: -110, underOdds: -110,
+    isFirst: 1, isLast: 1, isClose: 0, totalCount: 1
+  }];
+  const store = { async getSharpFeedRows() { return rows; } };
+  const out = await handleFlyRequest("GET", new URL("https://fly.test/v1/odds-snapshots?limit=5"), {}, store, NOW);
+  assert.equal(out.status, 200);
+  assert.equal(out.body.schema, "sports-odds-collector-v1");
+  assert.equal(out.body.provider, "Pinnacle");
+  assert.equal(out.body.count, 1);
+  const ev = out.body.events[0];
+  assert.equal(ev.providerId, "pinnacle");
+  assert.equal(ev.providerName, "Pinnacle");
+  assert.equal(ev.eventKey, "pinnacle:1642215998");
+  assert.equal(ev.home, "Philadelphia Flyers");
+  assert.equal(ev.homeMl, -101);
+  assert.equal(ev.awayMl, -109);
+  assert.equal(ev.spread, -1.5);
+  assert.equal(ev.total, 6);
+  assert.equal(ev.latest.spreadOdds, -267);
+  assert.equal(ev.latest.underOdds, -110);
+});
