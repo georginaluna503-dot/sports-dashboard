@@ -36,7 +36,10 @@
       providersStore,
       renderProviderSyncBadge,
       sbrOdds,
-      sharpFeed
+      sharpFeed,
+      quantWorker,
+      onSharpClvSample,
+      evaluateAllMatchups
     } = ctx;
 
     function selectGamesForOddsEnrichment(scoresList) {
@@ -167,9 +170,28 @@
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;
         const provider = stats?.provider || "Pinnacle";
-        setStatus(matched > 0 ? "ok" : "warn", matched > 0 ? `${matched} matched · ${applied} fresh · ${provider}` : "0 matched · browser fallback");
+        // Score the sharp-feed CLV sample in the web worker when available.
+        // Raw scoreboard games do not carry mlRecSide, so take the chosen side
+        // from the evaluated matchups for these games.
+        let clvSample = null;
+        let picks = [];
+        if (typeof evaluateAllMatchups === "function") {
+          try { picks = evaluateAllMatchups(games) || []; } catch (_) { picks = []; }
+        }
+        const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, games, picks) : [];
+        if (quantWorker && typeof quantWorker.sharpClv === "function") {
+          try {
+            clvSample = await quantWorker.sharpClv({ rows: Array.isArray(rows) ? rows : [] });
+            if (clvSample && typeof onSharpClvSample === "function") onSharpClvSample(clvSample);
+          } catch (err) {
+            if (typeof logTerminal === "function") logTerminal("WARN", `Sharp CLV sample skipped (${err?.message || err}).`, "warn");
+          }
+        }
+        const clvProgress = clvSample ? `${Number(clvSample.n) || 0}/${Number(clvSample.targetGames) || 7500}` : "";
+        const clvText = clvProgress ? ` · sharp CLV ${clvProgress}` : "";
+        setStatus(matched > 0 ? "ok" : "warn", (matched > 0 ? `${matched} matched · ${applied} fresh · ${provider}` : "0 matched · browser fallback") + clvText);
         if (typeof logTerminal === "function") {
-          logTerminal(matched > 0 ? "RES" : "WARN", `Sharp feed: ${matched} matched, ${applied} fresh executable rows (${provider}).`, matched > 0 ? undefined : "warn");
+          logTerminal(matched > 0 ? "RES" : "WARN", `Sharp feed: ${matched} matched, ${applied} fresh executable rows (${provider}).${clvProgress ? ` Sharp CLV sample ${clvProgress}.` : ""}`, matched > 0 ? undefined : "warn");
         }
         return stats;
       } catch (err) {

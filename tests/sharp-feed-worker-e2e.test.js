@@ -7,6 +7,7 @@ const { pathToFileURL } = require("node:url");
 const { loadAppUi, waitReady, dispatch } = require("./app-ui-harness");
 
 const root = path.join(__dirname, "..");
+const SCE = require(path.join(root, "sharp-clv-evaluator.js"));
 const importWorker = (file) => import(pathToFileURL(path.join(root, "sportsdata-worker", file)).href);
 
 function jsonResponse(body, status = 200) {
@@ -203,4 +204,26 @@ test("Worker challenge, feed freshness and browser CLV display work end to end",
   assert.match(modalHtml, /Sharp CLV Record \(Pinnacle · [^)]+ · FROZEN CLOSE\)/);
   assert.match(modalHtml, /Home CLV \+4\.\d+%/);
   assert.match(modalHtml, /\+160 \/ -180/);
+
+  // 5. Build CLV rows from the closing feed plus the chosen side, score them,
+  // and show the sharp CLV sample progress in the calibration report box.
+  const clvRows = sandbox.window.SharpFeed.buildSharpClvRows(closingFeed.events, [{ ...liveGame, mlRecSide: "HOME" }]);
+  assert.equal(clvRows.length, 1);
+  assert.equal(clvRows[0].stage, undefined);
+  assert.equal(clvRows[0].side, "home");
+  const sample = SCE.evaluateSharpClv(clvRows);
+  assert.equal(sample.n, 1);
+  assert.equal(sample.targetGames, 7500);
+  assert.ok(sample.meanPct > 4.4 && sample.meanPct < 4.7, `sharp CLV sample mean ${sample.meanPct}`);
+  state.sharpClvSample = sample;
+  sandbox.window.AppUiResearch.renderReport({
+    generatedAt: "2026-12-21",
+    dataset: { games: 834, pairedGames: 500, soccerGames: 234 },
+    defaults: {}, baseline: {}, separateBacktests: {}, soccerThreeWayRps: {}, bankrollMonteCarlo: {},
+    evidence: { status: "NO PROVEN EDGE", proven: false, pairedGames: 500, minGames: 500, reasons: ["sample gate"] }
+  });
+  const reportHtml = getEl("calibrationReportBox").innerHTML;
+  assert.match(reportHtml, /SHARP CLV SAMPLE/);
+  assert.match(reportHtml, /n 1\/7500 games/);
+  assert.match(reportHtml, /SAMPLE_INCOMPLETE/);
 });

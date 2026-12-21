@@ -266,6 +266,57 @@
     };
   }
 
+  function chosenSideOfGame(game) {
+    if (!game || typeof game !== "object") return null;
+    const rec = String(game.mlRecSide || game.recommendedSide || game.pickSide || "").trim().toUpperCase();
+    if (rec === "HOME" || rec === "AWAY" || rec === "DRAW") return rec.toLowerCase();
+    const candidates = [];
+    const add = (side, value) => { const n = finiteNum(value); if (n !== null) candidates.push([side, n]); };
+    add("home", game.mlHomeProb ?? game.modelHomeProb);
+    add("away", game.mlAwayProb ?? game.modelAwayProb);
+    add("draw", game.mlDrawProb ?? game.modelDrawProb);
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b[1] - a[1]);
+    return candidates[0][0];
+  }
+
+  // Build evaluator rows from /v1/sharp-feed events plus the chosen side of
+  // each matched game. `picks` is the evaluated matchup list (or a Map of
+  // game id to side) from the live app, so raw scoreboard games need no pick
+  // fields. Only events with both opening and closing lines count.
+  function buildSharpClvRows(feed, games, picks) {
+    const rawEvents = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.events) ? feed.events : []);
+    const list = Array.isArray(games) ? games : [];
+    const sideById = new Map();
+    const keepSide = (id, rawSide) => {
+      const s = String(rawSide || "").trim().toLowerCase();
+      if (id !== undefined && id !== null && (s === "home" || s === "away" || s === "draw")) sideById.set(String(id), s);
+    };
+    if (Array.isArray(picks)) {
+      for (const m of picks) if (m && typeof m === "object") keepSide(m.id, chosenSideOfGame(m));
+    } else if (picks && typeof picks.get === "function") {
+      for (const [id, side] of picks) keepSide(id, side);
+    }
+    const rows = [];
+    for (const raw of rawEvents) {
+      const ev = normalizeSharpEvent(raw);
+      if (!ev || !ev.opening || !ev.closing) continue;
+      const game = list.find(g => g && matchSharpEventToGame(ev, g));
+      if (!game) continue;
+      const side = sideById.get(String(game.id)) || chosenSideOfGame(game);
+      if (!side) continue;
+      const line = (l) => ({ homeMl: l.homeMl, awayMl: l.awayMl, drawMl: l.drawMl });
+      rows.push({
+        eventKey: ev.eventKey,
+        startMs: ev.startMs,
+        side,
+        opening: line(ev.opening),
+        closing: line(ev.closing)
+      });
+    }
+    return rows;
+  }
+
   function buildSharpFeedUrl(base) {
     const raw = String(base || "").trim();
     if (!raw) return "";
@@ -316,6 +367,7 @@
 
   return Object.freeze({
     DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, fetchSharpFeed, applySharpBenchmarkToGames,
+    buildSharpClvRows, chosenSideOfGame,
     normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport
   });
 });

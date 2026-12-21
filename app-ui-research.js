@@ -109,6 +109,13 @@
     const evLabel = evd.status || "NO PROVEN EDGE";
     const evProven = evd.proven === true && evLabel === "PROVEN EDGE";
     const evReasons = Array.isArray(evd.reasons) && evd.reasons.length ? evd.reasons.join("; ") : "Sample floor and positive paired confidence gate are satisfied.";
+    const st = getState();
+    const sc = st && st.sharpClvSample && typeof st.sharpClvSample === "object" ? st.sharpClvSample : null;
+    const scTarget = sc && Number(sc.targetGames) > 0 ? Number(sc.targetGames) : 7500;
+    const scN = sc ? Number(sc.n) || 0 : 0;
+    const scText = sc
+      ? `n ${scN}/${scTarget} games · mean CLV ${num(sc.meanPct, 2)}% · 95% CI ${num(sc.ciLowPct, 2)}% to ${num(sc.ciHighPct, 2)}% · ${esc(String(sc.gate || "SAMPLE_INCOMPLETE"))}`
+      : `0/${scTarget} games · sync the sharp feed after closing lines exist`;
     host.innerHTML = `<div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Report date</div><div class="font-bold text-white">${esc(r.generatedAt || "—")}</div></div>
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Defaults</div><div class="font-bold text-sky-300">w=${num(d.modelWeight, 2)} · edge ≥ ${num(d.minEdgePct, 1)}% · bets ≥ ${d.minBets ?? 100}</div></div>
@@ -119,6 +126,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2"><span class="font-bold ${evProven ? "text-emerald-300" : "text-amber-300"}">EVIDENCE: ${esc(evLabel)}</span><span class="text-slate-300">${esc(evd.pairedGames ?? (r.dataset || {}).pairedGames ?? "—")}/${esc(evd.minGames ?? EVIDENCE_FLOOR)} paired games · Brier improvement CI ${num(evd.brierImprovementCiLow ?? null, 4)} to ${num(evd.brierImprovementCiHigh ?? null, 4)} (mean ${num(evd.brierImprovementMean ?? null, 4)}) · CLV CI ${num(evd.clvCiLow ?? null, 4)} to ${num(evd.clvCiHigh ?? null, 4)}</span></div>
         <div class="mt-1 text-slate-400">${evProven ? `The ${EVIDENCE_FLOOR}-game floor and the paired Brier and CLV confidence intervals all pass.` : esc(evReasons)} No proven edge is claimed until the sample floor and both positive confidence gates pass.</div>
       </div>
+      <div class="mt-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] tabular-nums text-sky-100"><strong>SHARP CLV SAMPLE</strong> · sportsdata-sharp-feed · ${scText}</div>
       <div class="mt-2 text-[11px] text-slate-400">Reproducible from committed ESPN archive seed (${esc((r.dataset || {}).games ?? "—")} games, ${esc((r.dataset || {}).pairedGames ?? "—")} paired with closing odds, ${esc((r.dataset || {}).soccerGames ?? "—")} soccer). CI check fails if calibration regresses past tolerance.${mc.medianMaxDrawdownPct !== undefined ? ` Bankroll MC median max drawdown ${num(mc.medianMaxDrawdownPct, 1)}% / p95 ${num(mc.p95MaxDrawdownPct, 1)}%.` : ""}</div>
       <div class="mt-2 space-y-1">
         <details class="text-[11px] text-slate-300"><summary class="cursor-pointer text-sky-300">Separate backtests (model-only vs market-informed)</summary><div class="mt-1.5">${renderSeparate(sep, r.leagueWeightFit)}</div></details>

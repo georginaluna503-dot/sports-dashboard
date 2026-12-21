@@ -66,9 +66,12 @@
     const sharpCount = (state.scores || []).filter(g => g && g.sharpBenchmark).length;
     const sharpStatus = !sharpEnabled ? "idle" : (sharpUrl ? (ps.sharpFeed?.status || "idle") : "idle");
     const sharpDetail = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
+    const sharpSample = state.sharpClvSample && typeof state.sharpClvSample === "object" ? state.sharpClvSample : null;
+    const sharpTarget = sharpSample && Number(sharpSample.targetGames) > 0 ? Number(sharpSample.targetGames) : 7500;
+    const sharpClvProgress = `${sharpSample ? Number(sharpSample.n) || 0 : 0}/${sharpTarget}`;
     const sharpSub = sharpUrl
-      ? `${sharpCount} games with Pinnacle benchmark · scheduled collector`
-      : "No worker URL · browser polling + local CLV archive fallback";
+      ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
+      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`;
     const propsUrl = String(state.dataSettings?.propsWorkerUrl || state.dataSettings?.sharpFeedUrl || "").trim();
     const propsSync = ps.propsEval || {};
     const propsDetail = propsUrl ? (propsSync.detail || "Idle") : "Local fallback";

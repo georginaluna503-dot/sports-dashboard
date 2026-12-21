@@ -301,6 +301,64 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
   }
 });
 
+test("buildSharpClvRows builds one evaluator row shape from feed events and the chosen side", () => {
+  const S = loadSharpFeed();
+  const closingEvent = feedEvent({ closing: { capturedAt: Date.UTC(2026, 11, 18, 11, 59), homeMl: -180, awayMl: 160 } });
+  const rows = S.buildSharpClvRows({ events: [closingEvent] }, [game({ mlRecSide: "HOME" })]);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [{
+    eventKey: "pinnacle:77",
+    startMs: Date.UTC(2026, 11, 19, 0, 30),
+    side: "home",
+    opening: { homeMl: -180, awayMl: 155, drawMl: null },
+    closing: { homeMl: -180, awayMl: 160, drawMl: null }
+  }]);
+  assert.equal(S.buildSharpClvRows({ events: [feedEvent()] }, [game({ mlRecSide: "HOME" })]).length, 0, "pregame feed without closing lines builds no rows");
+  assert.equal(S.buildSharpClvRows({ events: [closingEvent] }, [game()]).length, 0, "game without a chosen side builds no row");
+  const away = S.buildSharpClvRows({ events: [closingEvent] }, [game({ mlHomeProb: 0.42, mlAwayProb: 0.58 })]);
+  assert.equal(away[0].side, "away", "model probabilities supply the chosen side when no recommendation exists");
+  // Raw scoreboard games in the live app carry no pick fields. Evaluated
+  // matchups supply the chosen side and win over any stale game field.
+  const picked = S.buildSharpClvRows({ events: [closingEvent] }, [game()], [{ id: "g-1", mlRecSide: "AWAY", mlHomeProb: 0.4, mlAwayProb: 0.6 }]);
+  assert.equal(picked.length, 1);
+  assert.equal(picked[0].side, "away");
+  const overridden = S.buildSharpClvRows({ events: [closingEvent] }, [game({ mlRecSide: "HOME" })], new Map([["g-1", "AWAY"]]));
+  assert.equal(overridden[0].side, "away");
+});
+
+test("mergeSharpFeed scores sharp-feed CLV rows in the worker and shows sample progress", async () => {
+  const S = loadSharpFeed();
+  const SCE = require(path.join(root, "sharp-clv-evaluator.js"));
+  const closingEvent = feedEvent({ closing: { capturedAt: Date.UTC(2026, 11, 18, 11, 59), homeMl: -180, awayMl: 160 } });
+  const calls = [];
+  const samples = [];
+  const w = oddsSyncTools({
+    sharpFeed: {
+      fetchSharpFeed: async () => ({ events: [closingEvent] }),
+      applySharpBenchmarkToGames: (games, feed, opts) => S.applySharpBenchmarkToGames(games, feed, opts),
+      buildSharpClvRows: S.buildSharpClvRows
+    },
+    tools: {
+      evaluateAllMatchups: () => [{ id: "g-1", mlRecSide: "AWAY", mlHomeProb: 0.4, mlAwayProb: 0.6 }],
+      quantWorker: { sharpClv: async (payload) => { calls.push(payload); return SCE.evaluateSharpClv(payload.rows); } },
+      onSharpClvSample: (sample) => samples.push(sample)
+    }
+  });
+  // Raw scoreboard game: no mlRecSide, no model probabilities.
+  const g = game();
+  await w.tools.enrichGamesOddsOnly([g]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].rows.length, 1);
+  assert.equal(calls[0].rows[0].eventKey, "pinnacle:77");
+  assert.equal(calls[0].rows[0].side, "away", "evaluated matchup pick supplies the side");
+  assert.equal(samples.length, 1);
+  assert.equal(samples[0].n, 1);
+  assert.equal(samples[0].targetGames, 7500);
+  assert.ok(samples[0].meanPct < -0.4 && samples[0].meanPct > -0.5, `away CLV ${samples[0].meanPct}`);
+  assert.match(w.entries.sharpFeed.detail, /1 matched/);
+  assert.match(w.entries.sharpFeed.detail, /sharp CLV 1\/7500/);
+  assert.ok(w.logs.some(l => /Sharp CLV sample 1\/7500/.test(l.msg)), JSON.stringify(w.logs));
+});
+
 test("applySharpBenchmarkToGames removes a matched stale worker Pinnacle row and recomputes consensus", () => {
   const S = loadSharpFeed();
   const nowMs = Date.UTC(2026, 11, 18, 12, 0);

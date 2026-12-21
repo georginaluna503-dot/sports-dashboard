@@ -9,9 +9,12 @@
   bets the 25% model blend selects (95% CI -0.0052 to +0.0130).
 - Sharp-feed CLV sample worker: `sharp-clv-evaluator.js` runs in `quant-worker.js`
   (task `sharp-clv`) and scores up to 7,500 games from `sportsdata-sharp-feed`
-  opening and closing lines, with de-vigged CLV, 95% interval, dedupe, and
-  sample progress. No real 7,500-game sharp-feed sample exists yet, so the
-  committed report keeps the ESPN closing price proxy.
+  opening and closing lines. It takes one row shape: event key, chosen side,
+  opening line and closing line. A sharp-feed sync builds rows from
+  `/v1/sharp-feed` events plus each matched game's chosen side from the live
+  evaluated matchups, calls `QuantWorker.sharpClv`, and shows the sample
+  progress in the calibration report box and Data Providers card. No real 7,500-game sharp-feed sample
+  exists yet, so the committed report keeps the ESPN closing price proxy.
 
 ## Research upgrades (v1.25.0) — defaults and new evidence
 

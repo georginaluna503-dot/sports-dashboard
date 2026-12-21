@@ -153,6 +153,7 @@
         sharpFeed: { status: "idle", detail: "Browser fallback" },
         propsEval: { status: "idle", detail: "Local fallback" }
       },
+      sharpClvSample: null,
       betBetterRankings: [],
       betBetterPredictions: [],
       golfTournaments: [],

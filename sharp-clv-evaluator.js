@@ -2,15 +2,19 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * sharp-clv-evaluator.js — Sharp-feed CLV sample evaluator (UMD)
  *
- * Developer Notes:
- * - Builds a closing line value (CLV) sample from sportsdata-sharp-feed
- *   (Pinnacle) opening and closing lines. Runs inside quant-worker.js so the
- *   7,500-game sample is scored off the main thread.
- * - Each row is one game with a chosen side. CLV is the closing no-vig
- *   probability minus the no-vig probability at the price taken, in
- *   percentage points. Positive CLV means the closing price beat the take.
- * - Rows without a usable side, take price, or closing price are dropped.
- *   Duplicate event keys and games past the target cap are dropped.
+ * One row shape (built from /v1/sharp-feed events plus the chosen side):
+ *   {
+ *     eventKey: "pinnacle:77",
+ *     startMs: 1796000000000,            // optional sort time
+ *     side: "home" | "away" | "draw",
+ *     opening: { homeMl, awayMl, drawMl },  // price taken (feed opening)
+ *     closing: { homeMl, awayMl, drawMl }   // sharp closing line
+ *   }
+ *
+ * CLV is the closing no-vig probability minus the no-vig probability at the
+ * price taken, in percentage points. Runs in quant-worker.js for the
+ * 7,500-game sample. Duplicate event keys, missing lines, and games past
+ * the cap are dropped.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -26,15 +30,10 @@
   const SHARP_CLV_SOURCE = "sportsdata-sharp-feed (Pinnacle closing lines)";
   const SIDES = ["home", "away", "draw"];
 
-  function finiteNum(v) {
+  function oddNum(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  }
-
-  function oddNum(v) {
-    const n = finiteNum(v);
-    return n !== null && Math.abs(n) >= 100 && Math.abs(n) <= 1000000 ? n : null;
+    return Number.isFinite(n) && Math.abs(n) >= 100 && Math.abs(n) <= 1000000 ? n : null;
   }
 
   function impliedProb(ml) {
@@ -43,63 +42,33 @@
     return a > 0 ? 100 / (a + 100) : Math.abs(a) / (Math.abs(a) + 100);
   }
 
-  function noVigTwoWay(awayMl, homeMl) {
-    const pA = impliedProb(awayMl), pH = impliedProb(homeMl);
-    if (pA === null || pH === null) return null;
-    const sum = pA + pH;
-    return sum > 0 ? { away: pA / sum, home: pH / sum, draw: null } : null;
+  function noVigProbs(line, needsDraw) {
+    if (!line || typeof line !== "object") return null;
+    const pA = impliedProb(line.awayMl), pH = impliedProb(line.homeMl);
+    const pD = needsDraw ? impliedProb(line.drawMl) : null;
+    if (pA === null || pH === null || (needsDraw && pD === null)) return null;
+    const sum = pA + pH + (pD === null ? 0 : pD);
+    if (!(sum > 0)) return null;
+    return { away: pA / sum, home: pH / sum, draw: pD === null ? null : pD / sum };
   }
 
-  function noVigThreeWay(awayMl, homeMl, drawMl) {
-    const pA = impliedProb(awayMl), pH = impliedProb(homeMl), pD = impliedProb(drawMl);
-    if (pA === null || pH === null || pD === null) return null;
-    const sum = pA + pH + pD;
-    return sum > 0 ? { away: pA / sum, home: pH / sum, draw: pD / sum } : null;
-  }
-
-  function linePair(row, open, close) {
-    const src = row && typeof row === "object" ? row : {};
-    const openLine = src[open] && typeof src[open] === "object" ? src[open] : src;
-    const closeLine = src[close] && typeof src[close] === "object" ? src[close] : src;
-    const prefix = (mode, key) => oddNum(src[`${mode}${key}Ml`] ?? src[`${mode}${key}Odds`] ?? (key === "Home" ? src[`${mode}${key}Odds`] : null));
-    const openAway = oddNum(openLine.awayMl) ?? prefix("open", "Away");
-    const openHome = oddNum(openLine.homeMl) ?? prefix("open", "Home");
-    const openDraw = oddNum(openLine.drawMl) ?? prefix("open", "Draw");
-    const closeAway = oddNum(closeLine.awayMl) ?? prefix("close", "Away");
-    const closeHome = oddNum(closeLine.homeMl) ?? prefix("close", "Home");
-    const closeDraw = oddNum(closeLine.drawMl) ?? prefix("close", "Draw");
-    const openProbs = openDraw !== null ? noVigThreeWay(openAway, openHome, openDraw) : noVigTwoWay(openAway, openHome);
-    const closeProbs = closeDraw !== null ? noVigThreeWay(closeAway, closeHome, closeDraw) : noVigTwoWay(closeAway, closeHome);
-    return { openProbs, closeProbs };
-  }
-
-  function sideClvPct(row) {
+  function normalizeRow(row) {
     if (!row || typeof row !== "object") return null;
-    const direct = finiteNum(row.clvPct);
-    if (direct !== null) return direct;
-    const side = String(row.side || row.pick || row.betSide || "").trim().toLowerCase();
-    if (!SIDES.includes(side)) return null;
-    const key = side === "home" ? "homeClvPct" : side === "away" ? "awayClvPct" : "drawClvPct";
-    const precomputed = finiteNum(row[key]);
-    if (precomputed !== null) return precomputed;
-    const { openProbs, closeProbs } = linePair(row, "opening", "closing");
-    if (!openProbs || !closeProbs) return null;
-    const openP = openProbs[side], closeP = closeProbs[side];
-    if (openP === null || openP === undefined || closeP === null || closeP === undefined) return null;
-    return (closeP - openP) * 100;
-  }
-
-  function eventKeyOf(row, idx) {
-    const src = row && typeof row === "object" ? row : {};
-    const key = String(src.eventKey || src.event_key || src.id || "").trim();
-    if (key) return key;
-    const home = String(src.home || src.homeTeam || src.homeName || "").trim().toLowerCase();
-    const away = String(src.away || src.awayTeam || src.awayName || "").trim().toLowerCase();
-    const startMs = finiteNum(src.startMs ?? src.startTimestamp ?? src.commence_time);
-    const sport = String(src.sport || "").trim().toLowerCase();
-    const league = String(src.league || "").trim().toLowerCase();
-    if (home && away && startMs !== null) return `${sport}|${league}|${startMs}|${away}@${home}`;
-    return `row:${idx}`;
+    const eventKey = String(row.eventKey || "").trim();
+    const side = String(row.side || "").trim().toLowerCase();
+    if (!eventKey || !SIDES.includes(side)) return null;
+    const hasDrawOpen = oddNum(row.opening && row.opening.drawMl) !== null;
+    const hasDrawClose = oddNum(row.closing && row.closing.drawMl) !== null;
+    if (hasDrawOpen !== hasDrawClose) return null;
+    const open = noVigProbs(row.opening, hasDrawOpen);
+    const close = noVigProbs(row.closing, hasDrawClose);
+    if (!open || !close) return null;
+    const openP = open[side], closeP = close[side];
+    if (openP === null || closeP === null) return null;
+    const clv = (closeP - openP) * 100;
+    if (!Number.isFinite(clv) || clv <= -100 || clv >= 100) return null;
+    const tsRaw = Number(row.startMs);
+    return { eventKey, ts: Number.isFinite(tsRaw) ? tsRaw : 0, clv };
   }
 
   function roundOrNull(v, digits = 6) {
@@ -107,30 +76,30 @@
   }
 
   /**
-   * Evaluate CLV rows from sportsdata-sharp-feed closing lines.
    * @param {any[]} rows
-   * @param {{ targetGames?: number, maxGames?: number }} [opts]
+   * @param {{ targetGames?: number }} [opts]
    */
   function evaluateSharpClv(rows, opts = {}) {
     const list = Array.isArray(rows) ? rows : [];
-    const targetRaw = finiteNum(opts.targetGames) ?? finiteNum(opts.maxGames) ?? SHARP_CLV_TARGET_GAMES;
-    const targetGames = Math.max(1, Math.floor(targetRaw));
-    const entries = list.map((row, idx) => {
-      const src = row && typeof row === "object" ? row : {};
-      const tsRaw = finiteNum(src.startMs ?? src.startTimestamp ?? src.commence_time ?? src.dateMs);
-      return { row: src, idx, key: eventKeyOf(src, idx), ts: tsRaw ?? 0 };
-    }).sort((a, b) => (a.ts - b.ts) || (a.idx - b.idx));
+    const targetRaw = Number(opts.targetGames);
+    const targetGames = Math.max(1, Math.floor(Number.isFinite(targetRaw) && targetRaw > 0 ? targetRaw : SHARP_CLV_TARGET_GAMES));
+    const entries = [];
+    let invalid = 0;
+    list.forEach((row, idx) => {
+      const norm = normalizeRow(row);
+      if (!norm) { invalid++; return; }
+      entries.push({ ...norm, idx });
+    });
+    entries.sort((a, b) => (a.ts - b.ts) || (a.idx - b.idx));
 
     const seen = new Set();
     const values = [];
-    let duplicates = 0, invalid = 0, overCap = 0;
+    let duplicates = 0, overCap = 0;
     for (const entry of entries) {
-      if (seen.has(entry.key)) { duplicates++; continue; }
-      seen.add(entry.key);
-      const clv = sideClvPct(entry.row);
-      if (clv === null || !Number.isFinite(clv) || clv <= -100 || clv >= 100) { invalid++; continue; }
+      if (seen.has(entry.eventKey)) { duplicates++; continue; }
+      seen.add(entry.eventKey);
       if (values.length >= targetGames) { overCap++; continue; }
-      values.push(clv);
+      values.push(entry.clv);
     }
     const ci = SU.meanCi95(values);
     const n = ci.n;
@@ -164,6 +133,6 @@
 
   return Object.freeze({
     SHARP_CLV_TARGET_GAMES, SHARP_CLV_SOURCE,
-    evaluateSharpClv, sideClvPct, impliedProb, noVigTwoWay, noVigThreeWay
+    evaluateSharpClv
   });
 });
