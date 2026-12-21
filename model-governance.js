@@ -6,6 +6,12 @@
  *   shadow mode. Nothing is promoted automatically: the result is a
  *   recommendation that requires full sample gates, paired holdout improvement,
  *   BH-FDR control and calibration limits.
+ * - League/market segments are evaluated separately so one league's signal is
+ *   not buried by pooled noise. A residual candidate uses the de-vigged sharp
+ *   probability as prior and learns outcome − market residuals, then refits
+ *   Platt calibration per sport/league.
+ * - Paper-trading gates stay locked until out-of-sample log-loss improvement
+ *   and sharp CLV both have 95% intervals strictly above zero.
  * - Pure module: no DOM, no network, no global state.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
@@ -21,15 +27,21 @@
   const logLoss = (y, p) => SU.logLoss(y, p);
   const ece = (preds, ys, bins = 10) => SU.ece(preds, ys, bins);
   function nf(v) { const n = finite(v); return n !== null && n > 0 && n < 1 ? n : null; }
+  function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
   // Default blend weights follow the production 25% model / 75% market anchor.
   const DEFAULT_CANDIDATES = Object.freeze([
     { id: "market_anchor", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
     { id: "balanced_shrunk", label: "Balanced Shrunk (25% model, 10% shrink)", blendWeight: 0.25, shrinkToMarket: 0.10, calibration: "none" },
-    { id: "model_balanced", label: "Model Balanced (35% model)", blendWeight: 0.35, shrinkToMarket: 0, calibration: "none" },
-    { id: "calibrated_25", label: "Calibrated 25% (Platt on train)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "fit" }
+    { id: "model_balanced", label: "Model Ceiling (25% model)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "none" },
+    { id: "calibrated_25", label: "Calibrated 25% (Platt on train)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "fit" },
+    { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
   ]);
   const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (25% model)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "none" });
+  const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
+  const RESIDUAL_FEATURE_NAMES = Object.freeze([
+    "modelLogitDiff", "restEdgeNorm", "b2bDiff", "travelNorm", "lineupDiff", "scratchDiff"
+  ]);
 
   function normalizeRows(input) {
     const rows = Array.isArray(input) ? input : (input && Array.isArray(input.rows) ? input.rows : []);
@@ -43,11 +55,21 @@
       out.push({
         index: idx,
         startTimestamp: finite(r.startTimestamp ?? r.dateMs ?? r.ts) ?? 0,
-        league: String(r.league || "").toUpperCase(),
+        league: String(r.league || "UNKNOWN").toUpperCase(),
         sport: String(r.sport || "").toLowerCase(),
+        market: String(r.market || r.marketType || "moneyline").toLowerCase(),
         homeWon: y,
         marketHomeProb: pMarket,
-        modelHomeProb: pModel
+        modelHomeProb: pModel,
+        sharpHomeProb: nf(r.sharpHomeProb ?? r.sharpProb ?? r.sharpNoVigHomeProb),
+        sharpClvPct: finite(r.sharpClvPct ?? r.clvPct),
+        source: String(r.source || ""),
+        restEdgeHours: finite(r.restEdgeHours ?? r.context?.rest?.edgeHours),
+        b2bDiff: finite(r.b2bDiff ?? r.backToBackDiff),
+        travelMilesDiff: finite(r.travelMilesDiff ?? r.travelDiff),
+        lineupDiff: finite(r.lineupDiff),
+        lateScratchDiff: finite(r.lateScratchDiff),
+        contextSignals: r.contextSignals && typeof r.contextSignals === "object" ? r.contextSignals : null
       });
     });
     out.sort((a, b) => (a.startTimestamp - b.startTimestamp) || (a.index - b.index));
@@ -74,12 +96,10 @@
     return shrink > 0 ? (1 - shrink) * blended + shrink * logit(pM) : blended;
   }
 
-  function fitPlatt(rows, cand, opts = {}) {
+  function fitPlattData(data, opts = {}) {
     const l2 = Math.max(0, finite(opts.l2) ?? 0.01);
     const iterations = Math.max(20, Math.min(400, Math.floor(finite(opts.iterations) ?? 160)));
     let temp = 1, bias = 0;
-    const data = [];
-    for (const r of rows) { const z = baseLogit(r, cand); if (z !== null) data.push({ z, y: r.homeWon }); }
     if (data.length < 12) return { temp: 1, bias: 0, fitSamples: data.length, fitted: false };
     const lr = 0.25;
     for (let it = 0; it < iterations; it++) {
@@ -99,18 +119,144 @@
     return { temp: Number(temp.toFixed(4)), bias: Number(bias.toFixed(4)), fitSamples: data.length, fitted: true };
   }
 
+  function fitPlatt(rows, cand, opts = {}) {
+    const data = [];
+    for (const r of rows) { const z = baseLogit(r, cand); if (z !== null) data.push({ z, y: r.homeWon }); }
+    return fitPlattData(data, opts);
+  }
+
+  // ── Residual model on top of the de-vigged sharp prior ──────────────────
+  function priorForRow(row) {
+    return row.sharpHomeProb !== null ? row.sharpHomeProb : row.marketHomeProb;
+  }
+
+  function residualFeatures(row) {
+    const pM = priorForRow(row), pMod = row.modelHomeProb;
+    if (pM === null || pMod === null) return null;
+    const ctx = row.contextSignals && typeof row.contextSignals === "object" ? row.contextSignals : {};
+    const restEdge = finite(ctx.rest?.edgeHours ?? row.restEdgeHours);
+    const b2b = (ctx.rest?.homeBackToBack ? 1 : 0) - (ctx.rest?.awayBackToBack ? 1 : 0);
+    const b2bDiff = finite(row.b2bDiff) ?? b2b;
+    const travel = finite(row.travelMilesDiff ?? ctx.travel?.milesEdge);
+    const lineup = finite(row.lineupDiff ?? ctx.lineups?.edge);
+    const scratches = finite(row.lateScratchDiff ?? ctx.injuries?.edge);
+    return [
+      clampNum(logit(pMod) - logit(pM), -3, 3),
+      clampNum((restEdge ?? 0) / 72, -1.5, 1.5),
+      clampNum(b2bDiff ?? 0, -1, 1),
+      clampNum((travel ?? 0) / 3000, -1, 1),
+      clampNum(lineup ?? 0, -3, 3),
+      clampNum(scratches ?? 0, -3, 3)
+    ];
+  }
+
+  function fitResidualModel(rows, opts = {}) {
+    const data = [];
+    for (const r of rows) {
+      const pM = priorForRow(r);
+      const f = residualFeatures(r);
+      if (pM === null || f === null) continue;
+      data.push({ zM: logit(pM), f, y: r.homeWon });
+    }
+    const weights = new Array(1 + RESIDUAL_FEATURE_NAMES.length).fill(0);
+    if (data.length < 12) return { weights, featureNames: [...RESIDUAL_FEATURE_NAMES], fitSamples: data.length, fitted: false, l2: 0 };
+    const l2 = Math.max(0, finite(opts.residualL2) ?? 0.08);
+    const iterations = Math.max(60, Math.min(400, Math.floor(finite(opts.residualIterations) ?? 220)));
+    const lr = 0.2;
+    for (let it = 0; it < iterations; it++) {
+      const g = new Array(weights.length).fill(0);
+      for (const d of data) {
+        let score = weights[0] + d.zM;
+        for (let j = 0; j < d.f.length; j++) score += weights[j + 1] * d.f[j];
+        const err = sigmoid(score) - d.y;
+        g[0] += err;
+        for (let j = 0; j < d.f.length; j++) g[j + 1] += err * d.f[j];
+      }
+      const n = data.length;
+      weights[0] = clampNum(weights[0] - lr * (g[0] / n), -1.5, 1.5);
+      for (let j = 1; j < weights.length; j++) {
+        weights[j] = clampNum(weights[j] - lr * (g[j] / n + l2 * weights[j]), -1.5, 1.5);
+      }
+    }
+    return {
+      weights: weights.map(w => Number(w.toFixed(6))),
+      featureNames: [...RESIDUAL_FEATURE_NAMES],
+      fitSamples: data.length, fitted: true, l2
+    };
+  }
+
+  function residualBaseLogit(row, model) {
+    const pM = priorForRow(row);
+    if (pM === null) return null;
+    let score = logit(pM);
+    const f = residualFeatures(row);
+    if (!model || !model.fitted || !f) return score;
+    score += model.weights[0] || 0;
+    for (let j = 0; j < f.length; j++) score += (model.weights[j + 1] || 0) * f[j];
+    return clampNum(score, -8, 8);
+  }
+
+  function fitPlattByGroup(rows, residualModel, opts = {}) {
+    const minGroup = Math.max(12, Math.floor(finite(opts.plattMinGroup) ?? 40));
+    const data = [];
+    for (const r of rows) {
+      const z = residualBaseLogit(r, residualModel);
+      if (z !== null) data.push({ z, y: r.homeWon, league: r.league, sport: r.sport });
+    }
+    const fitSubset = (list) => fitPlattData(list.map(d => ({ z: d.z, y: d.y })), opts);
+    const by = (keyFn) => {
+      const groups = new Map();
+      for (const d of data) {
+        const key = keyFn(d);
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(d);
+      }
+      const out = {};
+      for (const [key, list] of groups) {
+        if (list.length >= minGroup) out[key] = fitSubset(list);
+      }
+      return out;
+    };
+    return {
+      global: fitSubset(data),
+      leagues: by(d => d.league),
+      sports: by(d => d.sport),
+      minGroup,
+      fitSamples: data.length
+    };
+  }
+
+  function applyPlattGroup(z, row, cal) {
+    if (z === null) return null;
+    const lg = cal && cal.leagues ? cal.leagues[row.league] : null;
+    const sp = cal && cal.sports ? cal.sports[row.sport] : null;
+    const chosen = [lg, sp, cal && cal.global].find(c => c && c.fitted) || { temp: 1, bias: 0 };
+    return sigmoid(chosen.temp * z + chosen.bias);
+  }
+
   function evaluateCandidate(rows, cand, opts = {}) {
     const split = opts.split || splitChronological(rows, opts.trainFraction);
-    const cal = cand.calibration === "fit" ? fitPlatt(split.train, cand, opts) : { temp: 1, bias: 0, fitSamples: 0, fitted: false };
-    const predict = (row) => {
-      const z = baseLogit(row, cand);
-      if (z === null) return null;
-      return sigmoid(cal.temp * z + cal.bias);
-    };
+    const isResidual = cand.mode === "residual";
+    let cal;
+    let predict;
+    if (isResidual) {
+      const residualModel = fitResidualModel(split.train, opts);
+      const platt = fitPlattByGroup(split.train, residualModel, opts);
+      cal = { type: "residual-market-prior", residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
+      predict = (row) => applyPlattGroup(residualBaseLogit(row, residualModel), row, platt);
+    } else {
+      cal = cand.calibration === "fit" ? fitPlatt(split.train, cand, opts) : { temp: 1, bias: 0, fitSamples: 0, fitted: false };
+      predict = (row) => {
+        const z = baseLogit(row, cand);
+        if (z === null) return null;
+        return sigmoid(cal.temp * z + cal.bias);
+      };
+    }
     const holdout = [];
     for (const r of split.holdout) {
       const p = predict(r);
-      if (p !== null) holdout.push({ row: r, p });
+      if (p !== null && Number.isFinite(p)) holdout.push({ row: r, p });
     }
     const minTotal = Math.max(2, Math.floor(finite(opts.minTotal) ?? 200));
     const minHoldout = Math.max(2, Math.floor(finite(opts.minHoldout) ?? 60));
@@ -123,7 +269,9 @@
       brier: n ? Number((holdout.reduce((s, h) => s + brier(h.row.homeWon, h.p), 0) / n).toFixed(4)) : null,
       logLoss: n ? Number((holdout.reduce((s, h) => s + logLoss(h.row.homeWon, h.p), 0) / n).toFixed(4)) : null,
       ece: ece(preds, ys, 10),
-      calibration: { ...cal }
+      calibration: isResidual
+        ? { ...cal, residualModel: { fitted: cal.residualModel.fitted, fitSamples: cal.residualModel.fitSamples, weights: cal.residualModel.weights, featureNames: cal.residualModel.featureNames } }
+        : { ...cal }
     };
     const gate = {
       passed: false,
@@ -175,11 +323,49 @@
     return out;
   }
 
-  function runShadowChallenge(input, options = {}) {
-    const opts = options && typeof options === "object" ? options : {};
-    const normalizedRows = normalizeRows(input);
-    // A shadow challenge needs paired model and market probabilities on every row.
-    const rows = normalizedRows.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
+  function sharpClvSummary(rows) {
+    const values = (Array.isArray(rows) ? rows : []).map(r => finite(r && r.sharpClvPct)).filter(v => v !== null);
+    const ci = SU.meanCi95(values);
+    return {
+      n: ci.n,
+      meanPct: ci.mean === null ? null : Number(ci.mean.toFixed(4)),
+      ciLowPct: ci.low === null ? null : Number(ci.low.toFixed(4)),
+      ciHighPct: ci.high === null ? null : Number(ci.high.toFixed(4))
+    };
+  }
+
+  function buildPaperGate(candidate, rows) {
+    const reasons = [];
+    const ci = candidate && candidate.paired && Array.isArray(candidate.paired.ci95) ? candidate.paired.ci95 : [null, null];
+    if (!candidate) reasons.push("no residual candidate evaluated");
+    else {
+      if (!(candidate.gate && candidate.gate.passed)) {
+        const why = candidate.gate && Array.isArray(candidate.gate.reasons) && candidate.gate.reasons.length
+          ? candidate.gate.reasons.join("; ") : "shadow gates not passed";
+        reasons.push(why);
+      }
+      if (!(Number.isFinite(Number(ci[0])) && Number(ci[0]) > 0)) {
+        reasons.push("out-of-sample log-loss improvement 95% CI is not strictly above zero");
+      }
+    }
+    const clv = sharpClvSummary(rows);
+    if (!(clv.n > 0)) reasons.push("sharp CLV sample is empty");
+    else if (!(Number.isFinite(Number(clv.ciLowPct)) && Number(clv.ciLowPct) > 0)) {
+      reasons.push("sharp-CLV 95% CI is not strictly above zero");
+    }
+    return {
+      eligible: reasons.length === 0,
+      paperOnly: true,
+      modelWeightRange: [0, 0.25],
+      kellyMode: "paper",
+      oosLogLossImprovementCi: ci,
+      oosLogLossMeanImprovement: candidate && candidate.paired ? candidate.paired.meanImprovement : null,
+      sharpClv: clv,
+      reasons
+    };
+  }
+
+  function runShadowNormalized(rows, opts = {}, includeSegments = true) {
     const alpha = Number.isFinite(Number(opts.alpha)) ? Math.min(0.5, Math.max(0.001, Number(opts.alpha))) : 0.10;
     const eceMax = Number.isFinite(Number(opts.eceMax)) ? Number(opts.eceMax) : 0.06;
     const candidates = Array.isArray(opts.candidates) && opts.candidates.length ? opts.candidates : DEFAULT_CANDIDATES;
@@ -222,12 +408,14 @@
       paired: r.paired, qValue: r.qValue,
       holdoutPredictions: r._holdout.length
     });
+    const residual = results.find(r => r.id === RESIDUAL_CANDIDATE.id) || results[0] || null;
+    const segments = includeSegments ? evaluateSegments(rows, opts) : [];
     return {
       schema: "model-shadow-challenge-v1",
       generatedAt: Date.now(),
       method: "chronological-70-30-holdout-shadow-no-auto-promotion",
       totalRows: rows.length,
-      skippedUnpairedRows: normalizedRows.length - rows.length,
+      skippedUnpairedRows: opts.__skippedUnpairedRows || 0,
       trainRows: split.train.length,
       holdoutRows: split.holdout.length,
       alpha,
@@ -235,7 +423,98 @@
       incumbent: strip(incumbentRes),
       candidates: results.map(strip),
       promotion,
-      note: "Shadow evaluation only. Production weights are not changed automatically."
+      paperGate: buildPaperGate(residual, rows),
+      segments,
+      note: "Shadow evaluation only. Production weights are not changed automatically. Paper mode only until both log-loss and sharp-CLV 95% CIs are strictly above zero."
+    };
+  }
+
+  function evaluateSegments(rows, opts = {}) {
+    const minRows = Math.max(5, Math.floor(finite(opts.minSegmentRows) ?? 20));
+    const maxSegments = Math.max(1, Math.floor(finite(opts.maxSegments) ?? 24));
+    const alpha = Number.isFinite(Number(opts.alpha)) ? Math.min(0.5, Math.max(0.001, Number(opts.alpha))) : 0.10;
+    const groups = new Map();
+    for (const r of rows) {
+      const key = `${r.sport || "unknown"}|${r.league || "UNKNOWN"}|${r.market || "moneyline"}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    }
+    const chosen = [...groups.entries()].filter(([, list]) => list.length >= minRows)
+      .sort((a, b) => b[1].length - a[1].length).slice(0, maxSegments);
+    const segOpts = {
+      ...opts,
+      // Keep the same sample floor as the pooled gate; small leagues stay HOLD.
+      minTotal: Math.max(2, Math.floor(finite(opts.minSegmentTotal) ?? finite(opts.minTotal) ?? 200)),
+      minHoldout: Math.max(2, Math.floor(finite(opts.minSegmentHoldout) ?? finite(opts.minHoldout) ?? 60)),
+      candidates: [RESIDUAL_CANDIDATE]
+    };
+    delete segOpts.incumbent;
+    const results = chosen.map(([key, list]) => {
+      const res = runShadowNormalized(list, segOpts, false);
+      const cand = res.candidates.find(c => c.id === RESIDUAL_CANDIDATE.id) || res.candidates[0] || null;
+      const [sport, league, market] = key.split("|");
+      return {
+        key, sport, league, market,
+        rows: list.length,
+        trainRows: res.trainRows,
+        holdoutRows: res.holdoutRows,
+        incumbent: res.incumbent,
+        candidate: cand,
+        paired: cand ? cand.paired : null,
+        gate: cand ? cand.gate : null,
+        qValue: null,
+        paperGate: buildPaperGate(cand, list),
+        _list: list
+      };
+    });
+    const qMap = bhAdjust(results.map(r => ({ id: r.key, pValue: r.candidate && r.candidate.paired ? r.candidate.paired.pValue : null })));
+    for (const r of results) {
+      r.qValue = qMap.has(r.key) ? qMap.get(r.key) : null;
+      if (r.gate && r.gate.passed && r.qValue !== null && r.qValue > alpha) {
+        r.gate.passed = false;
+        r.gate.reasons.push(`segment FDR q=${r.qValue} > ${alpha}`);
+      }
+      r.paperGate = buildPaperGate(r.candidate, r._list);
+      delete r._list;
+    }
+    return results;
+  }
+
+  function rowsSignature(rows) {
+    let h = 2166136261 >>> 0;
+    const mix = (str) => { for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } };
+    for (const r of (Array.isArray(rows) ? rows : [])) {
+      if (!r) continue;
+      mix(`${r.league || ""}|${r.sport || ""}|${r.market || ""}|${r.startTimestamp ?? ""}|${r.homeWon}|${r.marketHomeProb ?? ""}|${r.modelHomeProb ?? ""}|${r.sharpHomeProb ?? ""}|${r.sharpClvPct ?? ""}|${r.restEdgeHours ?? ""}|${r.b2bDiff ?? ""};`);
+    }
+    return `r${rows.length}:${h >>> 0}`;
+  }
+
+  function runShadowChallenge(input, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const normalizedRows = normalizeRows(input);
+    // A shadow challenge needs paired model and market probabilities on every row.
+    const rows = normalizedRows.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
+    const includeSegments = opts.includeSegments !== false;
+    const out = runShadowNormalized(rows, { ...opts, __skippedUnpairedRows: normalizedRows.length - rows.length }, includeSegments);
+    return out;
+  }
+
+  function runLeagueMarketEvaluation(input, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const normalized = normalizeRows(input);
+    const rows = normalized.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
+    return {
+      schema: "league-market-shadow-v1",
+      generatedAt: Date.now(),
+      totalRows: rows.length,
+      skippedUnpairedRows: normalized.length - rows.length,
+      segments: evaluateSegments(rows, opts),
+      paperGate: buildPaperGate((() => {
+        const res = runShadowNormalized(rows, { ...opts, candidates: [RESIDUAL_CANDIDATE] }, false);
+        return res.candidates[0] || null;
+      })(), rows),
+      note: "Each league/market is evaluated separately. Paper mode stays locked unless out-of-sample log-loss and sharp-CLV 95% CIs are both strictly above zero."
     };
   }
 
@@ -246,9 +525,110 @@
     return normalizeRows(src);
   }
 
+  function isFinalGame(g) {
+    if (!g) return false;
+    if (g.completed === true) return true;
+    const st = String(g.statusState || g.status || "").toLowerCase();
+    return st === "post" || st === "final" || st === "completed" || /\b(final|completed|full time)\b/.test(st);
+  }
+
+  function devigHome(homeMl, awayMl) {
+    const prob = (v) => {
+      const n = finite(v);
+      if (n === null || Math.abs(n) < 100) return null;
+      return n > 0 ? 100 / (n + 100) : -n / (-n + 100);
+    };
+    const h = prob(homeMl), a = prob(awayMl);
+    if (h === null || a === null || !(h > 0) || !(a > 0)) return null;
+    const sum = h + a;
+    if (!(sum > 0.5 && sum < 1.5)) return null;
+    return h / sum;
+  }
+
+  function oddsFromSnapshot(snap, rec) {
+    const close = rec && rec.close && typeof rec.close === "object" ? rec.close : null;
+    const open = rec && rec.open && typeof rec.open === "object" ? rec.open : null;
+    const primary = rec && rec.primary && typeof rec.primary === "object" ? rec.primary : null;
+    const pairs = [
+      [snap && snap.closeHomeMl, snap && snap.closeAwayMl],
+      [close && close.homeMl, close && close.awayMl],
+      [snap && snap.openHomeMl, snap && snap.openAwayMl],
+      [open && open.homeMl, open && open.awayMl],
+      [primary && primary.homeMl, primary && primary.awayMl]
+    ];
+    for (const [h, a] of pairs) {
+      const p = devigHome(h, a);
+      if (p !== null) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Build labeled shadow rows from live state without running a backtest:
+   * completed recap/scoreboard games plus odds-archive records that carry a
+   * final score and a pregame market price, paired with a pregame model
+   * probability saved in pregameSnapshots/marketSteamHistory (or on the row).
+   * Games without a saved pregame model probability stay unpaired and are
+   * skipped rather than guessed after the result.
+   */
+  function rowsFromLiveState(state, opts = {}) {
+    const s = state && typeof state === "object" ? state : {};
+    const snaps = s.pregameSnapshots && typeof s.pregameSnapshots === "object" ? s.pregameSnapshots : {};
+    const steam = s.marketSteamHistory && typeof s.marketSteamHistory === "object" ? s.marketSteamHistory : {};
+    const snapshotFor = (id) => snaps[id] || steam[id] || snaps[String(id)] || steam[String(id)] || null;
+    const picked = new Map();
+    const consider = (raw) => {
+      if (!raw || nf(raw.marketHomeProb) === null || nf(raw.modelHomeProb) === null) return;
+      const key = `${raw.eventId ?? raw.id ?? ""}|${String(raw.market || "moneyline").toLowerCase()}`;
+      const prior = picked.get(key);
+      if (!prior || (nf(raw.sharpHomeProb) !== null && nf(prior.sharpHomeProb) === null)) picked.set(key, raw);
+    };
+    const games = Array.isArray(s.scores) ? s.scores : [];
+    for (const g of games) {
+      if (!g || typeof g !== "object" || !isFinalGame(g)) continue;
+      const hs = finite(g.homeScore), as = finite(g.awayScore);
+      if (hs === null || as === null || hs === as) continue;
+      const id = g.id ?? g.espnEventId;
+      if (id === undefined || id === null) continue;
+      const snap = snapshotFor(id);
+      const marketHomeProb = oddsFromSnapshot(snap, g);
+      const modelHomeProb = nf(snap?.modelProbHome ?? g.modelProbHome ?? g.modelHomeProb ?? g.mlHomeProb ?? g.homeWinProb);
+      consider({
+        eventId: String(id), sport: g.sport, league: g.league || g.espnLeague,
+        market: "moneyline", startTimestamp: g.startTimestamp ?? g.dateMs ?? g.date,
+        homeWon: hs > as ? 1 : 0, marketHomeProb, modelHomeProb,
+        sharpHomeProb: nf(snap?.sharpHomeProb ?? g.sharpHomeProb),
+        sharpClvPct: finite(g.sharpClvPct),
+        source: "live-snapshot",
+        contextSignals: g.contextSignals || null
+      });
+    }
+    const records = Array.isArray(s._archiveRecords) ? s._archiveRecords : [];
+    for (const rec of records) {
+      if (!rec || typeof rec !== "object" || !rec.completed) continue;
+      const hs = finite(rec.homeScore), as = finite(rec.awayScore);
+      if (hs === null || as === null || hs === as) continue;
+      const id = rec.eventId ?? rec.archiveId;
+      if (id === undefined || id === null) continue;
+      const snap = snapshotFor(id);
+      const marketHomeProb = oddsFromSnapshot(snap, rec);
+      const modelHomeProb = nf(rec.modelProbHome ?? snap?.modelProbHome);
+      consider({
+        eventId: String(id), sport: rec.sport, league: rec.league,
+        market: "moneyline", startTimestamp: rec.startTimestamp,
+        homeWon: hs > as ? 1 : 0, marketHomeProb, modelHomeProb,
+        sharpHomeProb: nf(rec.sharpHomeProb ?? snap?.sharpHomeProb),
+        sharpClvPct: finite(rec.sharpClvPct),
+        source: "odds-archive"
+      });
+    }
+    return normalizeRows([...picked.values()]);
+  }
+
   return Object.freeze({
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,
+    RESIDUAL_CANDIDATE,
     DEFAULT_MODEL_WEIGHT: 0.25,
     normalizeRows,
     splitChronological,
@@ -256,7 +636,15 @@
     evaluateCandidate,
     pairedStats,
     bhAdjust,
+    fitResidualModel,
+    residualBaseLogit,
+    fitPlattByGroup,
+    applyPlattGroup,
+    buildPaperGate,
     runShadowChallenge,
-    rowsFromBacktest
+    runLeagueMarketEvaluation,
+    rowsFromBacktest,
+    rowsFromLiveState,
+    rowsSignature
   });
 });

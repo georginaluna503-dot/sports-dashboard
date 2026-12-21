@@ -187,6 +187,7 @@
         sharpFeedUrl: "",
         enableSportsdataverse: true,
         sportsdataverseUrl: "",
+        sportsdataverseFallbackUrl: "",
         sportsdataverseToken: "",
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
         sbrProxyUrl: "",

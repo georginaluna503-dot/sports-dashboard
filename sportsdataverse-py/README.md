@@ -93,6 +93,35 @@ curl -s -X POST "https://sportsdataverse-py.georginaluna503.workers.dev/v1/edge"
   -d '{"gameId":"espn:401873139","side":"home","market":"moneyline","modelProbability":0.62}'
 ```
 
+## Failover Worker, Fly.io fallback and row-usage reductions
+
+- **Fallback Worker:** `wrangler.fallback.jsonc` deploys a second Worker named `sportsdataverse-py-fallback` on its own D1 database `sportsdataverse_py_fallback`. Create the database, paste its id into the config, apply migrations and deploy:
+
+```bash
+cd sportsdataverse-py
+npx wrangler d1 create sportsdataverse_py_fallback
+# Paste the id into wrangler.fallback.jsonc, then:
+npx wrangler d1 migrations apply sportsdataverse_py_fallback --remote
+printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN --config wrangler.fallback.jsonc
+npx wrangler deploy --config wrangler.fallback.jsonc
+```
+
+- **Fly.io fallback service:** `fallback_server.py`, `Dockerfile` and `fly.toml` run the same routes on Fly.io with SQLite on a Fly volume. The service collects every 10 minutes (`COLLECT_INTERVAL_SECONDS=600`). Deploy from `sportsdataverse-py`:
+
+```bash
+fly volumes create sportsdataverse_data --region iad --size 1
+fly secrets set COLLECTOR_TOKEN="<your-token>"
+fly deploy
+```
+
+Use either the fallback Worker URL or the Fly URL in the dashboard's **Sportsdataverse Fallback Worker or Fly URL** field. The browser retries that URL only when the primary URL fails.
+
+- **Failover D1 database:** create `sportsdataverse_py_fallback`, apply migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The primary Worker reads and writes the fallback only after a primary D1 error.
+- **Fewer rows read:** `collect_all` loads only the selected leagues, `/v1/modeling-data` filters by league/sport in SQL, and `/v1/edge` game mode filters by league when supplied. Schema setup runs once per binding object.
+- **Fewer rows written:** unchanged snapshots (same games, ignoring per-run `capturedAt`) are not rewritten. Snapshot upserts and the run insert share one D1 batch when the binding supports it. The Fly SQLite adapter uses the same logic inside one transaction.
+
+`GET /v1/health` reports `storage` (`d1`, `sqlite` or `memory`) and `fallbackConfigured`.
+
 ## Deploy
 
 Requires Cloudflare account, Wrangler, and permission to create a D1 database and deploy Workers.
@@ -146,4 +175,4 @@ npm run test:python
 python3 -m unittest discover -s sportsdataverse-py/tests -t sportsdataverse-py -v
 ```
 
-Tests cover odds math, ESPN parsing for both odds shapes, league rotation, host fallback, memory and D1 storage, route status codes, edge lookup for moneyline/spread/total/three-way markets, and the Python Worker entrypoint with a stubbed `workers` module.
+Tests cover odds math, ESPN parsing for both odds shapes, league rotation, host fallback, memory and D1 storage, fallback database failover, SQLite and Fly HTTP fallback, route status codes, edge lookup for moneyline/spread/total/three-way markets, and the Python Worker entrypoint with a stubbed `workers` module.

@@ -4,3 +4,5 @@ playwright-report/
 .wrangler/
 SBR_PROXY_TOKEN.txt
 .dev.vars
+__pycache__/
+*.pyc

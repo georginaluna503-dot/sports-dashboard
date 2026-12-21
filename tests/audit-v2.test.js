@@ -72,7 +72,7 @@ describe("Safer defaults and UI patch", () => {
     assert.equal(state.settings.bbWeight, 0.25);
     assert.equal(state.settings.minEdge, 2);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: 0.4, minEdge: 4 } });
-    assert.equal(state.settings.bbWeight, 0.4);
+    assert.equal(state.settings.bbWeight, 0.25, "stored model weight is capped at the 25% paper limit");
     assert.equal(state.settings.minEdge, 4);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "", minEdge: "" } });
     assert.equal(state.settings.bbWeight, 0.25, "empty stored weight falls back to 0.25");
@@ -508,14 +508,19 @@ describe("Dashboard research UI and forward log capture", () => {
     assert.match(app.getEl("intelForwardBox").innerHTML, /1 \/ 0/);
     assert.match(app.getEl("intelForwardBox").innerHTML, /CHAIN VALID/);
 
+    const oldParamsHash = state.forwardLog.paramsHash;
     state.settings.bbWeight = 0.65;
     state._lastEvaluatedMarkets.push({
       id: "fwd-ui-2", sport: "basketball", league: "NBA", away: "DEN", home: "MIA",
       startTimestamp: now + 7200000, statusState: "pre", completed: false,
       mlHomeProb: 0.58, nvHome: 0.52, effHomeMl: -130, effAwayMl: 110, sourceQuoteAt: now - 1000, bookName: "ESPN BET"
     });
-    assert.equal(sandbox.AppUiResearch.capture(now), 0, "changed parameters after freeze must be rejected");
-    assert.equal(state.forwardLog.records.length, 1);
+    assert.equal(sandbox.AppUiResearch.capture(now), 2, "changed parameters must auto-archive the old log and refresh candidates into a fresh one");
+    assert.equal(state.forwardLog.records.length, 2);
+    assert.ok(state.forwardLog.records.some(r => r.eventId === "fwd-ui-2"));
+    assert.notEqual(state.forwardLog.paramsHash, oldParamsHash, "fresh log must be tied to the current build/params");
+    const archivedRaw = app.storage.getItem(`sa_forward_predictions_v1_archive_${now}`);
+    assert.ok(archivedRaw && archivedRaw.includes("fwd-ui-1") && !archivedRaw.includes("fwd-ui-2"), "the paused log must be archived before starting the fresh log");
   });
 
   it("renders bankroll Monte Carlo in the Ledger risk view", async () => {

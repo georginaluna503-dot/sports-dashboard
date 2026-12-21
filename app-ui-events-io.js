@@ -170,7 +170,7 @@
             if (!integrity || !integrity.ok) throw new Error((integrity && integrity.error) || "Backup integrity check failed.");
           }
           if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-            mergeKnownSettings(state.dataSettings, parsed.dataSettings, ["sbrProxyToken", "sbrProxyUrl", "sportsdataverseToken", "sportsdataverseUrl"]);
+            mergeKnownSettings(state.dataSettings, parsed.dataSettings, ["sbrProxyToken", "sbrProxyUrl", "sportsdataverseToken", "sportsdataverseUrl", "sportsdataverseFallbackUrl"]);
             syncDataSettingsForm();
           }
           const importedSettings = (parsed.settings && typeof parsed.settings === "object")

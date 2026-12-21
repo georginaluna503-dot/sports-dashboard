@@ -1,0 +1,28 @@
+app = "sportsdataverse-py-fallback"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  SQLITE_PATH = "/data/sportsdataverse.sqlite"
+  COLLECT_INTERVAL_SECONDS = "600"
+  FLY_COLLECT_ENABLED = "1"
+  ESPN_MAX_LEAGUES_PER_RUN = "3"
+  MODELING_DATA_LIMIT = "500"
+
+[[mounts]]
+  source = "sportsdataverse_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

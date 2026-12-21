@@ -30,7 +30,7 @@ import {
   buildOddsFeed, buildOddsFeedFromRows, buildSharpFeed, buildSharpFeedFromRows, clampInt,
   collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues, planEspnLeagueRun, requestBudget
 } from "./providers.mjs";
-import { createD1Store, createMemoryStore } from "./store.mjs";
+import { createD1Store, createFailoverStore, createMemoryStore } from "./store.mjs";
 import { handleMcpRequest, listMcpTools, MCP_ENDPOINT, MCP_SERVER_INFO } from "./mcp.mjs";
 import { handleSbrProxy, isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
 import { evaluatePropsPayload, PROPS_EVAL_SCHEMA } from "./props.mjs";
@@ -189,8 +189,32 @@ function parseSince(raw, fallback) {
 
 export function createStore(env = {}, deps = {}) {
   if (deps.store) return deps.store;
-  if (env && env.DB) return createD1Store(env.DB);
-  return createMemoryStore();
+  const primary = env && env.DB ? createD1Store(env.DB) : createMemoryStore();
+  const secondary = deps.fallbackStore || (env && env.DB_FALLBACK ? createD1Store(env.DB_FALLBACK) : null);
+  return createFailoverStore(primary, secondary);
+}
+
+function feedCacheTtl(env = {}) {
+  return clampInt(env?.FEED_CACHE_TTL_SECONDS, 0, 300, 30);
+}
+
+async function cachedFeedResponse(request, env, ttlSeconds, build) {
+  const cache = ttlSeconds > 0 && typeof caches !== "undefined" && caches && caches.default ? caches.default : null;
+  if (!cache) return build();
+  const key = new Request(request.url, { method: "GET" });
+  try {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  } catch (_) {}
+  const response = await build();
+  if (response && response.ok) {
+    try {
+      const headers = new Headers(response.headers);
+      headers.set("cache-control", `public, max-age=${ttlSeconds}`);
+      await cache.put(key, new Response(response.clone().body, { status: response.status, headers }));
+    } catch (_) {}
+  }
+  return response;
 }
 
 /** ESPN collection is disabled by default in deployments; tests without the flag keep it on. */
@@ -251,7 +275,11 @@ export async function collectOnce(env = {}, deps = {}) {
   try { savedSharp = await store.saveSharpSnapshots(sharpRows); } catch (err) { errors.push(`store sharp save: ${err?.message || err}`); }
 
   const retentionDays = clampInt(env.RETENTION_DAYS, 1, 90, DEFAULT_RETENTION_DAYS);
-  try { await store.prune(nowMs - retentionDays * 86400000); } catch (err) { errors.push(`store prune: ${err?.message || err}`); }
+  const pruneEveryMin = clampInt(env.PRUNE_INTERVAL_MINUTES, 1, 1440, 60);
+  const shouldPrune = deps.forcePrune === true || (Math.floor(nowMs / 60000) % pruneEveryMin === 0);
+  if (shouldPrune) {
+    try { await store.prune(nowMs - retentionDays * 86400000); } catch (err) { errors.push(`store prune: ${err?.message || err}`); }
+  }
 
   const finishedAt = Math.max(nowMs, Date.now());
   const run = {
@@ -323,7 +351,9 @@ export async function handleRequest(request, env = {}, deps = {}) {
         version: SERVICE_VERSION,
         generatedAt: new Date(nowMs).toISOString(),
         storage: store.kind,
-        durable: store.kind === "d1",
+        durable: store.kind === "d1" || store.kind === "d1-failover",
+        fallbackConfigured: Boolean(env && env.DB_FALLBACK),
+        feedCacheTtlSeconds: feedCacheTtl(env),
         lastRun,
         providers: {
           pinnacle: { source: "sportsdata-mcp Pinnacle Arcadia port", baseUrl: env.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1" },
@@ -345,23 +375,25 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && path === "/v1/sharp-feed") {
-      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-      const provider = String(url.searchParams.get("provider") || "").trim();
-      const feedRows = typeof store.getSharpFeedRows === "function"
-        ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
-        : null;
-      const events = feedRows
-        ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
-        : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
-      return jsonResponse({
-        schema: "sports-sharp-feed-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
-        fallback: false,
-        count: events.length,
-        events
+      return cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
+        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+        const provider = String(url.searchParams.get("provider") || "").trim();
+        const feedRows = typeof store.getSharpFeedRows === "function"
+          ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
+          : null;
+        const events = feedRows
+          ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
+          : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+        return jsonResponse({
+          schema: "sports-sharp-feed-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
+          fallback: false,
+          count: events.length,
+          events
+        });
       });
     }
 
@@ -382,22 +414,24 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && path === "/v1/odds-snapshots") {
-      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-      const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-      const feedRows = typeof store.getOddsFeedRows === "function"
-        ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
-        : null;
-      const events = feedRows
-        ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
-        : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
-      return jsonResponse({
-        schema: "sports-odds-collector-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-worker scheduled ESPN odds collector",
-        count: events.length,
-        events
+      return cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
+        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+        const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+        const feedRows = typeof store.getOddsFeedRows === "function"
+          ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
+          : null;
+        const events = feedRows
+          ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
+          : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
+        return jsonResponse({
+          schema: "sports-odds-collector-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-worker scheduled ESPN odds collector",
+          count: events.length,
+          events
+        });
       });
     }
 

@@ -76,7 +76,7 @@
           sbrProxyUrl: String(document.getElementById("dsSbrProxyUrl")?.value || "").trim(),
           sbrProxyToken: String(document.getElementById("dsSbrToken")?.value || "").trim(),
           sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
-          enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
+          enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseFallbackUrl: String(document.getElementById("dsSportsdataverseFallbackUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
         if (typeof queueSecretPersistence === "function") await queueSecretPersistence({ unlockTyped: true });
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
@@ -93,7 +93,7 @@
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 12,
           requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: retainedSbrToken, sharpFeedUrl: "",
-          enableSportsdataverse: true, sportsdataverseUrl: "", sportsdataverseToken: retainedDvToken
+          enableSportsdataverse: true, sportsdataverseUrl: "", sportsdataverseFallbackUrl: "", sportsdataverseToken: retainedDvToken
         });
         state.dataverseClvSample = null;
         if (state.providerSync) state.providerSync.sportsdataverse = { status: "idle", detail: "Not configured" };

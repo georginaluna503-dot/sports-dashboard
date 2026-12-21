@@ -89,15 +89,7 @@
     return Math.max(2000, Math.min(15000, n === null ? fallback : n));
   }
 
-  async function fetchModelingData(options = {}) {
-    const url = buildModelingDataUrl(options.url || options.baseUrl, {
-      limit: options.limit !== undefined ? options.limit : 500,
-      league: options.league
-    });
-    if (!url) throw new Error("Sportsdataverse URL is empty");
-    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
-    if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
-    const timeoutMs = timeoutConfig(options.timeoutMs, 6000);
+  async function fetchOneModelingData(url, options, fetchImpl, timeoutMs) {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
@@ -110,13 +102,43 @@
       if (!json || typeof json !== "object" || !Array.isArray(json.games)) {
         throw new Error("Sportsdataverse feed returned an invalid payload");
       }
-      return { ...json, fetchedAt: Date.now() };
+      return { ...json, fetchedAt: Date.now(), sourceUrl: url };
     } catch (err) {
       if (err && err.name === "AbortError") throw new Error(`Sportsdataverse feed timeout after ${timeoutMs}ms`);
       throw err;
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  async function fetchModelingData(options = {}) {
+    const params = {
+      limit: options.limit !== undefined ? options.limit : 500,
+      league: options.league
+    };
+    const urls = [];
+    for (const candidate of [options.url || options.baseUrl, options.fallbackUrl || options.fallbackBaseUrl]) {
+      const built = buildModelingDataUrl(candidate, params);
+      if (built && !urls.includes(built)) urls.push(built);
+    }
+    if (!urls.length) throw new Error("Sportsdataverse URL is empty");
+    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
+    const timeoutMs = timeoutConfig(options.timeoutMs, 6000);
+    let firstError = null;
+    for (let index = 0; index < urls.length; index++) {
+      try {
+        const payload = await fetchOneModelingData(urls[index], options, fetchImpl, timeoutMs);
+        return index > 0 ? { ...payload, fallbackUsed: true } : payload;
+      } catch (err) {
+        if (!firstError) firstError = err;
+        if (index === urls.length - 1) {
+          if (urls.length === 1) throw err;
+          throw new Error(`${firstError.message}; fallback: ${err.message}`);
+        }
+      }
+    }
+    throw firstError || new Error("Sportsdataverse URL is empty");
   }
 
   async function clearDatabase(options = {}) {
@@ -368,12 +390,13 @@
     const setStatus = typeof options.setStatus === "function" ? options.setStatus : () => {};
     if (settings.enableSportsdataverse === false) { setStatus("idle", "Disabled"); return null; }
     const url = String(settings.sportsdataverseUrl || "").trim();
-    if (!url) { setStatus("idle", "Not configured · retail CLV off"); return null; }
+    const fallbackUrl = String(settings.sportsdataverseFallbackUrl || "").trim();
+    if (!url && !fallbackUrl) { setStatus("idle", "Not configured · retail CLV off"); return null; }
     if (!Array.isArray(games) || !games.length) { setStatus("idle", "No games to match"); return null; }
     setStatus("syncing", "Fetching D1 snapshots...");
     try {
       const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
-      const payload = await fetchModelingData({ url, timeoutMs, limit: 5000, fetchImpl: options.fetchImpl });
+      const payload = await fetchModelingData({ url: url || fallbackUrl, fallbackUrl: url ? fallbackUrl : "", timeoutMs, limit: 5000, fetchImpl: options.fetchImpl });
       const stats = applyDataverseBenchmarkToGames(games, payload, { aggregateMultiBookProviders: options.aggregateMultiBookProviders });
       let picks = [];
       if (typeof options.evaluateAllMatchups === "function") {
@@ -383,7 +406,7 @@
       if (retailClv && typeof options.onClvSample === "function") options.onClvSample(retailClv);
       const n = Number(retailClv.n) || 0;
       const target = Number(retailClv.targetGames) || TARGET_GAMES;
-      const detail = `${stats.matched} matched · ${stats.filledOdds} filled odds · retail CLV ${n}/${target}`;
+      const detail = `${stats.matched} matched · ${stats.filledOdds} filled odds · retail CLV ${n}/${target}${payload.fallbackUsed ? " · fallback Worker" : ""}`;
       setStatus(stats.games > 0 ? "ok" : "warn", detail);
       if (typeof options.log === "function") {
         options.log(stats.matched > 0 ? "RES" : "WARN", `Sportsdataverse: ${stats.matched} matched, ${stats.filledOdds} odds filled, ${stats.games} stored rows. Retail CLV sample ${n}/${target}.`, stats.matched > 0 ? undefined : "warn");

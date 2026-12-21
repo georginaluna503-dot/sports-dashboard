@@ -21,6 +21,15 @@
       "database_id": "8cd2ec20-b181-4fa3-959c-97437e006f83",
       "migrations_dir": "migrations"
     }
+    // Optional failover database. Create sportsdataverse_py_fallback, apply
+    // migrations, then uncomment this entry. The Worker reads and writes it
+    // only when the primary D1 binding fails.
+    // ,{
+    //   "binding": "DB_FALLBACK",
+    //   "database_name": "sportsdataverse_py_fallback",
+    //   "database_id": "REPLACE_WITH_FALLBACK_D1_DATABASE_ID",
+    //   "migrations_dir": "migrations"
+    // }
   ],
   "vars": {
     "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",

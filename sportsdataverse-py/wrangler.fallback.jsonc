@@ -1,0 +1,28 @@
+{
+  // Secondary Cloudflare Python Worker. Create the fallback D1 database first:
+  //   npx wrangler d1 create sportsdataverse_py_fallback
+  // Then replace the placeholder id below. Use this Worker URL as the
+  // dashboard's Sportsdataverse Fallback Worker URL.
+  "name": "sportsdataverse-py-fallback",
+  "main": "src/entry.py",
+  "compatibility_date": "2026-12-21",
+  "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
+  "workers_dev": true,
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sportsdataverse_py_fallback",
+      "database_id": "REPLACE_WITH_FALLBACK_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",
+    "ESPN_MAX_LEAGUES_PER_RUN": "3",
+    "ESPN_SITE_BASE_URL": "",
+    "MODELING_DATA_LIMIT": "500"
+  }
+}

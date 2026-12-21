@@ -18,6 +18,15 @@
       "database_id": "1f8d1606-2bf8-4400-9c75-d2f121004f22",
       "migrations_dir": "migrations"
     }
+    // Optional failover database. Create sportsdata_collector_fallback, apply
+    // migrations, then uncomment this entry. The Worker uses it only after a
+    // primary D1 read or write fails.
+    // ,{
+    //   "binding": "DB_FALLBACK",
+    //   "database_name": "sportsdata_collector_fallback",
+    //   "database_id": "REPLACE_WITH_FALLBACK_D1_DATABASE_ID",
+    //   "migrations_dir": "migrations"
+    // }
   ],
   // SBR proxy env (set with wrangler secret put or the dashboard):
   //   SBR_PROXY_TOKEN  shared token required in the x-proxy-token header
@@ -37,6 +46,8 @@
     "PINNACLE_MAX_MATCHUPS": "14",
     "SHARP_LOOKAHEAD_HOURS": "168",
     "RETENTION_DAYS": "14",
+    "PRUNE_INTERVAL_MINUTES": "60",
+    "FEED_CACHE_TTL_SECONDS": "30",
     "PROVIDER_TIMEOUT_MS": "8000"
   }
 }

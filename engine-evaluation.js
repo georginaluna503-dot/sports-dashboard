@@ -36,6 +36,14 @@
     if (!MI || typeof MI.timestamp !== "function") return null;
     try { return MI.timestamp(value); } catch (_) { return null; }
   }
+  function softBookLagForGame(g, opts) {
+    if (!MI || typeof MI.softBookLagForGame !== "function") return null;
+    try { return MI.softBookLagForGame(g, opts); } catch (_) { return null; }
+  }
+  function contextSignalsForGame(g, opts) {
+    if (!MI || typeof MI.contextSignalsForGame !== "function") return null;
+    try { return MI.contextSignalsForGame(g, opts); } catch (_) { return null; }
+  }
   const AA = typeof module === "object" && module.exports
     ? (() => { try { return require("./archive-analytics.js"); } catch (_) { return null; } })()
     : (typeof globalThis !== "undefined" && (globalThis.ArchiveAnalytics || (globalThis.window && globalThis.window.ArchiveAnalytics))) || null;
@@ -494,12 +502,14 @@
       oddsConsensus, bestExecutableHomeMl, bestExecutableAwayMl, homeMlBook, awayMlBook,
       sourceQuoteAt
     } = resolveMatchupMarketLines(g);
+    const sharpSoftLag = softBookLagForGame(g);
     const sim = runEnsembleSimulationForMatchup({
       awayName: g.awayFull || g.away, homeName: g.homeFull || g.home,
       sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread,
       baseProbIsWinProb: g.sport === "soccer" && !soccer3Way,
       gameObj: { ...g, overUnder: line.overUnder }
     });
+    const contextSignals = contextSignalsForGame(g, { restH: sim.restH, restA: sim.restA, ratingStore });
     // Soccer 3-way draw probability integration (Dixon-Coles + marb0r0/app1 + footballd3 + MC + 3-way Shin market)
     const isSoccer = g.sport === "soccer";
     const modelDrawProb = isSoccer
@@ -547,13 +557,37 @@
     const mlNoVig = mlRecSide === "DRAW" ? effNvDraw : (mlRecSide === "HOME" ? effNvHome : effNvAway);
     const mlEv = mlRecSide === "DRAW" ? mlDrawEv : (mlRecSide === "HOME" ? mlHomeEv : mlAwayEv);
     const mlEdgePct = (mlRecProb !== null && Number.isFinite(mlRecProb) && mlNoVig !== null && Number.isFinite(mlNoVig)) ? (mlRecProb - mlNoVig) * 100 : null;
+    // Once a fresh sharp anchor is live, a standalone model edge cannot open a
+    // moneyline play. The soft book must lag the sharp no-vig line by more than
+    // that book's hold plus 0.5% slippage, on the chosen side.
+    const sharpAnchorActive = Boolean(sharpSoftLag && sharpSoftLag.available && sharpSoftLag.fresh);
+    const sharpSideOk = sharpAnchorActive && mlRecSide !== "DRAW" && sharpSoftLag.flagged && sharpSoftLag.side === mlRecSide;
+    const sharpValueGate = sharpAnchorActive
+      ? {
+        applied: true,
+        passed: Boolean(sharpSideOk),
+        side: mlRecSide,
+        flaggedSide: sharpSoftLag.side || null,
+        lagPct: sharpSoftLag.lagPct ?? null,
+        thresholdPct: sharpSoftLag.thresholdPct ?? null,
+        softBook: sharpSoftLag.softBook || null,
+        sharpBook: sharpSoftLag.sharpBook || null,
+        reason: sharpSideOk
+          ? `${sharpSoftLag.softBook || "Soft book"} lags ${sharpSoftLag.sharpBook || "sharp"} no-vig by ${sharpSoftLag.lagPct}pp > ${sharpSoftLag.thresholdPct}pp`
+          : (sharpSoftLag.flagged
+            ? `Soft-book lag is on ${sharpSoftLag.side}, not ${mlRecSide}`
+            : (sharpSoftLag.reason === "no-soft-book-quote"
+              ? "Fresh sharp anchor live; no DraftKings/ESPN BET quote to compare"
+              : `No soft-book lag beyond vig + 0.5% (best lag ${sharpSoftLag.lagPct}pp vs threshold ${sharpSoftLag.thresholdPct}pp)`))
+      }
+      : { applied: false, passed: null, side: mlRecSide, flaggedSide: null, lagPct: sharpSoftLag?.lagPct ?? null, thresholdPct: sharpSoftLag?.thresholdPct ?? null, softBook: null, sharpBook: null, reason: sharpSoftLag ? (sharpSoftLag.reason || "sharp anchor not fresh") : "market-integrity module unavailable" };
     const minMlEvTh = Number.isFinite(Number(state.dataSettings?.minEvPct)) ? Number(state.dataSettings.minEvPct) : 1.5;
     const minMlProbTh = (Number.isFinite(Number(state.dataSettings?.minWinProbPct)) ? Number(state.dataSettings.minWinProbPct) : 52.5) / 100;
     const isUnderdogOrDraw = mlRecSide === "DRAW" || Number(mlRecOdds) > 0;
     const mlIsUnderdog = hasMlLine && mlRecSide !== "DRAW" && Number(mlRecOdds) > 0;
     const reqMlEv = (mlRecSide === "DRAW" || mlRecProb < 0.25) ? minMlEvTh * 1.5 : minMlEvTh;
     const passesProbFloor = isUnderdogOrDraw ? (mlEdgePct !== null && mlEdgePct >= 1.0) : (mlRecProb >= minMlProbTh || (mlEdgePct !== null && mlEdgePct >= 1.5));
-    const isMlPlay = hasMlLine && mlRecOdds !== null && mlRecOdds !== undefined && mlEdgePct !== null && mlEv >= reqMlEv && mlEdgePct >= 0.5 && passesProbFloor;
+    const isMlPlay = hasMlLine && mlRecOdds !== null && mlRecOdds !== undefined && mlEdgePct !== null && mlEv >= reqMlEv && mlEdgePct >= 0.5 && passesProbFloor && (!sharpValueGate.applied || sharpValueGate.passed);
     const mlSignal = isMlPlay ? ((mlEv >= reqMlEv + 2.5 && mlEdgePct >= 3.0) ? "STRONG PLAY" : "PLAY") : "PASS";
 
     const hSpOdds = parseAmericanOdds(effHomeSpOdds, null), aSpOdds = parseAmericanOdds(effAwaySpOdds, null);
@@ -734,6 +768,7 @@
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
       sim, posteriorSd: simPosteriorSd, posteriorSdInput, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
+      softBookLag: sharpSoftLag, sharpValueGate, contextSignals,
       effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spModelHomeCov, spModelAwayCov, spMarketHomeCov, spMarketAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
@@ -758,7 +793,8 @@
       try {
       const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
       const advSig = adv ? `${adv.homeExpectedGoals ?? ""},${adv.awayExpectedGoals ?? ""},${adv.xgSource ?? ""},${adv.basketballPlayByPlay?.pacePossessions ?? adv.empiricalPacePossessions ?? ""},${adv.homeShotQualityXgProxy ?? ""},${adv.awayShotQualityXgProxy ?? ""}` : "";
-      mix(`${g.id || ""}|${g.home || ""}|${g.away || ""}|${g.homeFull || ""}|${g.awayFull || ""}|${g.sport || ""}|${g.league || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0}|${advSig};`);
+      const sbx = g.sharpBenchmark && typeof g.sharpBenchmark === "object" ? g.sharpBenchmark : null;
+      mix(`${g.id || ""}|${g.home || ""}|${g.away || ""}|${g.homeFull || ""}|${g.awayFull || ""}|${g.sport || ""}|${g.league || ""}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.drawMl ?? ""}|${g.homeSpread ?? ""}|${g.homeSpreadOdds ?? ""}|${g.awaySpreadOdds ?? ""}|${g.overUnder ?? ""}|${g.oddsUpdatedAt ?? ""}|${g.sourceQuoteAt ?? ""}|${g.completed ? 1 : 0}|${g.isLive ? 1 : 0}|${g.homeScore ?? ""}|${g.awayScore ?? ""}|${g.hasRealMl ? 1 : 0}|${sbx ? `${sbx.fresh ? 1 : 0},${sbx.capturedAt ?? ""},${sbx.latest?.homeMl ?? sbx.homeMl ?? ""},${sbx.latest?.awayMl ?? sbx.awayMl ?? ""}` : ""}|${advSig};`);
       const w = g.weather && typeof g.weather === "object" ? g.weather : {};
       mix(`meta:${g.startTimestamp ?? g.date ?? ""}|${g.neutralSite ? 1 : 0}|${g.status ?? ""}|${g.statusState ?? ""}|${g.period ?? ""}|${g.clock ?? ""}|${g.homeRecord ?? ""}|${g.awayRecord ?? ""}|${g.bookName ?? ""}|${g.openHomeMl ?? ""}|${g.openAwayMl ?? ""}|${g.openSpread ?? ""}|${g.openTotal ?? ""}|${g.closeHomeMl ?? ""}|${g.closeAwayMl ?? ""}|${g.closeSpread ?? ""}|${g.closeTotal ?? ""}|${w.tempF ?? ""}|${w.windMph ?? ""}|${w.precip ? 1 : 0}|${w.isIndoor ? 1 : 0}|${w.isHighAltitude ? 1 : 0}|${g.situation ? JSON.stringify(g.situation) : ""};`);
       const books = Array.isArray(g.allOdds) ? g.allOdds : [];
@@ -792,6 +828,10 @@
   function prepareEvaluatedMatchups(evaluated) {
     for (const m of evaluated) {
       if (m.missingModelData) { m.mlSignal="PASS"; m.mlEv=m.spEv=m.bestEv=m.bestEdgePct=-99; m.bestKelly=m.singleKelly=m.mlKelly=0; m.actionable=false; }
+      if (m.sharpValueGate && m.sharpValueGate.applied && !m.sharpValueGate.passed) {
+        m.mlSignal = "PASS";
+        m.mlKelly = 0;
+      }
       if (!m.sizingEligible) {
         m.mlSignal = "PASS";
         m.bestKelly = m.singleKelly = m.mlKelly = 0;

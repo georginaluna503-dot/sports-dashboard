@@ -1,9 +1,19 @@
-"""D1 persistence with an in-memory fallback for tests and local runs."""
+"""D1/SQLite persistence with failover and an in-memory fallback for tests.
+
+Row-usage reductions:
+- Reads filter by league/sport in SQL when the caller knows them.
+- Unchanged snapshots (same games, ignoring per-run capturedAt) are not written.
+- Snapshot and run writes share one D1 batch when the binding supports it.
+- Schema statements run once per binding object.
+- DB_FALLBACK is used only when the primary binding fails, so normal runs do
+  not pay for double reads or double writes.
+"""
 
 import json
 
 _MEMORY = {"snapshots": {}, "runs": []}
 _RUN_LIMIT = 50
+_SCHEMA_READY = set()
 
 SCHEMA_STATEMENTS = (
     "CREATE TABLE IF NOT EXISTS sdv_model_snapshots ("
@@ -21,6 +31,10 @@ SCHEMA_STATEMENTS = (
 def reset_memory():
     _MEMORY["snapshots"] = {}
     _MEMORY["runs"] = []
+
+
+def reset_schema_cache():
+    _SCHEMA_READY.clear()
 
 
 def memory_store():
@@ -46,8 +60,22 @@ def get_db(env):
     return binding or None
 
 
+def get_fallback_db(env):
+    try:
+        binding = env_get(env, "DB_FALLBACK")
+    except Exception:
+        return None
+    if binding is None or binding is get_db(env):
+        return None
+    return binding or None
+
+
 def storage_kind(env):
-    return "d1" if get_db(env) is not None else "memory"
+    db = get_db(env)
+    if db is None:
+        return "memory"
+    kind = getattr(db, "kind", None)
+    return str(kind) if isinstance(kind, str) and kind else "d1"
 
 
 def to_plain(value):
@@ -100,58 +128,137 @@ def _snapshot_row(snapshot):
     }
 
 
+def _games_fingerprint(games):
+    cleaned = []
+    for game in games or []:
+        if isinstance(game, dict):
+            cleaned.append({key: value for key, value in game.items() if key != "capturedAt"})
+        else:
+            cleaned.append(game)
+    return json.dumps(cleaned, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _snapshot_unchanged(snapshot, existing):
+    if not isinstance(existing, dict):
+        return False
+    if str(existing.get("sport") or "") != str(snapshot.get("sport") or ""):
+        return False
+    if str(existing.get("label") or "") != str(snapshot.get("label") or snapshot.get("league") or ""):
+        return False
+    old_games = existing.get("games") or []
+    new_games = snapshot.get("games") or []
+    if len(old_games) != len(new_games):
+        return False
+    return _games_fingerprint(old_games) == _games_fingerprint(new_games)
+
+
 async def ensure_schema(db):
+    key = id(db)
+    if key in _SCHEMA_READY:
+        return
     for statement in SCHEMA_STATEMENTS:
         await db.prepare(statement).run()
+    _SCHEMA_READY.add(key)
 
 
-async def save_snapshots(env, snapshots, run):
-    db = get_db(env)
-    if db is None:
-        memory_save(snapshots, run)
-        return "memory"
-    await ensure_schema(db)
+def _bind_statement(db, sql, params):
+    statement = db.prepare(sql)
+    binder = getattr(statement, "bind", None)
+    return binder(*params) if callable(binder) else statement
+
+
+def _save_statements(db, snapshots, run):
+    statements = []
     for snapshot in snapshots:
         row = _snapshot_row(snapshot)
-        await (
-            db.prepare(
+        statements.append(
+            _bind_statement(
+                db,
                 "INSERT INTO sdv_model_snapshots "
                 "(league, sport, league_label, captured_at, game_count, payload_json) "
                 "VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(league) DO UPDATE SET "
                 "sport = excluded.sport, league_label = excluded.league_label, "
                 "captured_at = excluded.captured_at, game_count = excluded.game_count, "
-                "payload_json = excluded.payload_json"
+                "payload_json = excluded.payload_json",
+                (
+                    row["league"],
+                    row["sport"],
+                    row["label"],
+                    row["capturedAt"],
+                    row["gameCount"],
+                    row["payload"],
+                ),
             )
-            .bind(
-                row["league"],
-                row["sport"],
-                row["label"],
-                row["capturedAt"],
-                row["gameCount"],
-                row["payload"],
-            )
-            .run()
         )
     if run is not None:
-        await (
-            db.prepare(
+        statements.append(
+            _bind_statement(
+                db,
                 "INSERT INTO sdv_collector_runs "
                 "(started_at, finished_at, leagues_ok, leagues_failed, game_count, errors, ok) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    int(run["startedAt"]),
+                    int(run["finishedAt"]),
+                    int(run["leaguesOk"]),
+                    int(run["leaguesFailed"]),
+                    int(run["gameCount"]),
+                    json.dumps(run.get("errors", []), separators=(",", ":")),
+                    1 if run.get("ok") else 0,
+                ),
             )
-            .bind(
-                int(run["startedAt"]),
-                int(run["finishedAt"]),
-                int(run["leaguesOk"]),
-                int(run["leaguesFailed"]),
-                int(run["gameCount"]),
-                json.dumps(run.get("errors", []), separators=(",", ":")),
-                1 if run.get("ok") else 0,
-            )
-            .run()
         )
-    return "d1"
+    return statements
+
+
+async def _write_db(db, snapshots, run):
+    await ensure_schema(db)
+    statements = _save_statements(db, snapshots, run)
+    if not statements:
+        return
+    batch = getattr(db, "batch", None)
+    if callable(batch):
+        await batch(statements)
+        return
+    for statement in statements:
+        await statement.run()
+
+
+async def save_snapshots(env, snapshots, run, existing=None):
+    snapshots = list(snapshots or [])
+    db = get_db(env)
+    if db is None:
+        memory_save(snapshots, run)
+        return "memory"
+    league_names = [str(item.get("league")) for item in snapshots if isinstance(item, dict)]
+    if existing is None:
+        try:
+            existing_rows = await load_snapshots_from_db(db, leagues=league_names)
+        except Exception:
+            existing_rows = []
+    else:
+        existing_rows = existing
+    existing_map = {}
+    for row in existing_rows or []:
+        if isinstance(row, dict) and row.get("league"):
+            existing_map[str(row["league"])] = row
+    changed = [
+        snapshot for snapshot in snapshots
+        if isinstance(snapshot, dict) and not _snapshot_unchanged(snapshot, existing_map.get(str(snapshot.get("league"))))
+    ]
+    try:
+        await _write_db(db, changed, run)
+        return "d1"
+    except Exception as primary_error:
+        fallback_db = get_fallback_db(env)
+        if fallback_db is None:
+            raise
+        try:
+            await _write_db(fallback_db, changed, run)
+            return "d1-fallback"
+        except Exception:
+            raise primary_error
 
 
 def _run_from_row(row):
@@ -172,54 +279,110 @@ def _run_from_row(row):
     }
 
 
-async def load_snapshots(env):
-    db = get_db(env)
-    if db is None:
-        return [_MEMORY["snapshots"][key] for key in sorted(_MEMORY["snapshots"])]
+def _snapshot_from_row(row):
+    try:
+        payload = json.loads(row.get("payload_json") or "{}")
+    except Exception:
+        payload = {}
+    games = payload.get("games") if isinstance(payload, dict) else []
+    if not isinstance(games, list):
+        games = []
+    return {
+        "league": str(row.get("league") or ""),
+        "sport": str(row.get("sport") or ""),
+        "label": str(row.get("league_label") or row.get("league") or ""),
+        "capturedAt": int(row.get("captured_at") or 0),
+        "gameCount": int(row.get("game_count") or len(games)),
+        "games": games,
+    }
+
+
+async def load_snapshots_from_db(db, leagues=None, sport=None):
     await ensure_schema(db)
-    result = await db.prepare(
+    where = []
+    args = []
+    if leagues:
+        names = [str(name).strip().lower() for name in leagues if str(name).strip()]
+        if names:
+            placeholders = ",".join("?" for _ in names)
+            where.append(f"lower(league) IN ({placeholders})")
+            args.extend(names)
+    if sport:
+        where.append("lower(sport) = ?")
+        args.append(str(sport).strip().lower())
+    sql = (
         "SELECT league, sport, league_label, captured_at, game_count, payload_json "
-        "FROM sdv_model_snapshots ORDER BY league"
-    ).run()
+        "FROM sdv_model_snapshots"
+    )
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY league"
+    statement = db.prepare(sql)
+    binder = getattr(statement, "bind", None)
+    if args and callable(binder):
+        statement = binder(*args)
+    result = await statement.run() if not callable(getattr(statement, "all", None)) else await statement.all()
     snapshots = []
     for raw_row in rows_from_result(result):
         row = to_plain(raw_row)
-        if not isinstance(row, dict):
-            continue
-        try:
-            payload = json.loads(row.get("payload_json") or "{}")
-        except Exception:
-            payload = {}
-        games = payload.get("games") if isinstance(payload, dict) else []
-        if not isinstance(games, list):
-            games = []
-        snapshots.append(
-            {
-                "league": str(row.get("league") or ""),
-                "sport": str(row.get("sport") or ""),
-                "label": str(row.get("league_label") or row.get("league") or ""),
-                "capturedAt": int(row.get("captured_at") or 0),
-                "gameCount": int(row.get("game_count") or len(games)),
-                "games": games,
-            }
-        )
+        if isinstance(row, dict):
+            snapshots.append(_snapshot_from_row(row))
     return snapshots
+
+
+async def _load_last_run_from_db(db):
+    await ensure_schema(db)
+    statement = db.prepare(
+        "SELECT id, started_at, finished_at, leagues_ok, leagues_failed, game_count, errors, ok "
+        "FROM sdv_collector_runs ORDER BY id DESC LIMIT 1"
+    )
+    if callable(getattr(statement, "first", None)):
+        row = await statement.first()
+        plain = to_plain(row)
+        return _run_from_row(plain) if isinstance(plain, dict) else None
+    result = await statement.run() if not callable(getattr(statement, "all", None)) else await statement.all()
+    rows = rows_from_result(result)
+    if not rows:
+        return None
+    row = to_plain(rows[0])
+    return _run_from_row(row) if isinstance(row, dict) else None
+
+
+async def load_snapshots(env, leagues=None, sport=None):
+    db = get_db(env)
+    memory = db is None
+    if memory:
+        result = []
+        league_filter = {str(name).lower() for name in (leagues or []) if str(name).strip()}
+        sport_filter = str(sport or "").strip().lower()
+        for key in sorted(_MEMORY["snapshots"]):
+            snapshot = _MEMORY["snapshots"][key]
+            if league_filter and str(snapshot.get("league") or "").lower() not in league_filter:
+                continue
+            if sport_filter and str(snapshot.get("sport") or "").lower() != sport_filter:
+                continue
+            result.append(snapshot)
+        return result
+    try:
+        return await load_snapshots_from_db(db, leagues=leagues, sport=sport)
+    except Exception:
+        fallback_db = get_fallback_db(env)
+        if fallback_db is None:
+            raise
+        return await load_snapshots_from_db(fallback_db, leagues=leagues, sport=sport)
 
 
 async def load_last_run(env):
     db = get_db(env)
     if db is None:
         return _MEMORY["runs"][0] if _MEMORY["runs"] else None
-    await ensure_schema(db)
-    result = await db.prepare(
-        "SELECT id, started_at, finished_at, leagues_ok, leagues_failed, game_count, errors, ok "
-        "FROM sdv_collector_runs ORDER BY id DESC LIMIT 1"
-    ).run()
-    rows = rows_from_result(result)
-    if not rows:
-        return None
-    row = to_plain(rows[0])
-    return _run_from_row(row) if isinstance(row, dict) else None
+    try:
+        return await _load_last_run_from_db(db)
+    except Exception:
+        fallback_db = get_fallback_db(env)
+        if fallback_db is None:
+            raise
+        return await _load_last_run_from_db(fallback_db)
 
 
 def _count_rows(result):
@@ -235,16 +398,7 @@ def _count_rows(result):
         return 0
 
 
-async def clear_all(env):
-    """Delete all stored snapshots and collector runs. Returns removed counts."""
-    db = get_db(env)
-    if db is None:
-        counts = {
-            "snapshots": len(_MEMORY["snapshots"]),
-            "runs": len(_MEMORY["runs"]),
-        }
-        reset_memory()
-        return counts
+async def _clear_db(db):
     await ensure_schema(db)
     snapshots = _count_rows(
         await db.prepare("SELECT COUNT(*) AS count FROM sdv_model_snapshots").run()
@@ -255,3 +409,28 @@ async def clear_all(env):
     await db.prepare("DELETE FROM sdv_model_snapshots").run()
     await db.prepare("DELETE FROM sdv_collector_runs").run()
     return {"snapshots": snapshots, "runs": runs}
+
+
+async def clear_all(env):
+    """Delete all stored snapshots and collector runs. Returns removed counts."""
+    db = get_db(env)
+    if db is None:
+        counts = {
+            "snapshots": len(_MEMORY["snapshots"]),
+            "runs": len(_MEMORY["runs"]),
+        }
+        reset_memory()
+        return counts
+    fallback_db = get_fallback_db(env)
+    try:
+        counts = await _clear_db(db)
+    except Exception:
+        if fallback_db is None:
+            raise
+        return await _clear_db(fallback_db)
+    if fallback_db is not None:
+        try:
+            await _clear_db(fallback_db)
+        except Exception:
+            pass
+    return counts

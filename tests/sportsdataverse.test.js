@@ -87,6 +87,38 @@ test("fetchModelingData returns JSON and rejects bad responses", async () => {
   await assert.rejects(() => SD.fetchModelingData({ url: "" }), /empty/);
 });
 
+test("fetchModelingData retries the fallback Worker or Fly URL after a primary failure", async () => {
+  const seen = [];
+  const payload = await SD.fetchModelingData({
+    url: "https://primary.example",
+    fallbackUrl: "https://fallback.example",
+    limit: 25,
+    fetchImpl: async (url) => {
+      seen.push(url);
+      if (url.startsWith("https://primary.example")) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ count: 1, games: [dbRow()] }) };
+    }
+  });
+  assert.deepEqual(seen, [
+    "https://primary.example/v1/modeling-data?limit=25",
+    "https://fallback.example/v1/modeling-data?limit=25"
+  ]);
+  assert.equal(payload.fallbackUsed, true);
+  assert.equal(payload.sourceUrl, "https://fallback.example/v1/modeling-data?limit=25");
+  assert.equal(payload.games.length, 1);
+
+  const direct = await SD.fetchModelingData({
+    url: "https://primary.example",
+    limit: 25,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ count: 1, games: [] }) })
+  });
+  assert.equal(direct.fallbackUsed, undefined);
+  await assert.rejects(() => SD.fetchModelingData({
+    url: "https://primary.example", fallbackUrl: "https://fallback.example",
+    fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({}) })
+  }), /HTTP 502.*fallback: Sportsdataverse feed HTTP 502/);
+});
+
 test("clearDatabase posts the collector token and maps auth errors", async () => {
   let seen = null;
   const res = await SD.clearDatabase({
@@ -243,6 +275,24 @@ test("odds sync merges Sportsdataverse retail benchmarks, fills odds, and scores
   assert.ok(w.logs.some(l => /Sportsdataverse: 1 matched, 1 odds filled/.test(l.msg)));
 });
 
+test("odds sync uses the fallback Worker or Fly URL when the primary fails", async () => {
+  const seen = [];
+  const w = loadOddsSync({
+    settings: { sportsdataverseUrl: "https://primary.example", sportsdataverseFallbackUrl: "https://fallback.example" },
+    fetchModeling: async (url) => {
+      seen.push(String(url));
+      if (String(url).startsWith("https://primary.example")) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ count: 1, snapshots: [], games: [dbRow({ status: "post", completed: true, marketFrozen: true })] }) };
+    }
+  });
+  await w.tools.enrichGamesOddsOnly([dashboardGame()]);
+  assert.equal(seen.length, 2);
+  assert.ok(seen[0].startsWith("https://primary.example/v1/modeling-data"));
+  assert.ok(seen[1].startsWith("https://fallback.example/v1/modeling-data"));
+  assert.equal(w.entries.sportsdataverse.status, "ok");
+  assert.match(w.entries.sportsdataverse.detail, /fallback Worker/);
+});
+
 test("Sportsdataverse merge is a no-op when disabled, unconfigured, or failing", async () => {
   let fetches = 0;
   const countingFetch = async () => { fetches++; return { ok: true, status: 200, json: async () => ({ games: [dbRow()] }) }; };
@@ -287,10 +337,12 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
 
   getEl("dsEnableSportsdataverse").checked = false;
   getEl("dsSportsdataverseUrl").value = "  https://dv.example  ";
+  getEl("dsSportsdataverseFallbackUrl").value = "  https://fallback.example  ";
   getEl("dsSportsdataverseToken").value = "  dv-token  ";
   dispatch(getEl("btnSaveDataSettings"), "click");
   assert.equal(state.dataSettings.enableSportsdataverse, false);
   assert.equal(state.dataSettings.sportsdataverseUrl, "https://dv.example");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://fallback.example");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
   const dvSecretKey = "apexquant_espn_dashboard_v3__secret_sportsdataverse_token";
   await waitFor(() => app.storage.map.has(dvSecretKey), 1500);
@@ -308,8 +360,10 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(state.dataSettings.enableSportsdataverse, true);
   assert.equal(state.dataSettings.sportsdataverseUrl, "");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
   assert.equal(getEl("dsSportsdataverseUrl").value, "");
+  assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "");
   assert.equal(getEl("dsSportsdataverseToken").value, "dv-token");
   assert.equal(getEl("dsSportsdataverseToken").type, "password");
   assert.equal(getEl("dsSettingsFeedback").textContent, "Data settings reset to defaults.");

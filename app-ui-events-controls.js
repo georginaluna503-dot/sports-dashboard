@@ -251,8 +251,10 @@
 
       const debouncedSliderUpdate = debounce(() => { saveDataCache(); renderAll(); }, 90);
       document.getElementById("inputModelWeight").addEventListener("input", e => {
-        state.settings.bbWeight = Number(e.target.value) / 100;
-        document.getElementById("lblModelWeight").textContent = `${e.target.value}%`;
+        const pct = Math.max(0, Math.min(25, Number(e.target.value) || 0));
+        state.settings.bbWeight = pct / 100;
+        try { e.target.value = String(pct); } catch (_) {}
+        document.getElementById("lblModelWeight").textContent = `${pct}%`;
         debouncedSliderUpdate();
       });
       document.getElementById("inputKellyMult").addEventListener("input", e => {

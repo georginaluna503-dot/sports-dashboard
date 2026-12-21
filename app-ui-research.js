@@ -247,13 +247,42 @@
     return params;
   }
 
+  function archiveAndResetLog(state, FTmod, nowMs, store, oldLog) {
+    const key = FTmod.STORAGE_KEY || "sa_forward_predictions_v1";
+    try {
+      if (store && oldLog && Array.isArray(oldLog.records) && oldLog.records.length) {
+        store.setItem(`${key}_archive_${nowMs}`, JSON.stringify(oldLog));
+      }
+      if (store) store.removeItem(key);
+    } catch (_) {}
+    const params = currentFreezeParams(state, FTmod);
+    const freshLog = FTmod.createLog({ params, now: nowMs });
+    state.forwardLog = freshLog;
+    try { FTmod.saveLog && FTmod.saveLog(store, freshLog); } catch (_) {}
+    return freshLog;
+  }
+
   function capture(nowMs = Date.now()) {
     const state = getState();
     const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
     if (!FTmod) return 0;
+    const store = typeof window !== "undefined" ? window.localStorage : (typeof localStorage !== "undefined" ? localStorage : null);
+    let log = state.forwardLog;
+    // Tampered or incomplete logs are never auto-repaired or replaced.
+    if (log && FTmod.verifyLog && !FTmod.verifyLog(log).valid) { renderForwardBox(); return 0; }
+    const currentParams = currentFreezeParams(state, FTmod);
+    // A changed parameter hash or engine fingerprint automatically archives the
+    // old frozen log and starts a fresh one tied to the current build, instead
+    // of pausing captures until a manual archive.
+    if (log && log.paramsHash && FTmod.hashParams && FTmod.hashParams(currentParams) !== log.paramsHash) {
+      const oldCount = Array.isArray(log.records) ? log.records.length : 0;
+      log = archiveAndResetLog(state, FTmod, nowMs, store, log);
+      if (oldCount && deps.logTerminal) {
+        deps.logTerminal("ForwardTest", `Archived ${oldCount}-entry frozen log after build/parameter change; started a fresh log tied to the current build.`, "ok");
+      }
+    }
     const candidates = FTmod.candidatesFromEvaluated(state._lastEvaluatedMarkets || [], nowMs);
     const marketKey = FTmod.MARKET || "moneyline-two-way";
-    let log = state.forwardLog;
     // Filter out games already frozen and same-batch duplicate decisions before
     // validation so routine refreshes never warn about expected duplicates.
     const existingKeys = new Set((log && Array.isArray(log.records) ? log.records : []).map(r => `${r.eventId}|${r.market || marketKey}|${r.side || "HOME"}`));
@@ -267,14 +296,6 @@
     }
     const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
     if (!avail.length) { renderForwardBox(); return 0; }
-    if (log && FTmod.verifyLog && !FTmod.verifyLog(log).valid) { renderForwardBox(); return 0; }
-    const currentParams = currentFreezeParams(state, FTmod);
-    // A changed build or changed settings pause capture until the user
-    // explicitly archives the old frozen log and starts a new one.
-    if (log && log.paramsHash && FTmod.hashParams && FTmod.hashParams(currentParams) !== log.paramsHash) {
-      renderForwardBox();
-      return 0;
-    }
     if (!log) {
       log = FTmod.createLog({ params: currentParams, now: nowMs });
     }
@@ -291,10 +312,7 @@
       renderForwardBox(); return 0;
     }
     state.forwardLog = log;
-    try {
-      const store = typeof window !== "undefined" ? window.localStorage : (typeof localStorage !== "undefined" ? localStorage : null);
-      FTmod.saveLog && FTmod.saveLog(store, log);
-    } catch (_) {}
+    try { FTmod.saveLog && FTmod.saveLog(store, log); } catch (_) {}
     renderForwardBox();
     return added;
   }
@@ -304,16 +322,7 @@
     const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
     if (!FTmod || typeof FTmod.createLog !== "function") return false;
     const store = typeof window !== "undefined" ? window.localStorage : (typeof localStorage !== "undefined" ? localStorage : null);
-    try {
-      if (store) {
-        const key = FTmod.STORAGE_KEY || "sa_forward_predictions_v1";
-        if (state.forwardLog) store.setItem(`${key}_archive_${nowMs}`, JSON.stringify(state.forwardLog));
-        store.removeItem(key);
-      }
-    } catch (_) {}
-    const params = currentFreezeParams(state, FTmod);
-    state.forwardLog = FTmod.createLog({ params, now: nowMs });
-    try { FTmod.saveLog && FTmod.saveLog(store, state.forwardLog); } catch (_) {}
+    archiveAndResetLog(state, FTmod, nowMs, store, state.forwardLog || null);
     renderForwardBox();
     if (deps.logTerminal) deps.logTerminal("ForwardTest", "Archived previous forward log and started a new frozen log.", "ok");
     return true;

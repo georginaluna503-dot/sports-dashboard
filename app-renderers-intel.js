@@ -126,23 +126,32 @@
     const U = g("Uncertainty");
     if (!MG) { setHtml("intelShadowBox", card("Champion / Challenger Shadow Testing", "", `<div class="text-xs text-amber-300">model-governance.js is not loaded.</div>`)); return; }
     const bt = state.backtestResults;
-    const hasRows = Boolean(bt && Array.isArray(bt.evaluatedGames) && bt.evaluatedGames.length);
+    const btRows = typeof MG.rowsFromBacktest === "function" ? MG.rowsFromBacktest(bt) : [];
+    let rows = btRows;
+    let rowSource = "backtest";
+    if (!rows.length && typeof MG.rowsFromLiveState === "function") {
+      rows = MG.rowsFromLiveState(state);
+      rowSource = rows.length ? "live-archive" : "none";
+    }
+    const hasRows = rows.length > 0;
     if (hasRows) {
-      const sig = String(bt.datasetSignature || `${bt.totalGames}:${bt.bets}:${bt.generatedAt}`);
+      const rowSig = typeof MG.rowsSignature === "function" ? MG.rowsSignature(rows) : `${rows.length}:${rows[0]?.startTimestamp || 0}:${rows[rows.length - 1]?.startTimestamp || 0}`;
+      const sig = `${rowSource}:${rowSig}:${bt && bt.datasetSignature ? bt.datasetSignature : ""}`;
       if (!state.intelShadowResult || state.intelShadowResult.__sig !== sig) {
         try {
-          const res = MG.runShadowChallenge(bt.evaluatedGames);
+          const res = MG.runShadowChallenge(rows);
           res.__sig = sig;
+          res.__source = rowSource;
           state.intelShadowResult = res;
         } catch (err) {
-          state.intelShadowResult = { error: String(err?.message || err), __sig: sig };
+          state.intelShadowResult = { error: String(err?.message || err), __sig: sig, __source: rowSource };
         }
       }
     }
-    const res = state.intelShadowResult;
+    const res = hasRows ? state.intelShadowResult : null;
     let shadowHtml = "";
     if (!hasRows) {
-      shadowHtml = `<div class="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">No shadow dataset yet. Run the ESPN walk-forward backtest to produce chronological holdout rows (requires completed games with ESPN closing moneylines).</div>
+      shadowHtml = `<div class="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">No shadow dataset yet. Shadow testing falls back to completed recap / odds-archive games with a saved pregame model probability and market price, or run the ESPN walk-forward backtest when no live snapshots exist.</div>
         <button id="btnRunShadowEval" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25">Run ESPN Backtest + Shadow Challenge</button>
         <div id="intelModelsStatus" class="mt-2 text-xs text-slate-400"></div>`;
     } else if (res && res.error) {
@@ -165,7 +174,35 @@
         ];
       });
       const promo = res.promotion || {};
-      shadowHtml = `<div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
+      const pg = res.paperGate || {};
+      const pgReasons = Array.isArray(pg.reasons) && pg.reasons.length ? pg.reasons.join("; ") : "Out-of-sample log-loss and sharp-CLV 95% CIs are above zero.";
+      const paperTxt = pg.eligible
+        ? `<div class="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200"><strong>PAPER GATE ELIGIBLE (manual paper review only):</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.25]).join("–"))}, Kelly paper mode. ${esc(pgReasons)}</div>`
+        : `<div class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"><strong>PAPER MODE LOCKED:</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.25]).join("–"))}, Kelly paper. ${esc(pgReasons)}</div>`;
+      const segs = Array.isArray(res.segments) ? res.segments.slice(0, 12) : [];
+      const segTotal = Array.isArray(res.segments) ? res.segments.length : 0;
+      const segRows = segs.map(s => {
+        const im = (s.incumbent && s.incumbent.metrics) || {}, cm = (s.candidate && s.candidate.metrics) || {};
+        const pa = s.paired || {}, ci = Array.isArray(pa.ci95) ? pa.ci95 : [null, null];
+        const clv = (s.paperGate && s.paperGate.sharpClv) || {};
+        const ciTxt = ci[0] !== null && ci[0] !== undefined ? `${num(ci[0])} to ${num(ci[1])}` : "—";
+        return [
+          `<span class="font-semibold text-white">${esc(s.league)}</span> <span class="text-[10px] uppercase text-slate-500">${esc(s.sport)}</span>`,
+          esc(s.market || "moneyline"),
+          esc(s.rows),
+          num(im.logLoss) !== null ? Number(im.logLoss).toFixed(4) : "—",
+          num(cm.logLoss) !== null ? Number(cm.logLoss).toFixed(4) : "—",
+          ciTxt,
+          clv.n ? `${num(clv.meanPct)}% (${num(clv.ciLowPct)} to ${num(clv.ciHighPct)})` : "—",
+          s.paperGate && s.paperGate.eligible ? badge("PAPER OK", "good") : badge("HOLD", "warn")
+        ];
+      });
+      const segHtml = segs.length
+        ? `<div class="mt-3"><div class="mb-1 text-xs font-semibold text-slate-300">One league / market at a time (no pooled edge)</div>${table(["League", "Market", "Rows", "Inc. LL", "Cand. LL", "ΔLL 95% CI", "Sharp CLV 95% CI", "Paper gate"], segRows, "", ["", "", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Showing top ${segs.length} of ${segTotal} league/market segments by rows. Each segment fits on its own chronological train split, uses the same 200/60 sample floor and cross-segment BH-FDR control, and needs a sharp-CLV 95% CI strictly above zero before paper review.</p></div>`
+        : `<div class="mt-3 text-[11px] text-slate-400">No league/market segment has enough paired rows (min 20) yet for separate evaluation.</div>`;
+      shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${rows.length} paired games${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}.</div>
+        <div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
+        ${paperTxt}
         ${table(["Candidate", "Δ Log-Loss vs Inc.", "p", "FDR q", "Holdout LL", "Brier", "ECE", "Gate"], allRows, "", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}
         <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
           <span>Rows: ${res.totalRows} total · ${res.trainRows} train · ${res.holdoutRows} holdout (70/30 chronological).</span>
@@ -173,9 +210,10 @@
           <button id="btnRunShadowEval" type="button" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25">Re-run</button>
           <span id="intelModelsStatus" class="text-slate-400"></span>
         </div>
-        <p class="mt-2 text-[11px] text-slate-400">Shadow evaluation only. Production blend weights are never changed automatically — promoting a candidate requires a deliberate code/config change and fresh out-of-sample review.</p>`;
+        ${segHtml}
+        <p class="mt-2 text-[11px] text-slate-400">Shadow evaluation only. The residual candidate uses the de-vigged sharp probability as prior, learns outcome − market residuals, and refits Platt calibration per sport/league. Production blend weights are never changed automatically; paper mode stays locked until out-of-sample log-loss and sharp-CLV 95% CIs are strictly above zero.</p>`;
     }
-    setHtml("intelShadowBox", card("Champion / Challenger Shadow Testing", "Candidate model-blend configurations are fitted on the chronological train split (70%) and compared against the incumbent on the untouched holdout (30%) with paired log-loss tests and Benjamini-Hochberg FDR control.", shadowHtml));
+    setHtml("intelShadowBox", card("Champion / Challenger Shadow Testing", "League/market shadow evaluation compares a residual-on-sharp-prior candidate against the incumbent on untouched chronological holdout rows with paired log-loss tests and BH-FDR control. Nothing is promoted automatically.", shadowHtml));
 
     let relHtml = "";
     if (!bt || !bt.totalGames) {

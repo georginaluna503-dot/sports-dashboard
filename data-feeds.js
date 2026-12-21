@@ -1320,7 +1320,7 @@
       assignSafeSettings(state.settings, parsed.settings);
       const numOrNull = (v) => (v === null || v === undefined || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v))) ? null : Number(v);
       const rawBb = numOrNull(state.settings.bbWeight);
-      state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 1) : 0.25;
+      state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 0.25) : 0.25;
       const rawKelly = numOrNull(state.settings.kellyMult);
       state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
       const rawMinEdge = numOrNull(state.settings.minEdge);
@@ -1425,6 +1425,7 @@
         pregameSnapshots: state.pregameSnapshots,
         marketSteamHistory: steamHistoryForCache(400, 30),
         backtestResults: state.backtestResults,
+        intelShadowResult: state.intelShadowResult || null,
         settings: state.settings,
         dataSettings: redactDataSettings(state.dataSettings)
       };
@@ -1496,6 +1497,7 @@
       if (!durableLedgerLoaded && Array.isArray(parsed.betLedger))
         state.betLedger = parsed.betLedger;
       if (parsed.backtestResults) state.backtestResults = parsed.backtestResults;
+      if (parsed.intelShadowResult && typeof parsed.intelShadowResult === "object") state.intelShadowResult = parsed.intelShadowResult;
       if (Array.isArray(parsed.props)) state.props = dedupePropsList(parsed.props.map(sanitizeCachedProp).filter(Boolean));
       if (Array.isArray(parsed.betBetterProps)) state.betBetterProps = dedupePropsList(parsed.betBetterProps.map(sanitizeCachedProp).filter(Boolean));
       if (state.betBetterProps.length) state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter"), ...state.betBetterProps]);

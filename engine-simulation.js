@@ -880,7 +880,7 @@
       aKey, hKey, isNeutral, rosterScratch, base
     });
     const {
-      featH, featA, eloH, eloA, g2H, g2A, hfaElo, restH, restA, eloProbHome, glickoProbHome,
+      featH, featA, eloH, eloA, g2H, g2A, hfaElo, restH, restA, restAdj, eloProbHome, glickoProbHome,
       pH, pA, pythProbHome, lgbProbHome, spforgeAdj, spforgeLogitAdj, srsH, srsA, srsLogitAdj,
       baseSigma, rawOu, hasLivePointTotal, mktTotal, envTotal, sitMod, projTotal
     } = teamCtx;
@@ -1068,7 +1068,7 @@
       hasLivePointTotal, totalSource: hasLivePointTotal ? "BOOK" : "BASELINE_ESTIMATE",
       simAwayScore: scores.simAwayScore, simHomeScore: scores.simHomeScore,
       rawAway: scores.rawAway, rawHome: scores.rawHome,
-      expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal,
+      expectedMargin: lockedMargin, marginSigma: baseSigma, rosterScratch, mktTotal, restH, restA, restAdj,
       totalSigma: base.totalSigma,       probHome: ensembleHome, probAway: ensembleAway,
       modelOnlyProbHome: modelCalibrated, posteriorSd, pregameRichInputs: pregameAdv.signature,
       richInputsUsed,

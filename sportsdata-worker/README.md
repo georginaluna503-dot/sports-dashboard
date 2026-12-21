@@ -66,6 +66,20 @@ Supported protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024
 
 Provider base URLs can be overridden for tests: `PINNACLE_BASE_URL`, `MCP_ESPN_SITE_BASE_URL`, `MCP_ESPN_CORE_BASE_URL`, `MCP_ESPN_WEB_BASE_URL`, `MCP_ESPN_CDN_BASE_URL`, `MCP_NHL_BASE_URL`, `MCP_MLB_BASE_URL`, `MCP_MLB_LIVE_BASE_URL`, `MCP_NBA_STATS_BASE_URL`, and `MCP_NBA_CDN_BASE_URL`.
 
+## Failover and row-usage reductions
+
+- **Snapshot dedupe:** the collector stores a quote signature per provider/event in `quote_state`. It writes a snapshot row only when the price, line, start time or closing flag changes. Unchanged quotes no longer write a row every minute. Apply migration `0004_quote_state.sql` to enable this; before the migration, the store falls back to writing every snapshot as before.
+- **Feed response cache:** `/v1/sharp-feed` and `/v1/odds-snapshots` use the Workers Cache API with `FEED_CACHE_TTL_SECONDS` (default 30, set 0 to turn it off). Repeat polls inside the TTL do not read D1.
+- **Hourly prune:** retention deletes run once per `PRUNE_INTERVAL_MINUTES` (default 60) instead of every minute. Set it to 1 to prune every run.
+- **Failover database:** create a second D1 database (`sportsdata_collector_fallback`), apply the migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The Worker reads the fallback only after a primary read error. It writes the fallback only after a primary write error. Normal runs do not double-read or double-write.
+
+```bash
+npx wrangler d1 create sportsdata_collector_fallback
+npx wrangler d1 migrations apply sportsdata_collector_fallback --remote
+npx wrangler d1 migrations apply sportsdata_collector --remote
+npx wrangler deploy
+```
+
 ## Deploy
 
 Requires a Cloudflare account and Wrangler.
@@ -123,6 +137,8 @@ Migration `migrations/0001_init.sql` creates:
 - Migration `migrations/0003_cleanup_pre_fix_minor_pinnacle_rows.sql` deletes Pinnacle minor/non-major league rows captured before the Pinnacle selection fix went live (`2026-12-19T18:40:13.183Z`). It keeps major-league history and all rows captured at or after the cutoff.
 
 ## Limits
+
+- `GET /v1/health` reports `fallbackConfigured`, `feedCacheTtlSeconds` and `storage` (`memory`, `d1` or `d1-failover`).
 
 - `sportsdata-mcp` is a Python MCP server and cannot run directly in Workers. This Worker ports its Pinnacle Arcadia flow and selected provider specs (Pinnacle, ESPN, NHL, MLB, NBA CDN) and serves them over `/mcp`; it does not run the Python server itself, and the NBA `/stats/` dispatcher is not ported.
 - Provider reachability depends on the Worker egress IP. Live checks from a local Node process returned data for NHL, MLB and NBA CDN. Pinnacle and ESPN can return HTTP 403 challenge pages from some egress IPs; MCP tool calls then return an `isError` tool result with the upstream error and never touch stored data.

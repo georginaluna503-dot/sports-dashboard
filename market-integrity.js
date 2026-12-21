@@ -272,9 +272,219 @@
       .map(r => r.value);
   }
 
+  const SOFT_BOOK_RE = /draftkings|draft kings|espn\s*bet/i;
+  const SHARP_BOOK_RE = /pinnacle/i;
+
+  function bookName(b) {
+    return String((b && (b.providerName || b.bookName || b.book || b.name)) || "").trim();
+  }
+
+  function oddsProbability(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || Math.abs(n) < 100) return null;
+    return n > 0 ? 100 / (n + 100) : -n / (-n + 100);
+  }
+
+  function devigPair(homeMl, awayMl) {
+    const h = oddsProbability(homeMl), a = oddsProbability(awayMl);
+    if (h === null || a === null || !(h > 0) || !(a > 0)) return null;
+    const sum = h + a;
+    if (!(sum > 0.5 && sum < 1.5)) return null;
+    return { home: h / sum, away: a / sum, hold: Math.max(0, sum - 1) };
+  }
+
+  /**
+   * Compare soft-book moneyline prices (DraftKings / ESPN BET) with a fresh,
+   * timestamped sharp no-vig anchor (Pinnacle benchmark or Pinnacle row).
+   * A side is flagged only when the soft implied probability is lower than the
+   * sharp fair probability by more than the soft book hold + 0.5% slippage.
+   */
+  function softBookLagForGame(game, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
+    const maxAgeMs = Number.isFinite(Number(o.maxAgeMs)) ? Math.max(0, Number(o.maxAgeMs)) : 120000;
+    const slippage = Number.isFinite(Number(o.slippage)) ? Math.max(0, Number(o.slippage)) : 0.005;
+    if (!game || typeof game !== "object") return { available: false, fresh: false, flagged: false, side: null, reason: "missing-game" };
+
+    let sharpBook = "", sharpTs = null, sharpHomeMl = null, sharpAwayMl = null;
+    const sb = game.sharpBenchmark && typeof game.sharpBenchmark === "object" ? game.sharpBenchmark : null;
+    const sbLine = sb && sb.latest && typeof sb.latest === "object" ? sb.latest : sb;
+    const books = Array.isArray(game.allOdds) ? game.allOdds.filter(b => b && typeof b === "object") : [];
+    if (sb && sb.fresh === false) {
+      const sbFair = sbLine ? devigPair(sbLine.homeMl ?? sb.homeMl, sbLine.awayMl ?? sb.awayMl) : null;
+      return { available: true, fresh: false, flagged: false, side: null, reason: "sharp-benchmark-not-fresh", sharpBook: String(sb.provider || "Pinnacle"), sharpQuoteAt: timestamp(sb.capturedAt ?? sbLine?.capturedAt ?? null), sharpProbs: sbFair ? { home: sbFair.home, away: sbFair.away } : null };
+    }
+    if (sb && sb.fresh === true && sbLine) {
+      sharpBook = String(sb.provider || sb.book || "Pinnacle");
+      sharpTs = timestamp(sb.capturedAt ?? sbLine.capturedAt ?? sb.receivedAt);
+      sharpHomeMl = sbLine.homeMl ?? sbLine.homeOdds ?? sb.homeMl ?? null;
+      sharpAwayMl = sbLine.awayMl ?? sbLine.awayOdds ?? sb.awayMl ?? null;
+    }
+    if (sharpHomeMl === null || sharpAwayMl === null) {
+      const row = books.find(b => (b.sharp === true || b.sharpSource === "sportsdata-worker" || SHARP_BOOK_RE.test(bookName(b)) || /^pinnacle$/i.test(String(b.providerId || "")))
+        && oddsProbability(b.homeMl) !== null && oddsProbability(b.awayMl) !== null);
+      if (!row) return { available: false, fresh: false, flagged: false, side: null, reason: "no-sharp-anchor" };
+      sharpBook = bookName(row) || "Pinnacle";
+      sharpTs = timestamp(row.sourceQuoteAt ?? row.quoteTs ?? row.receivedAt);
+      sharpHomeMl = row.homeMl; sharpAwayMl = row.awayMl;
+    }
+    const sharpFair = devigPair(sharpHomeMl, sharpAwayMl);
+    if (!sharpFair) return { available: false, fresh: false, flagged: false, side: null, reason: "invalid-sharp-quote" };
+    if (sharpTs === null) return { available: true, fresh: false, flagged: false, side: null, reason: "unverified-sharp-timestamp", sharpBook, sharpQuoteAt: null, sharpProbs: { home: sharpFair.home, away: sharpFair.away } };
+    if (sharpTs > nowMs || nowMs - sharpTs > maxAgeMs) {
+      return { available: true, fresh: false, flagged: false, side: null, reason: "stale-sharp-quote", sharpBook, sharpQuoteAt: sharpTs, sharpProbs: { home: sharpFair.home, away: sharpFair.away } };
+    }
+
+    let best = null;
+    let sawSoftStale = false;
+    let sawSoftMissingTs = false;
+    for (const bk of books) {
+      const name = bookName(bk);
+      if (!SOFT_BOOK_RE.test(name)) continue;
+      const softTs = timestamp(bk.sourceQuoteAt ?? bk.quoteTs ?? bk.receivedAt ?? game.sourceQuoteAt ?? null);
+      if (softTs === null) { sawSoftMissingTs = true; continue; }
+      if (softTs > nowMs || nowMs - softTs > maxAgeMs) { sawSoftStale = true; continue; }
+      const soft = devigPair(bk.homeMl, bk.awayMl);
+      if (!soft) continue;
+      const rawHome = oddsProbability(bk.homeMl), rawAway = oddsProbability(bk.awayMl);
+      const threshold = Math.max(0, (rawHome + rawAway - 1)) + slippage;
+      const homeLag = sharpFair.home - rawHome;
+      const awayLag = sharpFair.away - rawAway;
+      const flagHome = homeLag > threshold + 1e-12;
+      const flagAway = awayLag > threshold + 1e-12;
+      const side = flagHome && homeLag >= awayLag ? "HOME" : (flagAway ? "AWAY" : null);
+      const lag = side === "HOME" ? homeLag : (side === "AWAY" ? awayLag : Math.max(homeLag, awayLag));
+      const candidate = {
+        available: true, fresh: true, flagged: Boolean(flagHome || flagAway), side,
+        sharpBook, sharpQuoteAt: sharpTs,
+        sharpProbs: { home: sharpFair.home, away: sharpFair.away },
+        softBook: name,
+        softQuoteAt: timestamp(bk.sourceQuoteAt ?? bk.quoteTs ?? null),
+        softProbs: { home: rawHome, away: rawAway, fairHome: soft.home, fairAway: soft.away },
+        vigPct: Number(((rawHome + rawAway - 1) * 100).toFixed(2)),
+        thresholdPct: Number((threshold * 100).toFixed(2)),
+        homeLagPct: Number((homeLag * 100).toFixed(2)),
+        awayLagPct: Number((awayLag * 100).toFixed(2)),
+        flagHome, flagAway,
+        lagPct: Number((lag * 100).toFixed(2)),
+        reason: flagHome || flagAway ? "soft-book-lag" : "within-vig-plus-slippage"
+      };
+      if (!best || (candidate.flagged && !best.flagged) || (candidate.flagged === best.flagged && candidate.lagPct > best.lagPct)) best = candidate;
+    }
+    if (!best) {
+      const reason = sawSoftStale ? "stale-soft-book-quote" : (sawSoftMissingTs ? "unverified-soft-book-timestamp" : "no-soft-book-quote");
+      return { available: true, fresh: true, flagged: false, side: null, reason, sharpBook, sharpQuoteAt: sharpTs, sharpProbs: { home: sharpFair.home, away: sharpFair.away }, softBook: null, thresholdPct: Number((slippage * 100).toFixed(2)) };
+    }
+    return best;
+  }
+
+  function normTeam(v) {
+    return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "").trim();
+  }
+  function teamMatches(a, b) {
+    const na = normTeam(a), nb = normTeam(b);
+    if (!na || !nb) return false;
+    return na === nb || (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na)));
+  }
+  function firstFinite(...values) {
+    for (const v of values) {
+      if (v === null || v === undefined || v === "" || typeof v === "boolean") continue;
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  }
+
+  /**
+   * Faster-input context exposed on evaluations: rest/back-to-back fatigue,
+   * travel spots, confirmed starters/goalies/QBs and timestamped scratches.
+   * Unavailable inputs stay explicitly null instead of being invented.
+   */
+  function contextSignalsForGame(game, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const restHomeRaw = firstFinite(o.restH, game && (game.homeRestHours ?? game.restH));
+    const restAwayRaw = firstFinite(o.restA, game && (game.awayRestHours ?? game.restA));
+    const rest = {
+      homeHours: restHomeRaw, awayHours: restAwayRaw,
+      edgeHours: restHomeRaw !== null && restAwayRaw !== null ? Number((restHomeRaw - restAwayRaw).toFixed(2)) : null,
+      homeBackToBack: restHomeRaw !== null ? restHomeRaw <= 30 : Boolean(game && game.homeBackToBack),
+      awayBackToBack: restAwayRaw !== null ? restAwayRaw <= 30 : Boolean(game && game.awayBackToBack)
+    };
+    const awayMiles = firstFinite(game && (game.awayTravelMiles ?? game.travelMiles ?? game.awayTravelDistanceMiles));
+    const homeMiles = firstFinite(game && (game.homeTravelMiles ?? game.homeTravelDistanceMiles));
+    const tzShift = firstFinite(game && (game.awayTimezoneShift ?? game.timezoneShift ?? game.timeZoneShift));
+    const travel = {
+      awayMiles, homeMiles,
+      milesEdge: awayMiles !== null && homeMiles !== null ? Number((homeMiles - awayMiles).toFixed(1)) : null,
+      awayTimezoneShift: tzShift,
+      available: awayMiles !== null || homeMiles !== null || tzShift !== null
+    };
+    const rs = o.ratingStore && typeof o.ratingStore === "object" ? o.ratingStore : {};
+    const homeName = (game && (game.homeFull || game.home || game.homeTeam || game.homeName)) || "";
+    const awayName = (game && (game.awayFull || game.away || game.awayTeam || game.awayName)) || "";
+    const sport = String((game && game.sport) || "").toLowerCase();
+    let homeStarters = 0, awayStarters = 0, homeGoalies = 0, awayGoalies = 0, homeQb = 0, awayQb = 0;
+    try {
+      for (const [pk, entry] of (rs.lineups && typeof rs.lineups.entries === "function" ? rs.lineups.entries() : [])) {
+        if (!entry) continue;
+        const status = String(entry.status || "").toLowerCase();
+        const role = String(entry.role || "").toLowerCase();
+        if (!(status === "confirmed" || status === "starting" || role.includes("starter") || role.includes("goalie") || role.includes("qb"))) continue;
+        const pStat = rs.playerStats && typeof rs.playerStats.get === "function" ? rs.playerStats.get(pk) : null;
+        const pos = String(entry.position || pStat?.position || "").toUpperCase();
+        const isGoalie = /GOALIE|GOALTENDER|^G$|^G\b/.test(pos) || role.includes("goalie");
+        const isQb = /^QB\b/.test(pos) || role.includes("qb");
+        if (teamMatches(entry.team, homeName)) {
+          homeStarters++; if (isGoalie) homeGoalies++; if (isQb) homeQb++;
+        } else if (teamMatches(entry.team, awayName)) {
+          awayStarters++; if (isGoalie) awayGoalies++; if (isQb) awayQb++;
+        }
+      }
+    } catch (_) {}
+    let homeOut = 0, awayOut = 0, homeScratchTs = 0, awayScratchTs = 0;
+    const lateScratches = [];
+    try {
+      for (const [, inj] of (rs.injuries && typeof rs.injuries.entries === "function" ? rs.injuries.entries() : [])) {
+        if (!inj) continue;
+        const sc = String(inj.statusCode || inj.status || "").toLowerCase();
+        if (!/^(out|out_first_half|injured_list|suspended|doubtful|questionable)$/.test(sc)) continue;
+        const ts = timestamp(inj.updatedAt ?? inj.timestamp ?? inj.observedAt ?? inj.reportedAt);
+        const isHome = teamMatches(inj.team, homeName), isAway = teamMatches(inj.team, awayName);
+        if (!isHome && !isAway) continue;
+        if (isHome) { homeOut++; if (ts) homeScratchTs = Math.max(homeScratchTs, ts); }
+        if (isAway) { awayOut++; if (ts) awayScratchTs = Math.max(awayScratchTs, ts); }
+        lateScratches.push({ player: inj.player || "", team: isHome ? homeName : awayName, status: sc, timestamp: ts });
+      }
+    } catch (_) {}
+    const lineups = {
+      homeConfirmedStarters: homeStarters, awayConfirmedStarters: awayStarters,
+      confirmed: homeStarters > 0 || awayStarters > 0,
+      edge: homeStarters - awayStarters,
+      homeConfirmedGoalie: sport === "hockey" ? homeGoalies > 0 : null,
+      awayConfirmedGoalie: sport === "hockey" ? awayGoalies > 0 : null,
+      homeQbStatus: sport === "football" ? (homeQb > 0 ? "confirmed" : (homeStarters > 0 ? "not_confirmed" : "unknown")) : null,
+      awayQbStatus: sport === "football" ? (awayQb > 0 ? "confirmed" : (awayStarters > 0 ? "not_confirmed" : "unknown")) : null
+    };
+    const injuries = {
+      homeOut, awayOut, edge: awayOut - homeOut,
+      lateScratches,
+      homeScratchAt: homeScratchTs || null, awayScratchAt: awayScratchTs || null,
+      timestampsAvailable: lateScratches.some(s => s.timestamp !== null)
+    };
+    const flags = [];
+    if (rest.homeBackToBack) flags.push("HOME_B2B");
+    if (rest.awayBackToBack) flags.push("AWAY_B2B");
+    if (travel.awayTimezoneShift !== null && Math.abs(travel.awayTimezoneShift) >= 2) flags.push("AWAY_TZ_SHIFT");
+    if (travel.awayMiles !== null && travel.awayMiles >= 2000) flags.push("AWAY_LONG_TRAVEL");
+    if (lineups.confirmed) flags.push("LINEUPS_CONFIRMED");
+    if (lateScratches.some(s => s.timestamp !== null)) flags.push("TIMESTAMPED_SCRATCH");
+    return { rest, travel, lineups, injuries, flags, sources: { rest: "pregame schedule", travel: travel.available ? "game feed" : "unavailable", lineups: lineups.confirmed ? "confirmed feed" : "unavailable", injuries: lateScratches.length ? "injury feed" : "unavailable" } };
+  }
+
   return Object.freeze({
     timestamp, probability, sourceAgeMinutes, sanitizeMarketLines,
     calculateLatencyHaircut, observedConsensus, priorHistory,
-    selectBestExecutableLine, validateMarketCoherence
+    selectBestExecutableLine, validateMarketCoherence,
+    devigPair, softBookLagForGame, contextSignalsForGame
   });
 });

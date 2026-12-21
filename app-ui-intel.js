@@ -315,9 +315,17 @@
   function computeShadowFromBacktest(bt) {
     const MG = getGlobal("ModelGovernance");
     const state = getState();
-    if (!MG || !state || !bt || !Array.isArray(bt.evaluatedGames) || !bt.evaluatedGames.length) return null;
-    const res = MG.runShadowChallenge(bt.evaluatedGames);
-    res.__sig = String(bt.datasetSignature || `${bt.totalGames}:${bt.bets}:${bt.generatedAt}`);
+    if (!MG || !state) return null;
+    const btRows = typeof MG.rowsFromBacktest === "function" ? MG.rowsFromBacktest(bt) : [];
+    const rows = btRows.length ? btRows : (typeof MG.rowsFromLiveState === "function" ? MG.rowsFromLiveState(state) : []);
+    if (!rows.length) return null;
+    const res = MG.runShadowChallenge(rows);
+    const source = btRows.length ? "backtest" : "live-archive";
+    const rowSig = typeof MG.rowsSignature === "function" ? MG.rowsSignature(rows) : `${rows.length}:${rows[0]?.startTimestamp || 0}:${rows[rows.length - 1]?.startTimestamp || 0}`;
+    res.__sig = btRows.length
+      ? `${bt.datasetSignature || `${bt.totalGames}:${bt.bets}:${bt.generatedAt}`}:${rowSig}`
+      : `${source}:${rowSig}`;
+    res.__source = source;
     state.intelShadowResult = res;
     return res;
   }
@@ -348,7 +356,16 @@
       if (!bt) { setStatus("intelModelsStatus", "Backtest returned no result."); return null; }
       if (bt.totalGames > 0) state.backtestResults = bt;
       if (!Array.isArray(bt.evaluatedGames) || !bt.evaluatedGames.length) {
-        setStatus("intelModelsStatus", `Backtest has ${bt.totalGames || 0} concluded ESPN games; no labeled rows for shadow testing.`);
+        const liveRows = typeof getGlobal("ModelGovernance")?.rowsFromLiveState === "function"
+          ? getGlobal("ModelGovernance").rowsFromLiveState(state) : [];
+        if (liveRows.length) {
+          const res = computeShadowFromBacktest(bt);
+          saveCache();
+          render();
+          setStatus("intelModelsStatus", `Backtest returned ${bt.totalGames || 0} concluded games; using ${liveRows.length} live/archive paired rows.`);
+          return res;
+        }
+        setStatus("intelModelsStatus", `Backtest has ${bt.totalGames || 0} concluded ESPN games; no labeled rows for shadow testing. Complete games with a saved pregame model probability or run the ESPN walk-forward backtest.`);
         render();
         return null;
       }

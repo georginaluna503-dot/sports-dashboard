@@ -18,6 +18,11 @@ const ODDS_INSERT = `INSERT OR IGNORE INTO odds_snapshots
    home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
+const QUOTE_STATE_UPSERT = `INSERT INTO quote_state
+  (kind, provider, event_key, signature, updated_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(kind, provider, event_key) DO UPDATE SET
+  signature = excluded.signature, updated_at = excluded.updated_at`;
+
 const SHARP_FEED_SQL = `WITH filtered AS (
   SELECT id, event_key, provider, sport, league, away, home, start_ms, captured_at, source,
     home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
@@ -105,6 +110,28 @@ SELECT event_key, provider_id, provider_name, sport, league, away, home, start_m
 FROM ranked
 WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
 ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider_id ASC, event_key ASC, captured_at ASC, id ASC`;
+
+function quoteSignature(kind, r) {
+  if (kind === "sharp") {
+    return JSON.stringify([
+      String(r.provider || ""), r.startMs ?? null,
+      r.homeMl ?? null, r.awayMl ?? null, r.drawMl ?? null,
+      r.spread ?? null, r.spreadOdds ?? null,
+      r.total ?? null, r.overOdds ?? null, r.underOdds ?? null,
+      r.isClosing ? 1 : 0
+    ]);
+  }
+  return JSON.stringify([
+    String(r.providerId || ""), String(r.providerName || ""), r.startMs ?? null,
+    r.homeMl ?? null, r.awayMl ?? null, r.drawMl ?? null,
+    r.spread ?? null, r.total ?? null,
+    r.isPregame === false ? 0 : 1, r.isClosing ? 1 : 0
+  ]);
+}
+
+function quoteStateKey(kind, r) {
+  return `${String(r.provider || r.providerId || "")}|${String(r.eventKey || "")}`;
+}
 
 function sharpValues(r) {
   return [
@@ -240,6 +267,10 @@ export function createMemoryStore(seed = {}) {
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
   const sharpKeys = new Set(sharp.map(r => `${r.provider}|${r.eventKey}|${r.capturedAt}`));
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
+  const sharpState = new Map();
+  const oddsState = new Map();
+  for (const row of sharp) sharpState.set(quoteStateKey("sharp", row), quoteSignature("sharp", row));
+  for (const row of odds) oddsState.set(quoteStateKey("odds", row), quoteSignature("odds", row));
   let runId = runs.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
 
   function matchingSharp(filter = {}) {
@@ -280,7 +311,20 @@ export function createMemoryStore(seed = {}) {
         const row = { ...raw, capturedAt: Number(raw.capturedAt) || 0 };
         const key = `${row.provider}|${row.eventKey}|${row.capturedAt}`;
         if (sharpKeys.has(key)) continue;
+        const stateKey = quoteStateKey("sharp", row);
+        const signature = quoteSignature("sharp", row);
+        if (sharpState.get(stateKey) === signature) {
+          for (let i = sharp.length - 1; i >= 0; i--) {
+            const prior = sharp[i];
+            if (String(prior.eventKey) === String(row.eventKey) && String(prior.provider) === String(row.provider)) {
+              prior.capturedAt = row.capturedAt;
+              break;
+            }
+          }
+          continue;
+        }
         sharpKeys.add(key);
+        sharpState.set(stateKey, signature);
         sharp.push(row);
         added++;
       }
@@ -292,7 +336,22 @@ export function createMemoryStore(seed = {}) {
         const row = { ...raw, capturedAt: Number(raw.capturedAt) || 0 };
         const key = `${row.eventKey}|${row.providerId}|${row.capturedAt}`;
         if (oddsKeys.has(key)) continue;
+        const stateKey = quoteStateKey("odds", row);
+        const signature = quoteSignature("odds", row);
+        if (oddsState.get(stateKey) === signature) {
+          // Refresh last-seen on the latest row without adding a snapshot row so
+          // unchanged prices stay inside the browser's 2-minute fresh window.
+          for (let i = odds.length - 1; i >= 0; i--) {
+            const prior = odds[i];
+            if (String(prior.eventKey) === String(row.eventKey) && String(prior.providerId) === String(row.providerId)) {
+              prior.capturedAt = row.capturedAt;
+              break;
+            }
+          }
+          continue;
+        }
         oddsKeys.add(key);
+        oddsState.set(stateKey, signature);
         odds.push(row);
         added++;
       }
@@ -350,6 +409,10 @@ export function createMemoryStore(seed = {}) {
           removed++;
         }
       }
+      sharpState.clear();
+      for (const row of sharp) sharpState.set(quoteStateKey("sharp", row), quoteSignature("sharp", row));
+      oddsState.clear();
+      for (const row of odds) oddsState.set(quoteStateKey("odds", row), quoteSignature("odds", row));
       for (let i = runs.length - 1; i >= 0; i--) {
         if (Number(runs[i].startedAt) < cutoff) { runs.splice(i, 1); removed++; }
       }
@@ -360,19 +423,84 @@ export function createMemoryStore(seed = {}) {
 
 export function createD1Store(db) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 binding DB is required");
-  async function runStatements(sql, rows, valuesFn) {
-    if (!rows.length) return 0;
+  async function saveChanged(kind, insertSql, rows, valuesFn) {
+    const unique = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(rows) ? rows : []) {
+      if (!raw || typeof raw !== "object") continue;
+      const key = kind === "sharp"
+        ? `${raw.provider}|${raw.eventKey}|${raw.capturedAt}`
+        : `${raw.eventKey}|${raw.providerId}|${raw.capturedAt}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(raw);
+    }
+    if (!unique.length) return 0;
+    let state = new Map();
+    let stateReady = true;
+    try {
+      const res = await db.prepare("SELECT provider, event_key, signature FROM quote_state WHERE kind = ?").bind(kind).all();
+      for (const row of Array.isArray(res?.results) ? res.results : []) {
+        if (!row || row.signature === undefined || row.signature === null) continue;
+        state.set(`${String(row.provider || "")}|${String(row.event_key || "")}`, String(row.signature));
+      }
+    } catch (_) {
+      stateReady = false;
+      state = new Map();
+    }
+    const changed = unique.filter(row => state.get(quoteStateKey(kind, row)) !== quoteSignature(kind, row));
+    const unchanged = unique.filter(row => state.get(quoteStateKey(kind, row)) === quoteSignature(kind, row));
     let changes = 0;
-    for (const part of chunk(rows, 50)) {
-      const statements = part.map(row => db.prepare(sql).bind(...valuesFn(row)));
+    for (const part of chunk(changed, 50)) {
+      const snapshotStatements = part.map(row => db.prepare(insertSql).bind(...valuesFn(row)));
+      const stateStatements = stateReady
+        ? part.map(row => db.prepare(QUOTE_STATE_UPSERT).bind(
+          kind,
+          String(row.provider || row.providerId || ""),
+          String(row.eventKey || ""),
+          quoteSignature(kind, row),
+          Number(row.capturedAt) || 0
+        ))
+        : [];
+      const statements = snapshotStatements.concat(stateStatements);
       if (typeof db.batch === "function") {
         const results = await db.batch(statements);
-        for (const res of Array.isArray(results) ? results : []) changes += Number(res?.meta?.changes ?? 0);
+        for (let i = 0; i < snapshotStatements.length; i++) {
+          changes += Number(results?.[i]?.meta?.changes ?? 0);
+        }
       } else {
-        for (const stmt of statements) {
-          const res = await stmt.run();
+        for (let i = 0; i < snapshotStatements.length; i++) {
+          const res = await snapshotStatements[i].run();
           changes += Number(res?.meta?.changes ?? 0);
         }
+        for (const stmt of stateStatements) await stmt.run();
+      }
+    }
+    // Unchanged prices do not add snapshot rows, but their latest row must
+    // carry the new observation time so fresh-quote gates keep a valid anchor.
+    const touchSql = kind === "sharp"
+      ? "UPDATE sharp_snapshots SET captured_at = ? WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
+      : "UPDATE odds_snapshots SET captured_at = ? WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)";
+    for (const part of chunk(unchanged, 50)) {
+      const touchStatements = part.map(row => db.prepare(touchSql).bind(
+        Number(row.capturedAt) || 0,
+        String(row.provider || row.providerId || ""),
+        String(row.eventKey || "")
+      ));
+      const stateStatements = stateReady
+        ? part.map(row => db.prepare(QUOTE_STATE_UPSERT).bind(
+          kind,
+          String(row.provider || row.providerId || ""),
+          String(row.eventKey || ""),
+          quoteSignature(kind, row),
+          Number(row.capturedAt) || 0
+        ))
+        : [];
+      const statements = touchStatements.concat(stateStatements);
+      if (typeof db.batch === "function") {
+        await db.batch(statements);
+      } else {
+        for (const stmt of statements) await stmt.run();
       }
     }
     return changes;
@@ -380,10 +508,10 @@ export function createD1Store(db) {
   return {
     kind: "d1",
     async saveSharpSnapshots(rows) {
-      return runStatements(SHARP_INSERT, Array.isArray(rows) ? rows : [], sharpValues);
+      return saveChanged("sharp", SHARP_INSERT, rows, sharpValues);
     },
     async saveOddsSnapshots(rows) {
-      return runStatements(ODDS_INSERT, Array.isArray(rows) ? rows : [], oddsValues);
+      return saveChanged("odds", ODDS_INSERT, rows, oddsValues);
     },
     async getSharpSnapshots(filter = {}) {
       const where = ["captured_at >= ?"];
@@ -459,12 +587,47 @@ export function createD1Store(db) {
       for (const sql of [
         "DELETE FROM sharp_snapshots WHERE captured_at < ?",
         "DELETE FROM odds_snapshots WHERE captured_at < ?",
+        "DELETE FROM quote_state WHERE updated_at < ?",
         "DELETE FROM collector_runs WHERE started_at < ?"
       ]) {
-        const res = await db.prepare(sql).bind(cutoff).run();
-        removed += Number(res?.meta?.changes ?? 0);
+        try {
+          const res = await db.prepare(sql).bind(cutoff).run();
+          removed += Number(res?.meta?.changes ?? 0);
+        } catch (err) {
+          if (/quote_state/.test(sql)) continue;
+          throw err;
+        }
       }
       return removed;
     }
   };
+}
+
+/** Wrap primary and fallback stores. Fallback is used only after an error. */
+export function createFailoverStore(primary, secondary) {
+  if (!secondary) return primary;
+  const methods = [
+    "saveSharpSnapshots", "saveOddsSnapshots", "getSharpSnapshots", "getOddsSnapshots",
+    "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune"
+  ];
+  const store = {
+    kind: primary.kind === "d1" ? "d1-failover" : `${primary.kind}-failover`,
+    primaryKind: primary.kind,
+    fallbackKind: secondary.kind
+  };
+  for (const name of methods) {
+    if (typeof primary[name] !== "function" || typeof secondary[name] !== "function") continue;
+    store[name] = async (...args) => {
+      try {
+        return await primary[name](...args);
+      } catch (primaryError) {
+        try {
+          return await secondary[name](...args);
+        } catch (_) {
+          throw primaryError;
+        }
+      }
+    };
+  }
+  return store;
 }

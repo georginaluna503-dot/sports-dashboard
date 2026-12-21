@@ -127,8 +127,9 @@ async def collect_all(env, fetch_json, now_ms=None):
     selected = collector.select_leagues(
         config["leagues"], started, config["maxLeaguesPerRun"]
     )
+    selected_names = [league_info["league"] for league_info in selected]
     try:
-        existing = await storage.load_snapshots(env)
+        existing = await storage.load_snapshots(env, leagues=selected_names)
     except Exception:
         existing = []
     previous_games = {
@@ -177,7 +178,7 @@ async def collect_all(env, fetch_json, now_ms=None):
     storage_used = storage.storage_kind(env)
     storage_error = None
     try:
-        storage_used = await storage.save_snapshots(env, snapshots, run)
+        storage_used = await storage.save_snapshots(env, snapshots, run, existing=existing)
     except Exception as exc:
         storage_error = str(exc)
         storage.memory_save(snapshots, run)
@@ -225,6 +226,7 @@ async def health_payload(env, now_ms=None):
         "schema": "sportsdataverse-health-v1",
         "time": int(now_ms) if now_ms is not None else int(time.time() * 1000),
         "storage": storage.storage_kind(env),
+        "fallbackConfigured": storage.get_fallback_db(env) is not None,
         "collectorTokenConfigured": bool(env_get(env, "COLLECTOR_TOKEN")),
         "sources": {
             "espn": {
@@ -379,11 +381,15 @@ def compute_game_edge(payload, snapshots):
 
 
 async def modeling_data(env, query, now_ms=None):
-    snapshots = await storage.load_snapshots(env)
     league = _query_value(query, "league")
     sport = _query_value(query, "sport")
     status = _query_value(query, "status")
     game_id = _query_value(query, "gameId")
+    snapshots = await storage.load_snapshots(
+        env,
+        leagues=[league] if league else None,
+        sport=sport,
+    )
     limit = _int_env(
         _query_value(query, "limit"),
         _int_env(
@@ -477,7 +483,10 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
 
         try:
             if payload.get("gameId"):
-                snapshots = await storage.load_snapshots(env)
+                league_filter = payload.get("league")
+                snapshots = await storage.load_snapshots(
+                    env, leagues=[league_filter] if league_filter else None
+                )
                 result = compute_game_edge(payload, snapshots)
             else:
                 result = compute_direct_edge(payload)

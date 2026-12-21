@@ -316,20 +316,114 @@ test("memory store dedupes, filters, records runs and prunes", async () => {
   const store = S.createMemoryStore();
   const row = { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: NOW, homeMl: -195, awayMl: 165 };
   assert.equal(await store.saveSharpSnapshots([row]), 1);
-  assert.equal(await store.saveSharpSnapshots([row]), 0);
-  assert.equal((await store.getSharpSnapshots({ sinceMs: NOW - 1, provider: "pinnacle" })).length, 1);
+  assert.equal(await store.saveSharpSnapshots([{ ...row, capturedAt: NOW + 60000 }]), 0);
+  const sharpRows = await store.getSharpSnapshots({ sinceMs: NOW - 1, provider: "pinnacle" });
+  assert.equal(sharpRows.length, 1, "unchanged quotes must not add snapshot rows");
+  assert.equal(sharpRows[0].capturedAt, NOW + 60000, "unchanged sharp quote must refresh its last-seen timestamp");
   assert.equal((await store.getSharpSnapshots({ eventKey: "other" })).length, 0);
   const odds = { eventKey: "espn:1", providerId: "58", providerName: "ESPN BET", capturedAt: NOW, homeMl: -195 };
   assert.equal(await store.saveOddsSnapshots([odds]), 1);
-  assert.equal(await store.saveOddsSnapshots([odds]), 0);
-  assert.equal((await store.getOddsSnapshots({ providerId: "58" })).length, 1);
+  assert.equal(await store.saveOddsSnapshots([{ ...odds, capturedAt: NOW + 60000 }]), 0);
+  const oddsRows = await store.getOddsSnapshots({ providerId: "58" });
+  assert.equal(oddsRows.length, 1, "unchanged odds quotes must not add snapshot rows");
+  assert.equal(oddsRows[0].capturedAt, NOW + 60000, "unchanged odds quote must refresh its last-seen timestamp");
   const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 1, sharpCount: 1, errors: "", warnings: "ESPN NBA: HTTP 403", ok: true });
   assert.equal(run.id, 1);
   assert.equal(run.warnings, "ESPN NBA: HTTP 403");
   assert.equal((await store.getLatestRun()).ok, true);
   assert.equal((await store.getLatestRun()).warnings, "ESPN NBA: HTTP 403");
-  assert.ok(await store.prune(NOW + 1) >= 2);
+  assert.ok(await store.prune(NOW + 60001) >= 2);
   assert.equal((await store.getSharpSnapshots({})).length, 0);
+});
+
+test("D1 store skips unchanged quote writes across minutes", async () => {
+  const S = await importWorker("store.mjs");
+  const states = new Map();
+  let batchCalls = 0;
+  let snapshotInserts = 0;
+  let touchUpdates = 0;
+  const d1 = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async all() {
+              if (/FROM quote_state/.test(sql)) {
+                return { results: [...states.values()].map(v => ({ provider: v.provider, event_key: v.eventKey, signature: v.signature })) };
+              }
+              return { results: [] };
+            },
+            async run() { return { meta: { changes: 1, last_row_id: 1 } }; }
+          };
+        }
+      };
+    },
+    async batch(statements) {
+      batchCalls++;
+      for (const statement of statements) {
+        const args = statement.args;
+        const sql = statement.sql;
+        if (/INTO quote_state/.test(sql)) {
+          states.set(`${args[0]}|${args[1]}|${args[2]}`, { provider: args[1], eventKey: args[2], signature: args[3] });
+        }
+        if (/INSERT OR IGNORE INTO sharp_snapshots/.test(sql)) snapshotInserts++;
+        if (/UPDATE sharp_snapshots SET captured_at/.test(sql)) touchUpdates++;
+      }
+      return statements.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  // Fake bound objects expose sql/args directly for this stateful test.
+  const originalPrepare = d1.prepare;
+  d1.prepare = (sql) => {
+    const stmt = originalPrepare(sql);
+    return {
+      bind(...args) {
+        const bound = stmt.bind(...args);
+        return { ...bound, sql, args };
+      }
+    };
+  };
+  const store = S.createD1Store(d1);
+  const base = { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", startMs: NOW + 3600000, source: "s", homeMl: -195, awayMl: 165, spread: -4.5, total: 225.5 };
+  assert.equal(await store.saveOddsSnapshots([]), 0);
+  assert.equal(batchCalls, 0);
+  assert.equal(await store.saveSharpSnapshots([{ ...base, capturedAt: NOW }]), 1);
+  assert.equal(batchCalls, 1);
+  assert.equal(snapshotInserts, 1);
+  assert.equal(await store.saveSharpSnapshots([{ ...base, capturedAt: NOW + 60000 }]), 0, "unchanged quote must not write another row");
+  assert.equal(snapshotInserts, 1, "unchanged quote must not insert a snapshot row");
+  assert.equal(touchUpdates, 1, "unchanged quote must refresh the latest row timestamp");
+  assert.equal(batchCalls, 2, "unchanged quote uses a timestamp/quote_state touch batch");
+  assert.equal(await store.saveSharpSnapshots([{ ...base, capturedAt: NOW + 120000, homeMl: -205 }]), 1, "changed price must write a row");
+  assert.equal(snapshotInserts, 2);
+  assert.equal(batchCalls, 3);
+});
+
+test("failover store uses the fallback only after a primary error", async () => {
+  const S = await importWorker("store.mjs");
+  const memory = S.createMemoryStore();
+  let primaryWrites = 0;
+  const primary = {
+    kind: "d1",
+    async saveSharpSnapshots() { primaryWrites++; throw new Error("D1 down"); },
+    async saveOddsSnapshots() { return 0; },
+    async getSharpSnapshots() { throw new Error("D1 down"); },
+    async getOddsSnapshots() { return []; },
+    async getSharpFeedRows() { throw new Error("D1 down"); },
+    async getOddsFeedRows() { return []; },
+    async recordRun(run) { throw new Error("D1 down"); },
+    async getLatestRun() { throw new Error("D1 down"); },
+    async prune() { throw new Error("D1 down"); }
+  };
+  const store = S.createFailoverStore(primary, memory);
+  assert.equal(store.kind, "d1-failover");
+  const row = { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: NOW, homeMl: -195, awayMl: 165 };
+  assert.equal(await store.saveSharpSnapshots([row]), 1);
+  assert.equal(primaryWrites, 1);
+  assert.equal((await store.getSharpSnapshots({ sinceMs: 0 })).length, 1);
+  const run = await store.recordRun({ startedAt: NOW, finishedAt: NOW + 1, oddsCount: 0, sharpCount: 1, errors: "", warnings: "", ok: true });
+  assert.equal(run.id, 1);
+  assert.equal((await store.getLatestRun()).sharpCount, 1);
 });
 
 test("D1 store binds snapshot rows, maps rows and prunes", async () => {
@@ -365,7 +459,8 @@ test("D1 store binds snapshot rows, maps rows and prunes", async () => {
   assert.equal(store.kind, "d1");
   const row = { eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: NOW, source: "sportsdata-mcp Pinnacle Arcadia", homeMl: -195, awayMl: 165, drawMl: null, spread: -4.5, spreadOdds: -110, total: 225.5, overOdds: -108, underOdds: -112, isClosing: false };
   assert.equal(await store.saveSharpSnapshots([row]), 1);
-  assert.equal(batchStatements.length, 1);
+  assert.equal(batchStatements.length, 2, "snapshot insert and quote_state upsert share one batch");
+  assert.equal(batchStatements[1].stmt.args[0], "sharp");
   const sharpArgs = batchStatements[0].stmt.args;
   assert.equal(sharpArgs.length, 18);
   assert.equal(sharpArgs[0], "pinnacle:77");
@@ -777,6 +872,52 @@ test("runScheduled and default export wire cron to waitUntil", async () => {
   assert.equal(typeof Entry.default.scheduled, "function");
   const wrangler = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
   assert.match(wrangler, /"main":\s*"worker\.mjs"/);
+});
+
+test("feed cache serves repeat reads without another store query", async () => {
+  const W = await importWorker("index.mjs");
+  let calls = 0;
+  const store = {
+    kind: "memory",
+    async getSharpFeedRows() { calls++; return []; },
+    async getLatestRun() { return null; }
+  };
+  const cacheMap = new Map();
+  globalThis.caches = {
+    default: {
+      async match(request) { return cacheMap.get(request.url) || null; },
+      async put(request, response) { cacheMap.set(request.url, response); }
+    }
+  };
+  try {
+    const env = { FEED_CACHE_TTL_SECONDS: "30" };
+    const first = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), env, { store, nowMs: NOW });
+    assert.equal(first.status, 200);
+    const second = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), env, { store, nowMs: NOW });
+    assert.equal(second.status, 200);
+    assert.equal(calls, 1, "cached feed must not read D1 again inside the TTL");
+    assert.equal(second.headers.get("cache-control"), "public, max-age=30");
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test("failover bindings, migrations and Fly fallback files are wired", async () => {
+  const W = await importWorker("index.mjs");
+  const noop = () => {};
+  const store = W.createStore({ DB: { prepare: noop }, DB_FALLBACK: { prepare: noop } });
+  assert.equal(store.kind, "d1-failover");
+  const workerConfig = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
+  assert.match(workerConfig, /DB_FALLBACK/);
+  assert.match(workerConfig, /FEED_CACHE_TTL_SECONDS/);
+  assert.ok(fs.existsSync(path.join(root, "sportsdata-worker", "migrations", "0004_quote_state.sql")));
+  const pyConfig = fs.readFileSync(path.join(root, "sportsdataverse-py", "wrangler.jsonc"), "utf8");
+  assert.match(pyConfig, /DB_FALLBACK/);
+  const fallbackConfig = fs.readFileSync(path.join(root, "sportsdataverse-py", "wrangler.fallback.jsonc"), "utf8");
+  assert.match(fallbackConfig, /sportsdataverse-py-fallback/);
+  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "fly.toml")));
+  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "Dockerfile")));
+  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "fallback_server.py")));
 });
 
 test("compact feed rows keep older events past the 5,000 raw-row cap", async () => {

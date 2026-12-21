@@ -196,6 +196,8 @@
       hasOpenClose,
       books,
       status: String(g.status || ""),
+      modelProbHome: U.finiteNumber(snap?.modelProbHome ?? g.modelProbHome ?? g.mlHomeProb),
+      modelProbCapturedAt: U.parseTimestamp(snap?.capturedAt ?? g.sourceQuoteAt ?? null),
       completed: Boolean(g.completed),
       homeScore: U.finiteNumber(g.homeScore),
       awayScore: U.finiteNumber(g.awayScore),

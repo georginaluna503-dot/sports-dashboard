@@ -55,6 +55,7 @@
     if (sbrTokenToggle) sbrTokenToggle.textContent = "Show";
     setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");
     setVal("dsSportsdataverseUrl", ds.sportsdataverseUrl || "");
+    setVal("dsSportsdataverseFallbackUrl", ds.sportsdataverseFallbackUrl || "");
     setVal("dsSportsdataverseToken", ds.sportsdataverseToken || "");
     const dvTokenEl = document.getElementById("dsSportsdataverseToken");
     if (dvTokenEl) dvTokenEl.type = "password";
