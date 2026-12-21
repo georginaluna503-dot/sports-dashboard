@@ -218,7 +218,8 @@ describe("App UI integration (DOM stub)", () => {
     assert.ok(oddsHtml.includes("SHARP FEED"), "sharp feed rows need a clear badge");
     assert.equal((oddsHtml.match(/data-game-id="g-sharp-match"/g) || []).length, 1, "matched game Pinnacle row must appear once");
     assert.equal(oddsHtml.includes("LAL @ BOS"), false, "matched feed event must not repeat as a standalone row");
-    assert.ok(getEl("filterOddsProvider").innerHTML.includes("Pinnacle"), "Pinnacle must be in the provider filter");
+    assert.ok(getEl("filterOddsProvider").innerHTML.includes("Pinnacle Odds"), "Pinnacle Odds must be in the provider filter");
+    assert.ok(oddsHtml.includes("Pinnacle Odds"), "Pinnacle sharp rows must be labeled Pinnacle Odds");
     assert.match(getEl("espnOddsCountBadge").textContent, /^4 lines$/);
     const leagueFilterHtml = getEl("filterOddsLeague").innerHTML;
     assert.ok(leagueFilterHtml.includes("NCAAB"), "NCAAB must be in the odds league filter");
