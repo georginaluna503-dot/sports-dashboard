@@ -206,7 +206,7 @@
   });
 
   window.OddsArchive.configure({ getState: () => state, ALL_ESPN_LEAGUES, SPORT_CONFIG, ESPN_SCOREBOARD_LIMIT, yyyymmddOffset, fetchJsonWithTimeout, mapWithConcurrency, parseEspnScoreboard, fetchEspnEventOdds, aggregateMultiBookProviders, isGameConcluded, setProgress: setTerminalProgress, log: logTerminal, ingestArchiveGames: (games) => { state.scores = dedupeGamesList([...(state.scores || []), ...games]); recordClientOddsSnapshots(games, Date.now(), { skipArchive: true }); saveDataCache(); } });
-  window.OddsArchive.scheduleSeedImport?.("./espn-archive-seed.js?v=1.26.0");
+  window.OddsArchive.scheduleSeedImport?.(`./espn-archive-seed.js?v=${window.__APP_BUILD__ || "1.26.0"}`);
   DF.configure({
     getState: () => state, oddsArchive: window.OddsArchive,
     CACHE_KEY,

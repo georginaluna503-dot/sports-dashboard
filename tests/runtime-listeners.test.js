@@ -8,7 +8,9 @@ const vm = require("node:vm");
 const { loadAppUi, waitReady, settle, waitFor, gameFixture } = require("./app-ui-harness");
 
 const root = path.join(__dirname, "..");
-const SW_CACHE_NAME = fs.readFileSync(path.join(root, "sw.js"), "utf8").match(/const CACHE_NAME = "([^"]+)"/)[1];
+const INDEX_HTML = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const SW_VERSION = INDEX_HTML.match(/navigator\.serviceWorker\.register\("\.\/sw\.js\?v=([^"]+)"\)/)[1];
+const SW_CACHE_NAME = "quant-sports-v" + SW_VERSION;
 
 function loadServiceWorker(options = {}) {
   const listeners = new Map();
@@ -20,8 +22,10 @@ function loadServiceWorker(options = {}) {
 
   const cache = {
     add: async (asset) => {
-      added.push(asset);
-      if (options.failAsset && options.failAsset(asset)) throw new Error(`Failed to fetch ${asset}`);
+      const url = new URL(typeof asset === "string" ? asset : asset.url, "https://app.example");
+      const key = "." + (url.pathname === "/" ? "/" : url.pathname) + url.search;
+      added.push(key);
+      if (options.failAsset && options.failAsset(key)) throw new Error(`Failed to fetch ${key}`);
     },
     put: async (req, res) => { puts.push({ req, res }); }
   };
@@ -39,7 +43,7 @@ function loadServiceWorker(options = {}) {
     }
   }
   const self = {
-    location: { origin: "https://app.example" },
+    location: { origin: "https://app.example", href: `https://app.example/sw.js?v=${options.version || SW_VERSION}` },
     addEventListener(type, fn) { listeners.set(type, fn); },
     skipWaiting: async () => { state.skipWaitingCalls += 1; },
     clients: {
@@ -48,7 +52,7 @@ function loadServiceWorker(options = {}) {
     }
   };
   const sandbox = {
-    self, caches, Response, URL, Promise, console, Math, Date, Error,
+    self, caches, Response, Request, URL, Promise, console, Math, Date, Error,
     fetch: (req) => { state.fetchCount += 1; return state.fetchImpl(req); }
   };
   vm.createContext(sandbox);
@@ -63,7 +67,7 @@ function fetchEvent(url, method = "GET") {
 }
 
 describe("Runtime listeners (service worker and pagehide)", () => {
-  it("service worker install caches the shell, tolerates missing assets and skips waiting", async () => {
+  it("service worker install caches the subresource shell and tolerates missing assets", async () => {
     const sw = loadServiceWorker({ failAsset: (asset) => asset.endsWith(".woff2") });
     const install = sw.listeners.get("install");
     assert.equal(typeof install, "function", "sw.js must register install");
@@ -71,36 +75,22 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     install({ waitUntil(p) { waitPromise = p; } });
     assert.ok(waitPromise, "install must call waitUntil");
     await waitPromise;
-    assert.equal(sw.state.skipWaitingCalls, 1);
+    assert.equal(sw.state.skipWaitingCalls, 0, "worker activation must use the normal lifecycle");
     assert.ok(sw.opened.length >= 1 && sw.opened.every(n => n === SW_CACHE_NAME));
-    assert.ok(sw.added.includes("./index.html"));
-    assert.ok(sw.added.includes("./app-ui-state.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./app-ui-live.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./app-ui-ledger-tools.js"));
-    assert.ok(sw.added.includes("./app-ui-refresh-store.js"));
-    assert.ok(sw.added.includes("./app-ui-scoreboard-sync.js"));
-    assert.ok(sw.added.includes("./sharp-feed.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./app-ui-odds-sync.js"));
-    assert.ok(sw.added.includes("./app-ui-sync-feeds.js"));
-    assert.ok(sw.added.includes("./app-ui-hydrate.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./app-ui-auto-refresh.js"));
-    assert.ok(sw.added.includes("./app-ui-events-controls.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./odds-archive.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./research-audit.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./app-ui-events-io.js"));
-    assert.ok(sw.added.includes("./app-ui.js?v=1.26.0"));
-    const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    assert.equal(sw.added.includes("./index.html"), false, "HTML must not be precached or intercepted");
+    assert.ok(sw.added.includes("./manifest.webmanifest"));
+    assert.ok(sw.added.includes("./vendor/tailwind-3.4.17.js"));
+    assert.ok(sw.added.includes("./vendor/chart.umd.min.js"));
+    assert.ok(sw.added.includes(`./app.bundle.js?v=${SW_VERSION}`));
+    const idxHtml = INDEX_HTML;
     const scriptSrcs = [...idxHtml.matchAll(/<script\s+[^>]*src="([^"]+)"/g)].map(m => m[1]);
-    assert.ok(scriptSrcs.length > 20, "index.html must load external scripts");
+    assert.equal(scriptSrcs.length, 3, "index.html must load Tailwind, Chart and one app bundle");
     const shellScripts = sw.added.filter(a => /\.js(\?|$)/.test(a)).sort();
     assert.deepEqual(shellScripts, [...new Set(scriptSrcs)].sort(), "Service worker shell script URLs must match index.html script URLs");
-    const swVersion = SW_CACHE_NAME.replace(/^quant-sports-v/, "");
-    const versionedSrcs = scriptSrcs.filter(s => s.includes("?v="));
-    assert.ok(versionedSrcs.length > 0, "index.html must version changed scripts");
-    for (const src of versionedSrcs) {
-      assert.equal(new URL(src, "https://app.example").searchParams.get("v"), swVersion, `Script version must match service worker cache version: ${src}`);
-    }
-    assert.ok(idxHtml.includes(`navigator.serviceWorker.register("./sw.js?v=${swVersion}")`), "Service worker registration URL must match cache version");
+    const bundleSrc = scriptSrcs.find(s => s.includes("app.bundle.js"));
+    assert.ok(bundleSrc, "index.html must load the app bundle");
+    assert.equal(new URL(bundleSrc, "https://app.example").searchParams.get("v"), SW_VERSION, "bundle version must match the service worker build");
+    assert.ok(idxHtml.includes(`navigator.serviceWorker.register("./sw.js?v=${SW_VERSION}")`), "Service worker registration URL must match cache version");
     assert.equal(/<script[^>]+src="[^"]*espn-archive-seed\.js/.test(idxHtml), false, "the archive seed must load off the startup path");
     const externalTags = [...idxHtml.matchAll(/<script\s+([^>]*?)src="([^"]+)"/g)];
     const deferredTags = externalTags.filter(m => /\bdefer\b/.test(m[1])).map(m => m[2]);
@@ -108,7 +98,7 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.equal(deferredTags.includes("./vendor/tailwind-3.4.17.js"), false, "Tailwind must remain blocking for the inline config");
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
     assert.ok(!sw.added.some(u => /PaperMono-(Regular|Medium|SemiBold|Bold|ExtraBold|Light|ExtraLight|Thin)\.woff2/.test(u)), "install must not preload static PaperMono weights");
-    assert.ok(sw.added.length > 20, "install must request every shell asset");
+    assert.ok(sw.added.length < 12, "install must precache the small shell, not every source file");
   });
 
   it("service worker activate deletes old quant-sports caches and claims clients", async () => {
@@ -143,38 +133,35 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.equal(crossOrigin.responded, undefined);
   });
 
-  it("service worker fetch caches same-origin basic responses and falls back when offline", async () => {
+  it("service worker fetch stays network-first and falls back to the installed shell when offline", async () => {
     let networkMode = "ok";
     const sw = loadServiceWorker({
       fetchImpl: async (req) => {
         if (networkMode === "offline") throw new Error("network down");
         if (networkMode === "opaque") return { ok: false, type: "opaque" };
-        const clone = { cloned: true, url: req.url };
-        return { ok: true, type: "basic", clone: () => clone, url: req.url };
+        return { ok: true, type: "basic", body: "fresh", url: req.url };
       }
     });
     const fetchHandler = sw.listeners.get("fetch");
     const url = "https://app.example/app-ui.js";
 
-    // Network success: respond and put a clone into the shell cache.
+    // Network success: respond with the fresh response, never clone or cache at runtime.
     const okEv = fetchEvent(url);
     fetchHandler(okEv);
     assert.ok(okEv.responded, "same-origin GET must call respondWith");
     const okRes = await okEv.responded;
     await settle(5);
-    assert.equal(okRes.ok, true);
-    assert.equal(sw.puts.length, 1);
-    assert.equal(sw.puts[0].req.url, url);
-    assert.equal(sw.puts[0].res.cloned, true);
+    assert.equal(okRes.body, "fresh");
+    assert.equal(sw.puts.length, 0, "fetch handler must not clone or cache runtime responses");
 
-    // Non-basic or failed response must not be cached.
+    // Non-basic response is returned as-is without caching.
     networkMode = "opaque";
     const opaqueEv = fetchEvent(url);
     fetchHandler(opaqueEv);
     const opaqueRes = await opaqueEv.responded;
     await settle(5);
     assert.equal(opaqueRes.type, "opaque");
-    assert.equal(sw.puts.length, 1);
+    assert.equal(sw.puts.length, 0);
 
     // Offline with a cached copy returns the cached copy.
     networkMode = "offline";
@@ -194,25 +181,57 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.match(offlineOut.body, /Offline: resource unavailable/);
   });
 
-  it("service worker serves cached static assets without a network fetch and keeps HTML network-first", async () => {
+  it("service worker serves fresh JS and CSS after a new build even when an old version is cached", async () => {
     const sw = loadServiceWorker({
-      fetchImpl: async (req) => ({ ok: true, type: "basic", clone: () => ({}), url: req.url })
+      fetchImpl: async (req) => ({ ok: true, type: "basic", clone: () => ({ cloned: true, url: req.url }), url: req.url })
     });
     const fetchHandler = sw.listeners.get("fetch");
-    const cachedResp = { ok: true, fromCache: true };
-    sw.state.cached = cachedResp;
-    const assetEv = fetchEvent("https://app.example/app-ui.js?v=1.26.0");
-    fetchHandler(assetEv);
-    const assetOut = await assetEv.responded;
-    await settle(5);
-    assert.equal(assetOut, cachedResp, "cached static assets must return immediately");
-    assert.equal(sw.state.fetchCount, 0, "cached static assets must not flood the network with revalidation");
-    sw.state.cached = null;
+    const cachedOld = { ok: true, fromCache: true, body: "old-js" };
+
+    // The current content-hashed bundle may be served from cache for speed.
+    sw.state.cached = cachedOld;
+    const currentEv = fetchEvent(`https://app.example/app.bundle.js?v=${SW_VERSION}`);
+    fetchHandler(currentEv);
+    const currentOut = await currentEv.responded;
+    assert.equal(currentOut, cachedOld, "current build bundle can use the cache fast path");
+    assert.equal(sw.state.fetchCount, 0);
+
+    // A new build changes the bundle URL version. Even while the old service
+    // worker is still active, that URL must go to the network, not the cache.
+    sw.state.cached = cachedOld;
+    const nextEv = fetchEvent("https://app.example/app.bundle.js?v=next-build");
+    fetchHandler(nextEv);
+    const nextOut = await nextEv.responded;
+    assert.equal(nextOut.ok, true, "new build bundle must be fetched from the network");
+    assert.notEqual(nextOut, cachedOld);
+    assert.equal(sw.state.fetchCount, 1);
+
+    // Unversioned JS/CSS stay network-first so updates reach users.
+    sw.state.cached = cachedOld;
+    const cssEv = fetchEvent("https://app.example/styles.css");
+    fetchHandler(cssEv);
+    const cssOut = await cssEv.responded;
+    assert.notEqual(cssOut, cachedOld, "unversioned CSS must not stick to a stale cached copy");
+    assert.equal(sw.state.fetchCount, 2);
+    sw.state.cached = cachedOld;
+    const jsEv = fetchEvent("https://app.example/app-ui.js");
+    fetchHandler(jsEv);
+    const jsOut = await jsEv.responded;
+    assert.notEqual(jsOut, cachedOld, "unversioned JS must not stick to a stale cached copy");
+    assert.equal(sw.state.fetchCount, 3);
+    // HTML and navigation requests bypass the worker entirely so the browser
+    // always fetches fresh markup (and inline CSS) directly from the network.
     const htmlEv = fetchEvent("https://app.example/index.html");
     fetchHandler(htmlEv);
-    const htmlOut = await htmlEv.responded;
-    assert.equal(htmlOut.ok, true);
-    assert.equal(sw.state.fetchCount, 1, "HTML must stay network-first so new deploys load at once");
+    assert.equal(htmlEv.responded, undefined, "HTML must not be intercepted by the worker");
+    const rootEv = fetchEvent("https://app.example/");
+    fetchHandler(rootEv);
+    assert.equal(rootEv.responded, undefined, "root navigation must not be intercepted");
+    const navEv = fetchEvent("https://app.example/dashboard");
+    navEv.request.mode = "navigate";
+    fetchHandler(navEv);
+    assert.equal(navEv.responded, undefined, "navigation mode must not be intercepted");
+    assert.equal(sw.state.fetchCount, 3, "HTML bypass must not call the service worker fetch path");
   });
 
   it("service worker periodicsync posts CLV closing ticks to window clients", async () => {

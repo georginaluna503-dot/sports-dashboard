@@ -21,7 +21,9 @@ test("Pages staging covers every index, service worker and worker runtime file",
     }
 
     const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-    for (const m of html.matchAll(/<script\s+src="([^"]+)"/g)) {
+    assert.ok(staged.includes("app.bundle.js"), "staged site must include the generated app bundle");
+    assert.ok(staged.includes("quant-worker.bundle.js"), "staged site must include the generated worker bundle");
+    for (const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
       const rel = m[1].split(/[?#]/)[0].replace(/^\.\//, "");
       assert.ok(fs.existsSync(path.join(tmp, rel)), `index.html script is not staged: ${m[1]}`);
     }

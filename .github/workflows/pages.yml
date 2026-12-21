@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Build app bundle
+        run: npm run bundle:build
       - name: Stage runtime site
         run: node scripts/stage-pages-site.js --out _site
       - name: Upload static site

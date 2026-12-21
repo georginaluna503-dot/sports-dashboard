@@ -10,7 +10,8 @@
 (function(root) {
   "use strict";
 
-  const DEFAULT_WORKER_URL = "./quant-worker.js?v=1.26.0";
+  const BUILD_VERSION = (root && root.__APP_BUILD__) || "1.26.0";
+  const DEFAULT_WORKER_URL = "./quant-worker.js?v=" + BUILD_VERSION;
 
   /**
    * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any, getSCE?: () => any }} [deps]

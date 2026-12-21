@@ -101,14 +101,42 @@ describe("Quant web worker", () => {
     assert.deepEqual(res.qpMeta, { solver: "FISTA-ConvexQP-PSD", ledgerFeedbackApplied: true, openExposurePct: 1.25 });
   });
 
+  it("adds the build version to the worker URL and imports one worker bundle", () => {
+    const root = path.join(__dirname, "..");
+    const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    const version = html.match(/app\.bundle\.js\?v=([^"]+)/)[1];
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      value: { href: `https://app.example/quant-worker.js?v=${version}` },
+      configurable: true
+    });
+    try {
+      assert.equal(WorkerCore.workerScriptUrl(WorkerCore.WORKER_BUNDLE), `./quant-worker.bundle.js?v=${version}`);
+      assert.equal(WorkerCore.workerScriptUrl("./engine-math.js"), `./engine-math.js?v=${version}`);
+    } finally {
+      if (previous) Object.defineProperty(globalThis, "location", previous);
+      else delete globalThis.location;
+    }
+    assert.ok(WorkerCore.WORKER_SCRIPTS.includes("./engine-evaluation.js"));
+    assert.equal(WorkerCore.WORKER_SCRIPTS.length, 26);
+    const workerSource = fs.readFileSync(path.join(root, "quant-worker.js"), "utf8");
+    assert.ok(workerSource.includes("importScripts(workerScriptUrl(WORKER_BUNDLE));"));
+    assert.equal(fs.existsSync(path.join(root, "quant-worker.bundle.js")), true);
+  });
+
   it("is wired into the shell with the aligned cache version", () => {
     const root = path.join(__dirname, "..");
     const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
     const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
     const appUi = fs.readFileSync(path.join(root, "app-ui.js"), "utf8");
-    assert.ok(html.includes("./quant-worker-client.js?v=1.26.0"));
-    assert.ok(sw.includes("./quant-worker-client.js?v=1.26.0"));
-    assert.ok(sw.includes('const CACHE_NAME = "quant-sports-v1.26.0"'));
+    const bundle = fs.readFileSync(path.join(root, "app.bundle.js"), "utf8");
+    const workerSource = fs.readFileSync(path.join(root, "quant-worker.js"), "utf8");
+    assert.ok(html.includes("./app.bundle.js?v="));
+    assert.ok(bundle.includes("/* === quant-worker-client.js === */"));
+    assert.equal(bundle.includes("/* === quant-worker.js === */"), false, "worker entry is bundled separately");
+    assert.ok(workerSource.includes("workerScriptUrl"));
+    assert.ok(sw.includes("APP_BUNDLE_URL = \"./app.bundle.js?v=\" + SW_VERSION"));
+    assert.ok(sw.includes("const CACHE_NAME = \"quant-sports-v\" + SW_VERSION"));
     assert.ok(appUi.includes("QuantWorkerClient?.init"));
     assert.match(WorkerClient.DEFAULT_WORKER_URL, /^\.\/quant-worker\.js\?v=1\.26\.0$/);
   });

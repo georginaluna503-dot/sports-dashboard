@@ -16,6 +16,8 @@ jobs:
           node-version: '24'
       - name: Install dependencies
         run: npm ci
+      - name: Check app bundle freshness
+        run: npm run bundle:check
       - name: Typecheck modules
         run: npm run typecheck
       - name: Install Playwright Chromium

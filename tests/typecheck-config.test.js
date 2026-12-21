@@ -24,7 +24,7 @@ test("typecheck script and JSDoc config cover all marked modules", () => {
     assert.ok(header.some((line) => /^\/\/\s*@ts-check\b/.test(line)), `${rel} must carry a leading // @ts-check directive`);
   }
   const marked = fs.readdirSync(root)
-    .filter((f) => f.endsWith(".js") && fs.readFileSync(path.join(root, f), "utf8").split(/\r?\n/).slice(0, 30).some((line) => /^\/\/\s*@ts-check\b/.test(line.trim())));
+    .filter((f) => f !== "app.bundle.js" && f !== "quant-worker.bundle.js" && f.endsWith(".js") && fs.readFileSync(path.join(root, f), "utf8").split(/\r?\n/).slice(0, 30).some((line) => /^\/\/\s*@ts-check\b/.test(line.trim())));
   const missing = marked.filter((f) => !included.has(f));
   assert.deepEqual(missing, [], "every module with // @ts-check must be in jsconfig include");
 });

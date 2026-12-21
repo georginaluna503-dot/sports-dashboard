@@ -5,7 +5,8 @@
  * Developer Notes:
  * - Runs heavy deterministic work off the main thread: Dixon-Coles fitting,
  *   Student-t prop copula trials, portfolio Kelly, and walk-forward backtests.
- * - Loads the same UMD modules as the dashboard in dependency order.
+ * - Loads the bundled worker dependencies (quant-worker.bundle.js) in one request.
+ *   WORKER_SCRIPTS below is the single manifest parsed by the bundle build.
  * - Exports a pure handler factory when required from Node for tests.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root) {
@@ -20,6 +21,7 @@
     "sharp-clv"
   ]);
 
+  const WORKER_BUNDLE = "./quant-worker.bundle.js";
   const WORKER_SCRIPTS = Object.freeze([
     "./sport-models.js",
     "./stats-utils.js",
@@ -187,9 +189,18 @@
     return { run, handleMessage, tasks: WORKER_TASKS.slice() };
   }
 
+  function workerScriptUrl(script) {
+    try {
+      const version = new URL(root.location.href).searchParams.get("v");
+      return version ? `${script}?v=${encodeURIComponent(version)}` : script;
+    } catch (_) { return script; }
+  }
+
   const api = Object.freeze({
     WORKER_TASKS,
+    WORKER_BUNDLE,
     WORKER_SCRIPTS,
+    workerScriptUrl,
     createQuantWorkerHandler
   });
 
@@ -199,7 +210,7 @@
   // Worker entry point. Node tests require this file and never enter this branch.
   if (typeof importScripts === "function" && root && typeof root.postMessage === "function") {
     try {
-      for (const script of WORKER_SCRIPTS) importScripts(script);
+      importScripts(workerScriptUrl(WORKER_BUNDLE));
       const handler = createQuantWorkerHandler({
         QE: root.QuantEngine || null,
         EHO: root.EspnHistoricalOdds || null,

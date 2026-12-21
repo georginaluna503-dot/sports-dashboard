@@ -13,6 +13,8 @@
     "test:vitest": "node --test tests/*.test.js",
     "test:python": "python3 -m unittest discover -s sportsdataverse-py/tests -t sportsdataverse-py",
     "test:e2e": "playwright test",
+    "bundle:build": "node scripts/build-app-bundle.js",
+    "bundle:check": "node scripts/build-app-bundle.js --check",
     "seed:espn": "node scripts/fetch-espn-archive-seed.js",
     "report:generate": "node scripts/generate-calibration-report.js",
     "report:check": "node scripts/check-calibration-report.js"

@@ -128,8 +128,9 @@ test("sharp-clv worker task runs through the handler and client fallback", async
   assert.equal(viaLocal.source, SCE.SHARP_CLV_SOURCE);
 });
 
-test("quant-worker bootstraps all WORKER_SCRIPTS in order without Node require", () => {
+test("quant-worker bootstraps the single worker bundle and runs sharp-clv without Node require", () => {
   const posted = [];
+  const imported = [];
   const sandbox = { console, URL, AbortController, setTimeout, clearTimeout, Date, Number, String, Math, JSON, Object, Array, Promise, Map, Set, performance };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
@@ -137,10 +138,14 @@ test("quant-worker bootstraps all WORKER_SCRIPTS in order without Node require",
   sandbox.postMessage = (msg) => posted.push(msg);
   sandbox.fetch = async () => ({ ok: true, json: async () => ({}) });
   sandbox.importScripts = (...files) => {
-    for (const f of files) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox, { filename: f });
+    for (const f of files) {
+      imported.push(f);
+      vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sandbox, { filename: f });
+    }
   };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "quant-worker.js"), "utf8"), sandbox);
+  assert.deepEqual(imported, ["./quant-worker.bundle.js"], "worker must load one dependency bundle");
   sandbox.onmessage({ data: { id: 1, task: "sharp-clv", payload: { rows: rows(1) } } });
   assert.equal(posted.length, 1);
   assert.equal(posted[0].ok, true, posted[0].error);
@@ -148,12 +153,14 @@ test("quant-worker bootstraps all WORKER_SCRIPTS in order without Node require",
   assert.equal(posted[0].result.targetGames, 7500);
   // KellyOptimizer must load before betting-math.js reads resolvePosteriorSd.
   assert.ok(WorkerCore.WORKER_SCRIPTS.indexOf("./kelly-optimizer.js") < WorkerCore.WORKER_SCRIPTS.indexOf("./betting-math.js"));
+  const workerBundle = fs.readFileSync(path.join(root, "quant-worker.bundle.js"), "utf8");
+  assert.ok(workerBundle.indexOf("/* === kelly-optimizer.js === */") < workerBundle.indexOf("/* === betting-math.js === */"));
 });
 
 test("sharp-feed evaluator is staged for the worker shell and typecheck", () => {
-  const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+  const bundle = fs.readFileSync(path.join(root, "app.bundle.js"), "utf8");
   const cfg = JSON.parse(fs.readFileSync(path.join(root, "jsconfig.json"), "utf8"));
-  assert.ok(sw.includes("./sharp-clv-evaluator.js?v=1.26.0"));
+  assert.ok(bundle.includes("/* === sharp-clv-evaluator.js === */"));
   assert.ok(cfg.include.includes("sharp-clv-evaluator.js"));
   assert.equal(SCE.SHARP_CLV_TARGET_GAMES, 7500);
 });

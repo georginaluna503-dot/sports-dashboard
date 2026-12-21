@@ -1,100 +1,36 @@
 // @ts-check
-/* Lightweight PWA Service Worker — Offline Shell, Vendor & Font Cache */
-const CACHE_NAME = "quant-sports-v1.26.0";
+/* Lightweight PWA Service Worker — Versioned Subresource Shell Cache
+ * HTML/navigation requests are not intercepted (new deploys load directly from
+ * the network). Only the content-hashed subresource shell is precached; offline
+ * navigation is intentionally not supported. */
+const DEFAULT_VERSION = "8b19ce6e38d4";
+const SW_VERSION = (() => {
+  try {
+    const raw = new URL(self.location.href).searchParams.get("v") || "";
+    return /^[a-z0-9._-]+$/i.test(raw) ? raw : DEFAULT_VERSION;
+  } catch (_) { return DEFAULT_VERSION; }
+})();
+const CACHE_NAME = "quant-sports-v" + SW_VERSION;
+const APP_BUNDLE_URL = "./app.bundle.js?v=" + SW_VERSION;
 const SHELL_ASSETS = [
-  "./",
-  "./index.html",
   "./manifest.webmanifest",
   "./vendor/tailwind-3.4.17.js",
   "./vendor/chart.umd.min.js",
-  "./kelly-optimizer.js",
-  "./import-export.js",
-  "./sport-models.js",
-  "./calibration.js",
-  "./stats-utils.js?v=1.26.0",
-  "./sharp-clv-evaluator.js?v=1.26.0",
-  "./prop-calibration.js?v=1.26.0",
-  "./ml-ratings.js",
-  "./engine-math.js",
-  "./sim-tennis.js",
-  "./engine-soccer.js",
-  "./sim-models.js",
-  "./betting-math.js",
-  "./backtest-report.js?v=1.26.0",
-  "./uncertainty.js?v=1.26.0",
-  "./prop-correlations.js?v=1.26.0",
-  "./archive-analytics.js?v=1.26.0",
-  "./model-governance.js?v=1.26.0",
-  "./live-edge.js?v=1.26.0",
-  "./pick-attribution.js?v=1.26.0",
-  "./watchlist-alerts.js?v=1.26.0",
-  "./odds-archive-utils.js?v=1.26.0",
-  "./odds-archive-store.js?v=1.26.0",
-  "./engine-features.js",
-  "./engine-prop-distributions.js",
-  "./engine-simulation.js",
-  "./engine-golf.js",
-  "./engine-props.js?v=1.26.0",
-  "./market-integrity.js?v=1.26.0",
-  "./engine-evaluation.js?v=1.26.0",
-  "./quant-engine.js?v=1.26.0",
-  "./quant-worker-client.js?v=1.26.0",
-  "./espn-historical-odds.js?v=1.26.0",
-  "./sbr-odds.js?v=1.26.0",
-  "./sharp-feed.js?v=1.26.0",
-  "./sportsdataverse.js?v=1.26.0",
-  "./data-feeds.js?v=1.26.0",
-  "./odds-archive.js?v=1.26.0",
-  "./compliance-credits.js",
-  "./backtest-harness.js?v=1.26.0",
-  "./research-audit.js?v=1.26.0",
-  "./forward-test.js?v=1.26.0",
-  "./renderer-core.js?v=1.26.0",
-  "./market-display.js?v=1.26.0",
-  "./app-renderers-markets.js?v=1.26.0",
-  "./app-renderers-scores.js",
-  "./app-renderers-betbetter.js",
-  "./app-renderers-lab.js?v=1.26.0",
-  "./app-renderers-ledger.js?v=1.26.0",
-  "./app-renderers-intel.js?v=1.26.0",
-  "./app-renderers.js",
-  "./prosumer-visuals.js",
-  "./dashboard-i18n.js",
-  "./backup-crypto.js?v=1.26.0",
-  "./ledger-risk-gate.js?v=1.26.0",
-  "./ledger-controller.js",
-  "./institutional-engine.js?v=1.26.0",
-  "./app-ui-state.js?v=1.26.0",
-  "./app-ui-status.js",
-  "./app-ui-live.js?v=1.26.0",
-  "./app-ui-ledger-tools.js",
-  "./app-ui-render.js?v=1.26.0",
-  "./app-ui-actions.js",
-  "./app-ui-refresh-store.js",
-  "./app-ui-scoreboard-sync.js",
-  "./app-ui-odds-sync.js",
-  "./app-ui-sync-feeds.js",
-  "./app-ui-hydrate.js?v=1.26.0",
-  "./app-ui-auto-refresh.js",
-  "./app-ui-refresh.js?v=1.26.0",
-  "./app-ui-settings.js",
-  "./app-ui-modals.js?v=1.26.0",
-  "./app-ui-events-core.js",
-  "./app-ui-events-controls.js?v=1.26.0",
-  "./app-ui-events-io.js",
-  "./app-ui-events-data.js?v=1.26.0",
-  "./app-ui-intel.js?v=1.26.0",
-  "./app-ui-research.js?v=1.26.0",
-  "./app-ui.js?v=1.26.0",
-  "./app-ui-backup.js?v=1.26.0",
-  "./app-ui-simple.js?v=1.26.0",
-  "./app-ui-mobile.js?v=1.26.0",
+  APP_BUNDLE_URL,
   "./fonts/PaperMono[wght].woff2"
 ];
 
 self.addEventListener("install", (event) => {
+  // Precache only the small, content-hashed subresource shell. The new worker
+  // activates on the normal lifecycle (when old tabs close), so an update can
+  // never block or hang the tab that is still controlled by the old worker.
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => Promise.all(SHELL_ASSETS.map((asset) => cache.add(asset).catch(() => {})))).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => Promise.all(SHELL_ASSETS.map(async (asset) => {
+      try {
+        const request = new Request(new URL(asset, self.location.href).href, { cache: "reload" });
+        await cache.add(request);
+      } catch (_) {}
+    })))
   );
 });
 
@@ -118,32 +54,34 @@ self.addEventListener("fetch", (event) => {
   // Live sports/odds APIs are never cached.
   if (url.origin !== self.location.origin) return;
 
-  const revalidate = () => fetch(req, { cache: "no-cache" }).then((res) => {
-    if (res && res.ok && res.type === "basic") {
-      const clone = res.clone();
-      caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-    }
-    return res;
-  });
-
+  // HTML and navigation requests are never intercepted. The browser fetches
+  // them from the network directly, so new HTML, inline CSS and bundle URLs
+  // reach users on the first reload even while an old worker is still active.
+  // This also avoids a stalled navigation when a newer worker is waiting.
   const isHtml = req.mode === "navigate" || /\.html($|\?)/.test(url.pathname) || url.pathname === "/";
+  if (isHtml) return;
+
+  // Fetch a clean GET request instead of passing the original Request through
+  // fetch(). Responses are never cloned or cached at runtime; only the small
+  // install-time shell above is cached.
+  const cacheKey = new Request(url.href, { method: "GET" });
+  const revalidate = () => fetch(new Request(url.href, { method: "GET", cache: "no-cache" }));
+
+  // Only the content-hashed bundle for this exact service-worker build is
+  // immutable enough to serve cache-first. Unversioned files (CSS, vendor,
+  // fonts) and assets from another build always go network-first so new
+  // updates reach users even while an older service worker controls the page.
+  const isCurrentBuild = url.searchParams.get("v") === SW_VERSION;
   event.respondWith((async () => {
-    // Keep HTML fresh so a new deploy loads at once; fall back to cache offline.
-    if (isHtml) {
-      try { return await revalidate(); } catch (_) {
-        const fallback = await caches.match(req);
-        return fallback || new Response("Offline: resource unavailable", { status: 503 });
-      }
+    if (isCurrentBuild) {
+      const cached = await caches.match(cacheKey);
+      if (cached) return cached;
     }
-    // Serve cached static assets first for fast, stable warm starts. A new
-    // service worker install refreshes the shell cache; only misses hit the
-    // network. This avoids flooding the network with revalidation requests.
-    const cached = await caches.match(req);
-    if (cached) return cached;
     try {
       return await revalidate();
     } catch (_) {
-      return new Response("Offline: resource unavailable", { status: 503 });
+      const fallback = await caches.match(cacheKey);
+      return fallback || new Response("Offline: resource unavailable", { status: 503 });
     }
   })());
 });
