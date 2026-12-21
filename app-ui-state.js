@@ -154,6 +154,7 @@
         propsEval: { status: "idle", detail: "Local fallback" }
       },
       sharpClvSample: null,
+      sharpFeed: null,
       dataverseClvSample: null,
       betBetterRankings: [],
       betBetterPredictions: [],

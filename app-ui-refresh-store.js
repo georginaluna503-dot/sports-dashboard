@@ -119,6 +119,8 @@
       setPregameSnapshots: (map) => { state.pregameSnapshots = map; },
       getBetLedger: () => state.betLedger || [],
       setBetLedger: (list) => { state.betLedger = list; },
+      getSharpFeed: () => state.sharpFeed || null,
+      setSharpFeed: (value) => { state.sharpFeed = value || null; },
       setBacktestResults: (value) => { state.backtestResults = value; }
     });
 

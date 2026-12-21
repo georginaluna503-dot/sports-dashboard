@@ -267,11 +267,16 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
   const realDateNow = Date.now;
   Date.now = () => nowMs;
   try {
+    let cachedFeed = null;
     const ok = oddsSyncTools({
       sharpFeed: {
-        fetchSharpFeed: async () => ({ events: [feedEvent()] }),
+        fetchSharpFeed: async () => ({
+          events: [feedEvent()], generatedAt: "2026-12-18T12:00:00.000Z",
+          fallback: true, fallbackSource: "https://sharp-fallback.example"
+        }),
         applySharpBenchmarkToGames: (games, _feed, opts) => loadSharpFeed().applySharpBenchmarkToGames(games, { events: [feedEvent()] }, opts)
-      }
+      },
+      tools: { cacheStore: { setSharpFeed: (value) => { cachedFeed = value; } } }
     });
     const g = game();
     await ok.tools.enrichGamesOddsOnly([g]);
@@ -280,6 +285,10 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
     assert.match(ok.entries.sharpFeed.detail, /1 fresh/);
     assert.ok(g.allOdds.some(b => b.providerName === "Pinnacle" && b.sourceQuoteAt === nowMs - 30000));
     assert.ok(ok.logs.some(l => /Sharp feed: 1 matched/.test(l.msg)));
+    assert.equal(cachedFeed.events.length, 1, "sharp feed events must be kept for the odds table");
+    assert.equal(cachedFeed.provider, "Pinnacle");
+    assert.equal(cachedFeed.fallback, true);
+    assert.equal(cachedFeed.source, "https://sharp-fallback.example");
 
     const broken = oddsSyncTools({
       sharpFeed: { fetchSharpFeed: async () => { throw new Error("blocked"); }, applySharpBenchmarkToGames: () => ({ matched: 0, applied: 0 }) }

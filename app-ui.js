@@ -136,7 +136,7 @@
     fetchJsonWithTimeout, isGameConcluded, isGameLive, logTerminal, mapWithConcurrency,
     parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore,
     aggregateMultiBookProviders, recordSummaryMetrics, sbrOdds: window.SbrOdds, sharpFeed: window.SharpFeed, sportsDataverse: window.SportsDataverse, evaluateAllMatchups, quantWorker: { sharpClv: (payload) => window.QuantWorker ? window.QuantWorker.sharpClv(payload) : Promise.reject(new Error("QuantWorker unavailable")) }, onSharpClvSample: (s) => { state.sharpClvSample = s; }, onDataverseClvSample: (s) => { state.dataverseClvSample = s; },
-    providersStore, renderProviderSyncBadge, runWithRequestSlot: EHO.runWithRequestSlot
+    providersStore, renderProviderSyncBadge, runWithRequestSlot: EHO.runWithRequestSlot, cacheStore
   }));
 
   const feedsSyncTools = window.AppUiSyncFeeds.createSyncFeedsTools(wire({

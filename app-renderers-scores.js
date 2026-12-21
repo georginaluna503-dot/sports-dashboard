@@ -35,6 +35,15 @@
     const st = String(g.status || g.statusDetail || "");
     return /\b(LIVE|HALFTIME|HALF|Q[1-4]|OT|1ST|2ND|3RD|4TH|TOP|BOT|MID|END|INNING)\b/i.test(st);
   }
+  function sharpEventLeagueLabel(ev) {
+    const lg = String(ev?.league || "").trim();
+    const sport = String(ev?.sport || "").toLowerCase();
+    if (/premier league/i.test(lg)) return "EPL";
+    if (/la liga/i.test(lg)) return "LA LIGA";
+    if (/^ncaa$/i.test(lg)) return sport === "football" ? "NCAAF" : (sport === "basketball" ? "NCAAB" : lg.toUpperCase());
+    if (lg) return lg.toUpperCase();
+    return sport ? sport.toUpperCase() : "—";
+  }
 
   function renderLiveScoresTab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
@@ -522,6 +531,11 @@
     // Render flat ESPN API Odds Table
     const oddsRows = [];
     const provNames = new Set();
+    const displayedSharpEventKeys = new Set();
+    const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
+    const sharpFeedSourceLabel = (feedState?.fallback || /fly/i.test(String(feedState?.source || "")))
+      ? "Pinnacle sharp feed (Fly mirror)"
+      : "Pinnacle sharp feed";
     for (const g of state.scores) {
       if (isGameConcluded(g)) continue;
       if (state.sportCat !== "all" && g.sport !== state.sportCat) continue;
@@ -531,6 +545,10 @@
       ];
       for (const b of books) {
         provNames.add(b.providerName);
+        const isSharpFeedBook = Boolean(b && (b.sharp === true || b.sharpSource === "sportsdata-worker"));
+        if (isSharpFeedBook && g.sharpBenchmark && g.sharpBenchmark.eventKey) {
+          displayedSharpEventKeys.add(String(g.sharpBenchmark.eventKey));
+        }
         oddsRows.push({
           gameId: g.id,
           startTimestamp: getGameTimeMs(g),
@@ -546,9 +564,48 @@
           homeSpreadOdds: b.homeSpreadOdds ?? null,
           awaySpreadOdds: b.awaySpreadOdds ?? null,
           overUnder: b.overUnder,
-          apiSource: g.source === "ESPN" ? "ESPN Core/Site v2" : "Cached ESPN"
+          apiSource: isSharpFeedBook ? sharpFeedSourceLabel : (g.source === "ESPN" ? "ESPN Core/Site v2" : "Cached ESPN"),
+          sharpFeed: isSharpFeedBook
         });
       }
+    }
+    // Add Pinnacle sharp feed events that did not match a dashboard game.
+    // Events already shown as a game Pinnacle row are skipped to avoid duplicates.
+    const sharpEvents = Array.isArray(feedState?.events) ? feedState.events : [];
+    const nowMs = Date.now();
+    for (const ev of sharpEvents) {
+      if (!ev || typeof ev !== "object") continue;
+      const eventKey = String(ev.eventKey || "");
+      if (eventKey && displayedSharpEventKeys.has(eventKey)) continue;
+      const sport = String(ev.sport || "").toLowerCase();
+      if (state.sportCat !== "all" && sport !== String(state.sportCat).toLowerCase()) continue;
+      const leagueLabel = sharpEventLeagueLabel(ev);
+      if (state.leagueFilter !== "ALL" && leagueLabel !== String(state.leagueFilter).toUpperCase()) continue;
+      const rawStart = Number(ev.startMs);
+      const startMs = Number.isFinite(rawStart) && rawStart > 0 ? (rawStart < 1e12 ? rawStart * 1000 : rawStart) : null;
+      if (startMs !== null && startMs < nowMs - 12 * 3600 * 1000) continue;
+      const latest = ev.latest && typeof ev.latest === "object" ? ev.latest : ev;
+      const pick = (key) => (latest[key] !== undefined && latest[key] !== null ? latest[key] : (ev[key] ?? null));
+      const providerName = String(ev.provider || "Pinnacle");
+      provNames.add(providerName);
+      oddsRows.push({
+        gameId: "",
+        startTimestamp: startMs,
+        league: leagueLabel,
+        matchup: `${ev.away || ""} @ ${ev.home || ""}`,
+        gameDateTime: startMs !== null ? fmtGameDateTime(startMs, "", ev.started ? "Started" : "") : "Date TBD",
+        away: ev.away || "",
+        home: ev.home || "",
+        providerName,
+        awayMl: pick("awayMl"),
+        homeMl: pick("homeMl"),
+        spread: pick("spread"),
+        homeSpreadOdds: pick("spreadOdds"),
+        awaySpreadOdds: pick("awaySpreadOdds"),
+        overUnder: pick("total"),
+        apiSource: sharpFeedSourceLabel,
+        sharpFeed: true
+      });
     }
     const provSel = document.getElementById("filterOddsProvider");
     const curProv = provSel.value;
@@ -582,11 +639,11 @@
             <div class="flex items-center gap-1.5">
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(r.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(r.matchup)}</span>
-              ${infoBtnGame(r.gameId)}
+              ${r.gameId ? infoBtnGame(r.gameId) : ""}
             </div>
             <div class="mt-0.5 text-[11px] text-slate-400">${escapeHtml(r.gameDateTime)}</div>
           </td>
-          <td class="px-3 py-2.5 font-medium text-slate-200">${escapeHtml(r.providerName)}</td>
+          <td class="px-3 py-2.5 font-medium text-slate-200">${escapeHtml(r.providerName)}${r.sharpFeed ? ` <span class="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Pinnacle sharp odds from the sportsdata-sharp-feed Worker">SHARP FEED</span>` : ""}</td>
           <td class="px-3 py-2.5 text-right font-semibold text-sky-300">${escapeHtml(r.away)} ${fmtOdds(r.awayMl)}</td>
           <td class="px-3 py-2.5 text-right font-semibold text-sky-300">${escapeHtml(r.home)} ${fmtOdds(r.homeMl)}</td>
           <td class="px-3 py-2.5 text-right font-semibold text-indigo-300">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.home)} ${fmtSpread(r.spread)} (${fmtOdds(r.homeSpreadOdds)})` : "—"}</td>

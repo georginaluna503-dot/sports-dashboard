@@ -34,6 +34,7 @@
       recordSummaryMetrics,
       runWithRequestSlot,
       providersStore,
+      cacheStore,
       renderProviderSyncBadge,
       sbrOdds,
       sharpFeed,
@@ -139,10 +140,7 @@
           const hasProxy = Boolean(String(settings.sbrProxyUrl || "").trim());
           const remaining = usage ? Number(usage.remaining) || 0 : Number(stats.workerRemaining) || 0;
           const status = stats.ok === false || (hasProxy && usage && usage.remaining <= 0) ? "warn" : "ok";
-          providersStore.setProviderSyncEntry("sbrWorker", {
-            status: hasProxy ? status : "idle",
-            detail: `${remaining.toLocaleString("en-US")} remaining · ${Number(stats.requests) || 0} calls${hasProxy ? "" : " (direct)"}`
-          });
+          providersStore.setProviderSyncEntry("sbrWorker", { status: hasProxy ? status : "idle", detail: `${remaining.toLocaleString("en-US")} remaining · ${Number(stats.requests) || 0} calls${hasProxy ? "" : " (direct)"}` });
           if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
         }
         return stats;
@@ -155,24 +153,23 @@
     async function mergeSharpFeed(games) {
       const settings = settingsStore.getDataSettings() || {};
       const setStatus = (status, detail) => {
-        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") {
-          providersStore.setProviderSyncEntry("sharpFeed", { status, detail });
-        }
+        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") providersStore.setProviderSyncEntry("sharpFeed", { status, detail });
         if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       };
       if (settings.enableSharpFeed === false) { setStatus("idle", "Disabled · browser fallback"); return null; }
       const url = String(settings.sharpFeedUrl || "").trim();
       if (!url) { setStatus("idle", "Browser fallback"); return null; }
       if (!Array.isArray(games) || !games.length) { setStatus("idle", "No games to match"); return null; }
-      if (!sharpFeed || typeof sharpFeed.fetchSharpFeed !== "function" || typeof sharpFeed.applySharpBenchmarkToGames !== "function") {
-        setStatus("warn", "Module unavailable · browser fallback");
-        return null;
-      }
+      if (!sharpFeed || typeof sharpFeed.fetchSharpFeed !== "function" || typeof sharpFeed.applySharpBenchmarkToGames !== "function") { setStatus("warn", "Module unavailable · browser fallback"); return null; }
       setStatus("syncing", "Fetching...");
       try {
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
         const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500 });
         const stats = sharpFeed.applySharpBenchmarkToGames(games, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
+        // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.
+        if (cacheStore && typeof cacheStore.setSharpFeed === "function") {
+          cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle") });
+        }
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;
         const provider = stats?.provider || "Pinnacle";

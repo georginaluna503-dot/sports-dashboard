@@ -151,6 +151,65 @@ describe("App UI integration (DOM stub)", () => {
     assert.equal(modalHtml.includes("-110"), false, "Odds modal must not fabricate -110");
   });
 
+  it("shows Pinnacle sharp feed events in the Odds, Futures & Books table with clear labels", async () => {
+    const { sandbox, getEl } = loadAppUi();
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    const startMs = Date.now() + 3600000;
+    const capturedAt = Date.now() - 15000;
+    const matchedGame = gameFixture({
+      id: "g-sharp-match",
+      allOdds: [
+        { providerName: "Pinnacle", sharp: true, sharpSource: "sportsdata-worker", awayMl: 150, homeMl: -170, spread: -3.5, homeSpreadOdds: -110, awaySpreadOdds: -110, overUnder: 221.5 }
+      ],
+      sharpBenchmark: { eventKey: "pinnacle:77" }
+    });
+    state.scores = [matchedGame];
+    state.props = [];
+    state.betBetterProps = [];
+    state.betBetterPredictions = [];
+    state.betBetterRankings = [];
+    state.standings = [];
+    state.futures = [];
+    state.sportCat = "all";
+    state.leagueFilter = "ALL";
+    state.sharpFeed = {
+      generatedAt: "2026-12-21T21:00:00.000Z",
+      receivedAt: Date.now(),
+      source: "https://sportsdata-sharp-fallback.fly.dev",
+      fallback: true,
+      provider: "Pinnacle",
+      events: [
+        {
+          eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+          away: "LAL", home: "BOS", startMs, capturedAt, homeMl: -170, awayMl: 150,
+          spread: -3.5, spreadOdds: -110, total: 221.5, started: false,
+          latest: { capturedAt, homeMl: -170, awayMl: 150, spread: -3.5, spreadOdds: -110, total: 221.5 }
+        },
+        {
+          eventKey: "pinnacle:88", provider: "Pinnacle", sport: "basketball", league: "NCAA",
+          away: "Cornell", home: "Monmouth", startMs, capturedAt, homeMl: -113, awayMl: -103,
+          spread: -1, spreadOdds: -108, awaySpreadOdds: -112, total: 156, started: false,
+          latest: { capturedAt, homeMl: -113, awayMl: -103, spread: -1, spreadOdds: -108, awaySpreadOdds: -112, total: 156 }
+        }
+      ]
+    };
+    getEl("filterOddsProvider").value = "ALL";
+    state.activeTab = "futures";
+    sandbox.window.renderAll();
+    const oddsHtml = getEl("espnOddsTableBody").innerHTML;
+    assert.ok(oddsHtml.includes("Cornell @ Monmouth"), "unmatched Pinnacle feed event must show in the odds table");
+    assert.ok(oddsHtml.includes("Monmouth -113"), "feed event home ML must show");
+    assert.ok(oddsHtml.includes("Cornell -103"), "feed event away ML must show");
+    assert.ok(oddsHtml.includes("NCAAB"), "NCAA basketball feed event must use the NCAAB label");
+    assert.ok(oddsHtml.includes("Pinnacle sharp feed (Fly mirror)"), "sharp feed rows need a clear source label");
+    assert.ok(oddsHtml.includes("SHARP FEED"), "sharp feed rows need a clear badge");
+    assert.equal((oddsHtml.match(/data-game-id="g-sharp-match"/g) || []).length, 1, "matched game Pinnacle row must appear once");
+    assert.equal(oddsHtml.includes("LAL @ BOS"), false, "matched feed event must not repeat as a standalone row");
+    assert.ok(getEl("filterOddsProvider").innerHTML.includes("Pinnacle"), "Pinnacle must be in the provider filter");
+    assert.match(getEl("espnOddsCountBadge").textContent, /^2 lines$/);
+  });
+
   it("renders every dashboard tab without throwing", async () => {
     const { sandbox } = loadAppUi();
     await settle(30);

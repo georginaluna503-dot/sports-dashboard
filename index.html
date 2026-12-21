@@ -853,7 +853,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
               <div>
                 <h2 class="text-sm font-semibold text-white">ESPN API Sportsbook Odds Table</h2>
-                <p class="text-xs text-slate-400">All game lines fetched from Core API v2 <code>/odds</code> &amp; Site API v2 <code>/scoreboard</code> across sportsbook providers.</p>
+                <p class="text-xs text-slate-400">All game lines fetched from Core API v2 <code>/odds</code> &amp; Site API v2 <code>/scoreboard</code> across sportsbook providers, plus Pinnacle sharp feed events from <code>sportsdata-sharp-feed</code> (Fly mirror when active). Look for the <span class="font-semibold text-amber-300">SHARP FEED</span> label.</p>
               </div>
               <div class="flex items-center gap-2">
                 <select id="filterOddsProvider" aria-label="Filter odds comparison by provider" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
@@ -1926,11 +1926,11 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=795d29d2a53f"></script>
+<script defer src="./app.bundle.js?v=62e864282f90"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=795d29d2a53f").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=62e864282f90").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
