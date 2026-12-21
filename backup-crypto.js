@@ -21,6 +21,7 @@
   "use strict";
 
   const FORMAT = "sports-dashboard-encrypted-backup-v1";
+  const SECRET_FORMAT = "sports-dashboard-secret-v1";
   const VERSION = 1;
   const KDF = "PBKDF2-SHA256";
   const CIPHER = "AES-GCM-256";
@@ -347,10 +348,66 @@
     return isPlainObject(value) && value.format === FORMAT;
   }
 
+  function validateSecretEnvelope(envelope) {
+    if (!isPlainObject(envelope)) throw new Error("Encrypted secret must be a JSON object.");
+    if (envelope.format !== SECRET_FORMAT) throw new Error("Unsupported encrypted secret format.");
+    if (Number(envelope.version) !== VERSION) throw new Error("Unsupported encrypted secret version.");
+    if (envelope.kdf !== KDF) throw new Error("Unsupported encrypted secret key derivation method.");
+    const iterations = Number(envelope.iterations);
+    if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+      throw new Error("Unsupported encrypted secret iteration count.");
+    }
+    if (typeof envelope.salt !== "string" || typeof envelope.iv !== "string" || typeof envelope.ciphertext !== "string") {
+      throw new Error("Encrypted secret is missing required fields.");
+    }
+    const salt = base64ToBytes(envelope.salt);
+    const iv = base64ToBytes(envelope.iv);
+    const ciphertext = base64ToBytes(envelope.ciphertext);
+    if (salt.length < SALT_BYTES) throw new Error("Encrypted secret salt is too short.");
+    if (iv.length !== IV_BYTES) throw new Error("Encrypted secret IV has an invalid length.");
+    if (ciphertext.length < 17) throw new Error("Encrypted secret ciphertext is invalid.");
+    return { iterations, salt, iv, ciphertext };
+  }
+
+  async function encryptSecret(plaintext, passphrase) {
+    requirePassphrase(passphrase, false);
+    const text = String(plaintext === null || plaintext === undefined ? "" : plaintext);
+    if (!text) throw new Error("Secret value is empty.");
+    const salt = randomBytes(SALT_BYTES);
+    const iv = randomBytes(IV_BYTES);
+    const key = await deriveAesKey(passphrase, salt, DEFAULT_ITERATIONS);
+    const subtle = getCrypto().subtle;
+    const ciphertext = await subtle.encrypt({ name: "AES-GCM", iv }, key, utf8Bytes(text));
+    return {
+      format: SECRET_FORMAT,
+      version: VERSION,
+      kdf: KDF,
+      cipher: CIPHER,
+      iterations: DEFAULT_ITERATIONS,
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(ciphertext))
+    };
+  }
+
+  async function decryptSecret(envelope, passphrase) {
+    requirePassphrase(passphrase, true);
+    const { iterations, salt, iv, ciphertext } = validateSecretEnvelope(envelope);
+    try {
+      const key = await deriveAesKey(passphrase, salt, iterations);
+      const subtle = getCrypto().subtle;
+      const decrypted = await subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+      return utf8Text(new Uint8Array(decrypted));
+    } catch (_) {
+      throw new Error("Could not decrypt stored secret: wrong passphrase or corrupted data.");
+    }
+  }
+
   return Object.freeze({
-    FORMAT, VERSION, KDF, CIPHER, INTEGRITY_ALGORITHM, INTEGRITY_SCHEMA,
+    FORMAT, SECRET_FORMAT, VERSION, KDF, CIPHER, INTEGRITY_ALGORITHM, INTEGRITY_SCHEMA,
     MIN_PASSPHRASE_LENGTH, MIN_ITERATIONS, DEFAULT_ITERATIONS, SALT_BYTES, IV_BYTES,
     canonicalJson, sha256Hex, attachIntegrity, verifyPlainBackup,
-    encryptBackup, decryptBackup, isEncryptedBackup, payloadHashHex
+    encryptBackup, decryptBackup, isEncryptedBackup, payloadHashHex,
+    encryptSecret, decryptSecret
   });
 });

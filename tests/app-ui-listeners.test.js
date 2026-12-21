@@ -546,8 +546,15 @@ describe("App UI listeners (DOM stub)", () => {
     dispatch(getEl("btnSaveDataSettings"), "click");
     assert.equal(state.dataSettings.sbrProxyToken, "saved-sbr-token");
     const settingsKey = "apexquant_espn_dashboard_v3__data_settings";
+    const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
+    await waitFor(() => harness.storage.map.has(secretKey), 1500);
     const storedSettings = JSON.parse(harness.storage.map.get(settingsKey) || "{}");
-    assert.equal(storedSettings.sbrProxyToken, "saved-sbr-token", "Save & Apply must persist the SBR token synchronously");
+    assert.equal(storedSettings.sbrProxyToken, undefined, "plaintext SBR token must not be stored in the settings key");
+    const secretRaw = harness.storage.map.get(secretKey) || "";
+    assert.equal(secretRaw.includes("saved-sbr-token"), false, "encrypted store must not contain the plaintext token");
+    const secretEnvelope = JSON.parse(secretRaw);
+    assert.equal(secretEnvelope.format, "sports-dashboard-secret-v1");
+    assert.equal(await sandbox.window.BackupCrypto.decryptSecret(secretEnvelope, "Sportsbook_Review"), "saved-sbr-token");
     assert.equal(state.dataSettings.enableEspnSite, false);
     assert.equal(state.dataSettings.enableEspnCore, false);
     assert.equal(state.dataSettings.enableEspnStats, true);

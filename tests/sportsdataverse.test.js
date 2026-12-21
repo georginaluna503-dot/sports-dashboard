@@ -137,6 +137,12 @@ test("applyDataverseBenchmarkToGames matches games, fills missing odds, and comp
   assert.equal(existingStats.filledOdds, 0);
   assert.equal(existing.homeMl, -120);
   assert.equal(existing.allOdds.length, 1);
+  const spreadOnly = dashboardGame({ allOdds: [{ providerId: "58", providerName: "ESPN BET", spread: -2.5, homeSpreadOdds: -110, awaySpreadOdds: -110 }] });
+  const spreadStats = SD.applyDataverseBenchmarkToGames([spreadOnly], { games: [dbRow()] });
+  assert.equal(spreadStats.filledOdds, 1, "books without a usable moneyline must not block the D1 fallback");
+  assert.equal(spreadOnly.allOdds.length, 1);
+  assert.equal(spreadOnly.allOdds[0].providerId, "sportsdataverse");
+  assert.equal(spreadOnly.homeMl, -180);
   assert.equal(SD.applyDataverseBenchmarkToGames([dashboardGame({ id: "g-2", startTimestamp: Date.UTC(2026, 11, 25) })], { games: [dbRow()] }).matched, 0);
 
   const picks = [{ id: "g-1", mlRecSide: "HOME", mlHomeProb: 0.62, mlAwayProb: 0.38 }];
@@ -286,8 +292,12 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   assert.equal(state.dataSettings.enableSportsdataverse, false);
   assert.equal(state.dataSettings.sportsdataverseUrl, "https://dv.example");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
+  const dvSecretKey = "apexquant_espn_dashboard_v3__secret_sportsdataverse_token";
+  await waitFor(() => app.storage.map.has(dvSecretKey), 1500);
   const stored = JSON.parse(app.storage.map.get("apexquant_espn_dashboard_v3__data_settings") || "{}");
-  assert.equal(stored.sportsdataverseToken, "dv-token");
+  assert.equal(stored.sportsdataverseToken, undefined, "plaintext Sportsdataverse token must not be stored in the settings key");
+  assert.equal(app.storage.map.get(dvSecretKey).includes("dv-token"), false);
+  assert.equal(await sandbox.window.BackupCrypto.decryptSecret(JSON.parse(app.storage.map.get(dvSecretKey)), "Sportsbook_Review"), "dv-token");
 
   getEl("dsSportsdataverseToken").type = "password";
   dispatch(getEl("btnToggleSportsdataverseToken"), "click");

@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const BT = require("../backtest-harness.js");
+const BC = require("../backup-crypto.js");
 
 const root = path.join(__dirname, "..");
 
@@ -66,6 +67,7 @@ function loadDataFeeds(customState = {}) {
     isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout, Promise,
     performance: { now: () => Date.now() },
     localStorage,
+    BackupCrypto: require("../backup-crypto.js"),
     indexedDB: undefined
   };
   sandbox.window = sandbox;
@@ -107,31 +109,54 @@ test("durable ledger survives cache clear and loads when score cache is absent",
   });
 });
 
-test("SBR data settings persist without scores, through cache clear, and from a scoreless cache", async () => {
+test("SBR data settings persist encrypted without scores, through cache clear, and from a legacy cache", async () => {
   const { DF, state, storage } = loadDataFeeds({
     dataSettings: { sbrProxyToken: "secret-token-1", sbrProxyUrl: "https://w.example/sbr", enableSbr: true },
     scores: []
   });
+  await DF.persistSecureSecrets();
   DF.saveDataCache();
   const settingsKey = DF.getDataSettingsKey();
+  const secretKey = DF.getSecretStorageKey("sbrProxyToken");
   assert.equal(settingsKey, "test-cache__data_settings");
-  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, "secret-token-1");
+  assert.equal(secretKey, "test-cache__secret_sbr_token");
+  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, undefined, "plaintext token must not be in the settings key");
+  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyUrl, "https://w.example/sbr");
+  const envelope = JSON.parse(storage.get(secretKey));
+  assert.equal(envelope.format, "sports-dashboard-secret-v1");
+  assert.equal(envelope.kdf, "PBKDF2-SHA256");
+  assert.equal(envelope.cipher, "AES-GCM-256");
+  assert.equal(storage.get(secretKey).includes("secret-token-1"), false);
+  assert.equal(await BC.decryptSecret(envelope, "Sportsbook_Review"), "secret-token-1");
+
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal((storage.get("test-cache") || "{}").includes("secret-token-1"), false, "cache payload must redact tokens");
+
   storage.delete("test-cache");
   state.dataSettings = {};
   assert.equal(DF.loadDataCache(), false);
-  assert.equal(state.dataSettings.sbrProxyToken, "secret-token-1", "token must load without any cached games");
+  await DF.hydrateSecureSecrets();
+  assert.equal(state.dataSettings.sbrProxyToken, "secret-token-1", "token must load from the encrypted store without cached games");
   assert.equal(state.dataSettings.sbrProxyUrl, "https://w.example/sbr");
   await DF.clearDataCache();
   assert.ok(storage.has(settingsKey), "Clear Cache must keep the dedicated data settings key");
+  assert.ok(storage.has(secretKey), "Clear Cache must keep the encrypted token");
+  await DF.hydrateSecureSecrets();
   assert.equal(state.dataSettings.sbrProxyToken, "secret-token-1");
 
-  // A legacy cache with no games still restores data settings and upgrades to the dedicated key.
+  // A legacy cache with no games migrates its plaintext token to the encrypted store and scrubs it.
   storage.delete(settingsKey);
+  storage.delete(secretKey);
   state.dataSettings = {};
   storage.set("test-cache", JSON.stringify({ savedAt: Date.now(), scores: [], dataSettings: { sbrProxyToken: "legacy-token" } }));
   assert.equal(DF.loadDataCache(), false);
   assert.equal(state.dataSettings.sbrProxyToken, "legacy-token");
-  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, "legacy-token");
+  assert.equal(storage.get("test-cache").includes("legacy-token"), false, "legacy cache plaintext must be scrubbed");
+  assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, undefined);
+  await DF.hydrateSecureSecrets();
+  assert.equal(state.dataSettings.sbrProxyToken, "legacy-token");
+  assert.equal(await BC.decryptSecret(JSON.parse(storage.get(secretKey)), "Sportsbook_Review"), "legacy-token");
+  assert.equal(storage.get(settingsKey).includes("legacy-token"), false);
 });
 
 test("stored old default concurrency migrates once from 8 to 12 and keeps later choices", () => {

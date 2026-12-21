@@ -1134,8 +1134,63 @@
     };
   }
   const DATA_SETTINGS_SUFFIX = "__data_settings";
+  const SECRET_STORAGE_SUFFIX = "__secret_";
+  const TOKEN_FIELDS = Object.freeze(["sbrProxyToken", "sportsdataverseToken"]);
+  const SECRET_FILE_NAMES = Object.freeze({ sbrProxyToken: "sbr_token", sportsdataverseToken: "sportsdataverse_token" });
+  const SECRET_PASSPHRASE = "Sportsbook_Review";
+  const _persistedSecretValues = { sbrProxyToken: undefined, sportsdataverseToken: undefined };
+  const _secretLocked = { sbrProxyToken: false, sportsdataverseToken: false };
+  /** @type {Promise<any>} */
+  let _secretWriteChain = Promise.resolve();
+  let _secretWarned = false;
+  let _secretsHydrated = false;
   function getDataSettingsKey() {
     return `${getCacheKey()}${DATA_SETTINGS_SUFFIX}`;
+  }
+  function getSecretStorageKey(field) {
+    return `${getCacheKey()}${SECRET_STORAGE_SUFFIX}${SECRET_FILE_NAMES[field] || field}`;
+  }
+  function redactDataSettings(source) {
+    const out = {};
+    const src = source && typeof source === "object" ? source : {};
+    for (const key of Object.keys(src)) {
+      if (TOKEN_FIELDS.includes(key)) continue;
+      out[key] = src[key];
+    }
+    return out;
+  }
+  function readStorage(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+  function writeStorage(key, value) { try { localStorage.setItem(key, value); return true; } catch (_) { return false; } }
+  function removeStorage(key) { try { localStorage.removeItem(key); return true; } catch (_) { return false; } }
+  function getSecretCrypto() {
+    if (_host.backupCrypto && typeof _host.backupCrypto.encryptSecret === "function") return _host.backupCrypto;
+    const api = root && root.BackupCrypto;
+    return api && typeof api.encryptSecret === "function" ? api : null;
+  }
+  function adoptLegacyTokens(source) {
+    if (!source || typeof source !== "object") return false;
+    let adopted = false;
+    for (const field of TOKEN_FIELDS) {
+      const value = String(source[field] || "").trim();
+      if (!value) continue;
+      if (readStorage(getSecretStorageKey(field))) continue;
+      if (!String(state.dataSettings[field] || "").trim()) {
+        state.dataSettings[field] = value;
+        adopted = true;
+      }
+    }
+    return adopted;
+  }
+  function stripTokenFields(settings) {
+    if (!settings || typeof settings !== "object") return false;
+    let removed = false;
+    for (const field of TOKEN_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(settings, field)) {
+        delete settings[field];
+        removed = true;
+      }
+    }
+    return removed;
   }
   function assignSafeSettings(target, source) {
     if (!target || typeof target !== "object" || !source || typeof source !== "object" || Array.isArray(source)) return false;
@@ -1147,13 +1202,85 @@
     }
     return changed;
   }
-  // Data settings live in a dedicated key so the SBR token does not depend on
-  // the score cache and is not removed by Clear Cache.
+  // Data settings live in a dedicated key so non-secret settings survive Clear
+  // Cache. Worker tokens are never stored there in plaintext: each token is
+  // saved as its own AES-GCM-256 envelope under a local app passphrase.
   function persistDataSettings() {
+    return writeStorage(getDataSettingsKey(), JSON.stringify(redactDataSettings(state.dataSettings)));
+  }
+  async function persistSecureSecrets() {
+    const api = getSecretCrypto();
+    for (const field of TOKEN_FIELDS) {
+      if (_secretLocked[field]) continue;
+      const plain = String((state.dataSettings && state.dataSettings[field]) || "").trim();
+      if (state.dataSettings && typeof state.dataSettings[field] === "string") state.dataSettings[field] = plain;
+      if (_persistedSecretValues[field] === plain) continue;
+      if (_persistedSecretValues[field] === undefined && !plain && readStorage(getSecretStorageKey(field))) continue;
+      if (!plain) {
+        removeStorage(getSecretStorageKey(field));
+        _persistedSecretValues[field] = "";
+        continue;
+      }
+      if (!api) {
+        if (!_secretWarned) {
+          _secretWarned = true;
+          logTerminal("WARN", "Token encryption is unavailable; stored tokens are not saved.", "warn");
+        }
+        continue;
+      }
+      try {
+        const envelope = await api.encryptSecret(plain, SECRET_PASSPHRASE);
+        writeStorage(getSecretStorageKey(field), JSON.stringify(envelope));
+        _persistedSecretValues[field] = plain;
+      } catch (err) {
+        logTerminal("WARN", `Could not encrypt stored token: ${err?.message || err}`, "warn");
+      }
+    }
+    persistDataSettings();
+    return true;
+  }
+  function queueSecretPersistence() {
+    _secretWriteChain = _secretWriteChain.then(() => persistSecureSecrets(), () => persistSecureSecrets());
+    return _secretWriteChain;
+  }
+  function scrubCachedTokenFields() {
     try {
-      localStorage.setItem(getDataSettingsKey(), JSON.stringify(state.dataSettings || {}));
-      return true;
-    } catch (_) { return false; }
+      const raw = localStorage.getItem(getCacheKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && parsed.dataSettings && typeof parsed.dataSettings === "object" && stripTokenFields(parsed.dataSettings)) {
+        localStorage.setItem(getCacheKey(), JSON.stringify(parsed));
+      }
+    } catch (_) {}
+  }
+  async function hydrateSecureSecrets() {
+    if (!_secretsHydrated) {
+      const api = getSecretCrypto();
+      for (const field of TOKEN_FIELDS) {
+        const raw = readStorage(getSecretStorageKey(field));
+        if (!raw) {
+          _secretLocked[field] = false;
+          _persistedSecretValues[field] = undefined;
+          continue;
+        }
+        try {
+          if (!api) throw new Error("BackupCrypto is unavailable");
+          const plain = String(await api.decryptSecret(JSON.parse(raw), SECRET_PASSPHRASE) || "").trim();
+          state.dataSettings[field] = plain;
+          _persistedSecretValues[field] = plain;
+          _secretLocked[field] = false;
+        } catch (err) {
+          _secretLocked[field] = true;
+          _persistedSecretValues[field] = String(state.dataSettings[field] || "").trim();
+          logTerminal("WARN", `Stored ${field === "sbrProxyToken" ? "SBR" : "Sportsdataverse"} token could not be decrypted: ${err?.message || err}`, "warn");
+        }
+      }
+      _secretsHydrated = true;
+    }
+    await persistSecureSecrets();
+    scrubCachedTokenFields();
+    if (typeof _host.syncDataSettingsForm === "function") _host.syncDataSettingsForm();
+    return true;
   }
   function hydrateDataSettingsFromStorage() {
     try {
@@ -1161,14 +1288,21 @@
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const legacy = {};
+      for (const field of TOKEN_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(parsed, field)) legacy[field] = parsed[field];
+      }
+      stripTokenFields(parsed);
+      adoptLegacyTokens(legacy);
       let changed = assignSafeSettings(state.dataSettings, parsed);
+      if (Object.keys(legacy).length) changed = true;
       // One-time move from the old 8-way default to the faster 12-way default.
       const concKey = "apexquant_max_concurrency_12_migrated";
       if (!localStorage.getItem(concKey)) {
         if (Number(state.dataSettings.maxConcurrency) === 8) {
           state.dataSettings.maxConcurrency = 12;
           changed = true;
-          localStorage.setItem(getDataSettingsKey(), JSON.stringify(state.dataSettings || {}));
+          persistDataSettings();
         }
         localStorage.setItem(concKey, "1");
       }
@@ -1189,6 +1323,8 @@
       state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 2;
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
+      adoptLegacyTokens(parsed.dataSettings);
+      stripTokenFields(parsed.dataSettings);
       const changed = assignSafeSettings(state.dataSettings, parsed.dataSettings);
       if (changed) _host.syncDataSettingsForm();
     }
@@ -1229,9 +1365,10 @@
 
   function saveDataCache() {
     let durableLedgerSaved = false;
-    // Save data settings synchronously so the SBR token survives an immediate
-    // reload, an empty score cache, or a cache clear.
+    // Persist non-secret settings now and queue encrypted token writes. Tokens
+    // never enter the plain score cache payloads below.
     persistDataSettings();
+    void queueSecretPersistence();
     try {
       // Keep a separate durable ledger mirror before cache writes.
       try {
@@ -1285,7 +1422,7 @@
         marketSteamHistory: steamHistoryForCache(400, 30),
         backtestResults: state.backtestResults,
         settings: state.settings,
-        dataSettings: state.dataSettings
+        dataSettings: redactDataSettings(state.dataSettings)
       };
       const lsPayload = {
         ...idbPayload,
@@ -1335,9 +1472,11 @@
       if (!parsed || typeof parsed !== "object") return false;
       // Hydrate settings even when no games are cached, then let the dedicated
       // settings key win over older cache data.
+      const hadCacheTokens = Boolean(parsed.dataSettings && typeof parsed.dataSettings === "object" && (Object.prototype.hasOwnProperty.call(parsed.dataSettings, "sbrProxyToken") || Object.prototype.hasOwnProperty.call(parsed.dataSettings, "sportsdataverseToken")));
       hydrateSettingsFromCache(parsed);
       hydrateDataSettingsFromStorage();
       persistDataSettings();
+      if (hadCacheTokens) scrubCachedTokenFields();
       if (Array.isArray(parsed.scores)) {
         state.scores = dedupeGamesList(parsed.scores.map(sanitizeCachedGame).filter(Boolean));
       }
@@ -2596,7 +2735,12 @@
     sanitizeCachedBetBetterPrediction,
     hydrateSettingsFromCache,
     getDataSettingsKey,
+    getSecretStorageKey,
+    redactDataSettings,
     persistDataSettings,
+    persistSecureSecrets,
+    queueSecretPersistence,
+    hydrateSecureSecrets,
     hydrateDataSettingsFromStorage,
     flushPendingIdbWrite,
     saveDataCache,

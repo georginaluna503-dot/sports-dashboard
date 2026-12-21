@@ -65,7 +65,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
-    hydrateDataSettingsFromStorage, persistDataSettings, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
+    hydrateDataSettingsFromStorage, persistDataSettings, persistSecureSecrets, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
@@ -149,7 +149,7 @@
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
-    cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, loadDataCache, logTerminal,
+    cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSecureSecrets, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, idbWritePayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     stripEspnLeaderSamplesFromPlayerStats,
     renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state
@@ -281,7 +281,7 @@
     applyDashboardLanguage, autoRefreshStore, clamp, evaluateAllProps, getActiveOddsModalGameId,
     ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal,
     propModal, propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll,
-    renderPropsTable, runEspnCalibration, saveDataCache, scheduleAutoRefresh,
+    renderPropsTable, runEspnCalibration, persistSecureSecrets, saveDataCache, scheduleAutoRefresh,
     setActiveOddsModalGameId, state, syncDataSettingsForm
   }));
   eventsData.bindEvents();

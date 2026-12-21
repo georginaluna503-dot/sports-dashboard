@@ -31,10 +31,12 @@
       evaluateAllProps,
       evaluateAllPropsAsync,
       hydrateDataSettingsFromStorage,
+      hydrateSecureSecrets,
       hydrateSettingsFromCache,
       hydrateSummaryMetrics,
       persistDataSettings,
       idbReadPayload,
+      idbWritePayload,
       loadDataCache,
       logTerminal,
       ratingStore,
@@ -60,12 +62,15 @@
     async function initDashboardData(forceRefresh = false, refreshFromEspn) {
       if (typeof hydrateDataSettingsFromStorage === "function") hydrateDataSettingsFromStorage();
       let hasCache = false;
+      let legacyIdbPayload = null;
       if (!forceRefresh) {
         const idbData = await idbReadPayload();
         if (idbData && typeof idbData === "object") {
+          const legacyIdbTokens = Boolean(idbData.dataSettings && typeof idbData.dataSettings === "object" && (Object.prototype.hasOwnProperty.call(idbData.dataSettings, "sbrProxyToken") || Object.prototype.hasOwnProperty.call(idbData.dataSettings, "sportsdataverseToken")));
           hydrateSettingsFromCache(idbData);
           if (typeof hydrateDataSettingsFromStorage === "function") hydrateDataSettingsFromStorage();
           if (typeof persistDataSettings === "function") persistDataSettings();
+          if (legacyIdbTokens) legacyIdbPayload = idbData;
           const arr = (v) => (Array.isArray(v) ? v : null);
           const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
           const idbScores = arr(idbData.scores);
@@ -169,6 +174,8 @@
         }
         if (!hasCache) hasCache = loadDataCache();
       }
+      if (typeof hydrateSecureSecrets === "function") await hydrateSecureSecrets();
+      if (legacyIdbPayload && typeof idbWritePayload === "function") await idbWritePayload(legacyIdbPayload);
       if (!hasCache) {
         scoresStore.setScores([]);
         propsStore.setProps([]);

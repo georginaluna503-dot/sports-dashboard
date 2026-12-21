@@ -19,7 +19,7 @@
       applyDashboardLanguage, autoRefreshStore, clamp, evaluateAllProps, getActiveOddsModalGameId,
       ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal, propModal,
       propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll, renderPropsTable, runEspnCalibration,
-      saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
+      persistSecureSecrets, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
     const defaultMcTrials = Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450;
     const DEFAULT_SBR_ENDPOINT = (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
@@ -49,7 +49,7 @@
         }
       });
 
-      document.getElementById("btnSaveDataSettings")?.addEventListener("click", () => {
+      document.getElementById("btnSaveDataSettings")?.addEventListener("click", async () => {
         const numVal = (id, def) => { const v = Number(document.getElementById(id)?.value); return Number.isFinite(v) ? v : def; };
         const chkVal = (id) => Boolean(document.getElementById(id)?.checked);
         Object.assign(state.dataSettings, {
@@ -78,10 +78,9 @@
           sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
           enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
+        if (typeof persistSecureSecrets === "function") await persistSecureSecrets();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
-        evaluateAllProps();
-        saveDataCache();
-        renderAll();
+        evaluateAllProps(); saveDataCache(); renderAll();
         const fb = document.getElementById("dsSettingsFeedback");
         if (fb) fb.textContent = `Settings saved & applied at ${new Date().toLocaleTimeString()}.`;
       });

@@ -168,6 +168,7 @@ function loadAppUi(options = {}) {
     },
     clearInterval,
     Float64Array, Int32Array, Uint8Array, TextEncoder, TextDecoder,
+    crypto: globalThis.crypto, Buffer, atob: globalThis.atob, btoa: globalThis.btoa,
     performance: { now: () => Date.now() },
     URLSearchParams: globalThis.URLSearchParams,
     NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },

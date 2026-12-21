@@ -195,10 +195,14 @@
   // When the dashboard has no odds for a matched game, carry the stored retail
   // line into the normal engine inputs so the game can still be modelled and
   // scored for edge. Existing dashboard odds are never overwritten.
+  function hasUsableMlBook(books) {
+    return (Array.isArray(books) ? books : []).some(bk => bk && oddsNum(bk.homeMl) !== null && oddsNum(bk.awayMl) !== null);
+  }
+
   function fillOddsFromBenchmark(game, bench, options) {
     const prior = Array.isArray(game.allOdds) ? game.allOdds : [];
     const hasGameMl = oddsNum(game.homeMl) !== null && oddsNum(game.awayMl) !== null;
-    if (hasGameMl || prior.length) return false;
+    if (hasGameMl || hasUsableMlBook(prior)) return false;
     const homeMl = bench.closing.homeMl, awayMl = bench.closing.awayMl;
     if (homeMl === null || awayMl === null) return false;
     const drawMl = bench.closing.drawMl;

@@ -51,13 +51,17 @@ npm run test:e2e
 - **Pro view** exposes all tabs, model internals, backtests, the Data Retrieval Terminal, the Bet Ledger, archive tools and research panels.
 - **Calibration report**: `reports/calibration-report.json` is committed and checked by `npm run report:check`. The sharp-feed CLV worker task (`sharp-clv` in `quant-worker.js`) scores up to 7,500 games from `sportsdata-sharp-feed` opening/closing lines. A sharp-feed sync builds one row per event plus the chosen side from the evaluated matchups, calls `QuantWorker.sharpClv`, and shows the sample progress in the calibration report box. The committed report still uses the ESPN closing price proxy. The checker fails on calibration regression, evidence drift, a false `PROVEN EDGE` claim, or a missing preregistration.
 - **Backups**: plain JSON exports carry a SHA-256 integrity block. Encrypted backups use PBKDF2-SHA256 and AES-GCM-256 in the browser. Passphrases never leave the device.
-- **Storage**: cache, snapshots and the ledger live in browser IndexedDB/localStorage. Data settings, including the SBR Worker token, use a dedicated local key so they survive reloads, Clear Cache and Reset Defaults. The token field has Show and Copy controls. Backups strip the SBR token. Export a backup to move other data between browsers.
+- **Storage**: cache, snapshots and the ledger live in browser IndexedDB/localStorage. Data settings use a dedicated local key so they survive reloads, Clear Cache and Reset Defaults. Worker tokens (SBR and Sportsdataverse) are stored only as separate AES-GCM-256 PBKDF2-SHA256 envelopes under a local app passphrase (`Sportsbook_Review`), never as plaintext in settings or cache payloads. Legacy plaintext tokens are migrated and scrubbed on load. The token field has Show and Copy controls. Backups strip the tokens. Export a backup to move other data between browsers.
 
 ## Optional Cloudflare Worker
 
 `sportsdata-worker/` combines the SBR GraphQL proxy, a minute-by-minute Pinnacle sharp feed, optional scheduled ESPN collection, player props evaluation and a remote MCP endpoint. Leave the Worker URL fields empty for browser-only mode. To deploy it, set `COLLECTOR_TOKEN`, `SBR_PROXY_TOKEN` and `ALLOWED_ORIGINS`, apply the D1 migrations, then paste the Worker URL in **Data Providers**. Full setup, limits and endpoints are in [sportsdata-worker/README.md](sportsdata-worker/README.md).
 
 `sportsdataverse-py/` is a separate Cloudflare Python Worker named `sportsdataverse-py`. Its cron gathers public ESPN scoreboard and odds snapshots into its own D1 database, `sportsdataverse_py`, and its `/v1/modeling-data`, `/v1/edge`, and `/v1/clear` endpoints serve those rows, calculate edge, and clear the tables. In **Data Providers**, paste the Worker URL and, for clearing, the `COLLECTOR_TOKEN` value. When a stored game moves from pregame to live or final, the Worker freezes its last pregame market as the closing line. The dashboard uses these frozen closes for retail CLV and fills missing dashboard odds from the stored retail line so the engine can calculate edge. The evidence gate stays `NO PROVEN EDGE`. The collector token and Worker URLs are left out of backup imports, and the collector token is left out of backups. Run its tests with `npm run test:python`. Setup is in [sportsdataverse-py/README.md](sportsdataverse-py/README.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). The MIT license covers the repository code. Bundled font files in `fonts/` are third-party assets and are not covered by this license.
 
 ## Known Limits
 
