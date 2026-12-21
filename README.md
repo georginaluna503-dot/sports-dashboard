@@ -57,6 +57,8 @@ npm run test:e2e
 
 `sportsdata-worker/` combines the SBR GraphQL proxy, a minute-by-minute Pinnacle sharp feed, optional scheduled ESPN collection, player props evaluation and a remote MCP endpoint. Leave the Worker URL fields empty for browser-only mode. To deploy it, set `COLLECTOR_TOKEN`, `SBR_PROXY_TOKEN` and `ALLOWED_ORIGINS`, apply the D1 migrations, then paste the Worker URL in **Data Providers**. Full setup, limits and endpoints are in [sportsdata-worker/README.md](sportsdata-worker/README.md).
 
+`sportsdataverse-py/` is a separate Cloudflare Python Worker named `sportsdataverse-py`. Its cron gathers public ESPN scoreboard and odds snapshots into D1 for modeling, and its `/v1/modeling-data` and `/v1/edge` endpoints serve those rows and calculate edge from a model probability and the stored market lines. Run its tests with `npm run test:python`. Setup is in [sportsdataverse-py/README.md](sportsdataverse-py/README.md).
+
 ## Known Limits
 
 - Odds archive collection runs in the browser while a tab is open. The optional Worker adds scheduled snapshots stored in D1. Browser polling and the local IndexedDB CLV archive stay active when the Worker URL is empty or the feed fails.

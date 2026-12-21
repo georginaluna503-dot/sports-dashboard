@@ -1,0 +1,33 @@
+{
+  "name": "sportsdataverse-py",
+  "main": "src/entry.py",
+  // Python Workers require this flag.
+  "compatibility_date": "2026-12-21",
+  // Direct `wrangler deploy` uploads no vendored SDK, so the runtime must
+  // provide the `workers` module (pywrangler would bundle workers-py instead).
+  "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
+  "workers_dev": true,
+  "triggers": {
+    // Every ten minutes: collect three ESPN leagues per run and rotate through
+    // the full league list. Three fetches keep runs inside Workers Free limits.
+    "crons": ["*/10 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      // Shares the account D1 database. This Worker creates and uses only
+      // sdv_model_snapshots and sdv_collector_runs. To use a dedicated database,
+      // run: npx wrangler d1 create sportsdataverse_py and paste its id here.
+      "database_name": "sportsdata_collector",
+      "database_id": "1f8d1606-2bf8-4400-9c75-d2f121004f22",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ESPN_LEAGUES": "basketball/nba,basketball/wnba,basketball/mens-college-basketball,football/nfl,football/college-football,hockey/nhl,baseball/mlb,soccer/eng.1,soccer/uefa.champions",
+    "ESPN_MAX_LEAGUES_PER_RUN": "3",
+    // Leave empty to try site.api.espn.com then site.web.api.espn.com.
+    "ESPN_SITE_BASE_URL": "",
+    "MODELING_DATA_LIMIT": "500"
+  }
+}

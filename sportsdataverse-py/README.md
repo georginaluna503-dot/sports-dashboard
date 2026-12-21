@@ -1,0 +1,150 @@
+# sportsdataverse-py
+
+Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scoreboard and odds data for modeling and calculates edge from a model probability and the stored market lines.
+
+- Runs on Cloudflare Workers with the `python_workers` flag. No Python packages are needed.
+- Scheduled cron `*/10 * * * *` collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
+- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot). Collector runs are logged in `sdv_collector_runs`. The tables use the `sdv_` prefix because the Worker shares the `sportsdata_collector` D1 database with `sportsdata-sharp-feed` (in `sportsdata-worker/`). It does not read or change that Worker's tables. This Worker creates its tables on first use with `CREATE TABLE IF NOT EXISTS`.
+- The Worker does not have a model. You pass `modelProbability` to `/v1/edge`. A positive result compares your model with the market line; it does not prove an edge.
+
+## Endpoints
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` or `/v1/health` | Service status, storage kind, configured leagues, snapshot metadata, last run, and whether `COLLECTOR_TOKEN` is set. |
+| GET | `/v1/modeling-data?league=&sport=&status=&gameId=&limit=` | Latest stored modeling rows. `status` is `pre`, `in`, or `post`. `limit` defaults to `MODELING_DATA_LIMIT` (500), max 5000. |
+| GET or POST | `/v1/edge` | Calculate edge. Direct mode takes `modelProbability` and `americanOdds`, plus optional `oppositeOdds` for a no-vig fair line. Game mode takes `gameId`, `side`, `modelProbability`, and optional `market` (`moneyline` default, `spread`, or `total`) and `league`. GET takes the same fields as query parameters. |
+| POST | `/v1/collect` | Run a collection now. Requires header `x-collector-token: <COLLECTOR_TOKEN>`. Returns 503 when the token is not set, 401 when wrong. |
+
+All reads are public with `access-control-allow-origin: *`. `OPTIONS` returns 204 with CORS headers. Request bodies are JSON.
+
+Modeling row shape (one item in `games`):
+
+```json
+{
+  "gameId": "espn:401873139",
+  "source": "espn",
+  "sport": "football",
+  "league": "nfl",
+  "leagueLabel": "NFL",
+  "name": "NE @ KC",
+  "startMs": 1797902100000,
+  "status": "pre",
+  "statusDetail": "Pre",
+  "completed": false,
+  "neutralSite": false,
+  "venue": "GEHA Field at Arrowhead Stadium",
+  "homeTeam": {"id": "12", "name": "Kansas City Chiefs", "shortName": "Chiefs", "abbreviation": "KC", "record": "10-4"},
+  "awayTeam": {"id": "17", "name": "New England Patriots", "shortName": "Patriots", "abbreviation": "NE", "record": "6-8"},
+  "score": {"home": null, "away": null},
+  "market": {
+    "provider": "DraftKings",
+    "details": "KC -10.5",
+    "moneyline": {"home": -620, "away": 455, "draw": null, "openHome": -142, "openAway": 120, "openDraw": null},
+    "spread": {"line": -10.5, "homeOdds": -110, "awayOdds": -109, "openLine": -2.5, "openHomeOdds": -110, "openAwayOdds": -110},
+    "total": {"line": 36.5, "overOdds": -116, "underOdds": -103, "openLine": 45.5, "openOverOdds": -110, "openUnderOdds": -110},
+    "implied": {"home": 0.861, "away": 0.18, "draw": null, "spreadHome": 0.524, "spreadAway": 0.522, "over": 0.537, "under": 0.507},
+    "noVig": {"home": 0.827, "away": 0.173, "draw": null, "spreadHome": 0.5, "spreadAway": 0.5, "over": 0.514, "under": 0.486}
+  },
+  "capturedAt": 1797900000000
+}
+```
+
+`market` is `null` when ESPN has no usable odds for the event. `close` values are the current ESPN market prices at capture time; `open` values are ESPN's open prices. `noVig` normalizes two or three sides; it is `null` for a side when fewer than two prices exist.
+
+Edge response shape:
+
+```json
+{
+  "schema": "sportsdataverse-edge-v1",
+  "mode": "game",
+  "market": "moneyline",
+  "side": "home",
+  "gameId": "espn:1",
+  "league": "nba",
+  "sport": "basketball",
+  "line": null,
+  "gameLabel": "NYK @ BOS",
+  "modelProbability": 0.62,
+  "americanOdds": -150,
+  "impliedProbability": 0.6,
+  "fairProbability": 0.579832,
+  "fairAmericanOdds": -138,
+  "decimalOdds": 1.6667,
+  "edgePct": 4.0168,
+  "expectedValuePct": 3.3333,
+  "kellyFraction": 0.0500,
+  "kellyPct": 5.0,
+  "positiveEdge": true,
+  "positiveEv": true,
+  "noVigUsed": true
+}
+```
+
+`edgePct` is model probability minus the no-vig market probability, in percentage points. `expectedValuePct` is expected profit per 100 units staked. `kellyFraction` is full Kelly, floored at 0.
+
+Direct mode examples:
+
+```bash
+curl -s "https://sportsdataverse-py.georginaluna503.workers.dev/v1/edge?probability=0.55&odds=-110&oppositeOdds=-110"
+curl -s -X POST "https://sportsdataverse-py.georginaluna503.workers.dev/v1/edge" \
+  -H "content-type: application/json" \
+  -d '{"gameId":"espn:401873139","side":"home","market":"moneyline","modelProbability":0.62}'
+```
+
+## Deploy
+
+Requires Cloudflare account, Wrangler, and permission to create a D1 database and deploy Workers.
+
+The deployed Worker uses the account's existing `sportsdata_collector` D1 database with prefixed tables, because the current deploy token cannot create a new D1 database. To use a dedicated database instead, create it and paste its id and name into `wrangler.jsonc`:
+
+```bash
+cd sportsdataverse-py
+npx wrangler d1 create sportsdataverse_py
+# Paste the returned database_id and database_name into wrangler.jsonc.
+# Optional when running the migration yourself; the Worker also creates tables at runtime.
+npx wrangler d1 migrations apply sportsdataverse_py --remote
+printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN
+npx wrangler deploy
+```
+
+`wrangler.jsonc` sets `compatibility_flags: ["python_workers", "disable_python_external_sdk"]`. The second flag lets a direct `npx wrangler deploy` use the runtime-provided `workers` module. If you deploy with `pywrangler` and a `pyproject.toml` instead, remove that flag so the bundled SDK is used.
+
+`COLLECTOR_TOKEN` protects `POST /v1/collect`. Scheduled cron runs do not need the token. `GET /v1/health` reports only `collectorTokenConfigured`, never the value.
+
+To deploy with CI:
+
+```bash
+cd sportsdataverse-py
+CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
+```
+
+## Configuration
+
+`wrangler.jsonc` vars:
+
+- `ESPN_LEAGUES`: comma list of `sport/league` or `sport/league:LABEL`. Default: NBA, WNBA, NCAAB, NFL, NCAAF, NHL, MLB, EPL, UCL.
+- `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 10-minute window.
+- `ESPN_SITE_BASE_URL`: optional comma list of ESPN site API hosts. Empty uses `https://site.api.espn.com` then `https://site.web.api.espn.com`.
+- `MODELING_DATA_LIMIT`: default `limit` for `/v1/modeling-data` (default 500, max 5000).
+- `COLLECTOR_TOKEN`: secret for `POST /v1/collect` (set with `wrangler secret put`).
+
+## Limits and notes
+
+- The ESPN public scoreboard API can return HTTP 403 or an HTML challenge page to some Worker egress addresses; the collector tries the second host and records the error if both fail. Other leagues in the same run still save.
+- Each run makes at most `ESPN_MAX_LEAGUES_PER_RUN` external fetches (default 3, one host per league when it succeeds). Each run does two schema checks, one D1 upsert per successful league, and one run insert; this stays inside Workers Free limits (50 external subrequests and 50 D1 queries per invocation).
+- ESPN's odds payload has two shapes across leagues and pages: nested `moneyline`/`pointSpread`/`total` with `open` and `close`, and the older flat `homeTeamOdds`/`awayTeamOdds`/`spread`/`overUnder`. The parser accepts both. ESPN odds arrays can contain `null` or provider entries without numbers; those are skipped.
+- A Worker snapshot replaces the previous league snapshot. Store history elsewhere if you need time-series snapshots. Collector runs are logged in `sdv_collector_runs`.
+- `sportsdata-sharp-feed` and this Python Worker are separate Workers, but they share the `sportsdata_collector` D1 database. The Python Worker uses only the `sdv_` tables.
+
+## Tests
+
+No dependencies are needed. From the repository root:
+
+```bash
+npm run test:python
+# or
+python3 -m unittest discover -s sportsdataverse-py/tests -t sportsdataverse-py -v
+```
+
+Tests cover odds math, ESPN parsing for both odds shapes, league rotation, host fallback, memory and D1 storage, route status codes, edge lookup for moneyline/spread/total/three-way markets, and the Python Worker entrypoint with a stubbed `workers` module.
