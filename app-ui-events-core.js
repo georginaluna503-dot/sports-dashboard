@@ -203,6 +203,7 @@
       document.getElementById("btnPropsNext").addEventListener("click", () => { state.propsPage++; renderAll(); });
       document.getElementById("filterFuturesMarket").addEventListener("change", () => { renderFuturesTab(); applyDashboardLanguage(state.lang); });
       document.getElementById("filterOddsProvider").addEventListener("change", () => { renderFuturesTab(); applyDashboardLanguage(state.lang); });
+      document.getElementById("filterOddsLeague")?.addEventListener("change", e => { if (state.filters) state.filters.oddsLeague = e.target.value || "ALL"; renderFuturesTab(); applyDashboardLanguage(state.lang); });
       const debouncedBbSearch = debounce(() => renderAll(), 120);
       document.getElementById("searchBetBetter")?.addEventListener("input", e => { state.filters.bbSearch = e.target.value; debouncedBbSearch(); });
       document.getElementById("filterBetBetterType")?.addEventListener("change", e => { state.filters.bbType = e.target.value; renderAll(); });

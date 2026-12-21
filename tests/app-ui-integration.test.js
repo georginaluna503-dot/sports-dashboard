@@ -191,6 +191,18 @@ describe("App UI integration (DOM stub)", () => {
           away: "Cornell", home: "Monmouth", startMs, capturedAt, homeMl: -113, awayMl: -103,
           spread: -1, spreadOdds: -108, awaySpreadOdds: -112, total: 156, started: false,
           latest: { capturedAt, homeMl: -113, awayMl: -103, spread: -1, spreadOdds: -108, awaySpreadOdds: -112, total: 156 }
+        },
+        {
+          eventKey: "pinnacle:99", provider: "Pinnacle", sport: "football", league: "NCAA",
+          away: "Western Michigan", home: "Texas State", startMs, capturedAt, homeMl: -495, awayMl: 417,
+          spread: -13.5, spreadOdds: -109, total: 58.5, started: false,
+          latest: { capturedAt, homeMl: -495, awayMl: 417, spread: -13.5, spreadOdds: -109, total: 58.5 }
+        },
+        {
+          eventKey: "pinnacle:100", provider: "Pinnacle", sport: "soccer", league: "Spain - La Liga",
+          away: "Real Betis", home: "Athletic Bilbao", startMs, capturedAt, homeMl: -104, awayMl: 293,
+          spread: -0.5, spreadOdds: -103, total: 3, started: false,
+          latest: { capturedAt, homeMl: -104, awayMl: 293, spread: -0.5, spreadOdds: -103, total: 3 }
         }
       ]
     };
@@ -207,7 +219,34 @@ describe("App UI integration (DOM stub)", () => {
     assert.equal((oddsHtml.match(/data-game-id="g-sharp-match"/g) || []).length, 1, "matched game Pinnacle row must appear once");
     assert.equal(oddsHtml.includes("LAL @ BOS"), false, "matched feed event must not repeat as a standalone row");
     assert.ok(getEl("filterOddsProvider").innerHTML.includes("Pinnacle"), "Pinnacle must be in the provider filter");
-    assert.match(getEl("espnOddsCountBadge").textContent, /^2 lines$/);
+    assert.match(getEl("espnOddsCountBadge").textContent, /^4 lines$/);
+    const leagueFilterHtml = getEl("filterOddsLeague").innerHTML;
+    assert.ok(leagueFilterHtml.includes("NCAAB"), "NCAAB must be in the odds league filter");
+    assert.ok(leagueFilterHtml.includes("NCAAF"), "NCAAF must be in the odds league filter");
+    assert.ok(leagueFilterHtml.includes(">La Liga<"), "La Liga must be in the odds league filter");
+    const pillsHtml = getEl("leaguePills").innerHTML;
+    assert.ok(pillsHtml.includes("NCAAB") && pillsHtml.includes("NCAAF") && pillsHtml.includes("La Liga"), "top league filters must list all three leagues");
+
+    const oddsLeagueSel = getEl("filterOddsLeague");
+    oddsLeagueSel.value = "NCAAB";
+    sandbox.window.renderAll();
+    let html = getEl("espnOddsTableBody").innerHTML;
+    assert.ok(html.includes("Cornell @ Monmouth"), "NCAAB filter must keep NCAAB sharp rows");
+    assert.equal(html.includes("Western Michigan @ Texas State"), false, "NCAAB filter must hide NCAAF rows");
+    assert.equal(html.includes("Real Betis @ Athletic Bilbao"), false, "NCAAB filter must hide La Liga rows");
+
+    oddsLeagueSel.value = "NCAAF";
+    sandbox.window.renderAll();
+    html = getEl("espnOddsTableBody").innerHTML;
+    assert.ok(html.includes("Western Michigan @ Texas State"), "NCAAF filter must keep NCAAF sharp rows");
+    assert.equal(html.includes("Cornell @ Monmouth"), false, "NCAAF filter must hide NCAAB rows");
+
+    oddsLeagueSel.value = "LA LIGA";
+    sandbox.window.renderAll();
+    html = getEl("espnOddsTableBody").innerHTML;
+    assert.ok(html.includes("Real Betis @ Athletic Bilbao"), "La Liga filter must keep La Liga sharp rows");
+    assert.equal(html.includes("Western Michigan @ Texas State"), false, "La Liga filter must hide NCAAF rows");
+    assert.match(getEl("espnOddsCountBadge").textContent, /^1 lines$/);
   });
 
   it("renders every dashboard tab without throwing", async () => {

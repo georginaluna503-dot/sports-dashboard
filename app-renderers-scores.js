@@ -613,7 +613,22 @@
     provSel.innerHTML = `<option value="ALL">All Providers</option>` + sortedProvs.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
     if (sortedProvs.includes(curProv)) provSel.value = curProv;
 
-    const filteredOddsRows = provSel.value === "ALL" ? oddsRows : oddsRows.filter(r => r.providerName === provSel.value);
+    const leagueSel = document.getElementById("filterOddsLeague");
+    let chosenLeague = "ALL";
+    if (leagueSel) {
+      const rowLeagues = oddsRows.map(r => String(r.league || "").trim().toUpperCase()).filter(Boolean);
+      const knownLeagues = ALL_ESPN_LEAGUES.map(l => String(l.label || "").trim().toUpperCase()).filter(Boolean);
+      const leagueOpts = Array.from(new Set([...rowLeagues, ...knownLeagues])).sort((a, b) => a.localeCompare(b));
+      const curLeague = String(leagueSel.value || state.filters?.oddsLeague || "ALL").toUpperCase();
+      leagueSel.innerHTML = `<option value="ALL">All Leagues</option>` + leagueOpts.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l === "LA LIGA" ? "La Liga" : l)}</option>`).join("");
+      leagueSel.value = (curLeague === "ALL" || leagueOpts.includes(curLeague)) ? curLeague : "ALL";
+      chosenLeague = String(leagueSel.value || "ALL").toUpperCase();
+      if (state.filters) state.filters.oddsLeague = chosenLeague;
+    }
+    const filteredOddsRows = oddsRows.filter(r =>
+      (provSel.value === "ALL" || r.providerName === provSel.value) &&
+      (chosenLeague === "ALL" || String(r.league || "").toUpperCase() === chosenLeague)
+    );
     const oSort = state.tableSort.odds;
     filteredOddsRows.sort((a, b) => {
       const dir = oSort.dir === "asc" ? 1 : -1;

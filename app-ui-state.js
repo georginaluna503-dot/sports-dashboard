@@ -212,7 +212,7 @@
       pregameSnapshots: {},
       marketSteamHistory: {},
       researchAudit: null,
-      filters: { marketSearch: "", playingSoonOnly: false, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
+      filters: { marketSearch: "", oddsLeague: "ALL", playingSoonOnly: false, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
       propsPage: 1,
       propsPageSize: 200,
       showAllMarkets: false,
