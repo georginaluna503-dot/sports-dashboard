@@ -928,7 +928,8 @@
     const cal = ratingStore.calibration.probCal || {};
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const force = Boolean(options.force);
-    if (!force && isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
+    const hasCachedForKey = isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length > 0;
+    if (!force && hasCachedForKey) {
       return { ready: true, pending: false, rows: _matchupsEvalCache.rows };
     }
     const active = (gamesList || []).filter(g => g && !isGameConcluded(g));
@@ -939,7 +940,9 @@
       return { ready: true, pending: false, rows: evaluateAllMatchups(gamesList, { force }) };
     }
     if (typeof options.onDone === "function") _matchupsEvalOnDone = options.onDone;
-    const stale = _matchupsEvalCache.rows && _matchupsEvalCache.rows.length ? _matchupsEvalCache.rows : [];
+    // Never return rows from a different cache key. Stale rows caused tab and
+    // sync counts to disagree (24/20 vs 62/44) until the next full evaluation.
+    const stale = hasCachedForKey ? _matchupsEvalCache.rows : [];
     if (_matchupsEvalJob && _matchupsEvalJob.key === cacheKey) {
       return { ready: false, pending: true, rows: stale };
     }

@@ -11,8 +11,11 @@ Row-usage reductions:
 
 import json
 
-_MEMORY = {"snapshots": {}, "runs": []}
+_MEMORY = {"snapshots": {}, "runs": [], "ticks": []}
 _RUN_LIMIT = 50
+_TICK_BATCH_LIMIT = 500
+_TICK_LIMIT = 5000
+_TICK_RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 _SCHEMA_READY = set()
 
 SCHEMA_STATEMENTS = (
@@ -25,12 +28,18 @@ SCHEMA_STATEMENTS = (
     "finished_at INTEGER NOT NULL, leagues_ok INTEGER NOT NULL DEFAULT 0, "
     "leagues_failed INTEGER NOT NULL DEFAULT 0, game_count INTEGER NOT NULL DEFAULT 0, "
     "errors TEXT NOT NULL DEFAULT '[]', ok INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS sdv_odds_tick_batches ("
+    "captured_at INTEGER PRIMARY KEY, tick_count INTEGER NOT NULL DEFAULT 0, "
+    "payload_json TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_sdv_tick_batches_captured "
+    "ON sdv_odds_tick_batches(captured_at)",
 )
 
 
 def reset_memory():
     _MEMORY["snapshots"] = {}
     _MEMORY["runs"] = []
+    _MEMORY["ticks"] = []
 
 
 def reset_schema_cache():
@@ -114,6 +123,16 @@ def memory_save(snapshots, run):
     if run is not None:
         _MEMORY["runs"].insert(0, run)
         del _MEMORY["runs"][_RUN_LIMIT:]
+
+
+def memory_append_ticks(ticks, captured_at=None):
+    ticks = [tick for tick in (ticks or []) if isinstance(tick, dict)]
+    if not ticks:
+        return
+    stamp = int(captured_at if captured_at is not None else ticks[0].get("capturedAt") or 0)
+    _MEMORY["ticks"] = [batch for batch in _MEMORY["ticks"] if int(batch.get("capturedAt") or 0) != stamp]
+    _MEMORY["ticks"].insert(0, {"capturedAt": stamp, "ticks": ticks})
+    del _MEMORY["ticks"][_TICK_BATCH_LIMIT:]
 
 
 def _snapshot_row(snapshot):
@@ -398,6 +417,145 @@ def _count_rows(result):
         return 0
 
 
+def _tick_batches(ticks, captured_at=None):
+    groups = {}
+    fallback_stamp = int(captured_at) if captured_at is not None else 0
+    for tick in ticks or []:
+        if not isinstance(tick, dict):
+            continue
+        stamp = int(tick.get("capturedAt") or fallback_stamp)
+        groups.setdefault(stamp, []).append(tick)
+    return [
+        {"capturedAt": stamp, "ticks": items}
+        for stamp, items in groups.items()
+    ]
+
+
+def _tick_statements(db, batch):
+    stamp = int(batch["capturedAt"])
+    payload = json.dumps(batch.get("ticks") or [], separators=(",", ":"))
+    cutoff = stamp - _TICK_RETENTION_MS if stamp > 0 else 0
+    statements = []
+    if cutoff > 0:
+        statements.append(
+            _bind_statement(
+                db,
+                "DELETE FROM sdv_odds_tick_batches WHERE captured_at < ?",
+                (cutoff,),
+            )
+        )
+    statements.append(
+        _bind_statement(
+            db,
+            "INSERT OR REPLACE INTO sdv_odds_tick_batches "
+            "(captured_at, tick_count, payload_json) VALUES (?, ?, ?)",
+            (stamp, len(batch.get("ticks") or []), payload),
+        )
+    )
+    return statements
+
+
+async def _write_tick_batches_db(db, batches):
+    await ensure_schema(db)
+    statements = []
+    for batch in batches:
+        statements.extend(_tick_statements(db, batch))
+    if not statements:
+        return
+    batch_fn = getattr(db, "batch", None)
+    if callable(batch_fn):
+        await batch_fn(statements)
+        return
+    for statement in statements:
+        await statement.run()
+
+
+async def save_odds_ticks(env, ticks, captured_at=None):
+    """Append changed ticks; one D1/SQLite row holds one run's changed ticks."""
+    batches = _tick_batches(ticks, captured_at=captured_at)
+    if not batches:
+        return storage_kind(env)
+    db = get_db(env)
+    if db is None:
+        for batch in batches:
+            memory_append_ticks(batch["ticks"], batch["capturedAt"])
+        return "memory"
+    try:
+        await _write_tick_batches_db(db, batches)
+        return "d1"
+    except Exception as primary_error:
+        fallback_db = get_fallback_db(env)
+        if fallback_db is None:
+            raise
+        try:
+            await _write_tick_batches_db(fallback_db, batches)
+            return "d1-fallback"
+        except Exception:
+            raise primary_error
+
+
+def _flatten_tick_batches(rows):
+    ticks = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        payload = row.get("payload_json")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = []
+        if isinstance(payload, list):
+            ticks.extend(item for item in payload if isinstance(item, dict))
+    return ticks
+
+
+def _filter_ticks(ticks, game_id=None, league=None, limit=_TICK_LIMIT):
+    game_filter = str(game_id or "").strip()
+    league_filter = str(league or "").strip().lower()
+    matched = []
+    for tick in ticks:
+        if game_filter and str(tick.get("gameId") or "") != game_filter:
+            continue
+        if league_filter and str(tick.get("league") or "").lower() != league_filter:
+            continue
+        matched.append(tick)
+    matched.sort(key=lambda item: int(item.get("capturedAt") or 0))
+    try:
+        cap = max(1, min(_TICK_LIMIT, int(limit)))
+    except (TypeError, ValueError):
+        cap = _TICK_LIMIT
+    return matched[-cap:]
+
+
+async def _load_tick_batches_from_db(db):
+    await ensure_schema(db)
+    statement = db.prepare(
+        "SELECT captured_at, tick_count, payload_json FROM sdv_odds_tick_batches "
+        "ORDER BY captured_at DESC LIMIT ?"
+    )
+    binder = getattr(statement, "bind", None)
+    if callable(binder):
+        statement = binder(_TICK_BATCH_LIMIT)
+    result = await statement.run() if not callable(getattr(statement, "all", None)) else await statement.all()
+    return rows_from_result(result)
+
+
+async def load_ticks(env, game_id=None, league=None, limit=_TICK_LIMIT):
+    db = get_db(env)
+    if db is None:
+        flat = [tick for batch in _MEMORY["ticks"] for tick in batch.get("ticks") or []]
+        return _filter_ticks(flat, game_id=game_id, league=league, limit=limit)
+    try:
+        rows = await _load_tick_batches_from_db(db)
+    except Exception:
+        fallback_db = get_fallback_db(env)
+        if fallback_db is None:
+            raise
+        rows = await _load_tick_batches_from_db(fallback_db)
+    return _filter_ticks(_flatten_tick_batches([to_plain(row) for row in rows]), game_id=game_id, league=league, limit=limit)
+
+
 async def _clear_db(db):
     await ensure_schema(db)
     snapshots = _count_rows(
@@ -408,6 +566,7 @@ async def _clear_db(db):
     )
     await db.prepare("DELETE FROM sdv_model_snapshots").run()
     await db.prepare("DELETE FROM sdv_collector_runs").run()
+    await db.prepare("DELETE FROM sdv_odds_tick_batches").run()
     return {"snapshots": snapshots, "runs": runs}
 
 

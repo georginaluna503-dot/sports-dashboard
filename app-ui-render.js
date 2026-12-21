@@ -280,7 +280,6 @@
     else if (state.activeTab === "intel") window.AppRenderersIntel?.renderIntelPanel?.();
     updateCacheUi();
     window.ComplianceCredits?.renderFooterBanner(document.getElementById("dashboardComplianceFooter"));
-    try { window.AppUiSimple?.render?.(); } catch (_) {}
     applyDashboardLanguage(state.lang);
   }
 

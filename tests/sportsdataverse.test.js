@@ -59,6 +59,10 @@ test("SportsDataverse URL builders normalize base URLs and reject bad ones", () 
   assert.equal(SD.buildModelingDataUrl("https://dv.example/", { league: "nba", limit: 99999 }), "https://dv.example/v1/modeling-data?league=nba&limit=5000");
   assert.equal(SD.buildModelingDataUrl("https://dv.example/v1/health", { limit: 10 }), "https://dv.example/v1/modeling-data?limit=10");
   assert.equal(SD.buildModelingDataUrl("", { limit: 10 }), "");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example"), "https://dv.example/snapshot.json");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/health"), "https://dv.example/snapshot.json");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/snapshot.json"), "https://dv.example/snapshot.json");
+  assert.equal(SD.buildSnapshotUrl(""), "");
   assert.equal(SD.buildClearUrl("https://dv.example/v1/"), "https://dv.example/v1/clear");
   assert.equal(SD.buildClearUrl("https://dv.example/v1/clear"), "https://dv.example/v1/clear");
   assert.equal(SD.buildClearUrl(""), "");
@@ -66,21 +70,36 @@ test("SportsDataverse URL builders normalize base URLs and reject bad ones", () 
   assert.throws(() => SD.buildClearUrl("not a url"), /http/);
 });
 
-test("fetchModelingData returns JSON and rejects bad responses", async () => {
+test("fetchModelingData prefers snapshot.json and falls back to legacy modeling-data", async () => {
   let seen = null;
   const payload = await SD.fetchModelingData({
     url: "https://dv.example",
     limit: 25,
     fetchImpl: async (url, init) => {
       seen = { url, init };
-      return { ok: true, status: 200, json: async () => ({ count: 1, games: [dbRow()] }) };
+      return { ok: true, status: 200, json: async () => ({ schema: "sportsdataverse-snapshot-v1", count: 1, snapshots: [{}], games: [dbRow()] }) };
     }
   });
-  assert.equal(seen.url, "https://dv.example/v1/modeling-data?limit=25");
+  assert.equal(seen.url, "https://dv.example/snapshot.json");
   assert.equal(seen.init.method, "GET");
   assert.equal(seen.init.cache, "no-store");
   assert.equal(payload.games.length, 1);
+  assert.equal(payload.snapshotUsed, true);
   assert.ok(payload.fetchedAt > 0);
+
+  const legacySeen = [];
+  const legacy = await SD.fetchModelingData({
+    url: "https://dv.example",
+    limit: 25,
+    fetchImpl: async (url) => {
+      legacySeen.push(url);
+      if (url.endsWith("/snapshot.json")) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ count: 1, games: [dbRow()] }) };
+    }
+  });
+  assert.deepEqual(legacySeen, ["https://dv.example/snapshot.json", "https://dv.example/v1/modeling-data?limit=25"]);
+  assert.equal(legacy.snapshotUsed, false);
+
   await assert.rejects(() => SD.fetchModelingData({ url: "https://dv.example", fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }), /HTTP 503/);
   await assert.rejects(() => SD.fetchModelingData({ url: "https://dv.example", fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ nope: true }) }) }), /invalid payload/);
   await assert.rejects(() => SD.fetchModelingData({ url: "https://dv.example", fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new Error("bad"); } }) }), /non-JSON/);
@@ -100,11 +119,13 @@ test("fetchModelingData retries the fallback Worker or Fly URL after a primary f
     }
   });
   assert.deepEqual(seen, [
+    "https://primary.example/snapshot.json",
     "https://primary.example/v1/modeling-data?limit=25",
-    "https://fallback.example/v1/modeling-data?limit=25"
+    "https://fallback.example/snapshot.json"
   ]);
   assert.equal(payload.fallbackUsed, true);
-  assert.equal(payload.sourceUrl, "https://fallback.example/v1/modeling-data?limit=25");
+  assert.equal(payload.sourceUrl, "https://fallback.example/snapshot.json");
+  assert.equal(payload.snapshotUsed, true);
   assert.equal(payload.games.length, 1);
 
   const direct = await SD.fetchModelingData({
@@ -176,6 +197,16 @@ test("applyDataverseBenchmarkToGames matches games, fills missing odds, and comp
   assert.equal(spreadOnly.allOdds[0].providerId, "sportsdataverse");
   assert.equal(spreadOnly.homeMl, -180);
   assert.equal(SD.applyDataverseBenchmarkToGames([dashboardGame({ id: "g-2", startTimestamp: Date.UTC(2026, 11, 25) })], { games: [dbRow()] }).matched, 0);
+
+  const tickRow = dbRow({ ticks: [[1700000000000, -150, 130, null, -3.5, -110, -110, 220.5, -110, -110]] });
+  const tickGame = dashboardGame();
+  const tickStats = SD.applyDataverseBenchmarkToGames([tickGame], { games: [tickRow] });
+  assert.equal(tickStats.tickCount, 1);
+  assert.equal(tickGame.dataverseBenchmark.lineTicks.length, 1);
+  assert.equal(tickGame.dataverseBenchmark.lineTicks[0].capturedAt, 1700000000000);
+  assert.equal(tickGame.dataverseBenchmark.lineTicks[0].homeMl, -150);
+  assert.equal(tickGame.dataverseBenchmark.lineTicks[0].spread, -3.5);
+  assert.equal(tickGame.dataverseBenchmark.lineTicks[0].total, 220.5);
 
   const picks = [{ id: "g-1", mlRecSide: "HOME", mlHomeProb: 0.62, mlAwayProb: 0.38 }];
   assert.equal(SD.buildRetailClvRows(games, picks).length, 0, "pregame rows are not frozen closes");
@@ -286,11 +317,13 @@ test("odds sync uses the fallback Worker or Fly URL when the primary fails", asy
     }
   });
   await w.tools.enrichGamesOddsOnly([dashboardGame()]);
-  assert.equal(seen.length, 2);
-  assert.ok(seen[0].startsWith("https://primary.example/v1/modeling-data"));
-  assert.ok(seen[1].startsWith("https://fallback.example/v1/modeling-data"));
+  assert.equal(seen.length, 3);
+  assert.equal(seen[0], "https://primary.example/snapshot.json");
+  assert.equal(seen[1], "https://primary.example/v1/modeling-data?limit=5000");
+  assert.equal(seen[2], "https://fallback.example/snapshot.json");
   assert.equal(w.entries.sportsdataverse.status, "ok");
   assert.match(w.entries.sportsdataverse.detail, /fallback Worker/);
+  assert.match(w.entries.sportsdataverse.detail, /snapshot/);
 });
 
 test("Sportsdataverse merge is a no-op when disabled, unconfigured, or failing", async () => {
@@ -331,9 +364,10 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   const state = sandbox.window.__QUANT_STATE__;
   await waitFor(() => state.isRefreshing === false, 2000);
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py-fallback.fly.dev");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(state.dataSettings.sportsdataverseToken, "");
-  assert.match(state.providerSync.sportsdataverse.detail, /Not configured/);
+  assert.match(state.providerSync.sportsdataverse.detail, /snapshot first|No games to match/);
 
   getEl("dsEnableSportsdataverse").checked = false;
   getEl("dsSportsdataverseUrl").value = "  https://dv.example  ";
@@ -359,16 +393,17 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
 
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "");
-  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py-fallback.fly.dev");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
-  assert.equal(getEl("dsSportsdataverseUrl").value, "");
-  assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "");
+  assert.equal(getEl("dsSportsdataverseUrl").value, "https://sportsdataverse-py-fallback.fly.dev");
+  assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(getEl("dsSportsdataverseToken").value, "dv-token");
   assert.equal(getEl("dsSportsdataverseToken").type, "password");
   assert.equal(getEl("dsSettingsFeedback").textContent, "Data settings reset to defaults.");
 
   getEl("dsSportsdataverseUrl").value = "";
+  state.dataSettings.sportsdataverseUrl = "";
   dispatch(getEl("btnClearSportsdataverseDb"), "click");
   assert.match(getEl("dsSettingsFeedback").textContent, /Set the Sportsdataverse Worker URL/);
   assert.equal(fetchCalls.filter(c => c.url.endsWith("/v1/clear")).length, 0);

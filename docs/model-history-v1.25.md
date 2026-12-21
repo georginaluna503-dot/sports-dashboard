@@ -58,15 +58,11 @@
 
 ## Retail usability, evidence, and security upgrades (v1.25.0)
 
-- Simple view (`app-ui-simple.js`) is the default for new users; the choice is saved in
-  browser storage under `sa_view_mode`. It shows core fields only (pick, line, odds, book,
-  model probability, edge, quote age, source, method and sport), hides advanced tabs and
-  dense tables, and blocks `+ Log` when a quote is WEAK, stale, missing model data, or has no
-  positive stake. A Help dialog explains terms in plain words, and a status line shows the
-  last good refresh, offline state, active refresh, and feed issues. Golf opens only in Pro
-  view. Full and odds-only refreshes fetch only the selected sport/league and keep cached
-  games from other leagues. Pro view keeps every existing table, chart, backtest and data
-  setting.
+- The dense dashboard is the only view, so every table, chart, backtest and data setting is
+  visible by default. A Help dialog explains terms in plain words and closes with Escape or
+  the Close button. Full and odds-only refreshes fetch only the selected sport/league and
+  keep cached games from other leagues. Ledger entries and `+ Log` buttons are blocked when a
+  quote is WEAK, stale, missing model data, or has no positive stake.
 - Multi-book display (`market-display.js`) adds best executable moneyline with book name,
   no-vig fair odds, price ranges, dispersion, book count and consensus labels. Prop rows show
   cross-book best lines, fair odds, ranges and source labels. Labels describe observed public
@@ -103,8 +99,8 @@
 - CI and tests: `.github/workflows/ci.yml` uses `npm ci` and runs `npm run typecheck`.
   `npm run test:vitest` now runs the Node test suite. Saved offline feed fixtures under
   `tests/fixtures/feeds/` guard ESPN scoreboard, ESPN Core odds, SBR lines and ESPN propBets
-  shapes. Playwright covers Simple view, Help, plain status, multi-book fields, encrypted
-  backup export/restore and the existing dense Pro workflows.
+  shapes. Playwright covers Help, multi-book fields, encrypted
+  backup export/restore and the dense dashboard workflows.
 - Remaining limits: no proven model edge yet, public feeds can be delayed or incomplete,
   ESPN CLV uses closing-price snapshots and sharp CLV depends on the optional Pinnacle Worker
   feed being reachable and fresh, multi-book labels are observed consensus, and the risk gate

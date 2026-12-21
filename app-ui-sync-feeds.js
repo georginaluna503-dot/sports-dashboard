@@ -94,7 +94,24 @@
         ]);
         const at = Date.now();
         if (sRes && sRes.ok) { rows.push(...(Array.isArray(sRes.data) ? sRes.data : [])); succeededStandings.push({ cfg, key, at }); }
-        if (lRes && lRes.ok) { const list = Array.isArray(lRes.data) ? lRes.data : []; succeededStats.push({ key, at, entry: { updatedAt: at, categories: list.slice(0, 8) } }); }
+        if (lRes && lRes.ok) {
+          const list = Array.isArray(lRes.data) ? lRes.data : [];
+          const categories = list.slice(0, 8).map(cat => {
+            const slim = { name: cat?.name || cat?.displayName || "" };
+            if (Array.isArray(cat?.leaders)) {
+              slim.leaders = cat.leaders.slice(0, 8).map(ld => {
+                const row = { value: ld?.value };
+                const team = ld?.team?.abbreviation || ld?.team?.displayName || ld?.team?.shortDisplayName || "";
+                const athlete = ld?.athlete?.displayName || ld?.athlete?.shortDisplayName || "";
+                if (team) row.team = team;
+                if (athlete) row.athlete = athlete;
+                return row;
+              });
+            }
+            return slim;
+          });
+          succeededStats.push({ key, at, entry: { updatedAt: at, categories } });
+        }
         if (injJson) { try { totalLeagueInj += parseEspnLeagueInjuriesJson(injJson, cfg.sportCat); succeededInjuries.push({ key, at }); } catch (_) {} }
       });
       if (succeededStandings.length) {
@@ -220,17 +237,11 @@
       }
       const historyTasks = site && enrichGames.length ? buildHistoryTasks(enrichGames, cache, cachedHistory, now, ttlMs, site) : { fg: [], bg: [] };
       const newsPlan = planUnit(true, cachedNews.length > 0, cache.news, now, ttlMs);
-      // Parse box scores from most-recent completed ESPN games with a per-league quota
-      const completedSorted = scoresStore.getScores()
+      // Parse box scores from the 24 most-recent completed ESPN games
+      const completedToFetch = scoresStore.getScores()
         .filter(x => x.completed && /ESPN/i.test(String(x.source || "")))
-        .sort((a, b) => (b.startTimestamp || 0) - (a.startTimestamp || 0));
-      const compPerLeague = new Map(), completedToFetch = [];
-      for (const g of completedSorted) {
-        const lgKey = `${g.sport}:${g.espnLeague || g.league}`;
-        const cnt = compPerLeague.get(lgKey) || 0;
-        if (cnt < 3) { completedToFetch.push(g); compPerLeague.set(lgKey, cnt + 1); }
-        if (completedToFetch.length >= 60) break;
-      }
+        .sort((a, b) => (b.startTimestamp || 0) - (a.startTimestamp || 0))
+        .slice(0, 24);
       // Run independent pipeline stages concurrently
       const liveProviders = [], liveFutures = [];
       await Promise.allSettled([

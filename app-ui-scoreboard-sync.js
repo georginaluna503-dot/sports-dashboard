@@ -31,7 +31,6 @@
       parseEspnScoreboard,
       providersStore,
       recordClientOddsSnapshots,
-      renderAll,
       renderProviderSyncBadge,
       seedRatingsFromGames,
       scoresStore,
@@ -176,7 +175,6 @@
           seedRatingsFromGames(scoresStore.getScores());
           recordClientOddsSnapshots(scoresStore.getScores());
           renderProviderSyncBadge();
-          renderAll();
           setSyncStatus("syncing", `Loaded ${scoresStore.getScores().length} today's games — syncing upcoming...`);
         }
         await mapWithConcurrency(otherDateTasks, dsConc, runScoreboardTask);

@@ -531,7 +531,7 @@
           const parsed = parseBetBetterProps(extractBetBetterArray(propRes), { ...cfg, updatedUtc: propRes.updatedUtc || null });
           if (parsed.length) { bbProps.push(...parsed); gotPropsForLeague = true; }
         }
-        if (!gotPropsForLeague || !gotBestForLeague) {
+        if (!bestRes || !propRes || !gotBestForLeague || !gotPropsForLeague) {
           const picksRes = await fetchJsonWithTimeout(`${bbBase}/${cfg.path}/picks?format=json&v=3.6`, bbTimeout).catch(() => null);
           if (picksRes) {
             okHits++;
@@ -1367,6 +1367,83 @@
     return out;
   }
 
+  function compactLeagueStatsForCache(src) {
+    const out = {};
+    for (const [key, val] of Object.entries(src && typeof src === "object" ? src : {})) {
+      if (!val || typeof val !== "object") continue;
+      const categories = (Array.isArray(val.categories) ? val.categories : []).slice(0, 8).map(cat => {
+        const slim = { name: cat?.name || cat?.displayName || "" };
+        if (Array.isArray(cat?.leaders)) {
+          slim.leaders = cat.leaders.slice(0, 8).map(ld => {
+            const row = { value: ld?.value };
+            const team = ld?.team?.abbreviation || ld?.team?.displayName || ld?.team?.shortDisplayName || (typeof ld?.team === "string" ? ld.team : "");
+            const athlete = ld?.athlete?.displayName || ld?.athlete?.shortDisplayName || (typeof ld?.athlete === "string" ? ld.athlete : "");
+            if (team) row.team = team;
+            if (athlete) row.athlete = athlete;
+            return row;
+          });
+        }
+        return slim;
+      });
+      out[key] = { updatedAt: val.updatedAt, categories };
+    }
+    return out;
+  }
+
+  function compactPlayerStatsForCache(entries, limit = 600) {
+    const out = [];
+    for (const kv of entries || []) {
+      if (!Array.isArray(kv) || !kv[0] || !kv[1]) continue;
+      const src = kv[1];
+      const stats = {};
+      for (const [statKey, stat] of Object.entries(src.stats || {})) {
+        if (!stat || typeof stat !== "object") continue;
+        const slim = {};
+        for (const field of ["avg", "sd", "count", "curSeasonAvg", "lastSeasonAvg", "rSpecific", "source"]) {
+          if (stat[field] !== undefined) slim[field] = stat[field];
+        }
+        if (Array.isArray(stat.recentVals)) slim.recentVals = stat.recentVals.slice(-12);
+        if (Object.keys(slim).length) stats[statKey] = slim;
+      }
+      out.push([kv[0], {
+        player: src.player, team: src.team, sport: src.sport, league: src.league,
+        espnAthleteId: src.espnAthleteId, espnResolved: Boolean(src.espnResolved),
+        gamesPlayed: src.gamesPlayed, stats, lastSeen: src.lastSeen
+      }]);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  function compactPropsForCache(list, limit = 3000) {
+    const rows = (Array.isArray(list) ? list : []).filter(p => p && typeof p === "object").slice();
+    rows.sort((a, b) => {
+      const ta = Number(a.startTimestamp) || Number.MAX_SAFE_INTEGER;
+      const tb = Number(b.startTimestamp) || Number.MAX_SAFE_INTEGER;
+      if (ta !== tb) return ta - tb;
+      return (Number(b.evPct) || -999) - (Number(a.evPct) || -999);
+    });
+    return rows.slice(0, limit).map(p => {
+      const copy = { ...p };
+      delete copy.equation;
+      return copy;
+    });
+  }
+
+  function compactSnapshotsForCache(src, maxEntries = 60) {
+    const entries = Object.entries(src && typeof src === "object" ? src : {})
+      .filter(([, v]) => v && typeof v === "object")
+      .sort((a, b) => Number(b[1].capturedAt || b[1].closeTs || b[1].updatedAt || 0) - Number(a[1].capturedAt || a[1].closeTs || a[1].updatedAt || 0))
+      .slice(0, maxEntries);
+    const out = {};
+    for (const [id, v] of entries) {
+      const copy = { ...v };
+      if (Array.isArray(v.history)) copy.history = v.history.slice(-20);
+      out[id] = copy;
+    }
+    return out;
+  }
+
   function saveDataCache() {
     let durableLedgerSaved = false;
     // Persist non-secret settings now and queue encrypted token writes. Tokens
@@ -1389,11 +1466,15 @@
       if (state.betBetterProps.length) {
         state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter" && p.source !== "BetBetter"), ...state.betBetterProps]);
       }
+      const compactProps = compactPropsForCache(state.props, 3000);
+      const compactBbProps = compactPropsForCache(state.betBetterProps, 500);
+      const compactPlayers = compactPlayerStatsForCache(ratingStore.playerStats.entries(), 600);
+      const compactLeagueStats = compactLeagueStatsForCache(state.leagueStats);
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
         propsEvalVersion: state.propsEvalVersion || "props-eval-v2",
-        scores: state.scores.slice(-1500), props: state.props.slice(0, 15000),
-        betBetterProps: state.betBetterProps.slice(0, 5000),
+        scores: state.scores.slice(-1500), props: compactProps,
+        betBetterProps: compactBbProps,
         betLedger: (state.betLedger || []).slice(),
         providers: (state.providers || []).slice(), futures: (state.futures || []).slice(),
         golfTournaments: (state.golfTournaments || []).slice(0, 12),
@@ -1402,12 +1483,12 @@
         slowFeedCache: state.slowFeedCache || {},
         betBetterRankings: (state.betBetterRankings || []).slice(0, 500),
         betBetterPredictions: (state.betBetterPredictions || []).slice(0, 500),
-        playerStats: Array.from(ratingStore.playerStats.entries()).slice(0, 2500),
-        injuries: Array.from(ratingStore.injuries.entries()).slice(0, 1500),
-        lineups: Array.from(ratingStore.lineups.entries()).slice(0, 1500),
-        teamEfficiency: Array.from((ratingStore.teamEfficiency || new Map()).entries()).slice(0, 600),
+        playerStats: compactPlayers,
+        injuries: Array.from(ratingStore.injuries.entries()).slice(0, 1000),
+        lineups: Array.from(ratingStore.lineups.entries()).slice(0, 1000),
+        teamEfficiency: Array.from((ratingStore.teamEfficiency || new Map()).entries()).slice(0, 400),
         teamHistory: state.teamHistory || {},
-        leagueStats: state.leagueStats || {},
+        leagueStats: compactLeagueStats,
         calibration: {
           probCal: ratingStore.calibration?.probCal || null,
           bySport: ratingStore.calibration?.bySport || {},
@@ -1431,12 +1512,13 @@
       };
       const lsPayload = {
         ...idbPayload,
-        scores: state.scores.slice(-250),
-        props: state.props.slice(0, 140),
-        betBetterProps: state.betBetterProps.slice(0, 80),
+        scores: state.scores.slice(-200),
+        props: compactProps.slice(0, 140),
+        betBetterProps: compactBbProps.slice(0, 80),
         betLedger: (state.betLedger || []).slice(-200),
-        playerStats: idbPayload.playerStats.slice(0, 400),
+        playerStats: compactPlayers.slice(0, 120),
         leagueStats: {},
+        pregameSnapshots: compactSnapshotsForCache(idbPayload.pregameSnapshots, 60),
         marketSteamHistory: steamHistoryForCache(100, 10)
       };
       _pendingIdbPayload = idbPayload;
@@ -1588,7 +1670,7 @@
       const raw = localStorage.getItem(getCacheKey()) || "", bytes = Math.max(raw.length, state.lastIdbBytes || 0), kb = (bytes / 1024).toFixed(1);
       const ageMin = state.lastUpdated ? Math.max(0, Math.round((Date.now() - state.lastUpdated) / 60000)) : 0;
       document.getElementById("cacheStatusText").textContent = `IndexedDB: ${kb} KB · ${ageMin}m ago`;
-      document.getElementById("cacheSizeBadge").textContent = `${kb} KB`;
+      document.getElementById("cacheSizeBadge").textContent = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${kb} KB`;
       const termSum = document.getElementById("termCacheSummary");
       const termCnt = document.getElementById("termCacheCounts");
       if (termSum) termSum.textContent = `IndexedDB: ${kb} KB`;

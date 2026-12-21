@@ -43,31 +43,35 @@
       onDataverseClvSample,
       evaluateAllMatchups
     } = ctx;
-
+    const MAX_ENRICH_GAMES = 48;
     function selectGamesForOddsEnrichment(scoresList) {
       const nowMs = Date.now();
+      const liveRank = (g) => isGameLive(g) ? 0 : 1;
       const activeUpcoming = (Array.isArray(scoresList) ? scoresList : [])
         .filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || "")))
-        .sort((a, b) => {
-          const la = isGameLive(a) ? 0 : 1, lb = isGameLive(b) ? 0 : 1;
-          if (la !== lb) return la - lb;
-          const ta = a.startTimestamp || Number.MAX_SAFE_INTEGER;
-          const tb = b.startTimestamp || Number.MAX_SAFE_INTEGER;
-          return ta - tb;
-        });
-      const perLeagueCount = new Map();
-      const selected = [];
+        .sort((a, b) => (liveRank(a) - liveRank(b)) || ((a.startTimestamp || Number.MAX_SAFE_INTEGER) - (b.startTimestamp || Number.MAX_SAFE_INTEGER)));
+      const perLeagueCount = new Map(), buckets = new Map();
       for (const g of activeUpcoming) {
         const lgKey = `${g.sport}:${g.espnLeague || g.league}`;
         const isWithin24h = isGameLive(g) || (g.startTimestamp && (g.startTimestamp - nowMs) <= 24 * 3600 * 1000);
         const baseMax = /^(basketball|football|hockey|baseball)$/.test(g.sport) ? 24 : (g.sport === "soccer" ? 18 : 10);
         const maxPerLeague = isWithin24h ? Math.max(baseMax, 30) : (g.sport === "soccer" ? 18 : Math.min(baseMax, 10));
         const cnt = perLeagueCount.get(lgKey) || 0;
-        if (cnt < maxPerLeague) { selected.push(g); perLeagueCount.set(lgKey, cnt + 1); }
+        if (cnt >= maxPerLeague) continue;
+        if (!buckets.has(lgKey)) buckets.set(lgKey, []);
+        buckets.get(lgKey).push(g);
+        perLeagueCount.set(lgKey, cnt + 1);
+      }
+      const selected = [];
+      while (selected.length < MAX_ENRICH_GAMES) {
+        let added = false;
+        for (const list of buckets.values()) {
+          if (list.length && selected.length < MAX_ENRICH_GAMES) { selected.push(list.shift()); added = true; }
+        }
+        if (!added) break;
       }
       return selected;
     }
-
     function applyPrimaryBookOdds(g, bookOdds) {
       if (!bookOdds.length) return false;
       g.allOdds = bookOdds;

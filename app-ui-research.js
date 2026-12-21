@@ -132,9 +132,6 @@
         <details class="text-[11px] text-slate-300"><summary class="cursor-pointer text-sky-300">Separate backtests (model-only vs market-informed)</summary><div class="mt-1.5">${renderSeparate(sep, r.leagueWeightFit)}</div></details>
         <details class="text-[11px] text-slate-300"><summary class="cursor-pointer text-emerald-300">Soccer three-way Dixon-Coles RPS</summary><div class="mt-1.5">${renderSoccer(sb)}</div></details>
       </div>`;
-    try {
-      if (typeof window !== "undefined" && window.AppUiSimple && typeof window.AppUiSimple.render === "function") window.AppUiSimple.render();
-    } catch (_) {}
   }
 
   function getReport() {

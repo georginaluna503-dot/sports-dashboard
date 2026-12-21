@@ -72,6 +72,8 @@ async def handle_request(method, path, query, headers, body, env):
     )
     response_headers = {"content-type": "application/json; charset=utf-8"}
     response_headers.update(service.cors_headers())
+    if str(path or "").rstrip("/") in ("/snapshot.json", "/v1/snapshot.json"):
+        response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
     if payload is None:
         return status, b"", response_headers
     return status, json.dumps(payload, separators=(",", ":")).encode("utf-8"), response_headers

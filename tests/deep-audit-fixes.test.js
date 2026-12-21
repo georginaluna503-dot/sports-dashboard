@@ -19,7 +19,6 @@ describe("Deep audit fixes", () => {
     const app = await ready();
     const { sandbox, getEl } = app;
     const state = sandbox.__QUANT_STATE__;
-    state.viewMode = "pro";
     state.betLedger = [];
     state.props = [propFixture({ id: "prop-1", gameId: "g-1", overOdds: -110, underOdds: null, sourceQuoteAt: now() - 20000 })];
     getEl("propModal").classList.add("hidden");
@@ -50,7 +49,6 @@ describe("Deep audit fixes", () => {
     const { sandbox, getEl } = app;
     const state = sandbox.__QUANT_STATE__;
     const QE = sandbox.QuantEngine;
-    state.viewMode = "pro";
     state.betLedger = [];
     const quoteTs = now() - 20000;
     state.props = [propFixture({
@@ -84,11 +82,10 @@ describe("Deep audit fixes", () => {
     assert.equal(graded.actualValue, 30);
   });
 
-  it("clears simple-view prop cards when filters leave zero rows", async () => {
+  it("clears the dense prop table when filters leave zero rows", async () => {
     const app = await ready();
     const { sandbox, getEl } = app;
     const state = sandbox.__QUANT_STATE__;
-    state.viewMode = "simple";
     state.activeTab = "props";
     state.sportCat = "all";
     state.leagueFilter = "ALL";
@@ -98,13 +95,13 @@ describe("Deep audit fixes", () => {
     state.filters.propSearch = "";
     state.props = [propFixture({ id: "p-visible" })];
     sandbox.renderAll();
-    assert.match(getEl("simplePicksPanel").innerHTML, /Jayson Tatum/);
+    assert.match(getEl("propsTableBody").innerHTML, /Jayson Tatum/);
 
     state.filters.propSearch = "no-such-player-xyz";
     sandbox.renderAll();
     assert.deepEqual(state._lastFilteredProps, [], "empty filter result must replace the old filtered list");
-    assert.doesNotMatch(getEl("simplePicksPanel").innerHTML, /Jayson Tatum/);
-    assert.match(getEl("simplePicksPanel").innerHTML, /No player props match this view yet/);
+    assert.doesNotMatch(getEl("propsTableBody").innerHTML, /Jayson Tatum/);
+    assert.match(getEl("propsTableBody").innerHTML, /No player props match the current filters/);
   });
 
   it("keeps concluded imported/archive games across a scoreboard refresh", async () => {
@@ -154,7 +151,6 @@ describe("Deep audit fixes", () => {
     const app = await ready();
     const { sandbox, getEl } = app;
     const state = sandbox.__QUANT_STATE__;
-    state.viewMode = "pro";
     const payload = '<img src=x onerror="window.__xss=1">';
     const liveGame = gameFixture({
       id: "xss-live", overUnder: payload, homeSpread: payload, allOdds: [], statusState: "in", isLive: true, completed: false,
@@ -343,26 +339,4 @@ describe("Deep audit fixes", () => {
     assert.equal(rows.find(r => r.id === "g2-dk").evQuality, "OK");
   });
 
-  it("blocks future simple-view quotes", async () => {
-    const app = await ready();
-    const { sandbox, getEl } = app;
-    const state = sandbox.__QUANT_STATE__;
-    state.viewMode = "simple";
-    state.activeTab = "props";
-    state.sportCat = "all";
-    state.leagueFilter = "ALL";
-    state.filters.propBook = "ALL";
-    state.filters.propMarket = "ALL";
-    state.filters.propSignal = "ALL";
-    state.filters.propSearch = "";
-    const futureProp = propFixture({
-      id: "future", player: "Future Quote", missingModelData: false, weakEv: false, signal: "OVER", propKelly: 1,
-      quoteAgeMin: null, sourceQuoteAt: now() + 10 * 60000, quoteTs: undefined
-    });
-    state.props = [futureProp];
-    sandbox.renderAll();
-    const cardHtml = getEl("simplePicksPanel").innerHTML;
-    assert.match(cardHtml, /FUTURE QUOTE/);
-    assert.match(cardHtml, /data-simple-log-prop="future"[^>]*disabled/);
-  });
 });

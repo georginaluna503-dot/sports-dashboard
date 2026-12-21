@@ -369,29 +369,14 @@
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0));
     });
 
-    let srsRows = (state.betBetterRankings || []).filter(r => {
+    // Only real BetBetter SRS feed rows belong in this table. Elo-derived model
+    // rows stay out so the pill, KPI, badge and provider status agree.
+    const srsRows = (state.betBetterRankings || []).filter(r => {
       if (state.sportCat !== "all" && r.sportCat !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(r.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
       if (q && !`${r.team} ${r.league}`.toLowerCase().includes(q)) return false;
       return true;
     });
-    if (!srsRows.length) {
-      const derived = [];
-      for (const m of evaluatedMarkets) {
-        for (const side of [
-          { team: m.awayFull || m.away, rec: m.awayRecord, atk: getTeamFeature(m.sport, m.awayFull || m.away, m.league) },
-          { team: m.homeFull || m.home, rec: m.homeRecord, atk: getTeamFeature(m.sport, m.homeFull || m.home, m.league) }
-        ]) {
-          const elo = getEloState(`${m.sport}:${normalizeTeamKey(side.team)}`);
-          const pfNum = Number.isFinite(side.atk?.avgFor) ? side.atk.avgFor.toFixed(1) : "--";
-          const paNum = Number.isFinite(side.atk?.avgAgainst) ? side.atk.avgAgainst.toFixed(1) : "--";
-          derived.push({ sportCat: m.sport, league: m.league, rank: 0, team: side.team, record: side.rec || "--", rating: Number(((elo - 1500) / 25).toFixed(2)), pf: pfNum, pa: paNum });
-        }
-      }
-      const uniq = new Map();
-      for (const d of derived) if (!uniq.has(`${d.league}:${canonicalTeamKey(d.team)}`)) uniq.set(`${d.league}:${canonicalTeamKey(d.team)}`, d);
-      srsRows = Array.from(uniq.values()).sort((a, b) => b.rating - a.rating).map((r, idx) => ({ ...r, rank: idx + 1 }));
-    }
 
     const hasLiveBb = (state.betBetterPredictions?.length || 0) > 0 || liveBbProps.length > 0 || (state.betBetterRankings?.length || 0) > 0;
     const srcBadge = document.getElementById("betBetterSourceBadge");
@@ -711,7 +696,7 @@
           <td class="px-3 py-2 text-slate-300 tabular-nums">${escapeHtml(r.record)}</td>
           <td class="px-3 py-2 text-right font-semibold ${r.rating >= 0 ? "text-emerald-400" : "text-rose-400"} tabular-nums">${r.rating > 0 ? "+" : ""}${r.rating.toFixed(2)}</td>
           <td class="px-4 py-2 text-right text-slate-400 tabular-nums">${escapeHtml(String(r.pf))} / ${escapeHtml(String(r.pa))}</td>
-        </tr>`).join("") : `<tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No SRS power rankings available for this filter.</td></tr>`;
+        </tr>`).join("") : `<tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No SRS power rankings available for this filter. The BetBetter feed returned 0 SRS teams; set a CORS Proxy URL for full data.</td></tr>`;
     }
   }
 

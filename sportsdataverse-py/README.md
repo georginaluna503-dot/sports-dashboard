@@ -3,8 +3,9 @@
 Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scoreboard and odds data for modeling and calculates edge from a model probability and the stored market lines.
 
 - Runs on Cloudflare Workers with the `python_workers` flag. No Python packages are needed.
-- Scheduled cron `*/10 * * * *` collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
-- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot, but keeps the last pregame market as a frozen closing line once a game moves to `in` or `post`; the row then has `marketFrozen: true` and `marketCapturedAt`). Collector runs are logged in `sdv_collector_runs`. The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use with `CREATE TABLE IF NOT EXISTS`. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
+- Scheduled cron `*/5 * * * *` (and the Fly loop every 300 seconds) collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
+- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot, but keeps the last pregame market as a frozen closing line once a game moves to `in` or `post`; the row then has `marketFrozen: true` and `marketCapturedAt`). Only changed markets append ticks to `sdv_odds_tick_batches` (one row per collection run with changes, kept for 14 days). Collector runs are logged in `sdv_collector_runs`. Run `migrations/0002_odds_ticks.sql` on an existing D1 database (or let `CREATE TABLE IF NOT EXISTS` create it on first use). The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
+- `GET /snapshot.json` returns one compact payload with trimmed games, compact market odds, recent tick trails, and cache headers (`public, max-age=30, stale-while-revalidate=300`) so the GitHub Pages UI loads in under two seconds. `GET /v1/modeling-data` stays the full-detail fallback.
 - The Worker does not have a model. You pass `modelProbability` to `/v1/edge`. A positive result compares your model with the market line; it does not prove an edge.
 
 ## Endpoints
@@ -12,10 +13,12 @@ Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scorebo
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/` or `/v1/health` | Service status, storage kind, configured leagues, snapshot metadata, last run, and whether `COLLECTOR_TOKEN` is set. |
+| GET | `/snapshot.json` or `/v1/snapshot.json` | Compact browser payload: trimmed games, compact market odds, recent changed-line ticks, and cache headers. |
+| GET | `/v1/ticks?gameId=&league=&limit=` | Recent changed-odds ticks, oldest first. `limit` defaults to 500, max 5000. |
 | GET | `/v1/modeling-data?league=&sport=&status=&gameId=&limit=` | Latest stored modeling rows. `status` is `pre`, `in`, or `post`. `limit` defaults to `MODELING_DATA_LIMIT` (500), max 5000. |
 | GET or POST | `/v1/edge` | Calculate edge. Direct mode takes `modelProbability` and `americanOdds`, plus optional `oppositeOdds` for a no-vig fair line. Game mode takes `gameId`, `side`, `modelProbability`, and optional `market` (`moneyline` default, `spread`, or `total`) and `league`. GET takes the same fields as query parameters. |
 | POST | `/v1/collect` | Run a collection now. Requires header `x-collector-token: <COLLECTOR_TOKEN>`. Returns 503 when the token is not set, 401 when wrong. |
-| POST | `/v1/clear` | Delete all rows from `sdv_model_snapshots` and `sdv_collector_runs`. Uses the same `x-collector-token` check as `/v1/collect`. Returns `{ "ok": true, "cleared": true, "snapshots": n, "runs": n }`. |
+| POST | `/v1/clear` | Delete all rows from `sdv_model_snapshots`, `sdv_collector_runs` and `sdv_odds_tick_batches`. Uses the same `x-collector-token` check as `/v1/collect`. Returns `{ "ok": true, "cleared": true, "snapshots": n, "runs": n }`. |
 
 All reads are public with `access-control-allow-origin: *`. `OPTIONS` returns 204 with CORS headers. Request bodies are JSON.
 
@@ -106,7 +109,7 @@ printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN --config wr
 npx wrangler deploy --config wrangler.fallback.jsonc
 ```
 
-- **Fly.io fallback service:** `fallback_server.py`, `Dockerfile` and `fly.toml` run the same routes on Fly.io with SQLite on a Fly volume. The service collects every 10 minutes (`COLLECT_INTERVAL_SECONDS=600`). Deploy from `sportsdataverse-py`:
+- **Fly.io fallback service:** `fallback_server.py`, `Dockerfile` and `fly.toml` run the same routes on Fly.io with SQLite on a Fly volume. The service collects every 5 minutes (`COLLECT_INTERVAL_SECONDS=300`). Deploy from `sportsdataverse-py`:
 
 ```bash
 fly volumes create sportsdataverse_data --region iad --size 1
@@ -114,7 +117,7 @@ fly secrets set COLLECTOR_TOKEN="<your-token>"
 fly deploy
 ```
 
-Use either the fallback Worker URL or the Fly URL in the dashboard's **Sportsdataverse Fallback Worker or Fly URL** field. The browser retries that URL only when the primary URL fails.
+The dashboard default **Sportsdataverse Worker URL** is `https://sportsdataverse-py-fallback.fly.dev`, which serves the compact `/snapshot.json` first. Use either a fallback Worker URL or the Fly URL in the **Sportsdataverse Fallback Worker or Fly URL** field to add a second source; the browser retries that URL only when the primary URL fails.
 
 - **Failover D1 database:** create `sportsdataverse_py_fallback`, apply migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The primary Worker reads and writes the fallback only after a primary D1 error.
 - **Fewer rows read:** `collect_all` loads only the selected leagues, `/v1/modeling-data` filters by league/sport in SQL, and `/v1/edge` game mode filters by league when supplied. Schema setup runs once per binding object.
@@ -152,7 +155,7 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 `wrangler.jsonc` vars:
 
 - `ESPN_LEAGUES`: comma list of `sport/league` or `sport/league:LABEL`. Default: NBA, WNBA, NCAAB, NFL, NCAAF, NHL, MLB, EPL, UCL.
-- `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 10-minute window.
+- `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 5-minute window.
 - `ESPN_SITE_BASE_URL`: optional comma list of ESPN site API hosts. Empty uses `https://site.api.espn.com` then `https://site.web.api.espn.com`.
 - `MODELING_DATA_LIMIT`: default `limit` for `/v1/modeling-data` (default 500, max 5000).
 - `COLLECTOR_TOKEN`: secret for `POST /v1/collect` (set with `wrangler secret put`).
@@ -160,9 +163,9 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 ## Limits and notes
 
 - The ESPN public scoreboard API can return HTTP 403 or an HTML challenge page to some Worker egress addresses; the collector tries the second host and records the error if both fail. Other leagues in the same run still save.
-- Each run makes at most `ESPN_MAX_LEAGUES_PER_RUN` external fetches (default 3, one host per league when it succeeds). Each run does two schema checks, one D1 upsert per successful league, and one run insert; this stays inside Workers Free limits (50 external subrequests and 50 D1 queries per invocation).
+- Each run makes at most `ESPN_MAX_LEAGUES_PER_RUN` external fetches (default 3, one host per league when it succeeds). Each run does one run insert, one D1 upsert per changed league, and at most one tick-batch insert plus one retention delete when markets changed; this stays inside Workers Free limits (50 external subrequests and 50 D1 queries per invocation).
 - ESPN's odds payload has two shapes across leagues and pages: nested `moneyline`/`pointSpread`/`total` with `open` and `close`, and the older flat `homeTeamOdds`/`awayTeamOdds`/`spread`/`overUnder`. The parser accepts both. ESPN odds arrays can contain `null` or provider entries without numbers; those are skipped.
-- A Worker snapshot replaces the previous league snapshot except for the frozen pregame closing market. It does not store full time-series history; store history elsewhere if you need every line move. Collector runs are logged in `sdv_collector_runs`.
+- A Worker snapshot replaces the previous league snapshot except for the frozen pregame closing market. Changed markets append compact ticks to `sdv_odds_tick_batches` (retained 14 days, max 12 recent ticks per game in `snapshot.json`); full archived history can still be exported elsewhere if needed. Collector runs are logged in `sdv_collector_runs`.
 - `sportsdata-sharp-feed` and this Python Worker are separate Workers with separate D1 databases (`sportsdata_collector` and `sportsdataverse_py`).
 
 ## Tests

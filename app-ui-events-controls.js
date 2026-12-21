@@ -90,7 +90,7 @@
           for (const game of state.scores || []) { if (game && game.dataverseBenchmark) delete game.dataverseBenchmark; }
           state.dataverseClvSample = null;
           if (state.providerSync) state.providerSync.sportsdataverse = { status: "ok", detail: `Cleared · ${snapshots} snapshots, ${runs} runs` };
-          const msg = `Sportsdataverse DB cleared (${snapshots} snapshot(s), ${runs} run(s)). The next cron run refills it within 10 minutes.`;
+          const msg = `Sportsdataverse DB cleared (${snapshots} snapshot(s), ${runs} run(s)). The next cron or Fly run refills it within 5 minutes.`;
           if (fb) fb.textContent = msg;
           if (typeof logTerminal === "function") logTerminal("DATA", msg);
           saveDataCache(); renderAll();

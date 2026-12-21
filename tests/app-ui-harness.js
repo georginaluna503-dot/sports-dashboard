@@ -229,7 +229,7 @@ function loadAppUi(options = {}) {
     "app-ui-auto-refresh.js", "app-ui-refresh.js",
     "app-ui-settings.js", "app-ui-modals.js",
     "app-ui-events-core.js", "app-ui-events-controls.js", "app-ui-events-io.js",
-    "app-ui-events-data.js", "app-ui-intel.js", "app-ui-research.js", "app-ui.js", "app-ui-backup.js", "app-ui-simple.js", "app-ui-mobile.js"
+    "app-ui-events-data.js", "app-ui-intel.js", "app-ui-research.js", "app-ui.js", "app-ui-backup.js", "app-ui-mobile.js"
   ];
   for (const f of files) {
     if (f === "app-ui.js" && typeof options.beforeAppUi === "function") options.beforeAppUi(sandbox);

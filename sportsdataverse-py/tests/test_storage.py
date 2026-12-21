@@ -54,6 +54,18 @@ class FakeStmt:
                 }
             )
             return FakeResult()
+        if sql.startswith("INSERT OR REPLACE INTO sdv_odds_tick_batches"):
+            captured, count, payload = params
+            self.db.ticks[captured] = {
+                "captured_at": captured,
+                "tick_count": count,
+                "payload_json": payload,
+            }
+            return FakeResult()
+        if sql.startswith("DELETE FROM sdv_odds_tick_batches WHERE captured_at <"):
+            cutoff = params[0]
+            self.db.ticks = {k: v for k, v in self.db.ticks.items() if k >= cutoff}
+            return FakeResult()
         if sql.startswith("SELECT COUNT(*) AS count FROM sdv_model_snapshots"):
             return FakeResult([{"count": len(self.db.snapshots)}])
         if sql.startswith("SELECT COUNT(*) AS count FROM sdv_collector_runs"):
@@ -64,11 +76,16 @@ class FakeStmt:
         if sql.startswith("DELETE FROM sdv_collector_runs"):
             self.db.runs.clear()
             return FakeResult()
+        if sql.startswith("DELETE FROM sdv_odds_tick_batches"):
+            self.db.ticks.clear()
+            return FakeResult()
         if "FROM sdv_model_snapshots" in sql:
             return FakeResult([self.db.snapshots[key] for key in sorted(self.db.snapshots)])
         if "FROM sdv_collector_runs" in sql:
             latest = self.db.runs[-1] if self.db.runs else None
             return FakeResult([latest] if latest else [])
+        if "FROM sdv_odds_tick_batches" in sql:
+            return FakeResult([self.db.ticks[key] for key in sorted(self.db.ticks, reverse=True)])
         raise AssertionError("unexpected SQL: " + sql)
 
 
@@ -76,6 +93,7 @@ class FakeDB:
     def __init__(self):
         self.snapshots = {}
         self.runs = []
+        self.ticks = {}
         self.run_id = 0
 
     def prepare(self, sql):
@@ -178,6 +196,26 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         env = {"DB": FakeDB()}
         self.assertEqual(await storage.load_snapshots(env), [])
         self.assertIsNone(await storage.load_last_run(env))
+        self.assertEqual(await storage.load_ticks(env), [])
+
+    async def test_ticks_roundtrip_and_clear(self):
+        ticks = [
+            {"gameId": "espn:1", "league": "nba", "capturedAt": 1000, "market": {"provider": "A"}},
+            {"gameId": "espn:2", "league": "nba", "capturedAt": 1000, "market": {"provider": "A"}},
+        ]
+        env = {"DB": FakeDB()}
+        self.assertEqual(await storage.save_odds_ticks(env, ticks), "d1")
+        loaded = await storage.load_ticks(env, game_id="espn:1")
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["gameId"], "espn:1")
+        self.assertEqual(len(await storage.load_ticks(env, league="nba")), 2)
+        await storage.save_odds_ticks(env, [
+            {"gameId": "espn:1", "league": "nba", "capturedAt": 2000, "market": {"provider": "B"}}
+        ])
+        self.assertEqual(len(await storage.load_ticks(env, game_id="espn:1")), 2)
+        await storage.clear_all(env)
+        self.assertEqual(await storage.load_ticks(env), [])
+        self.assertEqual(env["DB"].ticks, {})
 
     async def test_clear_all_memory_and_d1(self):
         run = {

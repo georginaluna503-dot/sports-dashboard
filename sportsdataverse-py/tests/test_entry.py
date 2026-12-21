@@ -107,6 +107,18 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["service"], "sportsdataverse-py")
         self.assertEqual(payload["sources"]["espn"]["siteBaseUrls"], ["https://mock.espn.test"])
 
+    async def test_fetch_snapshot_is_compact_and_cacheable(self):
+        response = await self.worker.fetch(
+            FakeRequest("https://sportsdataverse-py.example.workers.dev/snapshot.json")
+        )
+        self.assertEqual(response.status, 200)
+        self.assertIn("public, max-age=30", response.headers["cache-control"])
+        self.assertEqual(response.headers["access-control-allow-origin"], "*")
+        self.assertNotIn(": ", response.body, "compact snapshot JSON should not use spaces")
+        payload = json.loads(response.body)
+        self.assertEqual(payload["schema"], "sportsdataverse-snapshot-v1")
+        self.assertEqual(payload["count"], 0)
+
     async def test_fetch_post_edge_and_options(self):
         response = await self.worker.fetch(
             FakeRequest(

@@ -2,6 +2,27 @@ const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
 
 test.describe("Dashboard End-to-End Regression", () => {
+  test("opens the Help dialog and closes it with Escape", async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    await page.route("**/*", route => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.hostname === "127.0.0.1" || reqUrl.hostname === "localhost") return route.continue();
+      return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    });
+    await page.goto("/");
+    await page.click("#btnHeaderMenu");
+    await page.click("#btnOpenHelp");
+    await expect(page.locator("#helpPanel")).toBeVisible();
+    await expect(page.locator("#helpPanel")).toContainText("How to use this dashboard");
+    await expect(page.locator("#helpPanel")).toContainText("Common words");
+    await expect(page.locator("#helpPanel")).not.toContainText("Simple view");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#helpPanel")).toBeHidden();
+    await expect(page.locator("#btnOpenHelp")).toHaveAttribute("aria-expanded", "false");
+    expect(errors).toEqual([]);
+  });
+
   test("loads without console errors, sorts chronologically, and exposes info buttons", async ({ page }) => {
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
@@ -12,10 +33,6 @@ test.describe("Dashboard End-to-End Regression", () => {
     });
 
     await page.goto("/");
-    // Default view is Simple. Switch to Pro for the dense advanced tables.
-    await expect(page.locator("body")).toHaveClass(/simple-view/);
-    await page.click("#btnHeaderMenu");
-    await page.click("#btnToggleViewMode");
     await expect(page.locator("body")).not.toHaveClass(/simple-view/);
     await expect(page.locator("#marketsThead th")).toHaveCount(8);
     await expect(page.locator("#sortMarkets")).toHaveValue("TIME_ASC");
@@ -95,8 +112,10 @@ test.describe("Dashboard End-to-End Regression", () => {
     await page.route("**/betbetter.world/**", emptyRoute);
 
     await page.goto("/");
-    await page.click("#btnHeaderMenu");
-    await page.click("#btnToggleViewMode");
+    await page.waitForFunction(() => {
+      const st = window.__QUANT_STATE__;
+      return Boolean(st && st.lastSyncSummary && st.isRefreshing === false);
+    }, null, { timeout: 20000 });
 
     // Inject mocked game & prop into client state and trigger renderAll
     await page.evaluate(() => {
@@ -279,8 +298,6 @@ test.describe("Dashboard End-to-End Regression", () => {
       return Boolean(st && Array.isArray(st.props) && st.props.some(p => String(p.gameId) === "401910133"));
     }, null, { timeout: 20000 });
     await page.waitForFunction(() => Boolean(window.__QUANT_STATE__ && window.__QUANT_STATE__.isRefreshing === false), null, { timeout: 20000 });
-    await page.click("#btnHeaderMenu");
-    await page.click("#btnToggleViewMode");
 
     await page.click('[data-tab="props"]');
     await page.fill("#searchProps", "LAL @ BOS");

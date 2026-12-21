@@ -50,6 +50,12 @@
     ::-webkit-scrollbar-thumb:hover { background: #475569; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    #terminalOutput { overflow-x: hidden; }
+    #terminalOutput > div { overflow-wrap: anywhere; }
+    @media (min-width: 1024px) {
+      #dataTerminalPanel:not(.hidden) { display: flex; flex-direction: column; max-height: calc(100vh - 7rem); overflow: hidden; }
+      #dataTerminalPanel #terminalOutput { height: auto; flex: 1 1 auto; min-height: 220px; }
+    }
     body.mobile-view #appMainShell,
     body.mobile-view header > div {
       max-width: 430px !important;
@@ -360,12 +366,6 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   header.sticky > div > div.mt-2{margin-top:.35rem;padding-top:.35rem}
   #sportPills{padding-bottom:0}
   #appMainShell{padding-top:.65rem !important;padding-bottom:.65rem !important}
-  body.simple-view #statusBanner{display:none !important}
-  body.simple-view header nav[aria-label="Dashboard sections"]{display:none !important}
-  body.simple-view #leagueFilterBar{display:none !important}
-  body.simple-view #headerActions:not(.open){display:none !important}
-  body.simple-view #syncStatusPill{display:none !important}
-  body.simple-view #simplePicksStatus{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 }
 @media (max-width:639px){
   header.sticky{position:relative;z-index:70}
@@ -421,7 +421,6 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             <span id="mobileViewLabel">Mobile View</span>
           </button>
 
-          <button id="btnToggleViewMode" type="button" aria-pressed="true" title="Simple view is on. Switch to Pro view." class="inline-flex items-center gap-1.5 rounded-full border border-[#A8C7FA]/50 bg-[#A8C7FA]/15 px-3.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-[#A8C7FA]/25">Switch to Pro</button>
           <button id="btnOpenHelp" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPanel" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white">Help</button>
 
           <select id="selectLanguage" aria-label="Dashboard language" class="rounded-full border border-[#44474E] bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-200 focus:border-[#A8C7FA] focus:outline-none">
@@ -473,14 +472,14 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
           <button type="button" role="tab" aria-selected="false" data-tab="live" id="navTab-live" aria-controls="tab-live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
           <button type="button" role="tab" aria-selected="false" data-tab="markets" id="navTab-markets" aria-controls="tab-markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
           <button type="button" role="tab" aria-selected="false" data-tab="props" id="navTab-props" aria-controls="tab-props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" data-advanced-tab="true" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="calendar" data-advanced-tab="true" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="recap" data-advanced-tab="true" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="futures" data-advanced-tab="true" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="lab" data-advanced-tab="true" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="intel" data-advanced-tab="true" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="calendar" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="recap" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="futures" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="lab" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="intel" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
           <button type="button" role="tab" aria-selected="false" data-tab="ledger" id="navTab-ledger" aria-controls="tab-ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Bet Ledger</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="sources" data-advanced-tab="true" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="sources" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
         </nav>
       </div>
 
@@ -502,7 +501,6 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
         </span>
         <span id="statusMessage" role="status" aria-live="polite" class="text-slate-400">Loading client-side cache &amp; ESPN endpoints...</span>
         <span id="syncDetailText" role="status" aria-live="polite" class="basis-full text-[11px] text-slate-400 tabular-nums">Sync status: waiting for first refresh</span>
-        <span id="retailStatusLine" role="status" aria-live="polite" class="basis-full text-[11px] text-sky-200/90 sm:basis-auto"></span>
       </div>
       <div class="flex items-center gap-3 text-[11px] text-slate-400 tabular-nums">
         <span id="cacheStatusText">Cache: —</span>
@@ -516,9 +514,8 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
     <div id="mainFlexRow" class="flex flex-col gap-5 lg:flex-row lg:items-start">
       <!-- Left / Primary Dashboard Column -->
       <main id="mainContentCol" class="min-w-0 flex-1 space-y-5">
-        <section id="simplePicksPanel" class="hidden" aria-label="Simple picks"></section>
         <!-- KPI Strip -->
-        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4" data-simple-hide="true">
+        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Games Analyzed</div>
             <div class="mt-1 flex items-baseline justify-between">
@@ -540,7 +537,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               <span id="kpiPropSplit" class="text-xs text-indigo-400 tabular-nums">0 OVER / 0 UNDER</span>
             </div>
           </div>
-          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5" data-simple-hide="true">
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Calibration (Brier / ECE)</div>
             <div class="mt-1 flex items-baseline justify-between">
               <span id="kpiBrier" class="text-2xl font-bold text-amber-400 tabular-nums">—</span>
@@ -623,7 +620,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 
         <!-- TAB 1: MONEYLINES, SPREADS & TEAM O/U -->
         <section id="tab-markets" role="tabpanel" aria-labelledby="navTab-markets" tabindex="0" class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
+          <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex flex-wrap items-center gap-4">
               <div>
                 <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight — paper cap 25% (<span id="lblModelWeight" class="text-sky-400">25%</span>)</label>
@@ -680,7 +677,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             </div>
           </div>
 
-          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]" data-simple-hide="true">
+          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
             <div class="flex items-center justify-between border-b border-[#2F3139] px-4 py-3">
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
@@ -715,7 +712,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
           </div>
 
           <!-- Top Probable Plays: Moneylines & Spreads -->
-          <div class="grid min-w-0 gap-4 lg:grid-cols-2" data-simple-hide="true">
+          <div class="grid min-w-0 gap-4 lg:grid-cols-2">
             <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <div class="mb-3 flex items-center justify-between gap-2">
                 <div class="min-w-0">
@@ -738,7 +735,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             </div>
           </div>
 
-          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <h3 class="text-sm font-semibold text-white">Matchup Probability Outlook: Win, Draw &amp; Most Probable Spread</h3>
             <p class="mb-3 text-xs text-slate-400">More probable match winner %, draw probability (in applicable sports), and most probable spread cover % per matchup.</p>
             <div class="relative h-72 w-full min-w-0 max-w-full overflow-hidden">
@@ -746,7 +743,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             </div>
           </div>
 
-          <div class="grid gap-4 lg:grid-cols-2" data-simple-hide="true">
+          <div class="grid gap-4 lg:grid-cols-2">
             <div class="min-w-0 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <h3 class="text-sm font-semibold text-white">Model vs. No-Vig Market Win Probability</h3>
               <p class="mb-3 text-xs text-slate-400">Comparing ensemble win probabilities against de-vigged ESPN sportsbook consensus.</p>
@@ -766,7 +763,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 
         <!-- TAB 2: PLAYER PROPS -->
         <section id="tab-props" role="tabpanel" aria-labelledby="navTab-props" tabindex="0" class="hidden space-y-5">
-          <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
+          <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
             <div class="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3">
               <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <input id="searchProps" aria-label="Search player props" type="search" placeholder="Search player, team, league, stat, or book..." class="w-full sm:w-60 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
@@ -810,7 +807,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             </div>
           </div>
 
-          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]" data-simple-hide="true">
+          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
               <div>
                 <h2 class="text-sm font-semibold text-white">Player Props Model Projections &amp; Signals</h2>
@@ -1558,7 +1555,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Backtest DSR</div><div id="ledgerBacktestDsr" class="mt-0.5 text-sm font-bold text-emerald-300">—</div></div>
               <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Slippage Haircut</div><div id="ledgerSlippage" class="mt-0.5 text-sm font-bold text-indigo-300">—</div></div>
             </div>
-            <div class="rounded-2xl border border-[#2F3139] bg-slate-950/40 p-3 space-y-3" data-simple-hide="true">
+            <div class="rounded-2xl border border-[#2F3139] bg-slate-950/40 p-3 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="text-xs font-semibold text-white">Portfolio Risk View</h3>
                 <span id="riskViewStatus" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[10px] font-bold text-slate-200">NORMAL</span>
@@ -1585,7 +1582,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               </div>
               <p class="text-[10px] text-slate-500">Open exposure uses 1u = 1% bankroll. Advisory caps: single bet 3%, same game 5%, league 10%, book 15%. Drawdown throttle: 5% CAUTION (0.75x), 10% REDUCE (0.5x), 20% HALT (0x). The risk gate blocks new entries on missing/stale data, exposure halt, or drawdown HALT. Advisory caps require Allow risk override.</p>
             </div>
-            <div class="relative h-52 min-w-0 max-w-full overflow-hidden rounded-xl border border-[#2F3139] bg-slate-950/50 p-3" data-simple-hide="true">
+            <div class="relative h-52 min-w-0 max-w-full overflow-hidden rounded-xl border border-[#2F3139] bg-slate-950/50 p-3">
               <canvas id="chartLedgerEquity"></canvas>
               <div id="ledgerEquitySvgFallback" class="hidden h-full"></div>
             </div>
@@ -1626,7 +1623,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <button id="btnSaveDataSettings" type="button" class="rounded-full bg-[#A8C7FA] px-3.5 py-1 text-[11px] font-semibold text-[#062E6F] hover:bg-sky-300">Save &amp; Apply</button>
               </div>
             </div>
-            <div class="mt-4 grid gap-4 md:grid-cols-3">
+            <div class="mt-4 grid items-start gap-4 md:grid-cols-3">
               <div class="space-y-2 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Active Data Providers</div>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Site v2 (Scoreboards)</span><input id="dsEnableEspnSite" type="checkbox" checked class="accent-sky-500" /></label>
@@ -1638,7 +1635,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Cloudflare Sharp Feed (Pinnacle)</span><input id="dsEnableSharpFeed" type="checkbox" checked class="accent-amber-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsdataverse Python Worker (ESPN retail D1)</span><input id="dsEnableSportsdataverse" type="checkbox" checked class="accent-teal-500" /></label>
               </div>
-              <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
+              <div class="grid grid-cols-2 content-start gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="col-span-2 text-[11px] font-bold uppercase tracking-wider text-indigo-400">Sync &amp; Cache Parameters</div>
                 <label class="block text-[11px] text-slate-400">Cache TTL (min)<input id="dsCacheTtlMin" type="number" min="1" max="240" value="15" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="block text-[11px] text-slate-400">Auto-Refresh (sec)<input id="dsAutoRefreshSec" type="number" min="15" max="600" value="60" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
@@ -1647,7 +1644,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="block text-[11px] text-slate-400">Concurrency<input id="dsConcurrency" type="number" min="2" max="12" value="12" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="block text-[11px] text-slate-400">Timeout (ms)<input id="dsTimeoutMs" type="number" min="2000" max="15000" step="500" value="6500" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
               </div>
-              <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
+              <div class="grid grid-cols-2 content-start gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="col-span-2 text-[11px] font-bold uppercase tracking-wider text-emerald-400">Play Rec &amp; Calibration</div>
                 <label class="block text-[11px] text-slate-400">Min Play EV %<input id="dsMinEvPct" type="number" min="0" max="20" step="0.5" value="1.5" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="block text-[11px] text-slate-400">Min Play Prob %<input id="dsMinProbPct" type="number" min="50" max="80" step="0.5" value="52.5" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
@@ -1656,7 +1653,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                 <label class="col-span-2 block text-[11px] text-slate-400">BetBetter Base URL<input id="dsBetBetterUrl" type="url" value="https://betbetter.world" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">Optional CORS Proxy Prefix<input id="dsCorsProxyUrl" type="url" placeholder="https://corsproxy.io/?" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">SBR GraphQL Endpoint<input id="dsSbrEndpoint" type="url" placeholder="https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
-                <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL (optional)<input id="dsSbrProxyUrl" type="url" placeholder="https://sportsdata-sharp-feed.example.workers.dev/sbr" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL<input id="dsSbrProxyUrl" type="url" placeholder="https://sportsdata-sharp-feed.georginaluna503.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2">
                   <label for="dsSbrToken" class="block text-[11px] text-slate-400">SBR Worker Shared Token (sent in x-proxy-token)</label>
                   <input id="dsSbrToken" type="password" autocomplete="off" placeholder="Set SBR_PROXY_TOKEN in the Worker" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
@@ -1665,11 +1662,11 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                     <button id="btnCopySbrToken" type="button" class="flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Copy</button>
                   </div>
                 </div>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">The hardened Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> (comma-separated origins, no wildcard) are set. Paste the combined Worker base URL here (POST <span class="font-semibold text-slate-400">/</span> is an SBR alias) or use <span class="font-semibold text-slate-400">&lt;worker-url&gt;/sbr</span>. The SBR token is sent only to this URL. It is saved encrypted in this browser with the local app passphrase; backups strip it.</div>
-                <label class="col-span-2 block text-[11px] text-slate-400">Sharp Feed Worker URL (optional)<input id="dsSharpFeedUrl" type="url" placeholder="https://sportsdata-sharp-feed.example.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Optional <span class="font-semibold text-slate-400">sportsdata-worker</span> runs the SBR proxy (<span class="font-semibold text-slate-400">POST /sbr</span>), the scheduled odds collector and Pinnacle sharp benchmark feed for CLV, player props evaluation (<span class="font-semibold text-slate-400">POST /v1/props/evaluate</span>), and the remote <span class="font-semibold text-slate-400">sportsdata-mcp</span> endpoint (<span class="font-semibold text-slate-400">POST /mcp</span>). Leave empty to use browser polling, the local IndexedDB CLV archive, and local prop math (fallback). If the Worker is unreachable or busy, props fall back to local math automatically.</div>
-                <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Worker URL (optional)<input id="dsSportsdataverseUrl" type="url" placeholder="https://sportsdataverse-py.example.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
-                <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Fallback Worker or Fly URL (optional)<input id="dsSportsdataverseFallbackUrl" type="url" placeholder="https://sportsdataverse-py-fallback.example.workers.dev or https://sportsdataverse-py-fallback.fly.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to the combined <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span> Worker (POST <span class="font-semibold text-slate-400">/</span> and <span class="font-semibold text-slate-400">/sbr</span>). The Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> are set. To turn SBR on, enable Sportsbook Review (SBR) Odds and paste the <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> value as the shared token. The SBR token is sent only to this URL, saved encrypted in this browser, and stripped from backups.</div>
+                <label class="col-span-2 block text-[11px] text-slate-400">Sharp Feed Worker URL<input id="dsSharpFeedUrl" type="url" placeholder="https://sportsdata-sharp-feed.georginaluna503.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span>. The Worker runs a one-minute cron that collects Pinnacle sharp benchmarks for CLV, evaluates player props (<span class="font-semibold text-slate-400">POST /v1/props/evaluate</span>), serves the SBR proxy, and exposes <span class="font-semibold text-slate-400">POST /mcp</span>. The dashboard syncs the sharp feed on every refresh and after auto-refresh. If the Worker is unreachable or busy, browser polling, the local CLV archive, and local prop math stay active.</div>
+                <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Worker URL<input id="dsSportsdataverseUrl" type="url" placeholder="https://sportsdataverse-py-fallback.fly.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Fallback Worker or Fly URL<input id="dsSportsdataverseFallbackUrl" type="url" placeholder="https://sportsdataverse-py.georginaluna503.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2">
                   <label for="dsSportsdataverseToken" class="block text-[11px] text-slate-400">Sportsdataverse Collector Token (used to clear D1 tables)</label>
                   <div class="mt-1 flex gap-1">
@@ -1680,7 +1677,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                     <button id="btnClearSportsdataverseDb" type="button" class="flex-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25">Clear Sportsdataverse DB</button>
                   </div>
                 </div>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Optional <span class="font-semibold text-slate-400">sportsdataverse-py</span> stores ESPN retail open/close odds snapshots in D1. The dashboard freezes the last pregame line when a game starts and uses it for retail CLV. It also fills missing dashboard odds from the stored retail line for edge. Clear removes the Worker's snapshot and run rows; the next cron run refills them within 10 minutes. If the primary URL fails, the browser retries the fallback Worker or Fly URL. The token is sent only to the primary Worker URL, saved encrypted in this browser, and left out of backups.</div>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">The dashboard loads the Fly snapshot primary (<span class="font-semibold text-slate-400">sportsdataverse-py-fallback.fly.dev</span>) and keeps the Cloudflare Python Worker (<span class="font-semibold text-slate-400">sportsdataverse-py.georginaluna503.workers.dev</span>) as fallback. Both store ESPN retail open/close odds snapshots and changed-line ticks every 5 minutes in D1 or Fly SQLite. The browser loads one compact <span class="font-semibold text-slate-400">/snapshot.json</span> first and falls back to `/v1/modeling-data`. The dashboard freezes the last pregame line when a game starts and uses it for retail CLV. Clear removes the stored snapshots, runs, and ticks; the next cron or Fly run refills them within 5 minutes. If the primary URL fails, the browser retries the fallback Worker URL. The collector token is sent only to the primary URL, saved encrypted in this browser, and left out of backups.</div>
               </div>
             </div>
             <div id="dsSettingsFeedback" class="mt-2.5 text-[11px] text-slate-400">Dynamic settings active and persisted in IndexedDB.</div>
@@ -1771,13 +1768,13 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 
       <!-- Right Side: Verbose Data Retrieval Terminal -->
             <aside id="dataTerminalPanel" class="w-full shrink-0 rounded-2xl border border-[#2F3139] bg-[#070b14] shadow-xl lg:sticky lg:top-24 lg:w-96">
-        <div class="flex items-center justify-between border-b border-[#2F3139] bg-[#282A31] px-3.5 py-2.5 rounded-t-xl">
-          <div class="flex items-center gap-2">
-            <span id="terminalLiveDot" class="h-2 w-2 rounded-full bg-emerald-400"></span>
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-200">Data Retrieval Terminal</h3>
+        <div class="flex items-center justify-between gap-2 border-b border-[#2F3139] bg-[#282A31] px-3.5 py-2.5 rounded-t-xl">
+          <div class="flex min-w-0 items-center gap-2">
+            <span id="terminalLiveDot" class="h-2 w-2 shrink-0 rounded-full bg-emerald-400"></span>
+            <h3 class="truncate text-[11px] font-bold uppercase tracking-wide text-slate-200">Data Retrieval Terminal</h3>
           </div>
-          <div class="flex items-center gap-2">
-            <span id="cacheSizeBadge" class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 tabular-nums">0 KB</span>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <span id="cacheSizeBadge" class="whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 tabular-nums">0 KB</span>
             <button id="btnClearTerminal" type="button" class="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-slate-800 hover:text-white">Clear</button>
             <button id="btnCloseTerminal" type="button" class="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-slate-800 hover:text-white">Hide</button>
           </div>
@@ -1791,10 +1788,10 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             <div id="terminalProgressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-all duration-150"></div>
           </div>
         </div>
-        <div id="terminalOutput" tabindex="0" role="log" aria-label="Data retrieval terminal" class="h-[440px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
-        <div id="terminalCacheFooter" class="border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 rounded-b-xl text-[10px] font-mono text-slate-400 flex items-center justify-between tabular-nums">
-          <span id="termCacheSummary">Cache: 0.0 KB / 5,120 KB</span>
-          <span id="termCacheCounts">0G · 0P · 0B · 0F</span>
+        <div id="terminalOutput" tabindex="0" role="log" aria-label="Data retrieval terminal" class="h-[440px] shrink-0 overflow-y-auto overflow-x-hidden p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
+        <div id="terminalCacheFooter" class="flex shrink-0 items-center justify-between gap-2 rounded-b-xl border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 text-[10px] font-mono text-slate-400 tabular-nums">
+          <span id="termCacheSummary" class="truncate">Cache: 0.0 KB / 5,120 KB</span>
+          <span id="termCacheCounts" class="shrink-0 whitespace-nowrap">0G · 0P · 0B · 0F</span>
         </div>
       </aside>
     </div>
@@ -1805,7 +1802,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
     <button type="button" data-mobile-tab="live" class="mobile-nav-btn"><span>Live</span></button>
     <button type="button" data-mobile-tab="markets" class="mobile-nav-btn"><span>Markets</span></button>
     <button type="button" data-mobile-tab="props" class="mobile-nav-btn"><span>Props</span></button>
-    <button type="button" data-mobile-tab="intel" data-advanced-tab="true" class="mobile-nav-btn"><span>Intel</span></button>
+    <button type="button" data-mobile-tab="intel" class="mobile-nav-btn"><span>Intel</span></button>
     <button type="button" data-mobile-tab="ledger" class="mobile-nav-btn"><span>Ledger</span></button>
   </nav>
 
@@ -1911,8 +1908,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
         <button id="btnCloseHelp" type="button" aria-label="Close help" class="rounded-lg px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white">Close</button>
       </div>
       <div class="mt-3 space-y-3 text-xs leading-relaxed text-slate-300">
-        <section><h4 class="font-bold text-white">Start here</h4><p class="mt-1">1. Pick a sport and league at the top. 2. Read a Simple pick card. 3. Check the odds, book, edge, quote age and warning badge. 4. Press Details to see the full model. 5. Press + Log only when the card shows OK. 6. Refresh only loads the sport or league you selected.</p></section>
-        <section><h4 class="font-bold text-white">Simple view and Pro view</h4><p class="mt-1">Simple view shows core fields only. Switch to Pro to see every column, model internals, charts, backtests, the intelligence archive and data settings. Your choice is saved in this browser.</p><div class="mt-2"><button type="button" data-help-toggle-view="true" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25">Switch Simple / Pro view</button></div></section>
+        <section><h4 class="font-bold text-white">Start here</h4><p class="mt-1">1. Pick a sport and league at the top. 2. Open a tab such as Moneylines &amp; Spreads or Player Props. 3. Check model probability, edge, odds, book, quote age and risk flags. 4. Press the info button to see the full model. 5. Press + Log only when the risk gate allows it. 6. Refresh loads the sport or league you selected.</p></section>
         <section><h4 class="font-bold text-white">Common words</h4><ul class="mt-1 list-disc space-y-1 pl-5">
           <li><strong>Model probability:</strong> the model's chance that the pick wins.</li>
           <li><strong>Edge / EV:</strong> the gap between model probability and the book's no-vig probability, and its expected value. Positive is not a guarantee.</li>
@@ -1924,17 +1920,17 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
           <li><strong>Kelly stake:</strong> a suggested paper stake size from edge and risk. The risk gate can reduce or block it.</li>
         </ul></section>
         <section><h4 class="font-bold text-white">Risk gate and overrides</h4><p class="mt-1">The ledger blocks entries with missing model data, invalid odds, stale or unverified provider time, reached gross exposure, or a 20% drawdown halt. Single-bet 3%, same-game 5%, league 10%, and book 15% caps are advisory: tick <strong>Allow risk override</strong> in the Ledger after review to record the reason. Hard blocks cannot be overridden.</p></section>
-        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. SBR adds multi-book prices when enabled. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. An optional Cloudflare Worker (sportsdata-worker) collects Pinnacle sharp benchmarks and scheduled odds snapshots; without it, browser polling and the local CLV archive stay active. All data stays in this browser unless you configure that Worker. In Pro view, Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p></section>
+        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Cloudflare sharp Worker (<code>sportsdata-sharp-feed</code>) collects Pinnacle sharp benchmarks every minute and can proxy SBR multi-book prices when SBR is enabled with its token. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) and the Fly fallback (<code>sportsdataverse-py-fallback</code>) store compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p></section>
       </div>
     </div>
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=ed57c61f36b6"></script>
+<script defer src="./app.bundle.js?v=795d29d2a53f"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=ed57c61f36b6").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=795d29d2a53f").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

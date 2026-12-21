@@ -7,9 +7,10 @@ from urllib.parse import parse_qs
 
 import collector
 import odds
+import snapshot as snapshot_builder
 import storage
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SERVICE_NAME = "sportsdataverse-py"
 DEFAULT_MAX_LEAGUES_PER_RUN = 3
 DEFAULT_MODELING_LIMIT = 500
@@ -184,6 +185,16 @@ async def collect_all(env, fetch_json, now_ms=None):
         storage.memory_save(snapshots, run)
         storage_used = "memory-fallback"
 
+    changed_ticks = snapshot_builder.build_changed_ticks(
+        snapshots, previous_games, started
+    )
+    if changed_ticks:
+        try:
+            await storage.save_odds_ticks(env, changed_ticks, captured_at=started)
+        except Exception as exc:
+            storage.memory_append_ticks(changed_ticks, started)
+            storage_error = storage_error or str(exc)
+
     summary = {
         "ok": run["ok"],
         "startedAt": run["startedAt"],
@@ -202,6 +213,7 @@ async def collect_all(env, fetch_json, now_ms=None):
             if game.get("market")
         ),
         "snapshots": [_snapshot_meta(snapshot) for snapshot in snapshots],
+        "ticksAppended": len(changed_ticks),
         "errors": errors,
     }
     if storage_error:
@@ -237,6 +249,10 @@ async def health_payload(env, now_ms=None):
                 "maxLeaguesPerRun": config["maxLeaguesPerRun"],
                 "siteBaseUrls": config["baseUrls"],
             }
+        },
+        "snapshot": {
+            "path": "/snapshot.json",
+            "schema": snapshot_builder.SNAPSHOT_SCHEMA,
         },
         "snapshots": [_snapshot_meta(snapshot) for snapshot in snapshots],
         "lastRun": last_run,
@@ -438,6 +454,29 @@ async def modeling_data(env, query, now_ms=None):
     }
 
 
+async def snapshot_data(env, now_ms=None):
+    snapshots = await storage.load_snapshots(env)
+    ticks = await storage.load_ticks(env)
+    generated = int(now_ms) if now_ms is not None else int(time.time() * 1000)
+    return snapshot_builder.build_snapshot(snapshots, ticks, generated)
+
+
+async def ticks_data(env, query, now_ms=None):
+    game_id = _query_value(query, "gameId")
+    league = _query_value(query, "league")
+    limit = _int_env(_query_value(query, "limit"), 500, 1, 5000)
+    ticks = await storage.load_ticks(
+        env, game_id=game_id, league=league, limit=limit
+    )
+    return {
+        "schema": snapshot_builder.TICKS_SCHEMA,
+        "generatedAt": int(now_ms) if now_ms is not None else int(time.time() * 1000),
+        "count": len(ticks),
+        "filters": {"gameId": game_id, "league": league, "limit": limit},
+        "ticks": ticks,
+    }
+
+
 async def route(method, path, query_string, headers, body, env, fetch_json, now_ms=None):
     verb = str(method or "GET").upper()
     clean_path = (path or "/").rstrip("/") or "/"
@@ -455,6 +494,16 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
         if verb != "GET":
             return 405, {"error": "Method not allowed"}
         return 200, await modeling_data(env, query, now_ms=now_ms)
+
+    if clean_path in ("/snapshot.json", "/v1/snapshot.json"):
+        if verb != "GET":
+            return 405, {"error": "Method not allowed"}
+        return 200, await snapshot_data(env, now_ms=now_ms)
+
+    if clean_path == "/v1/ticks":
+        if verb != "GET":
+            return 405, {"error": "Method not allowed"}
+        return 200, await ticks_data(env, query, now_ms=now_ms)
 
     if clean_path == "/v1/edge":
         payload = None

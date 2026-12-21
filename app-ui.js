@@ -127,7 +127,7 @@
     ALL_ESPN_LEAGUES, ESPN_SCOREBOARD_LIMIT, dedupeGamesList, fetchEspnCoreCalendar,
     fetchEspnScoreboardWithFallback, fetchJsonWithTimeout, isGameConcluded, logTerminal,
     mapWithConcurrency, parseEspnGolfTournaments, parseEspnScoreboard, providersStore,
-    recordClientOddsSnapshots, renderAll, renderProviderSyncBadge, scoresStore, seedRatingsFromGames,
+    recordClientOddsSnapshots, renderProviderSyncBadge, scoresStore, seedRatingsFromGames,
     setSyncStatus, setTerminalProgress, settingsStore, yyyymmddOffset
   }));
 

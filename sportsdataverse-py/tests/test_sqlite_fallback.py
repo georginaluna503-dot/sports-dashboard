@@ -92,9 +92,22 @@ class SqliteFallbackTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(health["storage"], "sqlite")
+        self.assertEqual(health["snapshot"]["path"], "/snapshot.json")
         self.assertFalse(health["fallbackConfigured"])
+
+        tick = {"gameId": "espn:0", "league": "nba", "capturedAt": 1000, "market": {"provider": "A"}}
+        self.assertEqual(await storage.save_odds_ticks(env, [tick]), "d1")
+        self.assertEqual(len(await storage.load_ticks(env, game_id="espn:0")), 1)
+        status, snap = await service.route(
+            "GET", "/snapshot.json", "", {}, None, env, None, now_ms=5000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(snap["schema"], "sportsdataverse-snapshot-v1")
+        self.assertEqual(snap["count"], 2)
+        self.assertEqual(snap["tickCount"], 1)
         cleared = await storage.clear_all(env)
         self.assertEqual(cleared, {"snapshots": 1, "runs": 2})
+        self.assertEqual(await storage.load_ticks(env), [])
 
     async def test_primary_failure_uses_fallback_database(self):
         env = {"DB": BrokenDB(), "DB_FALLBACK": self.db, "COLLECTOR_TOKEN": "secret"}
@@ -139,6 +152,11 @@ class SqliteFallbackTests(unittest.IsolatedAsyncioTestCase):
             status, modeling = await asyncio.to_thread(get, "/v1/modeling-data?league=nba")
             self.assertEqual(status, 200)
             self.assertEqual(modeling["count"], 0)
+
+            status, snap = await asyncio.to_thread(get, "/snapshot.json")
+            self.assertEqual(status, 200)
+            self.assertEqual(snap["schema"], "sportsdataverse-snapshot-v1")
+            self.assertEqual(snap["games"], [])
 
             def post(path, body, token=None):
                 headers = {"content-type": "application/json"}

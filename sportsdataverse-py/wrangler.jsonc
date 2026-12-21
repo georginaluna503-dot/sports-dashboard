@@ -8,15 +8,15 @@
   "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
   "workers_dev": true,
   "triggers": {
-    // Every ten minutes: collect three ESPN leagues per run and rotate through
+    // Every five minutes: collect three ESPN leagues per run and rotate through
     // the full league list. Three fetches keep runs inside Workers Free limits.
-    "crons": ["*/10 * * * *"]
+    "crons": ["*/5 * * * *"]
   },
   "d1_databases": [
     {
       "binding": "DB",
       // Dedicated D1 database for this Worker. It creates and uses only
-      // sdv_model_snapshots and sdv_collector_runs.
+      // sdv_model_snapshots, sdv_collector_runs and sdv_odds_tick_batches.
       "database_name": "sportsdataverse_py",
       "database_id": "8cd2ec20-b181-4fa3-959c-97437e006f83",
       "migrations_dir": "migrations"

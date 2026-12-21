@@ -231,6 +231,30 @@
         const row = e.target.closest(".bb-prop-row");
         if (row && row.dataset.propId) openPropModalById(row.dataset.propId);
       });
+      const helpPanel = document.getElementById("helpPanel");
+      const helpBtn = document.getElementById("btnOpenHelp");
+      if (helpPanel && helpBtn) {
+        const setHelpOpen = (open) => {
+          helpPanel.classList.toggle("hidden", !open);
+          helpPanel.classList.toggle("flex", Boolean(open));
+          if (typeof helpBtn.setAttribute === "function") helpBtn.setAttribute("aria-expanded", String(Boolean(open)));
+          if (open) {
+            const close = document.getElementById("btnCloseHelp");
+            if (close && typeof close.focus === "function") { try { close.focus(); } catch (_) {} }
+          }
+        };
+        helpBtn.addEventListener("click", () => setHelpOpen(true));
+        helpPanel.addEventListener("click", (e) => {
+          const t = e && e.target;
+          if (t && (t.id === "helpPanel" || (typeof t.closest === "function" && t.closest("#btnCloseHelp")))) setHelpOpen(false);
+        });
+        document.addEventListener("keydown", (e) => {
+          if (e && e.key === "Escape" && !helpPanel.classList.contains("hidden")) {
+            setHelpOpen(false);
+            if (typeof helpBtn.focus === "function") helpBtn.focus();
+          }
+        });
+      }
     }
 
     return Object.freeze({ bindEvents });

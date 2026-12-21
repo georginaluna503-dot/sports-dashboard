@@ -238,6 +238,70 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game["market"]["moneyline"]["home"], -150)
         self.assertEqual(game["marketCapturedAt"], 5000)
 
+    async def test_changed_ticks_and_compact_snapshot(self):
+        status, summary = await self.collect()
+        self.assertEqual(status, 200)
+        self.assertEqual(summary["ticksAppended"], 2)
+
+        status, again = await service.route(
+            "POST", "/v1/collect", "", {"x-collector-token": "secret"}, None, self.env, fake_fetch, now_ms=6000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(again["ticksAppended"], 0, "unchanged market must not append a tick")
+
+        async def moved_fetch(url):
+            if "basketball/nba" in url:
+                payload = nba_payload()
+                odds_entry = payload["events"][0]["competitions"][0]["odds"][0]
+                odds_entry["moneyline"]["home"]["close"]["odds"] = "-165"
+                return payload
+            if "soccer/eng.1" in url:
+                return epl_payload()
+            raise RuntimeError("unexpected url " + url)
+
+        status, moved = await service.route(
+            "POST", "/v1/collect", "", {"x-collector-token": "secret"}, None, self.env, moved_fetch, now_ms=7000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(moved["ticksAppended"], 1)
+
+        status, snap = await service.route(
+            "GET", "/snapshot.json", "", {}, None, self.env, fake_fetch, now_ms=8000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(snap["schema"], "sportsdataverse-snapshot-v1")
+        self.assertEqual(snap["count"], 2)
+        self.assertEqual(snap["tickCount"], 3)
+        self.assertEqual(len(snap["tickFields"]), 10)
+        self.assertEqual(len(snap["snapshots"]), 2)
+        game = next(item for item in snap["games"] if item["gameId"] == "espn:1")
+        self.assertEqual(game["homeTeam"]["name"], "Boston Celtics")
+        self.assertEqual(game["market"]["moneyline"]["home"], -165)
+        self.assertNotIn("noVig", game["market"])
+        self.assertNotIn("implied", game["market"])
+        self.assertNotIn("venue", game)
+        self.assertEqual([tick[0] for tick in game["ticks"]], [5000, 7000])
+        self.assertEqual(game["ticks"][0][1], -150)
+        self.assertEqual(game["ticks"][1][1], -165)
+
+        status, trail = await service.route(
+            "GET", "/v1/ticks", "?gameId=espn:1", {}, None, self.env, fake_fetch, now_ms=8000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(trail["schema"], "sportsdataverse-ticks-v1")
+        self.assertEqual(trail["count"], 2)
+
+        status, alias = await service.route(
+            "GET", "/v1/snapshot.json", "", {}, None, self.env, fake_fetch, now_ms=8000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(alias["schema"], "sportsdataverse-snapshot-v1")
+
+        status, _ = await service.route(
+            "POST", "/snapshot.json", "", {}, None, self.env, fake_fetch
+        )
+        self.assertEqual(status, 405)
+
     async def test_collect_then_modeling_data_and_health(self):
         status, summary = await self.collect()
         self.assertEqual(status, 200)
@@ -510,6 +574,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "/v1/clear", 405),
             ("POST", "/v1/health", 405),
             ("POST", "/v1/modeling-data", 405),
+            ("POST", "/v1/ticks", 405),
             ("DELETE", "/v1/edge", 405),
             ("GET", "/v1/nope", 404),
         ):

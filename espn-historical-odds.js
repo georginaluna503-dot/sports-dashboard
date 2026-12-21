@@ -442,6 +442,7 @@
   }
 
   const espnRefCache = new LruMap(4000);
+  const espnRefInflight = new Map();
   const REF_CACHE_TTL_MS = 10 * 60 * 1000;
   const providerDetailCache = new Map();
   const providerDetailInflight = new Map();
@@ -482,11 +483,13 @@
       const hit = espnRefCache.get(rawUrl);
       if (hit && (Date.now() - hit.ts) < REF_CACHE_TTL_MS) return hit.data;
     }
-    try {
-      const data = await fetchJsonWithTimeout(rawUrl, timeoutMs);
-      espnRefCache.set(rawUrl, { ts: Date.now(), data });
-      return data;
-    } catch (_) { return null; }
+    if (espnRefInflight.has(rawUrl)) return espnRefInflight.get(rawUrl);
+    const pending = fetchJsonWithTimeout(rawUrl, timeoutMs)
+      .then(data => { espnRefCache.set(rawUrl, { ts: Date.now(), data }); return data; })
+      .catch(() => null)
+      .finally(() => { espnRefInflight.delete(rawUrl); });
+    espnRefInflight.set(rawUrl, pending);
+    return pending;
   }
 
   function extractEspnMlOdds(o, side) {

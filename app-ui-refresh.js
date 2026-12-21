@@ -163,7 +163,7 @@
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         const tTrackedStart = nowMs();
         setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Updating tracked player stats");
-        if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 100, false, { skipPostSync: true });
+        if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 8, false, { skipPostSync: true });
         const tTracked = nowMs();
         releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
@@ -181,7 +181,8 @@
         const clvSum = getClientClvSummary();
         if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`);
         if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
-        saveDataCache();
+        if (state) state.isRefreshing = false;
+        setIsRefreshing(false); saveDataCache();
         renderAll();
         const tFinal = nowMs();
         const r = (v) => Math.round(v);
@@ -225,7 +226,6 @@
         setIsRefreshing(false);
       }
     }
-
     async function refreshOddsOnly() {
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
@@ -260,7 +260,8 @@
         recordClientOddsSnapshots(scoresStore.getScores());
         if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         renderProviderSyncBadge();
-        saveDataCache();
+        if (state) state.isRefreshing = false;
+        setIsRefreshing(false); saveDataCache();
         renderAll();
         const summary = `Last odds refresh ${fmtMs(nowMs() - tStart)} · ${liveHits} feeds · ${updatedBooks} games · props (${propsLabel(evalSource, evalRequests)})`;
         if (state) state.lastSyncSummary = summary;
@@ -281,7 +282,6 @@
         setIsRefreshing(false);
       }
     }
-
     function initDashboardData(forceRefresh = false) {
       return hydrateTools.initDashboardData(forceRefresh, refreshFromEspn);
     }

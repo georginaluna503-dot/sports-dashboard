@@ -72,10 +72,6 @@ test.describe("Sharp feed CLV worker in the live browser app", () => {
       const st = window.__QUANT_STATE__;
       return Boolean(st && Array.isArray(st.scores) && st.lastSyncSummary && st.isRefreshing === false);
     }, null, { timeout: 25000 });
-    await page.click("#btnHeaderMenu");
-    await page.click("#btnToggleViewMode");
-    await expect(page.locator("body")).not.toHaveClass(/simple-view/);
-
     // Inject a raw ESPN scoreboard game with no mlRecSide or model probabilities.
     await page.evaluate(({ kickoff }) => {
       const st = window.__QUANT_STATE__;

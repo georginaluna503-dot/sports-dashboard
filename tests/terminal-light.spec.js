@@ -24,9 +24,6 @@ test.describe("Data Retrieval Terminal light mode", () => {
     });
     await page.goto("/");
 
-    // Simple view hides the terminal; switch to Pro, then turn on Light Mode.
-    await page.click("#btnHeaderMenu");
-    await page.click("#btnToggleViewMode");
     await page.click("#btnHeaderMenu");
     await page.click("#btnToggleTheme");
     await expect(page.locator("body")).toHaveClass(/light-theme/);

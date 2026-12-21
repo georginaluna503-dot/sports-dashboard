@@ -8,34 +8,42 @@ async function mockExternalFeeds(page) {
   });
 }
 
-async function injectPick(page) {
+async function injectMarket(page) {
+  await page.waitForFunction(() => {
+    const st = window.__QUANT_STATE__;
+    return Boolean(st && st.lastSyncSummary && st.isRefreshing === false);
+  }, null, { timeout: 20000 }).catch(() => {});
   await page.evaluate(() => {
     const st = window.__QUANT_STATE__;
+    const now = Date.now();
     st.activeTab = "markets";
-    st._lastEvaluatedMarkets = [{
+    st.sportCat = "all";
+    st.leagueFilter = "ALL";
+    st.settings.minEdge = -100;
+    st.scores = [{
       id: "mobile-ok", sport: "basketball", league: "NBA", home: "BOS", homeFull: "Boston Celtics",
-      away: "LAL", awayFull: "Los Angeles Lakers", gameDateTime: "Dec 18 · 7:00 PM",
-      mlRecSide: "HOME", mlHomeProb: 0.62, mlAwayProb: 0.38, mlRecTeam: "Boston Celtics", mlRecProb: 0.62, mlRecOdds: -150,
-      mlEdgePct: 4.2, mlKelly: 2.0, mlSignal: "PLAY", sizingEligible: true,
-      effHomeMl: -150, effAwayMl: 130, homeMlBook: "ESPN BET", bookName: "ESPN BET",
-      quoteAgeMin: 1, sourceQuoteAt: Date.now() - 60000
+      away: "LAL", awayFull: "Los Angeles Lakers", startTimestamp: now + 3600000,
+      status: "Scheduled", statusState: "pre", completed: false, hasRealMl: true,
+      homeMl: -150, awayMl: 130, homeSpread: -4.5, overUnder: 225.5, weather: { isIndoor: true },
+      allOdds: [{
+        providerName: "ESPN BET", homeMl: -150, awayMl: 130, spread: -4.5,
+        homeSpreadOdds: -110, overUnder: 225.5, sourceQuoteAt: now - 60000
+      }]
     }];
-    window.AppUiSimple.render();
+    if (window.QuantEngine && typeof window.QuantEngine.evaluateAllProps === "function") window.QuantEngine.evaluateAllProps();
+    window.renderAll();
   });
-  const card = page.locator('#simplePicksPanel [data-simple-card="market"]');
-  await expect(card).toHaveCount(1);
-  return card;
+  const row = page.locator("#marketsTableBody .market-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(/Lakers|Celtics|LAL|BOS/);
+  return row;
 }
 
-async function visibleCardHeightAboveNav(page) {
+async function mobileLayoutMetrics(page) {
   return page.evaluate(() => {
-    const card = document.querySelector('#simplePicksPanel [data-simple-card="market"]');
     const nav = document.getElementById("mobileBottomNav");
-    const cardRect = card.getBoundingClientRect();
     const navRect = nav.getBoundingClientRect();
     return {
-      cardTop: cardRect.top,
-      visibleAboveNav: Math.min(cardRect.bottom, navRect.top) - cardRect.top,
       navWidth: navRect.width,
       navLeft: navRect.left,
       navRight: navRect.right,
@@ -48,26 +56,24 @@ async function visibleCardHeightAboveNav(page) {
 test.describe("Phone layout", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("shows one mobile navigation surface and keeps the first pick playable above the fold", async ({ page }) => {
+  test("shows bottom quick navigation, full header tabs and dense markets without page overflow", async ({ page }) => {
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
     await mockExternalFeeds(page);
     await page.goto("/");
 
-    await expect(page.locator("body")).toHaveClass(/simple-view/);
+    await expect(page.locator("#btnToggleViewMode")).toHaveCount(0);
+    await expect(page.locator("#simplePicksPanel")).toHaveCount(0);
+    await expect(page.locator("body")).not.toHaveClass(/simple-view/);
     await expect(page.locator("#mobileTabDock")).toHaveCount(0);
     await expect(page.locator("#mobileBottomNav")).toBeVisible();
-    await expect(page.locator('header nav[aria-label="Dashboard sections"]')).toBeHidden();
-    await expect(page.locator("#statusBanner")).toBeHidden();
-    await expect(page.locator("#simplePicksPanel")).toBeVisible();
+    await expect(page.locator('header nav[aria-label="Dashboard sections"]')).toBeVisible();
 
-    const card = await injectPick(page);
-    await expect(card).toContainText("Unit size");
-    await expect(card).toContainText("2.00u");
-    const metrics = await visibleCardHeightAboveNav(page);
+    const row = await injectMarket(page);
+    await expect(row).toBeVisible();
+    const metrics = await mobileLayoutMetrics(page);
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
     expect(metrics.navWidth).toBeLessThanOrEqual(392);
-    expect(metrics.visibleAboveNav).toBeGreaterThanOrEqual(140);
     expect(errors).toEqual([]);
   });
 
@@ -76,12 +82,12 @@ test.describe("Phone layout", () => {
     await mockExternalFeeds(page);
     await page.goto("/");
     await expect(page.locator("#mobileBottomNav")).toBeVisible();
-    const card = await injectPick(page);
-    await expect(card).toBeVisible();
-    const metrics = await visibleCardHeightAboveNav(page);
+    await expect(page.locator('header nav[aria-label="Dashboard sections"]')).toBeVisible();
+    const row = await injectMarket(page);
+    await expect(row).toBeVisible();
+    const metrics = await mobileLayoutMetrics(page);
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
     expect(metrics.navWidth).toBeLessThanOrEqual(322);
-    expect(metrics.visibleAboveNav).toBeGreaterThanOrEqual(100);
   });
 });
 

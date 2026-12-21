@@ -308,7 +308,7 @@
     const btnPrev = document.getElementById("btnPropsPrev");
     const btnNext = document.getElementById("btnPropsNext");
 
-    // Keep the simple view in sync even when filters leave zero rows.
+    // Keep the filtered row cache in sync even when filters leave zero rows.
     state._lastFilteredProps = rows;
     if (!rows.length) {
       if (pageInfo) pageInfo.textContent = "";

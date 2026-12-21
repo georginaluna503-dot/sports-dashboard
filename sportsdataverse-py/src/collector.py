@@ -34,7 +34,7 @@ ESPN_BASE_URLS = (
     "https://site.api.espn.com",
     "https://site.web.api.espn.com",
 )
-ROTATION_WINDOW_MS = 10 * 60 * 1000
+ROTATION_WINDOW_MS = 5 * 60 * 1000
 
 
 class CollectorError(RuntimeError):
