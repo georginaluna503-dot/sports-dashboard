@@ -41,6 +41,7 @@
     "sbr-odds.js",
     "sharp-clv-evaluator.js",
     "sharp-feed.js",
+    "sportsdataverse.js",
     "sw.js"
   ]
 }

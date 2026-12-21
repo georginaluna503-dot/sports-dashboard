@@ -33,6 +33,7 @@
     setChk("dsEnablePrizePicks", ds.enablePrizePicks);
     setChk("dsEnableSbr", ds.enableSbr);
     setChk("dsEnableSharpFeed", ds.enableSharpFeed !== false);
+    setChk("dsEnableSportsdataverse", ds.enableSportsdataverse !== false);
     setVal("dsCacheTtlMin", ds.cacheTtlMin);
     setVal("dsAutoRefreshSec", ds.autoRefreshSec);
     setVal("dsLookbackDays", ds.espnLookbackDays);
@@ -53,6 +54,12 @@
     const sbrTokenToggle = document.getElementById("btnToggleSbrToken");
     if (sbrTokenToggle) sbrTokenToggle.textContent = "Show";
     setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");
+    setVal("dsSportsdataverseUrl", ds.sportsdataverseUrl || "");
+    setVal("dsSportsdataverseToken", ds.sportsdataverseToken || "");
+    const dvTokenEl = document.getElementById("dsSportsdataverseToken");
+    if (dvTokenEl) dvTokenEl.type = "password";
+    const dvTokenToggle = document.getElementById("btnToggleSportsdataverseToken");
+    if (dvTokenToggle) dvTokenToggle.textContent = "Show";
   }
 
     return Object.freeze({

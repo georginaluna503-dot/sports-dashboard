@@ -485,6 +485,47 @@ def normalize_scoreboard(payload, league_info, captured_at_ms):
     return games
 
 
+def merge_snapshot_games(previous_games, new_games):
+    """Keep the last pregame market as the closing line after a game starts.
+
+    New snapshots replace old ones per game. When a game moves from ``pre`` to
+    ``in`` or ``post``, the previous pregame market is kept and marked
+    ``marketFrozen`` so downstream CLV uses a final pregame close instead of a
+    live or post-game line. A pregame game with no odds keeps its earlier odds.
+    """
+    previous = {}
+    for game in previous_games or []:
+        if isinstance(game, dict) and game.get("gameId"):
+            previous[str(game["gameId"])] = game
+    merged = []
+    for game in new_games or []:
+        if not isinstance(game, dict):
+            continue
+        old = previous.get(str(game.get("gameId") or ""))
+        if old is None:
+            merged.append(game)
+            continue
+        copy = dict(game)
+        old_market = old.get("market") if isinstance(old.get("market"), dict) else None
+        new_market = copy.get("market") if isinstance(copy.get("market"), dict) else None
+        old_status = str(old.get("status") or "").lower()
+        new_status = str(copy.get("status") or "").lower()
+        if new_status == "pre":
+            copy["market"] = new_market if new_market is not None else old_market
+            copy["marketFrozen"] = False
+        elif (old_status == "pre" or old.get("marketFrozen") is True) and old_market is not None:
+            copy["market"] = old_market
+            copy["marketFrozen"] = True
+            copy["marketCapturedAt"] = old.get("marketCapturedAt") or old.get("capturedAt")
+        else:
+            copy["market"] = new_market if new_market is not None else old_market
+            copy["marketFrozen"] = False
+            if copy["market"] is None:
+                copy.pop("market", None)
+        merged.append(copy)
+    return merged
+
+
 async def collect_league(league_info, fetch_json, base_override=None, captured_at_ms=None):
     captured = (
         int(captured_at_ms)

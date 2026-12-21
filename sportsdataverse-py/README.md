@@ -4,7 +4,7 @@ Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scorebo
 
 - Runs on Cloudflare Workers with the `python_workers` flag. No Python packages are needed.
 - Scheduled cron `*/10 * * * *` collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
-- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot). Collector runs are logged in `sdv_collector_runs`. The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use with `CREATE TABLE IF NOT EXISTS`. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
+- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot, but keeps the last pregame market as a frozen closing line once a game moves to `in` or `post`; the row then has `marketFrozen: true` and `marketCapturedAt`). Collector runs are logged in `sdv_collector_runs`. The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use with `CREATE TABLE IF NOT EXISTS`. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
 - The Worker does not have a model. You pass `modelProbability` to `/v1/edge`. A positive result compares your model with the market line; it does not prove an edge.
 
 ## Endpoints
@@ -15,6 +15,7 @@ Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scorebo
 | GET | `/v1/modeling-data?league=&sport=&status=&gameId=&limit=` | Latest stored modeling rows. `status` is `pre`, `in`, or `post`. `limit` defaults to `MODELING_DATA_LIMIT` (500), max 5000. |
 | GET or POST | `/v1/edge` | Calculate edge. Direct mode takes `modelProbability` and `americanOdds`, plus optional `oppositeOdds` for a no-vig fair line. Game mode takes `gameId`, `side`, `modelProbability`, and optional `market` (`moneyline` default, `spread`, or `total`) and `league`. GET takes the same fields as query parameters. |
 | POST | `/v1/collect` | Run a collection now. Requires header `x-collector-token: <COLLECTOR_TOKEN>`. Returns 503 when the token is not set, 401 when wrong. |
+| POST | `/v1/clear` | Delete all rows from `sdv_model_snapshots` and `sdv_collector_runs`. Uses the same `x-collector-token` check as `/v1/collect`. Returns `{ "ok": true, "cleared": true, "snapshots": n, "runs": n }`. |
 
 All reads are public with `access-control-allow-origin: *`. `OPTIONS` returns 204 with CORS headers. Request bodies are JSON.
 
@@ -132,7 +133,7 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 - The ESPN public scoreboard API can return HTTP 403 or an HTML challenge page to some Worker egress addresses; the collector tries the second host and records the error if both fail. Other leagues in the same run still save.
 - Each run makes at most `ESPN_MAX_LEAGUES_PER_RUN` external fetches (default 3, one host per league when it succeeds). Each run does two schema checks, one D1 upsert per successful league, and one run insert; this stays inside Workers Free limits (50 external subrequests and 50 D1 queries per invocation).
 - ESPN's odds payload has two shapes across leagues and pages: nested `moneyline`/`pointSpread`/`total` with `open` and `close`, and the older flat `homeTeamOdds`/`awayTeamOdds`/`spread`/`overUnder`. The parser accepts both. ESPN odds arrays can contain `null` or provider entries without numbers; those are skipped.
-- A Worker snapshot replaces the previous league snapshot. Store history elsewhere if you need time-series snapshots. Collector runs are logged in `sdv_collector_runs`.
+- A Worker snapshot replaces the previous league snapshot except for the frozen pregame closing market. It does not store full time-series history; store history elsewhere if you need every line move. Collector runs are logged in `sdv_collector_runs`.
 - `sportsdata-sharp-feed` and this Python Worker are separate Workers with separate D1 databases (`sportsdata_collector` and `sportsdataverse_py`).
 
 ## Tests

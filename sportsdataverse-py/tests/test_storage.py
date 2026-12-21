@@ -54,6 +54,16 @@ class FakeStmt:
                 }
             )
             return FakeResult()
+        if sql.startswith("SELECT COUNT(*) AS count FROM sdv_model_snapshots"):
+            return FakeResult([{"count": len(self.db.snapshots)}])
+        if sql.startswith("SELECT COUNT(*) AS count FROM sdv_collector_runs"):
+            return FakeResult([{"count": len(self.db.runs)}])
+        if sql.startswith("DELETE FROM sdv_model_snapshots"):
+            self.db.snapshots.clear()
+            return FakeResult()
+        if sql.startswith("DELETE FROM sdv_collector_runs"):
+            self.db.runs.clear()
+            return FakeResult()
         if "FROM sdv_model_snapshots" in sql:
             return FakeResult([self.db.snapshots[key] for key in sorted(self.db.snapshots)])
         if "FROM sdv_collector_runs" in sql:
@@ -166,6 +176,30 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_d1_empty(self):
         env = {"DB": FakeDB()}
+        self.assertEqual(await storage.load_snapshots(env), [])
+        self.assertIsNone(await storage.load_last_run(env))
+
+    async def test_clear_all_memory_and_d1(self):
+        run = {
+            "startedAt": 10,
+            "finishedAt": 20,
+            "leaguesOk": 1,
+            "leaguesFailed": 0,
+            "gameCount": 2,
+            "errors": [],
+            "ok": True,
+        }
+        await storage.save_snapshots({}, [make_snapshot(2)], run)
+        cleared = await storage.clear_all({})
+        self.assertEqual(cleared, {"snapshots": 1, "runs": 1})
+        self.assertEqual(await storage.load_snapshots({}), [])
+        self.assertIsNone(await storage.load_last_run({}))
+        self.assertEqual(await storage.clear_all({}), {"snapshots": 0, "runs": 0})
+
+        env = {"DB": FakeDB()}
+        await storage.save_snapshots(env, [make_snapshot(2)], run)
+        cleared = await storage.clear_all(env)
+        self.assertEqual(cleared, {"snapshots": 1, "runs": 1})
         self.assertEqual(await storage.load_snapshots(env), [])
         self.assertIsNone(await storage.load_last_run(env))
 

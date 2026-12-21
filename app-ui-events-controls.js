@@ -40,6 +40,7 @@
       runEspnWalkForwardBacktest,
       saveDataCache,
       state,
+      sportsDataverse,
       toggleAutoRefresh
     } = ctx;
 
@@ -65,6 +66,40 @@
       });
       document.getElementById("btnRefreshOdds").addEventListener("click", () => refreshOddsOnly());
       document.getElementById("btnClearCache").addEventListener("click", () => clearDataCache());
+      const dvTokenInput = document.getElementById("dsSportsdataverseToken");
+      document.getElementById("btnToggleSportsdataverseToken")?.addEventListener("click", () => {
+        if (!dvTokenInput) return;
+        const visible = dvTokenInput.type !== "text";
+        dvTokenInput.type = visible ? "text" : "password";
+        const toggle = document.getElementById("btnToggleSportsdataverseToken");
+        if (toggle) toggle.textContent = visible ? "Hide" : "Show";
+      });
+      document.getElementById("btnClearSportsdataverseDb")?.addEventListener("click", async () => {
+        const btn = document.getElementById("btnClearSportsdataverseDb");
+        const fb = document.getElementById("dsSettingsFeedback");
+        const url = String(document.getElementById("dsSportsdataverseUrl")?.value || state.dataSettings?.sportsdataverseUrl || "").trim();
+        const token = String(document.getElementById("dsSportsdataverseToken")?.value || state.dataSettings?.sportsdataverseToken || "").trim();
+        if (!url) { if (fb) fb.textContent = "Set the Sportsdataverse Worker URL before clearing."; return; }
+        if (!token) { if (fb) fb.textContent = "Enter the Sportsdataverse collector token before clearing."; return; }
+        if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm("Clear all sportsdataverse-py snapshots and run logs in D1?")) return;
+        if (!sportsDataverse || typeof sportsDataverse.clearDatabase !== "function") { if (fb) fb.textContent = "Sportsdataverse module is unavailable."; return; }
+        if (btn) btn.disabled = true;
+        try {
+          const res = await sportsDataverse.clearDatabase({ url, token, timeoutMs: state.dataSettings?.requestTimeoutMs });
+          const snapshots = Number(res.snapshots) || 0, runs = Number(res.runs) || 0;
+          for (const game of state.scores || []) { if (game && game.dataverseBenchmark) delete game.dataverseBenchmark; }
+          state.dataverseClvSample = null;
+          if (state.providerSync) state.providerSync.sportsdataverse = { status: "ok", detail: `Cleared · ${snapshots} snapshots, ${runs} runs` };
+          const msg = `Sportsdataverse DB cleared (${snapshots} snapshot(s), ${runs} run(s)). The next cron run refills it within 10 minutes.`;
+          if (fb) fb.textContent = msg;
+          if (typeof logTerminal === "function") logTerminal("DATA", msg);
+          saveDataCache(); renderAll();
+        } catch (err) {
+          const msg = `Sportsdataverse clear failed: ${err?.message || err}`;
+          if (fb) fb.textContent = msg;
+          if (typeof logTerminal === "function") logTerminal("WARN", msg, "warn");
+        } finally { if (btn) btn.disabled = false; }
+      });
       document.getElementById("selectCalibrationSource").addEventListener("change", e => {
         state.calibrationMode = e.target.value;
         runEspnCalibration({ log: true });

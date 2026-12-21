@@ -135,7 +135,7 @@
     SPORT_CONFIG, fetchEspnEventOdds, fetchEspnGameSummaryWithFallback, fetchEspnPropBets,
     fetchJsonWithTimeout, isGameConcluded, isGameLive, logTerminal, mapWithConcurrency,
     parseEspnBoxScoreJson, parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore,
-    aggregateMultiBookProviders, recordSummaryMetrics, sbrOdds: window.SbrOdds, sharpFeed: window.SharpFeed, evaluateAllMatchups, quantWorker: { sharpClv: (payload) => window.QuantWorker ? window.QuantWorker.sharpClv(payload) : Promise.reject(new Error("QuantWorker unavailable")) }, onSharpClvSample: (s) => { state.sharpClvSample = s; },
+    aggregateMultiBookProviders, recordSummaryMetrics, sbrOdds: window.SbrOdds, sharpFeed: window.SharpFeed, sportsDataverse: window.SportsDataverse, evaluateAllMatchups, quantWorker: { sharpClv: (payload) => window.QuantWorker ? window.QuantWorker.sharpClv(payload) : Promise.reject(new Error("QuantWorker unavailable")) }, onSharpClvSample: (s) => { state.sharpClvSample = s; }, onDataverseClvSample: (s) => { state.dataverseClvSample = s; },
     providersStore, renderProviderSyncBadge, runWithRequestSlot: EHO.runWithRequestSlot
   }));
 
@@ -263,7 +263,7 @@
     cacheStore, clearDataCache, debounce, downloadJsonFile, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
     logTerminal, oddsArchive: window.OddsArchive, refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
     renderResearchAuditPanel, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
-    toggleAutoRefresh
+    sportsDataverse: window.SportsDataverse, toggleAutoRefresh
   }));
   eventsControls.bindEvents();
 

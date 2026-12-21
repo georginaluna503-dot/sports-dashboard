@@ -58,7 +58,7 @@
     const payload = {
       schemaVersion: "1.4.0-quant",
       exportedAt: new Date().toISOString(),
-      dataSettings: (({ sbrProxyToken, ...rest }) => rest)(state.dataSettings || {}),
+      dataSettings: (({ sbrProxyToken, sportsdataverseToken, ...rest }) => rest)(state.dataSettings || {}),
       settings: state.settings || {},
       pregameSnapshots: state.pregameSnapshots || {},
       marketSteamHistory: state.marketSteamHistory || {},

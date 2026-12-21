@@ -75,7 +75,8 @@
           sbrEndpoint: String(document.getElementById("dsSbrEndpoint")?.value || DEFAULT_SBR_ENDPOINT).trim() || DEFAULT_SBR_ENDPOINT,
           sbrProxyUrl: String(document.getElementById("dsSbrProxyUrl")?.value || "").trim(),
           sbrProxyToken: String(document.getElementById("dsSbrToken")?.value || "").trim(),
-          sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim()
+          sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
+          enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps();
@@ -86,14 +87,17 @@
       });
 
       document.getElementById("btnResetDataSettings")?.addEventListener("click", () => {
-        // Keep the SBR token so the user does not need to paste it again after
-        // resetting the other data settings.
+        // Keep the SBR and Sportsdataverse tokens so the user does not need to paste them again.
         const retainedSbrToken = String(state.dataSettings?.sbrProxyToken || "").trim();
+        const retainedDvToken = String(state.dataSettings?.sportsdataverseToken || "").trim();
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 12,
-          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: retainedSbrToken, sharpFeedUrl: ""
+          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "", sbrProxyToken: retainedSbrToken, sharpFeedUrl: "",
+          enableSportsdataverse: true, sportsdataverseUrl: "", sportsdataverseToken: retainedDvToken
         });
+        state.dataverseClvSample = null;
+        if (state.providerSync) state.providerSync.sportsdataverse = { status: "idle", detail: "Not configured" };
         syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps();

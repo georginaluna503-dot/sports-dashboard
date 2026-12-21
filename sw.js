@@ -42,6 +42,7 @@ const SHELL_ASSETS = [
   "./espn-historical-odds.js?v=1.26.0",
   "./sbr-odds.js?v=1.26.0",
   "./sharp-feed.js?v=1.26.0",
+  "./sportsdataverse.js?v=1.26.0",
   "./data-feeds.js?v=1.26.0",
   "./odds-archive.js?v=1.26.0",
   "./espn-archive-seed.js?v=1.26.0",

@@ -220,3 +220,38 @@ async def load_last_run(env):
         return None
     row = to_plain(rows[0])
     return _run_from_row(row) if isinstance(row, dict) else None
+
+
+def _count_rows(result):
+    rows = rows_from_result(result)
+    if not rows:
+        return 0
+    row = to_plain(rows[0])
+    if not isinstance(row, dict):
+        return 0
+    try:
+        return int(row.get("count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+async def clear_all(env):
+    """Delete all stored snapshots and collector runs. Returns removed counts."""
+    db = get_db(env)
+    if db is None:
+        counts = {
+            "snapshots": len(_MEMORY["snapshots"]),
+            "runs": len(_MEMORY["runs"]),
+        }
+        reset_memory()
+        return counts
+    await ensure_schema(db)
+    snapshots = _count_rows(
+        await db.prepare("SELECT COUNT(*) AS count FROM sdv_model_snapshots").run()
+    )
+    runs = _count_rows(
+        await db.prepare("SELECT COUNT(*) AS count FROM sdv_collector_runs").run()
+    )
+    await db.prepare("DELETE FROM sdv_model_snapshots").run()
+    await db.prepare("DELETE FROM sdv_collector_runs").run()
+    return {"snapshots": snapshots, "runs": runs}

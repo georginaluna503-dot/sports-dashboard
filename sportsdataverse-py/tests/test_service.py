@@ -170,6 +170,74 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 401)
 
+    async def test_clear_requires_token_and_clears_storage(self):
+        await self.collect()
+        env_no_token = dict(self.env)
+        env_no_token.pop("COLLECTOR_TOKEN")
+        status, payload = await service.route(
+            "POST", "/v1/clear", "", {"x-collector-token": "secret"}, None, env_no_token, fake_fetch
+        )
+        self.assertEqual(status, 503)
+        self.assertIn("COLLECTOR_TOKEN", payload["error"])
+
+        status, payload = await service.route(
+            "POST", "/v1/clear", "", {"x-collector-token": "wrong"}, None, self.env, fake_fetch
+        )
+        self.assertEqual(status, 401)
+
+        status, payload = await service.route(
+            "POST", "/v1/clear", "", {}, None, self.env, fake_fetch
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(len(storage.memory_store()["snapshots"]), 2)
+
+        status, payload = await service.route(
+            "POST", "/v1/clear", "", {"x-collector-token": "secret"}, None, self.env, fake_fetch
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "cleared": True, "snapshots": 2, "runs": 1})
+
+        status, health = await service.route(
+            "GET", "/v1/health", "", {}, None, self.env, fake_fetch, now_ms=9000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(health["snapshots"], [])
+        self.assertIsNone(health["lastRun"])
+
+        status, payload = await service.route(
+            "POST", "/v1/clear", "", {"x-collector-token": "secret"}, None, self.env, fake_fetch
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["snapshots"], 0)
+        self.assertEqual(payload["runs"], 0)
+
+    async def test_collect_freezes_pregame_close_after_game_starts(self):
+        await self.collect()
+
+        async def post_fetch(url):
+            if "basketball/nba" in url:
+                return {"events": [espn_event("1", "2026-12-21T19:30Z", {"name": "Boston Celtics", "abbr": "BOS"}, {"name": "New York Knicks", "abbr": "NYK"}, [], state="post")]}
+            if "soccer/eng.1" in url:
+                return {"events": [espn_event("2", "2026-12-21T20:00Z", {"name": "Home FC", "abbr": "HOM"}, {"name": "Away FC", "abbr": "AWY"}, [], state="post")]}
+            raise RuntimeError("unexpected url " + url)
+
+        status, summary = await service.route(
+            "POST", "/v1/collect", "", {"x-collector-token": "secret"}, None, self.env, post_fetch, now_ms=6000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(summary["gamesWithOdds"], 2)
+
+        status, payload = await service.route(
+            "GET", "/v1/modeling-data", "?league=nba", {}, None, self.env, post_fetch, now_ms=7000
+        )
+        self.assertEqual(status, 200)
+        game = payload["games"][0]
+        self.assertEqual(game["status"], "post")
+        self.assertTrue(game["completed"])
+        self.assertTrue(game["marketFrozen"])
+        self.assertEqual(game["market"]["moneyline"]["home"], -150)
+        self.assertEqual(game["marketCapturedAt"], 5000)
+
     async def test_collect_then_modeling_data_and_health(self):
         status, summary = await self.collect()
         self.assertEqual(status, 200)
@@ -439,6 +507,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         for method, path, expected in (
             ("GET", "/v1/collect", 405),
+            ("GET", "/v1/clear", 405),
             ("POST", "/v1/health", 405),
             ("POST", "/v1/modeling-data", 405),
             ("DELETE", "/v1/edge", 405),

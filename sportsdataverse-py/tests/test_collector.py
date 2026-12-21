@@ -247,6 +247,39 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(collector.pick_market([NEW_ODDS, OLD_ODDS])["provider"], "OldBook")
 
 
+class MergeSnapshotTests(unittest.TestCase):
+    def test_pregame_market_updates_and_missing_odds_keep_old(self):
+        old = [{"gameId": "espn:1", "status": "pre", "market": {"provider": "A"}}]
+        new = [{"gameId": "espn:1", "status": "pre", "market": None}]
+        merged = collector.merge_snapshot_games(old, new)
+        self.assertEqual(merged[0]["market"], {"provider": "A"})
+        self.assertFalse(merged[0]["marketFrozen"])
+        newer = [{"gameId": "espn:1", "status": "pre", "market": {"provider": "B"}}]
+        self.assertEqual(collector.merge_snapshot_games(old, newer)[0]["market"], {"provider": "B"})
+
+    def test_live_game_freezes_last_pregame_market(self):
+        old = [{"gameId": "espn:1", "status": "pre", "capturedAt": 100, "market": {"provider": "A", "moneyline": {"home": -150}}}]
+        live = [{"gameId": "espn:1", "status": "in", "capturedAt": 200, "market": {"provider": "Live", "moneyline": {"home": -200}}}]
+        merged = collector.merge_snapshot_games(old, live)
+        self.assertEqual(merged[0]["market"]["provider"], "A")
+        self.assertTrue(merged[0]["marketFrozen"])
+        self.assertEqual(merged[0]["marketCapturedAt"], 100)
+        post = [{"gameId": "espn:1", "status": "post", "completed": True, "capturedAt": 300, "market": None}]
+        again = collector.merge_snapshot_games(merged, post)
+        self.assertEqual(again[0]["market"]["provider"], "A")
+        self.assertTrue(again[0]["marketFrozen"])
+        self.assertEqual(again[0]["marketCapturedAt"], 100)
+
+    def test_new_game_and_post_without_prior_market(self):
+        new = [{"gameId": "espn:2", "status": "pre", "market": {"provider": "A"}}]
+        self.assertEqual(collector.merge_snapshot_games([], new), new)
+        old = [{"gameId": "espn:3", "status": "post", "completed": True, "market": None}]
+        game = [{"gameId": "espn:3", "status": "post", "completed": True, "market": None}]
+        merged = collector.merge_snapshot_games(old, game)
+        self.assertFalse(merged[0].get("marketFrozen"))
+        self.assertNotIn("market", merged[0])
+
+
 class AsyncCollectorTests(unittest.IsolatedAsyncioTestCase):
     async def test_collect_league_falls_back_to_second_host(self):
         calls = []

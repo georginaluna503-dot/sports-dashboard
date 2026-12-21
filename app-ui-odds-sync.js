@@ -37,8 +37,10 @@
       renderProviderSyncBadge,
       sbrOdds,
       sharpFeed,
+      sportsDataverse,
       quantWorker,
       onSharpClvSample,
+      onDataverseClvSample,
       evaluateAllMatchups
     } = ctx;
 
@@ -201,6 +203,21 @@
       }
     }
 
+    async function mergeSportsdataverse(games) {
+      const settings = settingsStore.getDataSettings() || {};
+      const setStatus = (status, detail) => {
+        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") {
+          providersStore.setProviderSyncEntry("sportsdataverse", { status, detail });
+        }
+        if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
+      };
+      if (!sportsDataverse || typeof sportsDataverse.mergeModelingData !== "function") {
+        setStatus("warn", "Module unavailable");
+        return null;
+      }
+      return sportsDataverse.mergeModelingData(games, { settings, setStatus, evaluateAllMatchups, log: logTerminal, onClvSample: onDataverseClvSample, aggregateMultiBookProviders });
+    }
+
     async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
       const liveProps = [];
       const settings = settingsStore.getDataSettings();
@@ -246,6 +263,7 @@
       });
       await mergeSbrOdds(games);
       await mergeSharpFeed(games);
+      await mergeSportsdataverse(games);
       return liveProps;
     }
 
@@ -262,6 +280,7 @@
       });
       await mergeSbrOdds(games);
       await mergeSharpFeed(games);
+      await mergeSportsdataverse(games);
       return updatedBooks;
     }
 

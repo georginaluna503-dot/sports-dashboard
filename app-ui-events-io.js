@@ -133,7 +133,7 @@
         const raw = {
           schemaVersion: "1.4.0-quant",
           exportedAt: new Date().toISOString(),
-          dataSettings: (({ sbrProxyToken, ...rest }) => rest)(state.dataSettings || {}),
+          dataSettings: (({ sbrProxyToken, sportsdataverseToken, ...rest }) => rest)(state.dataSettings || {}),
           settings: state.settings,
           pregameSnapshots: cacheStore.getPregameSnapshots(), marketSteamHistory: state.marketSteamHistory || {},
           scores: scoresStore.getScores().slice(-1500),
@@ -170,7 +170,7 @@
             if (!integrity || !integrity.ok) throw new Error((integrity && integrity.error) || "Backup integrity check failed.");
           }
           if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
-            mergeKnownSettings(state.dataSettings, parsed.dataSettings, ["sbrProxyToken"]);
+            mergeKnownSettings(state.dataSettings, parsed.dataSettings, ["sbrProxyToken", "sbrProxyUrl", "sportsdataverseToken", "sportsdataverseUrl"]);
             syncDataSettingsForm();
           }
           const importedSettings = (parsed.settings && typeof parsed.settings === "object")

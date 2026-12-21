@@ -67,6 +67,16 @@ def _token_matches(supplied, configured):
     )
 
 
+def _collector_auth_error(env, headers):
+    configured = env_get(env, "COLLECTOR_TOKEN")
+    if not configured:
+        return 503, {"error": "COLLECTOR_TOKEN is not configured"}
+    supplied = _header(headers, "x-collector-token")
+    if not _token_matches(supplied, configured):
+        return 401, {"error": "Unauthorized"}
+    return None
+
+
 def _query_value(query, name, default=None):
     values = query.get(name) if isinstance(query, dict) else None
     if not values:
@@ -117,6 +127,15 @@ async def collect_all(env, fetch_json, now_ms=None):
     selected = collector.select_leagues(
         config["leagues"], started, config["maxLeaguesPerRun"]
     )
+    try:
+        existing = await storage.load_snapshots(env)
+    except Exception:
+        existing = []
+    previous_games = {
+        str(snapshot.get("league")): snapshot.get("games") or []
+        for snapshot in existing
+        if isinstance(snapshot, dict)
+    }
     snapshots = []
     errors = []
     for league_info in selected:
@@ -126,6 +145,9 @@ async def collect_all(env, fetch_json, now_ms=None):
                 fetch_json,
                 base_override=config["baseUrls"],
                 captured_at_ms=started,
+            )
+            games = collector.merge_snapshot_games(
+                previous_games.get(league_info["league"], []), games
             )
             snapshots.append(
                 {
@@ -468,13 +490,24 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
     if clean_path == "/v1/collect":
         if verb != "POST":
             return 405, {"error": "Method not allowed"}
-        configured = env_get(env, "COLLECTOR_TOKEN")
-        if not configured:
-            return 503, {"error": "COLLECTOR_TOKEN is not configured"}
-        supplied = _header(headers, "x-collector-token")
-        if not _token_matches(supplied, configured):
-            return 401, {"error": "Unauthorized"}
+        auth_error = _collector_auth_error(env, headers)
+        if auth_error:
+            return auth_error
         summary = await collect_all(env, fetch_json, now_ms=now_ms)
         return 200, summary
+
+    if clean_path == "/v1/clear":
+        if verb != "POST":
+            return 405, {"error": "Method not allowed"}
+        auth_error = _collector_auth_error(env, headers)
+        if auth_error:
+            return auth_error
+        cleared = await storage.clear_all(env)
+        return 200, {
+            "ok": True,
+            "cleared": True,
+            "snapshots": cleared["snapshots"],
+            "runs": cleared["runs"],
+        }
 
     return 404, {"error": "Not found"}
