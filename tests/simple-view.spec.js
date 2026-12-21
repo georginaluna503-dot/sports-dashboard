@@ -147,7 +147,7 @@ test.describe("Retail Simple view, help, status and encrypted backup", () => {
       };
       st.props = [stale];
       st._lastFilteredProps = [stale];
-      st.betLedger = [{ clvPct: 2.5 }, { clvPct: -0.5 }];
+      st.betLedger = [{ status: "WIN", clvPct: 2.5 }, { status: "LOSS", clvPct: -0.5 }, { status: "OPEN", clvPct: 99 }];
       window.AppUiSimple.render();
     });
     const staleProp = page.locator('#simplePicksPanel [data-simple-card="prop"]');

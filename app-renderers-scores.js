@@ -246,11 +246,17 @@
     const standingsBox = document.getElementById("standingsContainer");
     const leagueSel = document.getElementById("standingsLeagueSelect");
     const rq = (state.recapSearch || "").trim().toLowerCase();
+    const hasFinalScore = (g) => {
+      const hs = g && g.homeScore, as = g && g.awayScore;
+      const ok = (v) => v !== null && v !== undefined && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v));
+      return ok(hs) && ok(as);
+    };
 
     // 1. Match Recaps
     if (recapBox) {
       const finals = (state.scores || []).filter(g => {
         if (!isGameConcluded(g)) return false;
+        if (!hasFinalScore(g)) return false;
         if (state.sportCat !== "all" && g.sport !== state.sportCat) return false;
         if (state.leagueFilter !== "ALL" && String(g.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
         if (rq) {
@@ -268,29 +274,30 @@
         recapBox.innerHTML = `<div class="rounded-xl border border-slate-800 bg-slate-900/40 p-6 text-center text-xs text-slate-400">No completed matches available for the current filter.</div>`;
       } else {
         recapBox.innerHTML = newsStrip + finals.slice(0, 80).map(g => {
-          const aw = Number(g.awayScore || 0);
-          const hm = Number(g.homeScore || 0);
+          const aw = Number(g.awayScore);
+          const hm = Number(g.homeScore);
           const lowerWins = g.sport === "golf" || g.sport === "racing";
           const winner = lowerWins
             ? (aw < hm ? (g.awayFull || g.away) : (hm < aw ? (g.homeFull || g.home) : "Draw"))
             : (aw > hm ? (g.awayFull || g.away) : (hm > aw ? (g.homeFull || g.home) : "Draw"));
           const totalPts = aw + hm;
           const ouRes = g.overUnder ? (totalPts > g.overUnder ? `OVER ${g.overUnder}` : (totalPts < g.overUnder ? `UNDER ${g.overUnder}` : `PUSH ${g.overUnder}`)) : "";
-          const awayElo = Number(getEloState(`${g.sport}:${normalizeTeamKey(g.awayFull || g.away)}`)) || 1500;
-          const homeElo = Number(getEloState(`${g.sport}:${normalizeTeamKey(g.homeFull || g.home)}`)) || 1500;
+          // Use only frozen pregame model probability. Final Elo and market odds
+          // include post-game information and must not be labeled model accuracy.
           const snap = state.pregameSnapshots?.[g.id];
-          const hasMlFav = Number.isFinite(g.homeMl) && Number.isFinite(g.awayMl) && g.homeMl !== g.awayMl;
-          const hasDecisiveFav = Boolean(snap && Number.isFinite(snap.modelHomeProb) && Math.abs(snap.modelHomeProb - 0.5) >= 0.02) || hasMlFav || Math.abs(homeElo - awayElo) >= 15;
-          const modelFavHome = (snap && Number.isFinite(snap.modelHomeProb))
-            ? snap.modelHomeProb >= 0.5
-            : (hasMlFav ? (g.homeMl < g.awayMl) : (homeElo >= awayElo));
+          const steam = state.marketSteamHistory?.[g.id];
+          const snapProb = snap && snap.modelHomeProb !== null && snap.modelHomeProb !== undefined && Number.isFinite(Number(snap.modelHomeProb)) ? Number(snap.modelHomeProb) : null;
+          const steamProb = steam && steam.modelProbHome !== null && steam.modelProbHome !== undefined && Number.isFinite(Number(steam.modelProbHome)) ? Number(steam.modelProbHome) : null;
+          const modelHomeProb = snapProb !== null ? snapProb : steamProb;
+          const hasDecisiveModel = !lowerWins && hm !== aw && modelHomeProb !== null && Math.abs(modelHomeProb - 0.5) >= 0.02;
+          const modelFavHome = hasDecisiveModel ? modelHomeProb >= 0.5 : null;
           const homeWon = lowerWins ? (hm < aw) : (hm > aw);
-          const modelHit = (hm !== aw && hasDecisiveFav) ? (homeWon === modelFavHome) : null;
+          const modelHit = hasDecisiveModel ? (homeWon === modelFavHome) : null;
           return `
             <div data-game-id="${escapeHtml(g.id)}" class="market-row cursor-pointer rounded-xl border border-slate-800 bg-slate-900/60 p-3 hover:border-slate-700 transition">
               <div class="flex items-center justify-between text-[11px]">
                 <span class="font-bold text-sky-400">${escapeHtml(g.league)} · ${escapeHtml(fmtGameDateTime(g.startTimestamp, g.date || g.dateIso, g.status))}</span>
-                ${modelHit !== null ? `<span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${modelHit ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}">${modelHit ? "Elo Hit" : "Upset"}</span>` : ""}
+                ${modelHit !== null ? `<span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${modelHit ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}">${modelHit ? "Model Hit" : "Model Miss"}</span>` : ""}
               </div>
               <div class="mt-2 grid grid-cols-3 items-center gap-2 text-xs">
                 <div class="${aw > hm ? "font-bold text-white" : "text-slate-400"}">${escapeHtml(g.awayFull || g.away)} <span class="ml-1 tabular-nums text-sm">${aw}</span></div>
@@ -329,10 +336,11 @@
           if (!isGameConcluded(g)) continue;
           if (state.sportCat !== "all" && g.sport !== state.sportCat) continue;
           if (state.leagueFilter !== "ALL" && String(g.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) continue;
+          if (!hasFinalScore(g)) continue;
           const lg = g.league || g.sport;
           if (!derivedMap.has(lg)) derivedMap.set(lg, { sportCat: g.sport, league: lg, teams: new Map() });
           const rec = derivedMap.get(lg);
-          const aw = Number(g.awayScore || 0), hm = Number(g.homeScore || 0);
+          const aw = Number(g.awayScore), hm = Number(g.homeScore);
           const ensureT = (name) => {
             if (!rec.teams.has(name)) rec.teams.set(name, { team: name, teamFull: name, wins: 0, losses: 0, ties: 0, pf: 0, pa: 0 });
             return rec.teams.get(name);

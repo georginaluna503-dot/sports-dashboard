@@ -61,6 +61,7 @@
       dataSettings: (({ sbrProxyToken, ...rest }) => rest)(state.dataSettings || {}),
       settings: state.settings || {},
       pregameSnapshots: state.pregameSnapshots || {},
+      marketSteamHistory: state.marketSteamHistory || {},
       scores: Array.isArray(state.scores) ? state.scores.slice(-1500) : [],
       betBetterProps: Array.isArray(state.betBetterProps) ? state.betBetterProps : [],
       prizePicksProps: Array.isArray(state.props)

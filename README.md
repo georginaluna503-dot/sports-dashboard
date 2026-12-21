@@ -6,12 +6,13 @@ A client-side sports analytics dashboard. It pulls public ESPN scores and odds, 
 
 **EVIDENCE: NO PROVEN EDGE**
 
-From `reports/calibration-report.json` (generated `2026-12-20`):
+From `reports/calibration-report.json` (generated `2026-12-21`):
 
-- Paired sample: **319 / 200 games** across 17 leagues. The sample floor is met.
-- Paired Brier improvement: **-0.0016**, 95% CI **-0.0049 to +0.0018**. The interval includes zero.
-- Model-only is worse than the closing line by **0.0473 Brier** and **0.1205 log-loss** on 319 paired games.
-- Soccer three-way RPS: **0.2367** on 154 scored games.
+- Paired sample: **500 / 500 games** across 17 leagues. The sample floor is met.
+- Paired Brier improvement: **-0.0012**, 95% CI **-0.0040 to +0.0016**. The interval includes zero.
+- CLV: 409 bets, 95% CI **-0.0048 to +0.0075**. The interval includes zero.
+- Model-only is worse than the closing line by **0.0424 Brier** and **0.1076 log-loss** on 500 paired games.
+- Soccer three-way RPS: **0.2274** on 224 scored games.
 - No league has passed its own reliability gate yet. Treat every league as **THIN** until it clears out-of-sample log-loss and confidence gates.
 
 The app keeps model weight at 0.25 by default and does not claim a proven edge. The evaluation protocol is frozen in `reports/evidence-preregistration.json`. Do not treat picks as betting advice.

@@ -544,4 +544,138 @@ describe("Audit fixes — odds, ledger, snapshots, backtest, export", () => {
     assert.ok(header.includes("selection") && header.includes("stakeUnits") && header.includes("fairClosingProb"));
     assert.equal(IE.sanitizeCsvValue("=SUM(A1)"), "'=SUM(A1)");
   });
+
+  it("auto-grades combo props, sport-aware aliases, and rejects bad prop lines or sides", () => {
+    const { QE, state } = loadEngine({
+      scores: [
+        { id: "g1", sport: "basketball", completed: true, status: "Final", homeScore: 110, awayScore: 100, endTimestamp: 1800000000000 },
+        { id: "h1", sport: "hockey", completed: true, status: "Final", homeScore: 4, awayScore: 2, endTimestamp: 1800000005000 }
+      ],
+      betLedger: [
+        { id: "combo", type: "PROP", gameId: "g1", sport: "basketball", player: "Jayson Tatum", market: "Pts + Rebs + Asts", line: 42.5, side: "OVER", odds: -110, stakeUnits: 1, status: "OPEN" },
+        { id: "hockey", type: "PROP", gameId: "h1", sport: "hockey", player: "Connor McDavid", market: "A", line: 0.5, side: "OVER", odds: -110, stakeUnits: 1, status: "OPEN" },
+        { id: "null-line", type: "PROP", gameId: "g1", sport: "basketball", player: "Jayson Tatum", market: "Points", line: null, side: "OVER", odds: -110, stakeUnits: 1, status: "OPEN" },
+        { id: "bad-side", type: "PROP", gameId: "g1", sport: "basketball", player: "Jayson Tatum", market: "Points", line: 20.5, side: "", odds: -110, stakeUnits: 1, status: "OPEN" },
+        { id: "partial-combo", type: "PROP", gameId: "g1", sport: "basketball", player: "Partial Player", market: "Points + Rebounds", line: 35.5, side: "OVER", odds: -110, stakeUnits: 1, status: "OPEN" }
+      ],
+      pregameSnapshots: {}
+    });
+    QE.recordPlayerStatSample({ player: "Jayson Tatum", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Points", value: 30, sampleKey: "g1|PTS" });
+    QE.recordPlayerStatSample({ player: "Jayson Tatum", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Rebounds", value: 8, sampleKey: "g1|REB" });
+    QE.recordPlayerStatSample({ player: "Jayson Tatum", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Assists", value: 5, sampleKey: "g1|AST" });
+    QE.recordPlayerStatSample({ player: "Partial Player", team: "BOS", sport: "basketball", league: "NBA", marketKey: "Points", value: 30, sampleKey: "g1|PTS" });
+    QE.recordPlayerStatSample({ player: "Connor McDavid", team: "EDM", sport: "hockey", league: "NHL", marketKey: "Assists", value: 2, sampleKey: "h1|AST" });
+    const { LC } = loadLedger();
+    LC.configure({
+      getState: () => state,
+      ratingStore: QE.ratingStore,
+      isGameConcluded: QE.isGameConcluded,
+      impliedProb: QE.impliedProb,
+      canonicalPlayerKey: QE.canonicalPlayerKey,
+      canonicalPropMarketKey: QE.normalizePlayerStatKey,
+      saveDataCache: () => {},
+      renderAll: () => {},
+      logTerminal: () => {}
+    });
+    assert.equal(LC.autoGradeBetLedger(), 2);
+    const byId = Object.fromEntries(state.betLedger.map(b => [b.id, b]));
+    assert.equal(byId.combo.status, "WIN");
+    assert.equal(byId.combo.actualValue, 43);
+    assert.equal(byId.combo.outcomeAvailableAt, 1800000000000);
+    assert.equal(byId.hockey.status, "WIN");
+    assert.equal(byId.hockey.actualValue, 2);
+    for (const id of ["null-line", "bad-side", "partial-combo"]) {
+      assert.equal(byId[id].status, "OPEN", `${id} must stay open`);
+    }
+  });
+
+  it("round-trips market, event ids, timestamps, and provenance through ledger CSV", () => {
+    const IE = require(path.join(root, "import-export.js"));
+    const quote = { book: "ESPN BET", homeOdds: -110, awayOdds: -110, capturedAt: 1700000000000 };
+    const inputs = [{ source: "ESPN", availableAt: 1699999990000, capturedAt: 1700000000000 }];
+    const csv = IE.formatLedgerCsv([{
+      id: "csv-full", createdAt: "2026-12-01T00:00:00Z", type: "PROP", sport: "basketball",
+      league: "NBA", gameId: "g1", eventId: "espn-1", espnEventId: "espn-1", market: "Pts + Rebs + Asts",
+      selection: "Player A OVER 42.5", side: "OVER", line: 42.5, lineDisplay: "42.5", odds: -110,
+      stakeUnits: 1, status: "WIN", pnlUnits: 0.91, sourceQuoteAt: 1700000000000,
+      predictionAt: 1700000001000, kickoffAt: 1700003600000, outcomeAvailableAt: 1700010800000,
+      engineVersion: "1.7.0-quant", quote, inputs
+    }]);
+    const back = IE.parseLedgerCsv(csv)[0];
+    assert.equal(back.market, "Pts + Rebs + Asts");
+    assert.equal(back.marketKey, "Pts + Rebs + Asts");
+    assert.equal(back.eventId, "espn-1");
+    assert.equal(back.espnEventId, "espn-1");
+    assert.equal(back.lineDisplay, "42.5");
+    assert.equal(back.predictionAt, 1700000001000);
+    assert.equal(back.kickoffAt, 1700003600000);
+    assert.equal(back.outcomeAvailableAt, 1700010800000);
+    assert.equal(back.engineVersion, "1.7.0-quant");
+    assert.deepEqual(back.quote, quote);
+    assert.deepEqual(back.inputs, inputs);
+    const legacy = IE.parseLedgerCsv(IE.formatLedgerCsv([{ id: "legacy", marketKey: "points", selection: "X", odds: -110, status: "OPEN", stakeUnits: 1 }]))[0];
+    assert.equal(legacy.market, "points");
+  });
+
+  it("voids canceled games, holds postponed games, blocks extra-time soccer, and re-grades score/stat corrections", () => {
+    const { LC } = loadLedger();
+    const ratingStore = { playerStats: new Map() };
+    const state = {
+      betLedger: [
+        { id: "mkt-cancel", type: "MARKET", gameId: "g-cancel", side: "HOME", sport: "basketball", odds: -110, stakeUnits: 2, status: "OPEN" },
+        { id: "mkt-post", type: "MARKET", gameId: "g-post", side: "HOME", sport: "soccer", odds: -120, stakeUnits: 1, status: "OPEN" },
+        { id: "mkt-aet", type: "MARKET", gameId: "g-aet", side: "DRAW", sport: "soccer", odds: 240, stakeUnits: 1, status: "OPEN" },
+        { id: "mkt-corr", type: "MARKET", gameId: "g-final", side: "HOME", sport: "basketball", odds: -110, stakeUnits: 1, status: "LOSS", pnlUnits: -1, gradedBy: "auto" },
+        { id: "prop-corr", type: "PROP", gameId: "g-final", sport: "basketball", player: "Test Player", market: "Points", line: 24.5, side: "OVER", odds: -110, stakeUnits: 1, status: "WIN", pnlUnits: 0.91, actualValue: 30, gradedBy: "auto" },
+        { id: "manual-row", type: "MARKET", gameId: "g-final", side: "HOME", sport: "basketball", odds: -110, stakeUnits: 1, status: "LOSS", pnlUnits: -1, manual: true }
+      ],
+      scores: [
+        { id: "g-cancel", sport: "basketball", statusState: "post", status: "Canceled", statusDetail: "Canceled", completed: false },
+        { id: "g-post", sport: "soccer", statusState: "pre", status: "Postponed", statusDetail: "Postponed", completed: false },
+        { id: "g-aet", sport: "soccer", statusState: "post", status: "FT-Pens", statusDetail: "FT-Pens", completed: true, homeScore: 2, awayScore: 1 },
+        { id: "g-final", sport: "basketball", statusState: "post", status: "Final", completed: true, homeScore: 110, awayScore: 100, endTimestamp: 1800000000000 }
+      ],
+      pregameSnapshots: {}
+    };
+    ratingStore.playerStats.set("basketball|Test Player", { stats: { Points: { keyedVals: { "g-final": 20 } } } });
+    LC.configure({
+      getState: () => state,
+      ratingStore,
+      isGameConcluded,
+      impliedProb,
+      canonicalPlayerKey: (x) => String(x),
+      canonicalPropMarketKey: (x) => String(x),
+      saveDataCache: () => {},
+      renderAll: () => {},
+      logTerminal: () => {}
+    });
+    assert.equal(LC.autoGradeBetLedger(), 4);
+    const byId = Object.fromEntries(state.betLedger.map(b => [b.id, b]));
+    assert.equal(byId["mkt-cancel"].status, "VOID");
+    assert.equal(byId["mkt-cancel"].pnlUnits, 0);
+    assert.equal(byId["mkt-cancel"].settlementReason, "canceled-or-abandoned-game");
+    assert.equal(byId["mkt-cancel"].settlementSource, "ESPN");
+    assert.equal(byId["mkt-post"].status, "OPEN");
+    assert.equal(byId["mkt-post"].pendingReason, "postponed");
+    assert.equal(byId["mkt-post"].pnlUnits, undefined);
+    assert.equal(byId["mkt-aet"].status, "OPEN", "extra-time soccer needs a regulation score before grading");
+    assert.equal(byId["mkt-corr"].status, "WIN");
+    assert.equal(byId["mkt-corr"].pnlUnits, 0.91);
+    assert.ok(byId["mkt-corr"].regradedAt > 0);
+    assert.equal(byId["mkt-corr"].gradeHistory[0].fromStatus, "LOSS");
+    assert.equal(byId["mkt-corr"].gradeHistory[0].reason, "score-correction");
+    assert.equal(byId["mkt-corr"].outcomeAvailableAt, 1800000000000);
+    assert.equal(byId["prop-corr"].status, "LOSS");
+    assert.equal(byId["prop-corr"].pnlUnits, -1);
+    assert.equal(byId["prop-corr"].actualValue, 20);
+    assert.equal(byId["prop-corr"].gradeHistory[0].reason, "stat-correction");
+    assert.equal(byId["manual-row"].status, "LOSS");
+    assert.equal(byId["manual-row"].gradeHistory, undefined);
+    assert.equal(LC.autoGradeBetLedger(), 0, "a second pass with unchanged data must not churn");
+    state.scores.find(g => g.id === "g-final").homeScore = 90;
+    assert.equal(LC.autoGradeBetLedger(), 1);
+    assert.equal(byId["mkt-corr"].status, "LOSS");
+    assert.equal(byId["mkt-corr"].pnlUnits, -1);
+    assert.equal(byId["mkt-corr"].gradeHistory.length, 2, "history appends on each correction");
+  });
 });

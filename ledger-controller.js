@@ -20,6 +20,46 @@
   let _logMarketById = null;
   let _logPropById = null;
 
+  // Combo prop markets are stored as component stats. Keep this map aligned
+  // with getPlayerStatProfile in engine-features.js so grading sums the same parts.
+  const PROP_COMBO_DEPS = Object.freeze({
+    pra: ["points", "rebounds", "assists"],
+    pts_rebs: ["points", "rebounds"],
+    pts_asts: ["points", "assists"],
+    rebs_asts: ["rebounds", "assists"],
+    blks_stls: ["blocks", "steals"],
+    goal_assist: ["goals", "assists"],
+    rush_rec_yards: ["rushing_yards", "receiving_yards"]
+  });
+
+  function explicitFiniteNumber(raw) {
+    if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function timestampMs(raw) {
+    if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+    if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? (raw < 1e12 ? raw * 1000 : raw) : null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return n > 0 ? (n < 1e12 ? n * 1000 : n) : null;
+    }
+    const parsed = Date.parse(s);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  function gameOutcomeTimeMs(game) {
+    if (!game || typeof game !== "object") return null;
+    for (const raw of [game.outcomeAvailableAt, game.completedAt, game.endTimestamp, game.finalAt, game.startTimestamp]) {
+      const ms = timestampMs(raw);
+      if (ms !== null) return ms;
+    }
+    return null;
+  }
+
   // INSTITUTIONAL: Write-ahead log for ledger mutations. Each mutation is
   // journaled before it changes memory and cleared only after the primary
   // durable ledger write reports success.
@@ -330,6 +370,31 @@
     return gate && gate.blocked ? `Blocked: ${text || "risk check failed"}` : "Risk checks passed.";
   }
 
+  const SETTLEMENT_VERSION = "espn-settlement-v2";
+  const REGRADABLE_STATUSES = new Set(["WIN", "LOSS", "PUSH"]);
+
+  function settlementStatusOf(g) {
+    if (!g || typeof g !== "object") return { final: false, voided: false, postponed: false, label: "" };
+    const st = String(g.statusState || "").trim().toLowerCase();
+    const text = [g.status, g.statusDetail, g.statusDescription].filter(Boolean).join(" ").trim();
+    const low = text.toLowerCase();
+    const voided = st === "canceled" || st === "cancelled" || /\b(canceled|cancelled|abandoned|annulled|void)\b/.test(low);
+    const postponed = !voided && (st === "postponed" || st === "suspended" || /\b(postponed|suspended|delayed)\b/.test(low));
+    const final = !voided && !postponed && (
+      g.completed === true ||
+      st === "post" || st === "final" || st === "completed" ||
+      (st !== "pre" && st !== "in" && /\b(final|completed|full time|ft)\b/.test(low))
+    );
+    return { final, voided, postponed, label: text || st };
+  }
+
+  function soccerNeedsRegulationScore(g) {
+    if (!g || String(g.sport || "").toLowerCase() !== "soccer") return false;
+    const text = [g.status, g.statusDetail, g.statusDescription].filter(Boolean).join(" ").toLowerCase();
+    return /\b(aet|pens|penalties|penalty shootout|extra time)\b/.test(text) ||
+      (/\bet\b/.test(text) && /\b(final|ft)\b/.test(text));
+  }
+
   function autoGradeBetLedger() {
     if (!_host) return 0;
     const {
@@ -344,6 +409,44 @@
       const raw = b.stakeUnits;
       return raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : 1;
     };
+    const decimalOf = (b) => Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
+    const pnlOf = (outcome, stake, dec) => outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0);
+    const outcomeValue = (outcome) => outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null);
+    const clvPatchFor = (b, patch, g) => {
+      const side = String(b.side || "").toUpperCase();
+      const snap = state.pregameSnapshots?.[g.id] || (b.gameId ? state.pregameSnapshots?.[b.gameId] : null);
+      if (!snap || typeof impliedProb !== "function") return;
+      const rawClose = side === "HOME" ? snap.closeHomeMl : (side === "AWAY" ? snap.closeAwayMl : (side === "DRAW" ? snap.closeDrawMl : null));
+      const cOdds = explicitFiniteNumber(rawClose);
+      const betP = impliedProb(Number(b.odds));
+      const closeP = cOdds !== null ? impliedProb(cOdds) : NaN;
+      if (Number.isFinite(betP) && Number.isFinite(closeP)) {
+        patch.closingOdds = cOdds;
+        // Positive CLV = the closing price is better than the price taken.
+        patch.clvPct = Number(((closeP - betP) * 100).toFixed(2));
+      }
+    };
+    const settlementMeta = (g, label) => {
+      const source = String(g?.source || "").trim();
+      return {
+        settlementSource: !source || /espn/i.test(source) ? "ESPN" : source,
+        settlementGameId: g?.id ?? null,
+        settlementStatus: label || "FINAL",
+        gradedBy: "auto",
+        gradingVersion: SETTLEMENT_VERSION,
+        gradedAt: Date.now(),
+        pendingReason: null
+      };
+    };
+    const correctionHistory = (b, fromStatus, toStatus, fromPnl, toPnl, reason, extra) => {
+      const at = Date.now();
+      const entry = { at, fromStatus, toStatus, fromPnl, toPnl, reason, ...(extra || {}) };
+      return { regradedAt: at, gradeHistory: [...(Array.isArray(b.gradeHistory) ? b.gradeHistory : []), entry].slice(-10) };
+    };
+    const stampOutcomeTime = (b, patch, g, isOpen) => {
+      const prev = explicitFiniteNumber(b.outcomeAvailableAt);
+      if (isOpen || prev === null) patch.outcomeAvailableAt = gameOutcomeTimeMs(g) ?? prev ?? Date.now();
+    };
     const scoreById = new Map();
     for (const g of (state.scores || [])) {
       if (!g) continue;
@@ -352,77 +455,115 @@
     }
     const plans = [];
     for (const b of state.betLedger) {
-      if (!b || String(b.status || "OPEN").toUpperCase() !== "OPEN") continue;
+      if (!b || typeof b !== "object") continue;
+      const currentStatus = String(b.status || "OPEN").toUpperCase();
+      const isOpen = currentStatus === "OPEN";
+      if (!isOpen && !(REGRADABLE_STATUSES.has(currentStatus) && b.manual !== true && b.locked !== true)) continue;
       if (b.odds === null || b.odds === undefined || b.odds === "" ||
           !Number.isFinite(Number(b.odds)) || Math.abs(Number(b.odds)) < 100)
         continue;
-      if (b.type === "MARKET" && (b.gameId || b.espnEventId)) {
-        const g = (b.gameId ? scoreById.get(String(b.gameId)) : null) ||
-          (b.espnEventId ? scoreById.get(String(b.espnEventId)) : null);
-        if (!g || !isGameConcluded(g) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore))) continue;
-        const hs = Number(g.homeScore), as = Number(g.awayScore);
+      const g = (b.gameId ? scoreById.get(String(b.gameId)) : null) ||
+        (b.espnEventId ? scoreById.get(String(b.espnEventId)) : null) ||
+        (b.eventId ? scoreById.get(String(b.eventId)) : null);
+      if (isOpen && g) {
+        const ss = settlementStatusOf(g);
+        if (ss.voided) {
+          plans.push({ bet: b, patch: {
+            status: "VOID", outcome: null, pnlUnits: 0,
+            outcomeAvailableAt: b.outcomeAvailableAt ?? gameOutcomeTimeMs(g) ?? Date.now(),
+            settlementReason: "canceled-or-abandoned-game",
+            ...settlementMeta(g, "VOID")
+          } });
+          continue;
+        }
+        if (ss.postponed) {
+          if (b.pendingReason !== "postponed") plans.push({ bet: b, patch: { pendingReason: "postponed" } });
+          continue;
+        }
+      }
+      if (b.type === "MARKET" && (b.gameId || b.espnEventId || b.eventId)) {
+        if (!g) continue;
+        const ss = settlementStatusOf(g);
+        if (!ss.final || !isGameConcluded(g)) continue;
+        const hs = explicitFiniteNumber(g.homeScore), as = explicitFiniteNumber(g.awayScore);
+        if (hs === null || as === null) continue;
+        const sport = String(b.sport || g.sport || "").toLowerCase();
+        // Soccer 1X2 settles on 90 minutes. Without regulation scores, an
+        // extra-time or shootout final cannot be graded safely.
+        if (sport === "soccer" && soccerNeedsRegulationScore(g)) continue;
         const side = String(b.side || "").toUpperCase();
         // Soccer moneyline is a 3-way market: a draw is a LOSS, not a PUSH.
-        const threeWay = String(b.sport || g.sport || "").toLowerCase() === "soccer";
         let outcome = null;
-        if (side === "HOME") outcome = hs > as ? "WIN" : (hs < as ? "LOSS" : (threeWay ? "LOSS" : "PUSH"));
-        else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : (threeWay ? "LOSS" : "PUSH"));
+        if (side === "HOME") outcome = hs > as ? "WIN" : (hs < as ? "LOSS" : (sport === "soccer" ? "LOSS" : "PUSH"));
+        else if (side === "AWAY") outcome = as > hs ? "WIN" : (as < hs ? "LOSS" : (sport === "soccer" ? "LOSS" : "PUSH"));
         else if (side === "DRAW") outcome = hs === as ? "WIN" : "LOSS";
-        if (outcome) {
-          const stake = defaultStake(b);
-          const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
-          const patch = {
-            status: outcome,
-            outcome: outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null),
-            outcomeAvailableAt: Date.now(),
-            pnlUnits: outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0)
-          };
-          const snap = state.pregameSnapshots?.[g.id];
-          if (snap && (side === "HOME" || side === "AWAY") && typeof impliedProb === "function") {
-            const cOdds = side === "HOME" ? snap.closeHomeMl : snap.closeAwayMl;
-            const betP = impliedProb(Number(b.odds));
-            const closeP = impliedProb(cOdds);
-            if (Number.isFinite(betP) && Number.isFinite(closeP)) {
-              patch.closingOdds = Number(cOdds);
-              // Positive CLV = the closing price is better than the price taken.
-              patch.clvPct = Number(((closeP - betP) * 100).toFixed(2));
-            }
-          }
-          plans.push({ bet: b, patch });
-        }
-      } else if (b.type === "PROP" && b.player && b.market && Number.isFinite(Number(b.line))) {
-        const g = (b.gameId ? scoreById.get(String(b.gameId)) : null) ||
-          (b.espnEventId ? scoreById.get(String(b.espnEventId)) : null);
-        if (g && !isGameConcluded(g)) continue;
+        if (!outcome) continue;
+        const pnl = pnlOf(outcome, defaultStake(b), decimalOf(b));
+        const prevPnl = explicitFiniteNumber(b.pnlUnits);
+        if (!isOpen && currentStatus === outcome && prevPnl !== null && Math.abs(prevPnl - pnl) <= 0.005) continue;
+        const patch = {
+          status: outcome,
+          outcome: outcomeValue(outcome),
+          pnlUnits: pnl,
+          ...settlementMeta(g, ss.label || "FINAL")
+        };
+        stampOutcomeTime(b, patch, g, isOpen);
+        clvPatchFor(b, patch, g);
+        if (!isOpen) Object.assign(patch, correctionHistory(b, currentStatus, outcome, prevPnl, pnl, "score-correction", { score: `${as}-${hs}` }));
+        plans.push({ bet: b, patch });
+      } else if (b.type === "PROP" && b.player && b.market) {
+        const line = explicitFiniteNumber(b.line);
+        const side = String(b.side || "").trim().toUpperCase();
+        if (line === null || (side !== "OVER" && side !== "UNDER")) continue;
+        const ss = g ? settlementStatusOf(g) : null;
+        if (ss && (!ss.final || !isGameConcluded(g))) continue;
+        const sport = String(b.sport || g?.sport || "basketball").toLowerCase();
+        const marks = (k) => canonicalPropMarketKey(k, sport);
+        const mktNorm = marks(b.market);
+        if (!mktNorm) continue;
         const pkBare = canonicalPlayerKey(b.player);
-        const pKey = `${String(b.sport || "basketball").toLowerCase()}|${pkBare}`;
+        const pKey = `${sport}|${pkBare}`;
         const pStat = ratingStore.playerStats.get(pKey) || ratingStore.playerStats.get(pkBare);
-        const mktNorm = canonicalPropMarketKey(b.market);
         const evId = String(b.espnEventId || g?.espnEventId || g?.id || b.gameId || "");
-        const stObj = pStat?.stats?.[mktNorm] || Object.entries(pStat?.stats || {}).find(([k]) => canonicalPropMarketKey(k) === mktNorm)?.[1];
-        const kvVal = (evId && stObj?.keyedVals && Object.prototype.hasOwnProperty.call(stObj.keyedVals, evId)) ? stObj.keyedVals[evId] : undefined;
-        const samples = pStat?.samples?.[mktNorm] || pStat?.history?.[mktNorm] || [];
-        const matched = Array.isArray(samples) ? samples.find(s => evId && String(s?.sampleKey || "").startsWith(`${evId}|`)) : null;
-        const rawActual = kvVal !== undefined ? kvVal : (matched?.value ?? matched?.v);
-        if (rawActual === null || rawActual === undefined || rawActual === "" || typeof rawActual === "boolean") continue;
-        const actual = Number(rawActual);
-        if (Number.isFinite(actual)) {
-          const line = Number(b.line);
-          const side = String(b.side || "OVER").toUpperCase();
-          const outcome = actual === line ? "PUSH" : (side === "OVER" ? (actual > line ? "WIN" : "LOSS") : (actual < line ? "WIN" : "LOSS"));
-          const stake = defaultStake(b);
-          const dec = Number(b.odds) > 0 ? 1 + Number(b.odds) / 100 : (Number(b.odds) < 0 ? 1 + 100 / Math.abs(Number(b.odds)) : 1.91);
-          plans.push({
-            bet: b,
-            patch: {
-              status: outcome,
-              outcome: outcome === "WIN" ? 1 : (outcome === "LOSS" ? 0 : null),
-              outcomeAvailableAt: Date.now(),
-              actualValue: actual,
-              pnlUnits: outcome === "WIN" ? Number((stake * (dec - 1)).toFixed(2)) : (outcome === "LOSS" ? Number((-stake).toFixed(2)) : 0)
-            }
-          });
+        const statByKey = (key) => pStat?.stats?.[key] || Object.entries(pStat?.stats || {}).find(([k]) => marks(k) === key)?.[1];
+        const actualFromStat = (key, stObj) => {
+          const kvVal = (evId && stObj?.keyedVals && Object.prototype.hasOwnProperty.call(stObj.keyedVals, evId)) ? stObj.keyedVals[evId] : undefined;
+          if (kvVal !== undefined) return kvVal;
+          const samples = stObj?.samples?.[key] || stObj?.history?.[key] || pStat?.samples?.[key] || pStat?.history?.[key] || [];
+          const matched = Array.isArray(samples) ? samples.find(s => evId && String(s?.sampleKey || "").startsWith(`${evId}|`)) : null;
+          return matched?.value ?? matched?.v;
+        };
+        let rawActual = actualFromStat(mktNorm, statByKey(mktNorm));
+        const comboDeps = PROP_COMBO_DEPS[mktNorm];
+        if (comboDeps && explicitFiniteNumber(rawActual) === null) {
+          let comboSum = 0;
+          let comboComplete = true;
+          for (const dep of comboDeps) {
+            const depVal = explicitFiniteNumber(actualFromStat(dep, statByKey(dep)));
+            if (depVal === null) { comboComplete = false; break; }
+            comboSum += depVal;
+          }
+          if (comboComplete) rawActual = Number(comboSum.toFixed(4));
         }
+        const actual = explicitFiniteNumber(rawActual);
+        if (actual === null) continue;
+        const outcome = actual === line ? "PUSH" : (side === "OVER" ? (actual > line ? "WIN" : "LOSS") : (actual < line ? "WIN" : "LOSS"));
+        const pnl = pnlOf(outcome, defaultStake(b), decimalOf(b));
+        const prevPnl = explicitFiniteNumber(b.pnlUnits);
+        const prevActual = explicitFiniteNumber(b.actualValue);
+        const sameActual = prevActual !== null && Math.abs(prevActual - actual) <= 1e-6;
+        if (!isOpen && currentStatus === outcome && prevPnl !== null && Math.abs(prevPnl - pnl) <= 0.005 && sameActual) continue;
+        const patch = {
+          status: outcome,
+          outcome: outcomeValue(outcome),
+          actualValue: actual,
+          actualValueSource: "espn-boxscore",
+          pnlUnits: pnl,
+          ...settlementMeta(g, ss ? (ss.label || "FINAL") : "STATS")
+        };
+        stampOutcomeTime(b, patch, g, isOpen);
+        if (!isOpen) Object.assign(patch, correctionHistory(b, currentStatus, outcome, prevPnl, pnl, "stat-correction", { actualValue: actual }));
+        plans.push({ bet: b, patch });
       }
     }
     if (!plans.length) {
@@ -434,8 +575,9 @@
     }
     const walIds = [];
     for (const { bet, patch } of plans) {
+      const fromStatus = String(bet.status || "OPEN").toUpperCase();
       if (bet.id !== undefined && bet.id !== null) {
-        const walId = appendWalEntry("bet:patch", { id: bet.id, patch, fromStatus: "OPEN" });
+        const walId = appendWalEntry("bet:patch", { id: bet.id, patch, fromStatus });
         if (walId) walIds.push(walId);
       }
       Object.assign(bet, patch);

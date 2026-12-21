@@ -374,8 +374,8 @@
         return !(startTs > 0 && openTs >= startTs - 60000);
       }).map(([id, s]) => {
         const g = scoreMap.get(String(id));
-        const oA = s.openAwayMl ?? null, oH = s.openHomeMl ?? null;
-        const cA = s.closeAwayMl ?? null, cH = s.closeHomeMl ?? null;
+        const oA = s.openAwayMl ?? null, oH = s.openHomeMl ?? null, oD = s.openDrawMl ?? null;
+        const cA = s.closeAwayMl ?? null, cH = s.closeHomeMl ?? null, cD = s.closeDrawMl ?? null;
         const clv = s.clv || (df && typeof df.computeSnapshotClv === "function" ? df.computeSnapshotClv(s) : null) || ((oA && oH && cA && cH) ? (() => {
           const [onA, onH] = noVigTwoWay(oA, oH);
           const [cnA, cnH] = noVigTwoWay(cA, cH);
@@ -397,11 +397,12 @@
           id, league: s.league || g?.league || "ESPN",
           matchup: s.matchup || (g ? `${g.awayFull || g.away} @ ${g.homeFull || g.home}` : `Game #${id}`),
           startTimestamp: Number(s.startTimestamp || g?.startTimestamp || 0),
-          oA, oH, cA, cH,
+          oA, oH, oD, cA, cH, cD,
           oSp: s.openSpread ?? null, cSp: s.closeSpread ?? null,
           sMove,
           awayClvPct: clv.awayClvPct ?? null,
           homeClvPct: clv.homeClvPct ?? null,
+          drawClvPct: clv.drawClvPct ?? null,
           frozen: Boolean(s.frozen),
           openSource: s.openSource || "ESPN",
           sharp
@@ -410,7 +411,7 @@
       if (clvBadge) clvBadge.textContent = `${clvRecs.length} records`;
       clvBody.innerHTML = clvRecs.length ? clvRecs.slice(0, 120).map(r => {
         const espnClv = r.homeClvPct !== null
-          ? `<span class="${r.homeClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.homeClvPct >= 0 ? "+" : ""}${r.homeClvPct}%</span> / <span class="${r.awayClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.awayClvPct >= 0 ? "+" : ""}${r.awayClvPct}%</span>`
+          ? `<span class="${r.homeClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.homeClvPct >= 0 ? "+" : ""}${r.homeClvPct}%</span> / <span class="${r.awayClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.awayClvPct >= 0 ? "+" : ""}${r.awayClvPct}%</span>${r.drawClvPct !== null ? ` / <span class="${r.drawClvPct >= 0 ? "text-emerald-400" : "text-slate-300"}">${r.drawClvPct >= 0 ? "+" : ""}${r.drawClvPct}%</span>` : ""}`
           : "—";
         const sharpOpen = r.sharp
           ? `<div class="mt-1 text-[10px] text-amber-300">Pinnacle: ${fmtOdds(r.sharp.oA)} / ${fmtOdds(r.sharp.oH)}${r.sharp.oD !== null ? ` / ${fmtOdds(r.sharp.oD)}` : ""}${r.sharp.oSp !== null ? ` · ${fmtSpread(r.sharp.oSp)}` : ""}</div>` : "";
@@ -423,8 +424,8 @@
         return `
         <tr class="hover:bg-slate-800/30">
           <td class="px-3 py-2"><span class="mr-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(r.league)}</span><span class="font-semibold text-white">${escapeHtml(r.matchup)}</span></td>
-          <td class="px-3 py-2 text-slate-300">${fmtOdds(r.oA)} / ${fmtOdds(r.oH)}${r.oSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.oSp)}</span>` : ""}${sharpOpen}</td>
-          <td class="px-3 py-2 text-slate-200">${fmtOdds(r.cA)} / ${fmtOdds(r.cH)}${r.cSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.cSp)}</span>` : ""}${sharpClose}</td>
+          <td class="px-3 py-2 text-slate-300">${fmtOdds(r.oA)} / ${fmtOdds(r.oH)}${r.oD !== null ? ` / ${fmtOdds(r.oD)}` : ""}${r.oSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.oSp)}</span>` : ""}${sharpOpen}</td>
+          <td class="px-3 py-2 text-slate-200">${fmtOdds(r.cA)} / ${fmtOdds(r.cH)}${r.cD !== null ? ` / ${fmtOdds(r.cD)}` : ""}${r.cSp !== null ? ` · <span class="text-indigo-300">${fmtSpread(r.cSp)}</span>` : ""}${sharpClose}</td>
           <td class="px-3 py-2 text-right font-semibold ${r.sMove !== null && r.sMove !== 0 ? "text-amber-300" : "text-slate-400"}">${r.sMove !== null ? `${r.sMove > 0 ? "+" : ""}${r.sMove}` : "—"}${sharpMove}</td>
           <td class="px-3 py-2 text-right font-semibold">${espnClv}${sharpClv}</td>
           <td class="px-3 py-2 text-right text-[10px]"><span class="rounded px-1.5 py-0.5 font-semibold ${r.frozen ? "bg-emerald-500/15 text-emerald-300" : "bg-sky-500/15 text-sky-300"}">${r.frozen ? "FROZEN" : "OPEN"}</span> <span class="text-slate-400">${escapeHtml(r.openSource)}</span>${r.sharp ? `<div class="mt-1 text-amber-300">Pinnacle ${r.sharp.frozen ? "CLOSE" : "LIVE"}</div>` : ""}</td>

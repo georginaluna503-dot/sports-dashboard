@@ -236,7 +236,7 @@
     if (/^(goals_per_shot|shots_per_90|goals_per_90)$/.test(s)) return s;
     if (/^quarters?\b.*\b(?:3|three)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_3pt";
     if (/^quarters?\b.*\b(?:5|five)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_5pt";
-    if (/points\s*\+\s*rebounds\s*\+\s*assists|\bpra\b|pts\+?rebs?\+?asts?/.test(s)) return "pra";
+    if (/(?:\bpoints?\b|\bpts?\b)\s*\+\s*(?:\brebounds?\b|\brebs?\b)\s*\+\s*(?:\bassists?\b|\basts?\b)|\bpra\b|pts\+?rebs?\+?asts?/.test(s)) return "pra";
     if (/pts\+?rebs?|points\s*[+&]\s*rebounds/.test(s)) return "pts_rebs";
     if (/pts\+?asts?|points\s*[+&]\s*assists/.test(s)) return "pts_asts";
     if (/rebs?\+?asts?|rebounds\s*[+&]\s*assists/.test(s)) return "rebs_asts";

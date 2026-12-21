@@ -1213,6 +1213,20 @@
     });
   }
 
+  function steamHistoryForCache(maxGames, maxHistory) {
+    const src = state.marketSteamHistory && typeof state.marketSteamHistory === "object" ? state.marketSteamHistory : {};
+    const entries = Object.entries(src).filter(([, v]) => v && typeof v === "object")
+      .sort((a, b) => Number(b[1].capturedAt || b[1].closeTs || 0) - Number(a[1].capturedAt || a[1].closeTs || 0))
+      .slice(0, maxGames);
+    const out = {};
+    for (const [id, v] of entries) {
+      const copy = { ...v };
+      if (Array.isArray(v.history)) copy.history = v.history.slice(-maxHistory);
+      out[id] = copy;
+    }
+    return out;
+  }
+
   function saveDataCache() {
     let durableLedgerSaved = false;
     // Save data settings synchronously so the SBR token survives an immediate
@@ -1268,6 +1282,7 @@
           }])
         ),
         pregameSnapshots: state.pregameSnapshots,
+        marketSteamHistory: steamHistoryForCache(400, 30),
         backtestResults: state.backtestResults,
         settings: state.settings,
         dataSettings: state.dataSettings
@@ -1279,7 +1294,8 @@
         betBetterProps: state.betBetterProps.slice(0, 80),
         betLedger: (state.betLedger || []).slice(-200),
         playerStats: idbPayload.playerStats.slice(0, 400),
-        leagueStats: {}
+        leagueStats: {},
+        marketSteamHistory: steamHistoryForCache(100, 10)
       };
       _pendingIdbPayload = idbPayload;
       if (_idbSaveTimer) clearTimeout(_idbSaveTimer);
@@ -1333,6 +1349,7 @@
       if (Array.isArray(parsed.lineups)) { ratingStore.lineups.clear(); for (const kv of parsed.lineups) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.lineups.set(kv[0], kv[1]); }
       if (Array.isArray(parsed.teamEfficiency)) { if (!ratingStore.teamEfficiency) ratingStore.teamEfficiency = new Map(); ratingStore.teamEfficiency.clear(); for (const kv of parsed.teamEfficiency) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.teamEfficiency.set(kv[0], kv[1]); }
       if (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object") state.pregameSnapshots = parsed.pregameSnapshots;
+      if (parsed.marketSteamHistory && typeof parsed.marketSteamHistory === "object") state.marketSteamHistory = parsed.marketSteamHistory;
       if (!durableLedgerLoaded && Array.isArray(parsed.betLedger))
         state.betLedger = parsed.betLedger;
       if (parsed.backtestResults) state.backtestResults = parsed.backtestResults;
@@ -1381,7 +1398,8 @@
         (state.news?.length) || (state.golfTournaments?.length) ||
         (state.betBetterRankings?.length) || (state.betBetterPredictions?.length) || (state.betLedger?.length) ||
         ratingStore.playerStats.size || ratingStore.injuries.size || ratingStore.lineups.size ||
-        (ratingStore.teamEfficiency?.size || 0) || Object.keys(state.leagueStats || {}).length || Object.keys(state.teamHistory || {}).length
+        (ratingStore.teamEfficiency?.size || 0) || Object.keys(state.leagueStats || {}).length || Object.keys(state.teamHistory || {}).length ||
+        Object.keys(state.marketSteamHistory || {}).length
       );
       if (!hasAny) return false;
       logTerminal("WARN", `IndexedDB unavailable; hydrated truncated localStorage fallback (${state.scores.length}G, ${state.props.length}P).`, "warn");
@@ -1516,18 +1534,33 @@
     if (!snap) return null;
     const openAwayMl = snap.openAwayMl ?? snap.open?.awayMl ?? null;
     const openHomeMl = snap.openHomeMl ?? snap.open?.homeMl ?? null;
+    const openDrawMl = snap.openDrawMl ?? snap.open?.drawMl ?? null;
     const openSpread = snap.openSpread ?? snap.open?.homeSpread ?? null;
     const openTotal = snap.openTotal ?? snap.open?.overUnder ?? null;
     const closeAwayMl = snap.closeAwayMl ?? snap.close?.awayMl ?? snap.latest?.awayMl ?? openAwayMl;
     const closeHomeMl = snap.closeHomeMl ?? snap.close?.homeMl ?? snap.latest?.homeMl ?? openHomeMl;
+    const closeDrawMl = snap.closeDrawMl ?? snap.close?.drawMl ?? snap.latest?.drawMl ?? openDrawMl;
     const closeSpread = snap.closeSpread ?? snap.close?.homeSpread ?? snap.latest?.homeSpread ?? openSpread;
     const closeTotal = snap.closeTotal ?? snap.close?.overUnder ?? snap.latest?.overUnder ?? openTotal;
-    const [openNvA, openNvH] = _snapNoVigPair(openAwayMl, openHomeMl);
-    const [closeNvA, closeNvH] = _snapNoVigPair(closeAwayMl, closeHomeMl);
+    // Use the same normalization for open and close. A 3-way market needs all
+    // three prices on both sides; never mix a 3-way close with a 2-way open.
+    const openThree = _snapNoVigMulti(openAwayMl, openHomeMl, openDrawMl);
+    const closeThree = _snapNoVigMulti(closeAwayMl, closeHomeMl, closeDrawMl);
+    let openNvA = null, openNvH = null, openNvD = null, closeNvA = null, closeNvH = null, closeNvD = null;
+    if (openThree && closeThree && openThree.draw !== null && closeThree.draw !== null) {
+      openNvA = openThree.away; openNvH = openThree.home; openNvD = openThree.draw;
+      closeNvA = closeThree.away; closeNvH = closeThree.home; closeNvD = closeThree.draw;
+    } else {
+      [openNvA, openNvH] = _snapNoVigPair(openAwayMl, openHomeMl);
+      [closeNvA, closeNvH] = _snapNoVigPair(closeAwayMl, closeHomeMl);
+    }
     return {
       frozen: Boolean(snap.frozen || snap.close),
+      openDrawMl: openDrawMl ?? null,
+      closeDrawMl: closeDrawMl ?? null,
       awayClvPct: (openNvA !== null && closeNvA !== null) ? Number(((closeNvA - openNvA) * 100).toFixed(2)) : null,
       homeClvPct: (openNvH !== null && closeNvH !== null) ? Number(((closeNvH - openNvH) * 100).toFixed(2)) : null,
+      drawClvPct: (openNvD !== null && closeNvD !== null) ? Number(((closeNvD - openNvD) * 100).toFixed(2)) : null,
       spreadMove: (openSpread !== null && closeSpread !== null && Number.isFinite(Number(openSpread)) && Number.isFinite(Number(closeSpread)))
         ? Number((Number(closeSpread) - Number(openSpread)).toFixed(2)) : null,
       totalMove: (openTotal !== null && closeTotal !== null && Number.isFinite(Number(openTotal)) && Number.isFinite(Number(closeTotal)))
@@ -1542,25 +1575,33 @@
       else state.pregameSnapshots = {};
     }
     const list = Array.isArray(games) ? games : (state.scores || []);
+    const oddsValue = (v) => {
+      if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n !== 0 ? n : null;
+    };
     let recorded = 0;
     for (const g of list) {
       if (!g || !g.id) continue;
       const primaryBook = Array.isArray(g.allOdds) && g.allOdds.length ? (g.allOdds.find(b => b.providerId === "58") || g.allOdds[0]) : null;
       const awayMl = Number.isFinite(Number(g.awayMl)) && Number(g.awayMl) !== 0 ? Number(g.awayMl) : null;
       const homeMl = Number.isFinite(Number(g.homeMl)) && Number(g.homeMl) !== 0 ? Number(g.homeMl) : null;
+      const drawMl = oddsValue(g.drawMl ?? primaryBook?.drawMl);
       const spread = (g.homeSpread !== null && g.homeSpread !== undefined && Number.isFinite(Number(g.homeSpread))) ? Number(g.homeSpread) : null;
       const total = (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder))) ? Number(g.overUnder) : null;
       const espnOpenAwayMl = Number.isFinite(Number(g.openAwayMl ?? primaryBook?.openAwayMl)) && Number(g.openAwayMl ?? primaryBook?.openAwayMl) !== 0 ? Number(g.openAwayMl ?? primaryBook?.openAwayMl) : null;
       const espnOpenHomeMl = Number.isFinite(Number(g.openHomeMl ?? primaryBook?.openHomeMl)) && Number(g.openHomeMl ?? primaryBook?.openHomeMl) !== 0 ? Number(g.openHomeMl ?? primaryBook?.openHomeMl) : null;
+      const espnOpenDrawMl = oddsValue(g.openDrawMl ?? primaryBook?.openDrawMl);
       const espnOpenSpread = (g.openSpread ?? primaryBook?.openSpread) !== null && (g.openSpread ?? primaryBook?.openSpread) !== undefined && Number.isFinite(Number(g.openSpread ?? primaryBook?.openSpread)) ? Number(g.openSpread ?? primaryBook?.openSpread) : null;
       const espnOpenTotal = (g.openTotal ?? primaryBook?.openTotal) !== null && (g.openTotal ?? primaryBook?.openTotal) !== undefined && Number.isFinite(Number(g.openTotal ?? primaryBook?.openTotal)) ? Number(g.openTotal ?? primaryBook?.openTotal) : null;
       const espnCloseAwayMl = Number.isFinite(Number(g.closeAwayMl ?? primaryBook?.closeAwayMl)) && Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) !== 0 ? Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) : awayMl;
       const espnCloseHomeMl = Number.isFinite(Number(g.closeHomeMl ?? primaryBook?.closeHomeMl)) && Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) !== 0 ? Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) : homeMl;
+      const espnCloseDrawMl = oddsValue(g.closeDrawMl ?? primaryBook?.closeDrawMl) ?? drawMl;
       const espnCloseSpread = (g.closeSpread ?? primaryBook?.closeSpread) !== null && (g.closeSpread ?? primaryBook?.closeSpread) !== undefined && Number.isFinite(Number(g.closeSpread ?? primaryBook?.closeSpread)) ? Number(g.closeSpread ?? primaryBook?.closeSpread) : spread;
       const espnCloseTotal = (g.closeTotal ?? primaryBook?.closeTotal) !== null && (g.closeTotal ?? primaryBook?.closeTotal) !== undefined && Number.isFinite(Number(g.closeTotal ?? primaryBook?.closeTotal)) ? Number(g.closeTotal ?? primaryBook?.closeTotal) : total;
 
       const sharpLine = _sharpBenchmarkLine(g.sharpBenchmark);
-      if (awayMl === null && homeMl === null && spread === null && total === null && espnOpenHomeMl === null && !sharpLine) continue;
+      if (awayMl === null && homeMl === null && drawMl === null && spread === null && total === null && espnOpenHomeMl === null && !sharpLine) continue;
       const frozen = _isGameSnapshotFrozen(g, nowMs);
       const matchupName = (g.awayFull || g.away || g.homeFull || g.home) ? `${g.awayFull || g.away || "AWAY"} @ ${g.homeFull || g.home || "HOME"}` : "";
       const hasEspnOpen = espnOpenHomeMl !== null && espnOpenAwayMl !== null;
@@ -1584,14 +1625,16 @@
           matchup: matchupName,
           startTimestamp: Number(g.startTimestamp || 0) || 0,
           openAwayMl: espnOpenAwayMl ?? awayMl, openHomeMl: espnOpenHomeMl ?? homeMl,
+          openDrawMl: espnOpenDrawMl ?? drawMl,
           openSpread: hasEspnOpen ? espnOpenSpread : (espnOpenSpread ?? spread),
           openTotal: hasEspnOpen ? espnOpenTotal : (espnOpenTotal ?? total),
           openTs: openSource === "Sharp Feed" && sharpOpenPregame ? sharpOpenTsRaw : nowMs,
           openSource,
           closeAwayMl: frozen ? espnCloseAwayMl : awayMl, closeHomeMl: frozen ? espnCloseHomeMl : homeMl,
+          closeDrawMl: frozen ? espnCloseDrawMl : drawMl,
           closeSpread: frozen ? espnCloseSpread : spread, closeTotal: frozen ? espnCloseTotal : total, closeTs: nowMs,
           frozen,
-          ticks: !frozen ? [{ ts: nowMs, awayMl, homeMl, spread, total }] : [],
+          ticks: !frozen ? [{ ts: nowMs, awayMl, homeMl, drawMl, spread, total }] : [],
           capturedAt: nowMs
         };
         state.pregameSnapshots[g.id] = snap;
@@ -1603,12 +1646,14 @@
         if (!snap.startTimestamp && Number(g.startTimestamp) > 0) snap.startTimestamp = Number(g.startTimestamp);
         if (hasEspnOpen && snap.openSource !== "ESPN Core v2") {
           snap.openAwayMl = espnOpenAwayMl; snap.openHomeMl = espnOpenHomeMl;
+          snap.openDrawMl = espnOpenDrawMl;
           if (espnOpenSpread !== null) snap.openSpread = espnOpenSpread;
           if (espnOpenTotal !== null) snap.openTotal = espnOpenTotal;
           snap.openSource = "ESPN Core v2";
         } else if (snap.openSource !== "ESPN Core v2") {
           if (snap.openAwayMl === undefined || snap.openAwayMl === null) snap.openAwayMl = awayMl;
           if (snap.openHomeMl === undefined || snap.openHomeMl === null) snap.openHomeMl = homeMl;
+          if (snap.openDrawMl === undefined || snap.openDrawMl === null) snap.openDrawMl = drawMl;
           if (snap.openSpread === undefined || snap.openSpread === null) snap.openSpread = spread;
           if (snap.openTotal === undefined || snap.openTotal === null) snap.openTotal = total;
         } else {
@@ -1616,25 +1661,28 @@
           // the open when the provider did not supply that open field.
           if ((snap.openAwayMl === undefined || snap.openAwayMl === null) && espnOpenAwayMl !== null) snap.openAwayMl = espnOpenAwayMl;
           if ((snap.openHomeMl === undefined || snap.openHomeMl === null) && espnOpenHomeMl !== null) snap.openHomeMl = espnOpenHomeMl;
+          if ((snap.openDrawMl === undefined || snap.openDrawMl === null) && espnOpenDrawMl !== null) snap.openDrawMl = espnOpenDrawMl;
           if ((snap.openSpread === undefined || snap.openSpread === null) && espnOpenSpread !== null) snap.openSpread = espnOpenSpread;
           if ((snap.openTotal === undefined || snap.openTotal === null) && espnOpenTotal !== null) snap.openTotal = espnOpenTotal;
         }
         if (!snap.openTs) snap.openTs = snap.capturedAt || nowMs;
         if (!snap.frozen && !frozen) {
-          const changed = snap.closeAwayMl !== awayMl || snap.closeHomeMl !== homeMl || snap.closeSpread !== spread || snap.closeTotal !== total;
-          snap.closeAwayMl = awayMl; snap.closeHomeMl = homeMl; snap.closeSpread = spread; snap.closeTotal = total; snap.closeTs = nowMs;
+          const changed = snap.closeAwayMl !== awayMl || snap.closeHomeMl !== homeMl || snap.closeDrawMl !== drawMl || snap.closeSpread !== spread || snap.closeTotal !== total;
+          snap.closeAwayMl = awayMl; snap.closeHomeMl = homeMl; snap.closeDrawMl = drawMl; snap.closeSpread = spread; snap.closeTotal = total; snap.closeTs = nowMs;
           if (changed) {
-            snap.ticks.push({ ts: nowMs, awayMl, homeMl, spread, total });
+            snap.ticks.push({ ts: nowMs, awayMl, homeMl, drawMl, spread, total });
             if (snap.ticks.length > 40) snap.ticks.splice(0, snap.ticks.length - 40);
           }
         } else if (frozen && (!snap.frozen || (hasEspnOpen && snap.closeSource !== "ESPN Core v2"))) {
           snap.frozen = true;
           const explicitCloseAway = Number.isFinite(Number(g.closeAwayMl ?? primaryBook?.closeAwayMl)) && Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) !== 0 ? Number(g.closeAwayMl ?? primaryBook?.closeAwayMl) : null;
           const explicitCloseHome = Number.isFinite(Number(g.closeHomeMl ?? primaryBook?.closeHomeMl)) && Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) !== 0 ? Number(g.closeHomeMl ?? primaryBook?.closeHomeMl) : null;
+          const explicitCloseDraw = oddsValue(g.closeDrawMl ?? primaryBook?.closeDrawMl);
           const explicitCloseSpread = (g.closeSpread ?? primaryBook?.closeSpread) !== null && (g.closeSpread ?? primaryBook?.closeSpread) !== undefined && Number.isFinite(Number(g.closeSpread ?? primaryBook?.closeSpread)) ? Number(g.closeSpread ?? primaryBook?.closeSpread) : null;
           const explicitCloseTotal = (g.closeTotal ?? primaryBook?.closeTotal) !== null && (g.closeTotal ?? primaryBook?.closeTotal) !== undefined && Number.isFinite(Number(g.closeTotal ?? primaryBook?.closeTotal)) ? Number(g.closeTotal ?? primaryBook?.closeTotal) : null;
           if (explicitCloseAway !== null) snap.closeAwayMl = explicitCloseAway;
           if (explicitCloseHome !== null) snap.closeHomeMl = explicitCloseHome;
+          if (explicitCloseDraw !== null) snap.closeDrawMl = explicitCloseDraw;
           if (explicitCloseSpread !== null) snap.closeSpread = explicitCloseSpread;
           if (explicitCloseTotal !== null) snap.closeTotal = explicitCloseTotal;
           if (hasEspnOpen) snap.closeSource = "ESPN Core v2";
@@ -1748,10 +1796,12 @@
         startTimestamp: Number(s.startTimestamp || g?.startTimestamp || 0),
         openAwayMl: s.openAwayMl ?? null,
         openHomeMl: s.openHomeMl ?? null,
+        openDrawMl: s.openDrawMl ?? null,
         openSpread: s.openSpread ?? null,
         openTotal: s.openTotal ?? null,
         closeAwayMl: s.closeAwayMl ?? null,
         closeHomeMl: s.closeHomeMl ?? null,
+        closeDrawMl: s.closeDrawMl ?? null,
         closeSpread: s.closeSpread ?? null,
         closeTotal: s.closeTotal ?? null,
         frozen: Boolean(s.frozen),
@@ -1759,6 +1809,7 @@
         ticksCount: Array.isArray(s.ticks) ? s.ticks.length : 0,
         awayClvPct: clv.awayClvPct ?? null,
         homeClvPct: clv.homeClvPct ?? null,
+        drawClvPct: clv.drawClvPct ?? null,
         spreadMove: clv.spreadMove ?? null,
         totalMove: clv.totalMove ?? null,
         sharpProvider: sh?.provider || null,
@@ -1785,14 +1836,14 @@
       totalGames++;
       if (s.frozen) frozenClosingLines++;
       const clv = s.clv || computeSnapshotClv(s);
-      const maxAbs = clv ? Math.max(Math.abs(clv.awayClvPct || 0), Math.abs(clv.homeClvPct || 0)) : 0;
+      const maxAbs = clv ? Math.max(Math.abs(clv.awayClvPct || 0), Math.abs(clv.homeClvPct || 0), Math.abs(clv.drawClvPct || 0)) : 0;
       if (maxAbs > 0) { gamesWithLineMovement++; absMoveSum += maxAbs; }
       if (s.sharp && typeof s.sharp === "object") {
         const shClv = s.sharp.clv || computeSharpClv(s.sharp);
         if (shClv && (shClv.awayClvPct !== null || shClv.homeClvPct !== null)) {
           sharpGames++;
           if (s.sharp.closeHomeMl !== null && s.sharp.closeHomeMl !== undefined || s.sharp.closeAwayMl !== null && s.sharp.closeAwayMl !== undefined) sharpFrozenClosingLines++;
-          const sharpAbs = Math.max(Math.abs(shClv.awayClvPct || 0), Math.abs(shClv.homeClvPct || 0));
+          const sharpAbs = Math.max(Math.abs(shClv.awayClvPct || 0), Math.abs(shClv.homeClvPct || 0), Math.abs(shClv.drawClvPct || 0));
           if (sharpAbs > 0) { sharpMoveSum += sharpAbs; sharpMoveCount++; }
         }
       }

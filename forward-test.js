@@ -23,15 +23,16 @@
   const SCHEMA = "sports-forward-freeze-v1";
   const STORAGE_KEY = "sa_forward_predictions_v1";
   const MARKET = "moneyline-two-way";
-  const EVIDENCE_MIN_GAMES = 200;
+  const EVIDENCE_MIN_GAMES = 500;
 
   function roundOrNull(v, digits = 6) {
     const n = SU.finite(v);
     return n === null ? null : Number(n.toFixed(digits));
   }
 
-  /** Never call the model proven unless the sample floor passes and the paired
-   * Brier improvement 95% CI sits strictly above zero. */
+  /** Never call the model proven unless the sample floor passes, the paired
+   * Brier improvement 95% CI sits strictly above zero, and the CLV 95% CI sits
+   * strictly above zero. */
   function classifyEvidence(input = {}) {
     const n = Math.max(0, Math.floor(SU.finite(input.pairedGames) ?? 0));
     const floorRaw = SU.finite(input.minGames);
@@ -40,14 +41,38 @@
     const lowRaw = SU.finite(ci.low ?? (Array.isArray(ci.ci95) ? ci.ci95[0] : null));
     const highRaw = SU.finite(ci.high ?? (Array.isArray(ci.ci95) ? ci.ci95[1] : null));
     const mean = SU.finite(ci.mean);
+    const clv = input.clv && typeof input.clv === "object" ? input.clv : null;
+    const clvN = clv ? Math.max(0, Math.floor(SU.finite(clv.n) ?? 0)) : 0;
+    const clvLowRaw = clv ? SU.finite(clv.low ?? clv.ciLow ?? (Array.isArray(clv.ci95) ? clv.ci95[0] : null)) : null;
+    const clvHighRaw = clv ? SU.finite(clv.high ?? clv.ciHigh ?? (Array.isArray(clv.ci95) ? clv.ci95[1] : null)) : null;
+    const clvMean = clv ? SU.finite(clv.mean ?? clv.meanPct) : null;
     const reasons = [];
     if (n < floor) reasons.push(`paired sample ${n}/${floor} games`);
-    if (lowRaw === null || highRaw === null) reasons.push("paired Brier improvement 95% CI unavailable");
-    else if (highRaw < lowRaw) reasons.push("paired Brier improvement 95% CI is invalid (high below low)");
-    else if (lowRaw > 0 && mean !== null && mean > 0) { /* positive edge gate passed */ }
-    else if (highRaw < 0) reasons.push("model trails the market: paired Brier improvement 95% CI is entirely below zero");
-    else if (lowRaw > 0) reasons.push("paired Brier improvement mean is missing or not positive");
-    else reasons.push(`paired Brier improvement 95% CI [${lowRaw.toFixed(4)}, ${highRaw.toFixed(4)}] includes zero`);
+    // Shared check for the Brier and CLV confidence gates.
+    const gateReason = (label, low, high, avg, opts = {}) => {
+      if (low === null || high === null) return `${label} 95% CI unavailable`;
+      if (high < low) return `${label} 95% CI is invalid (high below low)`;
+      if (low > 0) {
+        const meanOk = avg === null ? Boolean(opts.allowMissingMean) : avg > 0;
+        return meanOk ? null : (opts.badMeanText || `${label} mean is missing or not positive`);
+      }
+      if (high < 0) return opts.belowZeroText || `${label} 95% CI is entirely below zero`;
+      return `${label} 95% CI [${low.toFixed(4)}, ${high.toFixed(4)}] ${opts.zeroText || "includes zero"}`;
+    };
+    const brierReason = gateReason("paired Brier improvement", lowRaw, highRaw, mean, {
+      belowZeroText: "model trails the market: paired Brier improvement 95% CI is entirely below zero"
+    });
+    if (brierReason) reasons.push(brierReason);
+    if (!clv || clvN <= 0) reasons.push("CLV 95% CI unavailable");
+    else {
+      const clvReason = gateReason("CLV", clvLowRaw, clvHighRaw, clvMean, {
+        allowMissingMean: true,
+        belowZeroText: "negative CLV: 95% CI is entirely below zero",
+        zeroText: "is not above zero",
+        badMeanText: "CLV 95% CI low is positive but the mean is missing or not positive"
+      });
+      if (clvReason) reasons.push(clvReason);
+    }
     const proven = reasons.length === 0;
     return {
       status: proven ? "PROVEN EDGE" : "NO PROVEN EDGE",
@@ -60,8 +85,12 @@
       brierImprovementMean: roundOrNull(mean),
       brierImprovementCiLow: roundOrNull(lowRaw),
       brierImprovementCiHigh: roundOrNull(highRaw),
+      clvN,
+      clvCiLow: roundOrNull(clvLowRaw),
+      clvCiHigh: roundOrNull(clvHighRaw),
       ciExcludesZero: lowRaw !== null && highRaw !== null && (lowRaw > 0 || highRaw < 0),
       positiveEdge: lowRaw !== null && lowRaw > 0,
+      clvPositive: clvLowRaw !== null && clvLowRaw > 0,
       reasons
     };
   }
@@ -315,18 +344,26 @@
     }
     const records = log && Array.isArray(log.records) ? log.records : [];
     const settled = [];
-    let pending = 0, invalid = 0;
+    let pending = 0, invalid = 0, pushes = 0;
     for (const r of records) {
       if (!r || !(r.predictionAt < r.kickoffAt)) { invalid++; continue; }
       const game = byId.get(String(r.eventId));
       const outcome = outcomeForRecord(r, game);
-      if (outcome === null) { pending++; continue; }
+      if (outcome === null) {
+        const hs = SU.finite(game && game.homeScore), as = SU.finite(game && game.awayScore);
+        if (game && isFinalGame(game) && hs !== null && as !== null && hs === as) {
+          // A tied final is a push: stake returned, excluded from Brier and CLV.
+          pushes += 1;
+          continue;
+        }
+        pending++; continue;
+      }
       settled.push({ record: r, game, outcome });
     }
     const brierDiffs = [], llDiffs = [], clvValues = [];
     let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
     let n = 0;
-    let wins = 0, losses = 0, pushes = 0, pricedBets = 0, flatProfitUnits = 0;
+    let wins = 0, losses = 0, pricedBets = 0, flatProfitUnits = 0;
     const homeWinByEvent = new Map();
     for (const s of settled) {
       const r = s.record, y = s.outcome;
@@ -371,7 +408,12 @@
     const flatRoiPct = pricedBets > 0 ? (flatProfitUnits / pricedBets) * 100 : null;
     const winRate = n > 0 ? wins / n : null;
     const minGames = Math.max(1, Math.floor(SU.finite(opts.minGames) ?? EVIDENCE_MIN_GAMES));
-    const evidence = classifyEvidence({ pairedGames: n, brierImprovement, minGames });
+    const evidence = classifyEvidence({
+      pairedGames: n,
+      brierImprovement,
+      clv: { n: clvCi.n, low: clvCi.low, high: clvCi.high, mean: clvCi.mean },
+      minGames
+    });
     return {
       logged: records.length,
       settled: n,

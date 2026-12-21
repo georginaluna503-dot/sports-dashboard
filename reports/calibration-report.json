@@ -1,26 +1,26 @@
 {
   "schema": "sports-calibration-report-v1",
-  "generatedAt": "2026-12-20",
+  "generatedAt": "2026-12-21",
   "generatedBy": "scripts/generate-calibration-report.js",
   "evidencePreregistration": "reports/evidence-preregistration.json",
   "sources": {
     "seed": "espn-archive-seed.js",
-    "seedExportedAt": "2026-12-20T21:22:34.262Z",
+    "seedExportedAt": "2026-12-21T01:58:25.736Z",
     "provenance": "Real completed ESPN games with open/close Core v2 odds; no synthetic odds.",
-    "seedRecords": 547
+    "seedRecords": 834
   },
   "defaults": {
     "modelWeight": 0.25,
     "minEdgePct": 2,
     "minBets": 100,
-    "minGames": 200
+    "minGames": 500
   },
   "dataset": {
-    "games": 547,
-    "binaryGames": 383,
-    "pairedGames": 319,
-    "soccerGames": 164,
-    "soccerScoredGames": 154,
+    "games": 834,
+    "binaryGames": 600,
+    "pairedGames": 500,
+    "soccerGames": 234,
+    "soccerScoredGames": 224,
     "leagues": [
       "BUNDESLIGA",
       "EPL",
@@ -45,71 +45,83 @@
     "status": "NO PROVEN EDGE",
     "label": "NO PROVEN EDGE",
     "proven": false,
-    "pairedGames": 319,
-    "minGames": 200,
+    "pairedGames": 500,
+    "minGames": 500,
     "remainingGames": 0,
     "sampleGatePassed": true,
-    "brierImprovementMean": -0.001553,
-    "brierImprovementCiLow": -0.00488,
-    "brierImprovementCiHigh": 0.001773,
+    "brierImprovementMean": -0.001195,
+    "brierImprovementCiLow": -0.00399,
+    "brierImprovementCiHigh": 0.0016,
+    "clvN": 409,
+    "clvCiLow": -0.0048,
+    "clvCiHigh": 0.0075,
     "ciExcludesZero": false,
     "positiveEdge": false,
+    "clvPositive": false,
     "reasons": [
-      "paired Brier improvement 95% CI [-0.0049, 0.0018] includes zero"
+      "paired Brier improvement 95% CI [-0.0040, 0.0016] includes zero",
+      "CLV 95% CI [-0.0048, 0.0075] is not above zero"
     ]
   },
+  "clvEvidence": {
+    "n": 409,
+    "mean": 0.0013904774582937224,
+    "ciLow": -0.0048,
+    "ciHigh": 0.0075,
+    "source": "ESPN closing odds proxy (not sharp-book CLV)"
+  },
   "separateBacktests": {
-    "n": 319,
-    "pairedN": 319,
+    "n": 500,
+    "pairedN": 500,
     "blendWeight": 0.25,
     "modelOnly": {
-      "n": 319,
-      "brier": 0.233379,
-      "logLoss": 0.65881,
-      "ece": 0.0322,
+      "n": 500,
+      "brier": 0.229708,
+      "logLoss": 0.651104,
+      "ece": 0.0319,
       "inputs": "no-market-input"
     },
     "marketInformed": {
-      "n": 319,
-      "brier": 0.187615,
-      "logLoss": 0.54625,
-      "ece": 0.0377,
+      "n": 500,
+      "brier": 0.188471,
+      "logLoss": 0.549036,
+      "ece": 0.0266,
       "inputs": "model blended with closing no-vig at weight 0.25"
     },
     "marketOnly": {
-      "n": 319,
-      "brier": 0.186062,
-      "logLoss": 0.538273,
-      "ece": 0.0523,
+      "n": 500,
+      "brier": 0.187276,
+      "logLoss": 0.543467,
+      "ece": 0.019,
       "inputs": "closing no-vig market baseline"
     },
     "modelOnlyVsMarket": {
-      "n": 319,
+      "n": 500,
       "brierImprovement": {
-        "n": 319,
-        "mean": -0.047317,
-        "se": 0.008363,
-        "low": -0.063704,
-        "high": -0.03093,
+        "n": 500,
+        "mean": -0.042432,
+        "se": 0.006883,
+        "low": -0.055919,
+        "high": -0.028945,
         "ci95": [
-          -0.063704,
-          -0.03093
+          -0.055919,
+          -0.028945
         ],
-        "tStat": -5.6578,
+        "tStat": -6.1646,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovement": {
-        "n": 319,
-        "mean": -0.120538,
-        "se": 0.01918,
-        "low": -0.158119,
-        "high": -0.082956,
+        "n": 500,
+        "mean": -0.107637,
+        "se": 0.016133,
+        "low": -0.139249,
+        "high": -0.076025,
         "ci95": [
-          -0.158119,
-          -0.082956
+          -0.139249,
+          -0.076025
         ],
-        "tStat": -6.2846,
+        "tStat": -6.6717,
         "pValue": 0,
         "method": "paired-t"
       },
@@ -117,65 +129,65 @@
       "logLossEvidencePositive": false
     },
     "informedVsMarket": {
-      "n": 319,
+      "n": 500,
       "brierImprovement": {
-        "n": 319,
-        "mean": -0.001553,
-        "se": 0.001698,
-        "low": -0.00488,
-        "high": 0.001773,
+        "n": 500,
+        "mean": -0.001195,
+        "se": 0.001426,
+        "low": -0.00399,
+        "high": 0.0016,
         "ci95": [
-          -0.00488,
-          0.001773
+          -0.00399,
+          0.0016
         ],
-        "tStat": -0.9151,
-        "pValue": 0.36042,
+        "tStat": -0.8378,
+        "pValue": 0.40237,
         "method": "paired-t"
       },
       "logLossImprovement": {
-        "n": 319,
-        "mean": -0.007977,
-        "se": 0.004079,
-        "low": -0.015969,
-        "high": 0.000014,
+        "n": 500,
+        "mean": -0.005569,
+        "se": 0.003699,
+        "low": -0.012817,
+        "high": 0.001679,
         "ci95": [
-          -0.015969,
-          0.000014
+          -0.012817,
+          0.001679
         ],
-        "tStat": -1.9559,
-        "pValue": 0.05042,
+        "tStat": -1.5055,
+        "pValue": 0.13248,
         "method": "paired-t"
       },
       "brierEvidencePositive": false,
       "logLossEvidencePositive": false
     },
     "informedVsModelOnly": {
-      "n": 319,
+      "n": 500,
       "brierImprovement": {
-        "n": 319,
-        "mean": 0.045764,
-        "se": 0.006837,
-        "low": 0.032367,
-        "high": 0.05916,
+        "n": 500,
+        "mean": 0.041237,
+        "se": 0.005568,
+        "low": 0.030327,
+        "high": 0.052148,
         "ci95": [
-          0.032367,
-          0.05916
+          0.030327,
+          0.052148
         ],
-        "tStat": 6.6935,
+        "tStat": 7.4058,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovement": {
-        "n": 319,
-        "mean": 0.11256,
-        "se": 0.015453,
-        "low": 0.082281,
-        "high": 0.14284,
+        "n": 500,
+        "mean": 0.102068,
+        "se": 0.012684,
+        "low": 0.077215,
+        "high": 0.126921,
         "ci95": [
-          0.082281,
-          0.14284
+          0.077215,
+          0.126921
         ],
-        "tStat": 7.2839,
+        "tStat": 8.047,
         "pValue": 0,
         "method": "paired-t"
       },
@@ -184,74 +196,74 @@
     },
     "headToHead": {
       "brierImprovementModelOnly": {
-        "n": 319,
-        "mean": -0.047317,
-        "se": 0.008363,
-        "low": -0.063704,
-        "high": -0.03093,
+        "n": 500,
+        "mean": -0.042432,
+        "se": 0.006883,
+        "low": -0.055919,
+        "high": -0.028945,
         "ci95": [
-          -0.063704,
-          -0.03093
+          -0.055919,
+          -0.028945
         ],
-        "tStat": -5.6578,
+        "tStat": -6.1646,
         "pValue": 0,
         "method": "paired-t"
       },
       "brierImprovementMarketInformed": {
-        "n": 319,
-        "mean": -0.001553,
-        "se": 0.001698,
-        "low": -0.00488,
-        "high": 0.001773,
+        "n": 500,
+        "mean": -0.001195,
+        "se": 0.001426,
+        "low": -0.00399,
+        "high": 0.0016,
         "ci95": [
-          -0.00488,
-          0.001773
+          -0.00399,
+          0.0016
         ],
-        "tStat": -0.9151,
-        "pValue": 0.36042,
+        "tStat": -0.8378,
+        "pValue": 0.40237,
         "method": "paired-t"
       },
       "logLossImprovementModelOnly": {
-        "n": 319,
-        "mean": -0.120538,
-        "se": 0.01918,
-        "low": -0.158119,
-        "high": -0.082956,
+        "n": 500,
+        "mean": -0.107637,
+        "se": 0.016133,
+        "low": -0.139249,
+        "high": -0.076025,
         "ci95": [
-          -0.158119,
-          -0.082956
+          -0.139249,
+          -0.076025
         ],
-        "tStat": -6.2846,
+        "tStat": -6.6717,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovementMarketInformed": {
-        "n": 319,
-        "mean": -0.007977,
-        "se": 0.004079,
-        "low": -0.015969,
-        "high": 0.000014,
+        "n": 500,
+        "mean": -0.005569,
+        "se": 0.003699,
+        "low": -0.012817,
+        "high": 0.001679,
         "ci95": [
-          -0.015969,
-          0.000014
+          -0.012817,
+          0.001679
         ],
-        "tStat": -1.9559,
-        "pValue": 0.05042,
+        "tStat": -1.5055,
+        "pValue": 0.13248,
         "method": "paired-t"
       },
       "headline": "Brier and CLV are less noisy than ROI"
     },
     "powerGate": {
-      "n": 319,
-      "sd": 0.14936795610504952,
+      "n": 500,
+      "sd": 0.15390855889131053,
       "targetEffect": 0.005,
       "alpha": 0.05,
       "power": 0.8,
-      "requiredN": 7004,
-      "mde": 0.023429,
+      "requiredN": 7437,
+      "mde": 0.019282,
       "passed": false,
       "label": "UNDERPOWERED",
-      "text": "UNDERPOWERED (n=319/7004 for 0.50pp at 80% power)"
+      "text": "UNDERPOWERED (n=500/7437 for 0.50pp at 80% power)"
     }
   },
   "leagueWeightFit": {
@@ -271,11 +283,11 @@
       0.6
     ],
     "byLeague": {
-      "NHL": {
-        "league": "NHL",
-        "samples": 96,
-        "trainSamples": 67,
-        "holdoutSamples": 29,
+      "NCAAW": {
+        "league": "NCAAW",
+        "samples": 63,
+        "trainSamples": 44,
+        "holdoutSamples": 19,
         "minTrain": 20,
         "minHoldout": 30,
         "reliable": false,
@@ -291,12 +303,181 @@
         "gridTrainLosses": {},
         "gridHoldoutLosses": {},
         "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 67/29)."
+        "note": "Needs at least 20 train and 30 holdout games (has 44/19)."
       },
-      "NCAAW": {
-        "league": "NCAAW",
-        "samples": 34,
-        "trainSamples": 23,
+      "NCAAB": {
+        "league": "NCAAB",
+        "samples": 97,
+        "trainSamples": 67,
+        "holdoutSamples": 30,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": true,
+        "fittedWeight": 0,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": 0.466139,
+        "marketOnlyTrainLogLoss": 0.466139,
+        "holdoutLogLoss": 0.46034,
+        "marketOnlyHoldoutLogLoss": 0.46034,
+        "modelOnlyHoldoutLogLoss": null,
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {
+          "0": 0.466139,
+          "0.1": 0.466797,
+          "0.2": 0.469582,
+          "0.25": 0.471885,
+          "0.3": 0.474867,
+          "0.4": 0.483112,
+          "0.5": 0.49487,
+          "0.6": 0.510801
+        },
+        "gridHoldoutLosses": {
+          "0": 0.46034,
+          "0.1": 0.451777,
+          "0.2": 0.444934,
+          "0.25": 0.442222,
+          "0.3": 0.44002,
+          "0.4": 0.437271,
+          "0.5": 0.436962,
+          "0.6": 0.439401
+        },
+        "gridLosses": {
+          "0": 0.46034,
+          "0.1": 0.451777,
+          "0.2": 0.444934,
+          "0.25": 0.442222,
+          "0.3": 0.44002,
+          "0.4": 0.437271,
+          "0.5": 0.436962,
+          "0.6": 0.439401
+        },
+        "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
+      },
+      "NHL": {
+        "league": "NHL",
+        "samples": 145,
+        "trainSamples": 101,
+        "holdoutSamples": 44,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": true,
+        "fittedWeight": 0,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": 0.607575,
+        "marketOnlyTrainLogLoss": 0.607575,
+        "holdoutLogLoss": 0.686341,
+        "marketOnlyHoldoutLogLoss": 0.686341,
+        "modelOnlyHoldoutLogLoss": null,
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {
+          "0": 0.607575,
+          "0.1": 0.611607,
+          "0.2": 0.616271,
+          "0.25": 0.618845,
+          "0.3": 0.621582,
+          "0.4": 0.627554,
+          "0.5": 0.634196,
+          "0.6": 0.641517
+        },
+        "gridHoldoutLosses": {
+          "0": 0.686341,
+          "0.1": 0.684814,
+          "0.2": 0.683694,
+          "0.25": 0.683288,
+          "0.3": 0.682984,
+          "0.4": 0.682684,
+          "0.5": 0.682793,
+          "0.6": 0.68331
+        },
+        "gridLosses": {
+          "0": 0.686341,
+          "0.1": 0.684814,
+          "0.2": 0.683694,
+          "0.25": 0.683288,
+          "0.3": 0.682984,
+          "0.4": 0.682684,
+          "0.5": 0.682793,
+          "0.6": 0.68331
+        },
+        "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
+      },
+      "NBA": {
+        "league": "NBA",
+        "samples": 117,
+        "trainSamples": 81,
+        "holdoutSamples": 36,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": true,
+        "fittedWeight": 0.3,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": 0.652552,
+        "marketOnlyTrainLogLoss": 0.659695,
+        "holdoutLogLoss": 0.677167,
+        "marketOnlyHoldoutLogLoss": 0.665944,
+        "modelOnlyHoldoutLogLoss": null,
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {
+          "0": 0.659695,
+          "0.1": 0.656061,
+          "0.2": 0.65366,
+          "0.25": 0.65294,
+          "0.3": 0.652552,
+          "0.4": 0.652796,
+          "0.5": 0.654447,
+          "0.6": 0.657554
+        },
+        "gridHoldoutLosses": {
+          "0": 0.665944,
+          "0.1": 0.668466,
+          "0.2": 0.672192,
+          "0.25": 0.674521,
+          "0.3": 0.677167,
+          "0.4": 0.683433,
+          "0.5": 0.691028,
+          "0.6": 0.699983
+        },
+        "gridLosses": {
+          "0": 0.665944,
+          "0.1": 0.668466,
+          "0.2": 0.672192,
+          "0.25": 0.674521,
+          "0.3": 0.677167,
+          "0.4": 0.683433,
+          "0.5": 0.691028,
+          "0.6": 0.699983
+        },
+        "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
+      },
+      "NFL": {
+        "league": "NFL",
+        "samples": 42,
+        "trainSamples": 29,
+        "holdoutSamples": 13,
+        "minTrain": 20,
+        "minHoldout": 30,
+        "reliable": false,
+        "fittedWeight": null,
+        "fittedOn": "train-only-log-loss",
+        "trainLogLoss": null,
+        "marketOnlyTrainLogLoss": null,
+        "holdoutLogLoss": null,
+        "marketOnlyHoldoutLogLoss": null,
+        "modelOnlyHoldoutLogLoss": null,
+        "improvesOverMarketOnly": false,
+        "recommendedWeight": 0,
+        "gridTrainLosses": {},
+        "gridHoldoutLosses": {},
+        "gridLosses": {},
+        "note": "Needs at least 20 train and 30 holdout games (has 29/13)."
+      },
+      "NCAAF": {
+        "league": "NCAAF",
+        "samples": 36,
+        "trainSamples": 25,
         "holdoutSamples": 11,
         "minTrain": 20,
         "minHoldout": 30,
@@ -313,95 +494,7 @@
         "gridTrainLosses": {},
         "gridHoldoutLosses": {},
         "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 23/11)."
-      },
-      "NCAAB": {
-        "league": "NCAAB",
-        "samples": 67,
-        "trainSamples": 46,
-        "holdoutSamples": 21,
-        "minTrain": 20,
-        "minHoldout": 30,
-        "reliable": false,
-        "fittedWeight": null,
-        "fittedOn": "train-only-log-loss",
-        "trainLogLoss": null,
-        "marketOnlyTrainLogLoss": null,
-        "holdoutLogLoss": null,
-        "marketOnlyHoldoutLogLoss": null,
-        "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": false,
-        "recommendedWeight": 0,
-        "gridTrainLosses": {},
-        "gridHoldoutLosses": {},
-        "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 46/21)."
-      },
-      "NBA": {
-        "league": "NBA",
-        "samples": 79,
-        "trainSamples": 55,
-        "holdoutSamples": 24,
-        "minTrain": 20,
-        "minHoldout": 30,
-        "reliable": false,
-        "fittedWeight": null,
-        "fittedOn": "train-only-log-loss",
-        "trainLogLoss": null,
-        "marketOnlyTrainLogLoss": null,
-        "holdoutLogLoss": null,
-        "marketOnlyHoldoutLogLoss": null,
-        "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": false,
-        "recommendedWeight": 0,
-        "gridTrainLosses": {},
-        "gridHoldoutLosses": {},
-        "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 55/24)."
-      },
-      "NFL": {
-        "league": "NFL",
-        "samples": 26,
-        "trainSamples": 18,
-        "holdoutSamples": 8,
-        "minTrain": 20,
-        "minHoldout": 30,
-        "reliable": false,
-        "fittedWeight": null,
-        "fittedOn": "train-only-log-loss",
-        "trainLogLoss": null,
-        "marketOnlyTrainLogLoss": null,
-        "holdoutLogLoss": null,
-        "marketOnlyHoldoutLogLoss": null,
-        "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": false,
-        "recommendedWeight": 0,
-        "gridTrainLosses": {},
-        "gridHoldoutLosses": {},
-        "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 18/8)."
-      },
-      "NCAAF": {
-        "league": "NCAAF",
-        "samples": 17,
-        "trainSamples": 11,
-        "holdoutSamples": 6,
-        "minTrain": 20,
-        "minHoldout": 30,
-        "reliable": false,
-        "fittedWeight": null,
-        "fittedOn": "train-only-log-loss",
-        "trainLogLoss": null,
-        "marketOnlyTrainLogLoss": null,
-        "holdoutLogLoss": null,
-        "marketOnlyHoldoutLogLoss": null,
-        "modelOnlyHoldoutLogLoss": null,
-        "improvesOverMarketOnly": false,
-        "recommendedWeight": 0,
-        "gridTrainLosses": {},
-        "gridHoldoutLosses": {},
-        "gridLosses": {},
-        "note": "Needs at least 20 train and 30 holdout games (has 11/6)."
+        "note": "Needs at least 20 train and 30 holdout games (has 25/11)."
       }
     }
   },
@@ -415,8 +508,8 @@
       {
         "league": "NHL",
         "sport": "hockey",
-        "n": 96,
-        "ece": 0.0943,
+        "n": 145,
+        "ece": 0.0135,
         "bins": [
           {
             "bin": "0-20%",
@@ -432,31 +525,31 @@
             "bin": "20-40%",
             "low": 0.2,
             "high": 0.4,
-            "n": 11,
-            "predicted": 0.3463,
-            "observed": 0.2727,
-            "ciLow": 0.0975,
-            "ciHigh": 0.5656
+            "n": 24,
+            "predicted": 0.3679,
+            "observed": 0.3333,
+            "ciLow": 0.1797,
+            "ciHigh": 0.5329
           },
           {
             "bin": "40-60%",
             "low": 0.4,
             "high": 0.6,
-            "n": 61,
-            "predicted": 0.5024,
-            "observed": 0.5738,
-            "ciLow": 0.449,
-            "ciHigh": 0.6898
+            "n": 78,
+            "predicted": 0.4953,
+            "observed": 0.5,
+            "ciLow": 0.3917,
+            "ciHigh": 0.6083
           },
           {
             "bin": "60-80%",
             "low": 0.6,
             "high": 0.8,
-            "n": 24,
-            "predicted": 0.6618,
-            "observed": 0.5,
-            "ciLow": 0.3143,
-            "ciHigh": 0.6857
+            "n": 43,
+            "predicted": 0.669,
+            "observed": 0.6512,
+            "ciLow": 0.5017,
+            "ciHigh": 0.7758
           },
           {
             "bin": "80-100%",
@@ -471,16 +564,16 @@
         ],
         "reliable": false,
         "powerGate": {
-          "n": 96,
-          "sd": 0.4968345623260278,
+          "n": 145,
+          "sd": 0.4933146597034387,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 19373,
-          "mde": 0.142056,
+          "requiredN": 19100,
+          "mde": 0.114769,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=96/19373 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=145/19100 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -489,8 +582,82 @@
       {
         "league": "NBA",
         "sport": "basketball",
-        "n": 79,
-        "ece": 0.0688,
+        "n": 117,
+        "ece": 0.0715,
+        "bins": [
+          {
+            "bin": "0-20%",
+            "low": 0,
+            "high": 0.2,
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
+          },
+          {
+            "bin": "20-40%",
+            "low": 0.2,
+            "high": 0.4,
+            "n": 6,
+            "predicted": 0.373,
+            "observed": 0.6667,
+            "ciLow": 0.3,
+            "ciHigh": 0.9032
+          },
+          {
+            "bin": "40-60%",
+            "low": 0.4,
+            "high": 0.6,
+            "n": 75,
+            "predicted": 0.5034,
+            "observed": 0.4667,
+            "ciLow": 0.3582,
+            "ciHigh": 0.5784
+          },
+          {
+            "bin": "60-80%",
+            "low": 0.6,
+            "high": 0.8,
+            "n": 36,
+            "predicted": 0.6626,
+            "observed": 0.5556,
+            "ciLow": 0.3958,
+            "ciHigh": 0.7046
+          },
+          {
+            "bin": "80-100%",
+            "low": 0.8,
+            "high": 1,
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
+          }
+        ],
+        "reliable": false,
+        "powerGate": {
+          "n": 117,
+          "sd": 0.5055245638850386,
+          "targetEffect": 0.01,
+          "alpha": 0.05,
+          "power": 0.8,
+          "requiredN": 20057,
+          "mde": 0.130928,
+          "passed": false,
+          "label": "UNDERPOWERED",
+          "text": "UNDERPOWERED (n=117/20057 for 1.00pp at 80% power)"
+        },
+        "sampleOk": true,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
+      },
+      {
+        "league": "NCAAB",
+        "sport": "basketball",
+        "n": 97,
+        "ece": 0.081,
         "bins": [
           {
             "bin": "0-20%",
@@ -507,7 +674,7 @@
             "low": 0.2,
             "high": 0.4,
             "n": 4,
-            "predicted": 0.3675,
+            "predicted": 0.3471,
             "observed": 0.25,
             "ciLow": 0.0456,
             "ciHigh": 0.6994
@@ -517,118 +684,44 @@
             "low": 0.4,
             "high": 0.6,
             "n": 57,
-            "predicted": 0.5202,
-            "observed": 0.4561,
-            "ciLow": 0.3337,
-            "ciHigh": 0.5841
+            "predicted": 0.5345,
+            "observed": 0.5965,
+            "ciLow": 0.467,
+            "ciHigh": 0.7138
           },
           {
             "bin": "60-80%",
             "low": 0.6,
             "high": 0.8,
-            "n": 18,
-            "predicted": 0.684,
-            "observed": 0.6111,
-            "ciLow": 0.3862,
-            "ciHigh": 0.7969
+            "n": 31,
+            "predicted": 0.678,
+            "observed": 0.7742,
+            "ciLow": 0.6019,
+            "ciHigh": 0.886
           },
           {
             "bin": "80-100%",
             "low": 0.8,
             "high": 1,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
+            "n": 5,
+            "predicted": 0.8088,
+            "observed": 1,
+            "ciLow": 0.5655,
+            "ciHigh": 1
           }
         ],
         "reliable": false,
         "powerGate": {
-          "n": 79,
-          "sd": 0.4997231084768809,
+          "n": 97,
+          "sd": 0.44706547816041564,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 19599,
-          "mde": 0.157507,
+          "requiredN": 15686,
+          "mde": 0.127165,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=79/19599 for 1.00pp at 80% power)"
-        },
-        "sampleOk": true,
-        "targetBrierEffect": 0.01,
-        "label": "THIN"
-      },
-      {
-        "league": "NCAAB",
-        "sport": "basketball",
-        "n": 67,
-        "ece": 0.1012,
-        "bins": [
-          {
-            "bin": "0-20%",
-            "low": 0,
-            "high": 0.2,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          },
-          {
-            "bin": "20-40%",
-            "low": 0.2,
-            "high": 0.4,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          },
-          {
-            "bin": "40-60%",
-            "low": 0.4,
-            "high": 0.6,
-            "n": 41,
-            "predicted": 0.5241,
-            "observed": 0.5854,
-            "ciLow": 0.4337,
-            "ciHigh": 0.7224
-          },
-          {
-            "bin": "60-80%",
-            "low": 0.6,
-            "high": 0.8,
-            "n": 26,
-            "predicted": 0.682,
-            "observed": 0.8462,
-            "ciLow": 0.6647,
-            "ciHigh": 0.9385
-          },
-          {
-            "bin": "80-100%",
-            "low": 0.8,
-            "high": 1,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          }
-        ],
-        "reliable": false,
-        "powerGate": {
-          "n": 67,
-          "sd": 0.4544260305525155,
-          "targetEffect": 0.01,
-          "alpha": 0.05,
-          "power": 0.8,
-          "requiredN": 16207,
-          "mde": 0.155528,
-          "passed": false,
-          "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=67/16207 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=97/15686 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -637,8 +730,8 @@
       {
         "league": "NCAAW",
         "sport": "basketball",
-        "n": 34,
-        "ece": 0.1342,
+        "n": 63,
+        "ece": 0.1062,
         "bins": [
           {
             "bin": "0-20%",
@@ -654,55 +747,55 @@
             "bin": "20-40%",
             "low": 0.2,
             "high": 0.4,
-            "n": 2,
-            "predicted": 0.3709,
-            "observed": 0.5,
-            "ciLow": 0.0945,
-            "ciHigh": 0.9055
+            "n": 6,
+            "predicted": 0.359,
+            "observed": 0.1667,
+            "ciLow": 0.0301,
+            "ciHigh": 0.5635
           },
           {
             "bin": "40-60%",
             "low": 0.4,
             "high": 0.6,
-            "n": 17,
-            "predicted": 0.4978,
-            "observed": 0.5882,
-            "ciLow": 0.3601,
-            "ciHigh": 0.7839
+            "n": 27,
+            "predicted": 0.5147,
+            "observed": 0.5185,
+            "ciLow": 0.3399,
+            "ciHigh": 0.6926
           },
           {
             "bin": "60-80%",
             "low": 0.6,
             "high": 0.8,
-            "n": 14,
-            "predicted": 0.6725,
-            "observed": 0.8571,
-            "ciLow": 0.6006,
-            "ciHigh": 0.9599
+            "n": 30,
+            "predicted": 0.6855,
+            "observed": 0.8667,
+            "ciLow": 0.7032,
+            "ciHigh": 0.9469
           },
           {
             "bin": "80-100%",
             "low": 0.8,
             "high": 1,
-            "n": 1,
-            "predicted": 0.8153,
-            "observed": 1,
-            "ciLow": 0.2065,
-            "ciHigh": 1
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
           }
         ],
         "reliable": false,
         "powerGate": {
-          "n": 34,
-          "sd": 0.43828184584048774,
+          "n": 63,
+          "sd": 0.4286503921166339,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 15076,
-          "mde": 0.21057,
+          "requiredN": 14421,
+          "mde": 0.151292,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=34/15076 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=63/14421 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -711,8 +804,82 @@
       {
         "league": "NFL",
         "sport": "football",
-        "n": 26,
-        "ece": 0.0429,
+        "n": 42,
+        "ece": 0.1112,
+        "bins": [
+          {
+            "bin": "0-20%",
+            "low": 0,
+            "high": 0.2,
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
+          },
+          {
+            "bin": "20-40%",
+            "low": 0.2,
+            "high": 0.4,
+            "n": 3,
+            "predicted": 0.3658,
+            "observed": 0.3333,
+            "ciLow": 0.0615,
+            "ciHigh": 0.7923
+          },
+          {
+            "bin": "40-60%",
+            "low": 0.4,
+            "high": 0.6,
+            "n": 29,
+            "predicted": 0.5127,
+            "observed": 0.6207,
+            "ciLow": 0.44,
+            "ciHigh": 0.7731
+          },
+          {
+            "bin": "60-80%",
+            "low": 0.6,
+            "high": 0.8,
+            "n": 10,
+            "predicted": 0.6439,
+            "observed": 0.5,
+            "ciLow": 0.2366,
+            "ciHigh": 0.7634
+          },
+          {
+            "bin": "80-100%",
+            "low": 0.8,
+            "high": 1,
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
+          }
+        ],
+        "reliable": false,
+        "powerGate": {
+          "n": 42,
+          "sd": 0.4951031396402729,
+          "targetEffect": 0.01,
+          "alpha": 0.05,
+          "power": 0.8,
+          "requiredN": 19238,
+          "mde": 0.21402,
+          "passed": false,
+          "label": "UNDERPOWERED",
+          "text": "UNDERPOWERED (n=42/19238 for 1.00pp at 80% power)"
+        },
+        "sampleOk": true,
+        "targetBrierEffect": 0.01,
+        "label": "THIN"
+      },
+      {
+        "league": "NCAAF",
+        "sport": "football",
+        "n": 36,
+        "ece": 0.2433,
         "bins": [
           {
             "bin": "0-20%",
@@ -729,7 +896,7 @@
             "low": 0.2,
             "high": 0.4,
             "n": 1,
-            "predicted": 0.3882,
+            "predicted": 0.3962,
             "observed": 1,
             "ciLow": 0.2065,
             "ciHigh": 1
@@ -738,85 +905,11 @@
             "bin": "40-60%",
             "low": 0.4,
             "high": 0.6,
-            "n": 23,
-            "predicted": 0.5327,
-            "observed": 0.5217,
-            "ciLow": 0.3296,
-            "ciHigh": 0.7076
-          },
-          {
-            "bin": "60-80%",
-            "low": 0.6,
-            "high": 0.8,
-            "n": 2,
-            "predicted": 0.6252,
-            "observed": 0.5,
-            "ciLow": 0.0945,
-            "ciHigh": 0.9055
-          },
-          {
-            "bin": "80-100%",
-            "low": 0.8,
-            "high": 1,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          }
-        ],
-        "reliable": false,
-        "powerGate": {
-          "n": 26,
-          "sd": 0.5104856805367486,
-          "targetEffect": 0.01,
-          "alpha": 0.05,
-          "power": 0.8,
-          "requiredN": 20452,
-          "mde": 0.280466,
-          "passed": false,
-          "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=26/20452 for 1.00pp at 80% power)"
-        },
-        "sampleOk": false,
-        "targetBrierEffect": 0.01,
-        "label": "THIN"
-      },
-      {
-        "league": "NCAAF",
-        "sport": "football",
-        "n": 17,
-        "ece": 0.2216,
-        "bins": [
-          {
-            "bin": "0-20%",
-            "low": 0,
-            "high": 0.2,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          },
-          {
-            "bin": "20-40%",
-            "low": 0.2,
-            "high": 0.4,
-            "n": 0,
-            "predicted": null,
-            "observed": null,
-            "ciLow": null,
-            "ciHigh": null
-          },
-          {
-            "bin": "40-60%",
-            "low": 0.4,
-            "high": 0.6,
-            "n": 17,
-            "predicted": 0.5431,
-            "observed": 0.7647,
-            "ciLow": 0.5274,
-            "ciHigh": 0.9044
+            "n": 35,
+            "predicted": 0.5384,
+            "observed": 0.7714,
+            "ciLow": 0.6098,
+            "ciHigh": 0.8793
           },
           {
             "bin": "60-80%",
@@ -841,18 +934,18 @@
         ],
         "reliable": false,
         "powerGate": {
-          "n": 17,
-          "sd": 0.4777582581287115,
+          "n": 36,
+          "sd": 0.48329369489189056,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 17914,
-          "mde": 0.324614,
+          "requiredN": 18332,
+          "mde": 0.225654,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=17/17914 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=36/18332 for 1.00pp at 80% power)"
         },
-        "sampleOk": false,
+        "sampleOk": true,
         "targetBrierEffect": 0.01,
         "label": "THIN"
       }
@@ -860,45 +953,52 @@
   },
   "soccerThreeWayRps": {
     "method": "walk-forward-dixon-coles-three-way-rps",
-    "inputGames": 164,
-    "games": 154,
+    "inputGames": 234,
+    "games": 224,
     "skippedNoHistory": 10,
     "rho": -0.11,
-    "meanRps": 0.236731,
-    "baselineMeanRps": 0.251373,
-    "rpsSkillVsBaseline": 0.014641,
-    "rpsSkillPct": 5.82,
+    "meanRps": 0.227426,
+    "baselineMeanRps": 0.237502,
+    "rpsSkillVsBaseline": 0.010076,
+    "rpsSkillPct": 4.24,
     "meanRpsCi95": [
-      0.223037,
-      0.250425
+      0.215013,
+      0.239839
     ],
     "pairedSkillCi": {
-      "n": 154,
-      "mean": 0.014641,
-      "se": 0.007217,
-      "low": 0.000499,
-      "high": 0.028783,
+      "n": 224,
+      "mean": 0.010076,
+      "se": 0.007155,
+      "low": -0.003944,
+      "high": 0.024096,
       "ci95": [
-        0.000499,
-        0.028783
+        -0.003944,
+        0.024096
       ],
-      "tStat": 2.0286,
-      "pValue": 0.04238,
+      "tStat": 1.4083,
+      "pValue": 0.15938,
       "method": "paired-t"
     },
     "sampleGate": {
-      "n": 154,
-      "sd": 0.08956061470311602,
+      "n": 224,
+      "sd": 0.1070862344094702,
       "targetEffect": 0.01,
       "alpha": 0.05,
       "power": 0.8,
-      "requiredN": 630,
-      "mde": 0.020218,
+      "requiredN": 900,
+      "mde": 0.020044,
       "passed": false,
       "label": "UNDERPOWERED",
-      "text": "UNDERPOWERED (n=154/630 for 1.00pp at 80% power)"
+      "text": "UNDERPOWERED (n=224/900 for 1.00pp at 80% power)"
     },
     "byLeague": [
+      {
+        "league": "EPL",
+        "games": 38,
+        "meanRps": 0.201317,
+        "baselineMeanRps": 0.202556,
+        "rpsSkill": 0.001239
+      },
       {
         "league": "UECL",
         "games": 35,
@@ -907,25 +1007,32 @@
         "rpsSkill": 0.004256
       },
       {
-        "league": "SERIE A",
-        "games": 20,
-        "meanRps": 0.248619,
-        "baselineMeanRps": 0.265113,
-        "rpsSkill": 0.016494
-      },
-      {
         "league": "LA LIGA",
-        "games": 19,
-        "meanRps": 0.197303,
-        "baselineMeanRps": 0.240182,
-        "rpsSkill": 0.042879
+        "games": 31,
+        "meanRps": 0.207278,
+        "baselineMeanRps": 0.24894,
+        "rpsSkill": 0.041661
       },
       {
-        "league": "EPL",
-        "games": 18,
-        "meanRps": 0.225563,
-        "baselineMeanRps": 0.240548,
-        "rpsSkill": 0.014985
+        "league": "SERIE A",
+        "games": 29,
+        "meanRps": 0.233584,
+        "baselineMeanRps": 0.248441,
+        "rpsSkill": 0.014857
+      },
+      {
+        "league": "BUNDESLIGA",
+        "games": 26,
+        "meanRps": 0.240798,
+        "baselineMeanRps": 0.250757,
+        "rpsSkill": 0.009959
+      },
+      {
+        "league": "LIGUE 1",
+        "games": 17,
+        "meanRps": 0.23966,
+        "baselineMeanRps": 0.268901,
+        "rpsSkill": 0.029241
       },
       {
         "league": "UCL",
@@ -942,85 +1049,71 @@
         "rpsSkill": 0.018138
       },
       {
-        "league": "BUNDESLIGA",
-        "games": 17,
-        "meanRps": 0.242533,
-        "baselineMeanRps": 0.253131,
-        "rpsSkill": 0.010597
-      },
-      {
-        "league": "LIGUE 1",
-        "games": 8,
-        "meanRps": 0.269282,
-        "baselineMeanRps": 0.299493,
-        "rpsSkill": 0.030211
-      },
-      {
         "league": "MLS",
-        "games": 2,
-        "meanRps": 0.202011,
-        "baselineMeanRps": 0.128125,
-        "rpsSkill": -0.073886
+        "games": 9,
+        "meanRps": 0.223736,
+        "baselineMeanRps": 0.142765,
+        "rpsSkill": -0.080971
       },
       {
         "league": "LIGA MX",
-        "games": 1,
-        "meanRps": 0.31934,
-        "baselineMeanRps": 0.15625,
-        "rpsSkill": -0.16309
+        "games": 5,
+        "meanRps": 0.214108,
+        "baselineMeanRps": 0.160284,
+        "rpsSkill": -0.053823
       }
     ],
     "rpsNote": "RPS is strictly proper for ordered three-way outcomes (home, draw, away); lower is better."
   },
   "bankrollMonteCarlo": {
     "method": "bankroll-monte-carlo",
-    "bets": 256,
+    "bets": 409,
     "trials": 5000,
     "startingBankroll": 100,
     "seed": 20261216,
-    "medianEndingBankroll": 1501.87,
-    "p5EndingBankroll": 296.83,
-    "p95EndingBankroll": 10808.28,
-    "medianReturnPct": 1401.87,
-    "p5ReturnPct": 196.83,
-    "p95ReturnPct": 10708.28,
-    "medianMaxDrawdownPct": 25.31,
-    "p95MaxDrawdownPct": 40.8,
-    "maxSimulatedDrawdownPct": 62.54,
+    "medianEndingBankroll": 4559.38,
+    "p5EndingBankroll": 708.1,
+    "p95EndingBankroll": 40648.15,
+    "medianReturnPct": 4459.38,
+    "p5ReturnPct": 608.1,
+    "p95ReturnPct": 40548.15,
+    "medianMaxDrawdownPct": 28.44,
+    "p95MaxDrawdownPct": 43.93,
+    "maxSimulatedDrawdownPct": 67.29,
     "ruinProbability": 0,
     "available": true
   },
   "sampleGate": {
     "minGames": 200,
     "minBets": 100,
-    "games": 319,
-    "bets": 256,
+    "games": 500,
+    "bets": 409,
     "powerGate": {
-      "n": 256,
-      "sd": 1.2718288310529815,
+      "n": 409,
+      "sd": 1.3396591552065318,
       "targetEffect": 0.02,
       "alpha": 0.05,
       "power": 0.8,
-      "requiredN": 31737,
-      "mde": 0.222685,
+      "requiredN": 35213,
+      "mde": 0.185573,
       "passed": false,
       "label": "UNDERPOWERED",
-      "text": "UNDERPOWERED (n=256/31737 for 2.00pp at 80% power)"
+      "text": "UNDERPOWERED (n=409/35213 for 2.00pp at 80% power)"
     },
     "passed": false,
     "gateBasis": "statistical-power-2pct-ROI-80pct"
   },
   "baseline": {
-    "modelInformedBrier": 0.187615,
-    "modelInformedLogLoss": 0.54625,
-    "modelInformedEce": 0.0377,
-    "modelOnlyBrier": 0.233379,
-    "modelOnlyLogLoss": 0.65881,
-    "marketOnlyBrier": 0.186062,
-    "marketOnlyLogLoss": 0.538273,
-    "soccerMeanRps": 0.236731,
-    "soccerBaselineRps": 0.251373,
-    "soccerRpsSkill": 0.014641
+    "modelInformedBrier": 0.188471,
+    "modelInformedLogLoss": 0.549036,
+    "modelInformedEce": 0.0266,
+    "modelOnlyBrier": 0.229708,
+    "modelOnlyLogLoss": 0.651104,
+    "marketOnlyBrier": 0.187276,
+    "marketOnlyLogLoss": 0.543467,
+    "soccerMeanRps": 0.227426,
+    "soccerBaselineRps": 0.237502,
+    "soccerRpsSkill": 0.010076
   },
   "guards": {
     "schema": "sports-calibration-guards-v1",
@@ -1035,7 +1128,7 @@
   "notes": [
     "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
     "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
-    "Evidence is NO PROVEN EDGE unless at least 200 paired games exist and the paired Brier improvement 95% CI is entirely above zero.",
+    "Evidence is NO PROVEN EDGE unless at least 500 paired games exist, the paired Brier improvement 95% CI is entirely above zero, and the CLV 95% CI is entirely above zero.",
     "The evaluation protocol is frozen in reports/evidence-preregistration.json. Do not tune a model on evaluation games.",
     "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
     "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."

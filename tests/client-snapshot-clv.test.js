@@ -300,4 +300,43 @@ describe("Client-Side Odds Snapshot & CLV Collector", () => {
     assert.equal(empty.homeShotQualityXgProxy, null);
     assert.equal(empty.pickcenterBooks.length, 0);
   });
+
+  it("stores draw prices and uses 3-way no-vig CLV when open and close draws exist", () => {
+    const { DF, state } = loadDataFeeds();
+    const t0 = 1797000000000;
+    const kickoff = t0 + 3600_000;
+    const game = {
+      id: "soc-3way", sport: "soccer", league: "EPL", away: "ARS", home: "CHE",
+      startTimestamp: kickoff, statusState: "pre",
+      awayMl: 230, homeMl: 120, drawMl: 260, homeSpread: -0.5, overUnder: 2.5
+    };
+    DF.recordClientOddsSnapshots([game], t0);
+    DF.recordClientOddsSnapshots([{ ...game, awayMl: 250, homeMl: 100, drawMl: 280 }], t0 + 1800_000);
+    let snap = state.pregameSnapshots["soc-3way"];
+    assert.equal(snap.openDrawMl, 260);
+    assert.equal(snap.closeDrawMl, 280);
+    const expected = DF.computeSharpClv({
+      openAwayMl: 230, openHomeMl: 120, openDrawMl: 260,
+      closeAwayMl: 250, closeHomeMl: 100, closeDrawMl: 280
+    });
+    assert.equal(snap.clv.drawClvPct, expected.drawClvPct);
+    assert.equal(snap.clv.homeClvPct, expected.homeClvPct);
+    assert.equal(snap.clv.awayClvPct, expected.awayClvPct);
+    assert.ok(snap.clv.drawClvPct < 0, "a drifting draw price must show negative draw CLV");
+
+    // Freeze on live status: the closing draw must stay at the pregame price.
+    DF.recordClientOddsSnapshots([{ ...game, statusState: "in", awayMl: 900, homeMl: -300, drawMl: 1500 }], kickoff + 600_000);
+    snap = state.pregameSnapshots["soc-3way"];
+    assert.equal(snap.frozen, true);
+    assert.equal(snap.closeDrawMl, 280);
+    const rec = DF.getClientClvRecords().find(r => r.gameId === "soc-3way");
+    assert.equal(rec.openDrawMl, 260);
+    assert.equal(rec.closeDrawMl, 280);
+    assert.equal(rec.drawClvPct, expected.drawClvPct);
+
+    // A draw on close only must not mix a 3-way close with a 2-way open.
+    const partial = DF.computeSnapshotClv({ openHomeMl: -150, openAwayMl: 130, closeHomeMl: -180, closeAwayMl: 160, closeDrawMl: 260 });
+    assert.equal(partial.drawClvPct, null);
+    assert.ok(partial.homeClvPct > 0);
+  });
 });

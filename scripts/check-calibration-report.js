@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, "..");
 const { buildReport } = require("./generate-calibration-report.js");
 const FT = require(path.join(ROOT, "forward-test.js"));
 
-const EVIDENCE_MIN_GAMES = 200;
+const EVIDENCE_MIN_GAMES = 500;
 
 function numOrNull(v) {
   if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
@@ -48,7 +48,7 @@ function validateReportEvidence(report) {
   for (const key of [
     "status", "proven", "pairedGames", "minGames", "remainingGames", "sampleGatePassed",
     "ciExcludesZero", "positiveEdge", "brierImprovementMean", "brierImprovementCiLow",
-    "brierImprovementCiHigh", "reasons"
+    "brierImprovementCiHigh", "clvCiLow", "clvCiHigh", "clvPositive", "reasons"
   ]) {
     if (!(key in ev)) failures.push(`Missing evidence field: ${key}`);
   }
@@ -73,10 +73,17 @@ function validateReportEvidence(report) {
   const low = numOrNull(brier.low);
   const high = numOrNull(brier.high);
   const mean = numOrNull(brier.mean);
-  for (const [field, actual, raw] of [
-    ["brierImprovementCiLow", ev.brierImprovementCiLow, low],
-    ["brierImprovementCiHigh", ev.brierImprovementCiHigh, high],
-    ["brierImprovementMean", ev.brierImprovementMean, mean]
+  const clvSrc = report.clvEvidence && typeof report.clvEvidence === "object" ? report.clvEvidence : {};
+  const clvN = numOrNull(clvSrc.n);
+  const cLow = numOrNull(clvSrc.ciLow);
+  const cHigh = numOrNull(clvSrc.ciHigh);
+  const cMean = numOrNull(clvSrc.mean);
+  for (const [field, actual, raw, source] of [
+    ["brierImprovementCiLow", ev.brierImprovementCiLow, low, "separateBacktests"],
+    ["brierImprovementCiHigh", ev.brierImprovementCiHigh, high, "separateBacktests"],
+    ["brierImprovementMean", ev.brierImprovementMean, mean, "separateBacktests"],
+    ["clvCiLow", ev.clvCiLow, cLow, "clvEvidence"],
+    ["clvCiHigh", ev.clvCiHigh, cHigh, "clvEvidence"]
   ]) {
     const value = numOrNull(actual);
     if (raw === null) {
@@ -84,24 +91,36 @@ function validateReportEvidence(report) {
     } else if (value === null) {
       failures.push(`Evidence ${field} is missing while the source metric exists`);
     } else if (Math.abs(value - raw) > 1e-4) {
-      failures.push(`Evidence ${field} (${value}) does not match separateBacktests (${raw})`);
+      failures.push(`Evidence ${field} (${value}) does not match ${source} (${raw})`);
     }
   }
-  const expected = FT.classifyEvidence({ pairedGames: n ?? 0, brierImprovement: { low, high, mean }, minGames: minGames ?? EVIDENCE_MIN_GAMES });
+  const expected = FT.classifyEvidence({
+    pairedGames: n ?? 0,
+    brierImprovement: { low, high, mean },
+    clv: { n: clvN ?? 0, low: cLow, high: cHigh, mean: cMean },
+    minGames: minGames ?? EVIDENCE_MIN_GAMES
+  });
   if (ev.status !== expected.status) failures.push(`Evidence status ${ev.status} contradicts gate result ${expected.status}`);
   if (ev.proven !== expected.proven) failures.push(`Evidence proven=${ev.proven} contradicts gate result ${expected.proven}`);
   if (ev.sampleGatePassed !== expected.sampleGatePassed) failures.push("Evidence sampleGatePassed contradicts pairedGames/minGames");
   if (ev.remainingGames !== expected.remainingGames) failures.push("Evidence remainingGames contradicts pairedGames/minGames");
   if (ev.ciExcludesZero !== expected.ciExcludesZero) failures.push("Evidence ciExcludesZero contradicts CI bounds");
   if (ev.positiveEdge !== expected.positiveEdge) failures.push("Evidence positiveEdge contradicts CI low bound");
+  if (ev.clvPositive !== expected.clvPositive) failures.push("Evidence clvPositive contradicts CLV CI low bound");
   if (ev.proven === true && (n === null || n < EVIDENCE_MIN_GAMES)) {
     failures.push(`Report claims PROVEN EDGE with only ${n ?? 0}/${EVIDENCE_MIN_GAMES} paired games`);
   }
   if (ev.proven === true && (low === null || !(low > 0))) {
     failures.push("Report claims PROVEN EDGE without a paired Brier improvement 95% CI entirely above zero");
   }
+  if (ev.proven === true && (cLow === null || !(cLow > 0))) {
+    failures.push("Report claims PROVEN EDGE without a CLV 95% CI entirely above zero");
+  }
+  if (ev.proven === true && (clvN === null || clvN <= 0)) {
+    failures.push("Report claims PROVEN EDGE without a CLV sample");
+  }
   if (expected.proven === true && ev.proven !== true) {
-    failures.push("Evidence gate passed (n >= 200 and CI > 0) but report does not mark PROVEN EDGE");
+    failures.push(`Evidence gate passed (n >= ${EVIDENCE_MIN_GAMES} and Brier/CLV CI > 0) but report does not mark PROVEN EDGE`);
   }
   if (expected.proven !== true && ev.status === "PROVEN EDGE") {
     failures.push("Report status PROVEN EDGE fails the sample/confidence gate");
@@ -114,7 +133,7 @@ function validateEvidencePair(committed, fresh) {
   const c = committed && committed.evidence;
   const f = fresh && fresh.evidence;
   if (!c || !f) return ["Missing evidence object for drift check"];
-  for (const key of ["status", "proven", "pairedGames", "minGames", "brierImprovementCiLow", "brierImprovementCiHigh"]) {
+  for (const key of ["status", "proven", "pairedGames", "minGames", "brierImprovementCiLow", "brierImprovementCiHigh", "clvCiLow", "clvCiHigh"]) {
     if (JSON.stringify(c[key]) !== JSON.stringify(f[key])) {
       failures.push(`Evidence drift for ${key}: committed ${JSON.stringify(c[key])} vs fresh ${JSON.stringify(f[key])}`);
     }
@@ -205,7 +224,7 @@ function main() {
   if (res.committed && res.fresh) {
     const cEv = res.committed.evidence || {};
     const fEv = res.fresh.evidence || {};
-    console.log(`  Evidence: ${cEv.status} (paired=${cEv.pairedGames ?? "missing"}/${cEv.minGames ?? EVIDENCE_MIN_GAMES}, CI low=${cEv.brierImprovementCiLow ?? "—"}, high=${cEv.brierImprovementCiHigh ?? "—"}) · fresh ${fEv.status} (paired=${fEv.pairedGames ?? "missing"})`);
+    console.log(`  Evidence: ${cEv.status} (paired=${cEv.pairedGames ?? "missing"}/${cEv.minGames ?? EVIDENCE_MIN_GAMES}, CI low=${cEv.brierImprovementCiLow ?? "—"}, high=${cEv.brierImprovementCiHigh ?? "—"}, CLV CI ${cEv.clvCiLow ?? "—"} to ${cEv.clvCiHigh ?? "—"}) · fresh ${fEv.status} (paired=${fEv.pairedGames ?? "missing"})`);
     const improved = (res.metrics || []).some(m => m.status !== "missing" && m.cur < m.base - 1e-6);
     console.log(`  Samples: paired=${res.paired}, soccerScored=${res.soccerScored}, fresh-generatedAt=${res.fresh.generatedAt}${improved ? " (improvements found; run npm run report:generate to refresh baseline)" : ""}`);
   }

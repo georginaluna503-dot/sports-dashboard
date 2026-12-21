@@ -289,3 +289,25 @@ test("invalid ESPN dates are rejected instead of becoming contemporary games", (
   assert.equal(games[0].id, "good-date");
   assert.equal(games[0].startTimestamp, Date.parse("2025-01-01T00:00:00Z"));
 });
+
+test("pregame model probability history persists through cache save and load", async () => {
+  const { DF, state, storage } = loadDataFeeds({
+    scores: [{ id: "g1", sport: "basketball", league: "NBA", away: "A", home: "B" }],
+    marketSteamHistory: {
+      g1: {
+        modelProbHome: 0.62, closeHomeMl: -150, closeAwayMl: 130,
+        capturedAt: 1797000000000,
+        history: Array.from({ length: 40 }, (_, i) => ({ ts: i, homeProb: 0.6 }))
+      }
+    }
+  });
+  DF.saveDataCache();
+  await new Promise(r => setTimeout(r, 520));
+  const saved = JSON.parse(storage.get("test-cache"));
+  assert.equal(saved.marketSteamHistory.g1.modelProbHome, 0.62);
+  assert.ok(saved.marketSteamHistory.g1.history.length <= 10, "localStorage copy must cap history length");
+  state.marketSteamHistory = {};
+  assert.equal(DF.loadDataCache(), true);
+  assert.equal(state.marketSteamHistory.g1.modelProbHome, 0.62);
+  assert.equal(state.marketSteamHistory.g1.closeHomeMl, -150);
+});

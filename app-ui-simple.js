@@ -78,6 +78,8 @@
     const rows = Array.isArray(state.betLedger) ? state.betLedger : [];
     const values = [];
     for (const b of rows) {
+      const status = String(b && b.status || "OPEN").toUpperCase();
+      if (status !== "WIN" && status !== "LOSS" && status !== "PUSH") continue;
       const v = num(b && b.clvPct);
       if (v !== null) values.push(v);
     }
@@ -119,7 +121,7 @@
     }
     const ev = report.evidence || {};
     const paired = num(ev.pairedGames) ?? num(report.dataset && report.dataset.pairedGames) ?? 0;
-    const min = num(ev.minGames) ?? 200;
+    const min = num(ev.minGames) ?? 500;
     const remaining = Math.max(0, min - paired);
     const progress = min > 0 ? Math.max(0, Math.min(100, Math.round((paired / min) * 100))) : 0;
     const proven = ev.proven === true && ev.status === "PROVEN EDGE";

@@ -96,35 +96,46 @@ test("forward evaluation maps away-side odds and leaves CLV null when closing od
   assert.equal(noCloseEv.avgClvPct, null);
 });
 
-test("evidence status only says PROVEN EDGE when paired games >= 200 and positive 95% CI", () => {
-  const belowFloor = FT.classifyEvidence({ pairedGames: 167, brierImprovement: { low: 0.001, high: 0.02, mean: 0.01 } });
+test("evidence status only says PROVEN EDGE when paired games >= 500, Brier CI > 0, and CLV CI > 0", () => {
+  const goodClv = { n: 400, low: 0.002, high: 0.02, mean: 0.01 };
+  const goodBrier = { low: 0.004, high: 0.01, mean: 0.006 };
+  const belowFloor = FT.classifyEvidence({ pairedGames: 167, brierImprovement: goodBrier, clv: goodClv });
   assert.equal(belowFloor.status, "NO PROVEN EDGE");
   assert.equal(belowFloor.proven, false);
-  assert.ok(belowFloor.reasons.some(r => /167\/200/.test(r)));
+  assert.ok(belowFloor.reasons.some(r => /167\/500/.test(r)));
 
-  const includesZero = FT.classifyEvidence({ pairedGames: 200, brierImprovement: { low: -0.003, high: 0.006, mean: 0.001 } });
+  const includesZero = FT.classifyEvidence({ pairedGames: 500, brierImprovement: { low: -0.003, high: 0.006, mean: 0.001 }, clv: goodClv });
   assert.equal(includesZero.status, "NO PROVEN EDGE");
   assert.equal(includesZero.proven, false);
   assert.ok(includesZero.reasons.some(r => /includes zero/.test(r)));
 
-  const negativeEdge = FT.classifyEvidence({ pairedGames: 250, brierImprovement: { low: -0.02, high: -0.01, mean: -0.015 } });
+  const negativeEdge = FT.classifyEvidence({ pairedGames: 550, brierImprovement: { low: -0.02, high: -0.01, mean: -0.015 }, clv: goodClv });
   assert.equal(negativeEdge.status, "NO PROVEN EDGE");
   assert.equal(negativeEdge.proven, false);
   assert.ok(negativeEdge.reasons.some(r => /trails the market/.test(r)));
 
-  const oneShort = FT.classifyEvidence({ pairedGames: 199, brierImprovement: { low: 0.004, high: 0.01, mean: 0.006 } });
+  const missingClv = FT.classifyEvidence({ pairedGames: 500, brierImprovement: goodBrier });
+  assert.equal(missingClv.proven, false);
+  assert.ok(missingClv.reasons.some(r => /CLV 95% CI unavailable/.test(r)));
+
+  const clvIncludesZero = FT.classifyEvidence({ pairedGames: 500, brierImprovement: goodBrier, clv: { n: 400, low: -0.001, high: 0.006, mean: 0.002 } });
+  assert.equal(clvIncludesZero.proven, false);
+  assert.ok(clvIncludesZero.reasons.some(r => /CLV 95% CI/.test(r)));
+
+  const oneShort = FT.classifyEvidence({ pairedGames: 499, brierImprovement: goodBrier, clv: goodClv });
   assert.equal(oneShort.proven, false);
 
-  const passed = FT.classifyEvidence({ pairedGames: 200, brierImprovement: { low: 0.004, high: 0.01, mean: 0.006 } });
+  const passed = FT.classifyEvidence({ pairedGames: 500, brierImprovement: goodBrier, clv: goodClv });
   assert.equal(passed.status, "PROVEN EDGE");
   assert.equal(passed.proven, true);
+  assert.equal(passed.clvPositive, true);
   assert.equal(passed.remainingGames, 0);
   assert.deepEqual(passed.reasons, []);
 });
 
 test("committed calibration report carries honest evidence and check script rejects false proven claims", () => {
   assert.ok(report.evidence, "report must contain evidence");
-  assert.equal(report.evidence.minGames, 200);
+  assert.equal(report.evidence.minGames, 500);
   assert.equal(report.evidence.pairedGames, report.dataset.pairedGames);
   assert.equal(report.evidence.status, "NO PROVEN EDGE");
   assert.equal(report.evidence.proven, false);
@@ -143,23 +154,25 @@ test("committed calibration report carries honest evidence and check script reje
   assert.ok(forgedFailures.some(f => /contradicts/.test(f)));
 
   const underFloor = clone(report);
-  underFloor.dataset.pairedGames = 180;
-  underFloor.separateBacktests.pairedN = 180;
-  underFloor.evidence.pairedGames = 180;
+  underFloor.dataset.pairedGames = 480;
+  underFloor.separateBacktests.pairedN = 480;
+  underFloor.evidence.pairedGames = 480;
   underFloor.evidence.remainingGames = 20;
   underFloor.evidence.sampleGatePassed = false;
   underFloor.evidence.status = "PROVEN EDGE";
   underFloor.evidence.proven = true;
   const underFailures = validateReportEvidence(underFloor);
-  assert.ok(underFailures.some(f => /180\/200/.test(f)));
+  assert.ok(underFailures.some(f => /480\/500/.test(f)));
 
   const passedReport = {
-    dataset: { pairedGames: 200 },
-    separateBacktests: { pairedN: 200, informedVsMarket: { brierImprovement: { low: 0.004, high: 0.02, mean: 0.012 } } },
+    dataset: { pairedGames: 500 },
+    clvEvidence: { n: 400, mean: 0.01, ciLow: 0.002, ciHigh: 0.02 },
+    separateBacktests: { pairedN: 500, informedVsMarket: { brierImprovement: { low: 0.004, high: 0.02, mean: 0.012 } } },
     evidence: {
-      status: "PROVEN EDGE", proven: true, pairedGames: 200, minGames: 200, remainingGames: 0,
+      status: "PROVEN EDGE", proven: true, pairedGames: 500, minGames: 500, remainingGames: 0,
       sampleGatePassed: true, ciExcludesZero: true, positiveEdge: true,
-      brierImprovementMean: 0.012, brierImprovementCiLow: 0.004, brierImprovementCiHigh: 0.02, reasons: []
+      brierImprovementMean: 0.012, brierImprovementCiLow: 0.004, brierImprovementCiHigh: 0.02,
+      clvCiLow: 0.002, clvCiHigh: 0.02, clvPositive: true, reasons: []
     }
   };
   assert.deepEqual(validateReportEvidence(passedReport), []);
@@ -220,7 +233,23 @@ test("dashboard report and forward box render record, CLV, sample progress and N
   assert.match(html, /1-0-0/);
   assert.match(html, /\+66\.67%/);
   assert.match(html, /n=1/);
-  assert.match(html, /1\/200 paired games/);
+  assert.match(html, /1\/500 paired games/);
   assert.match(html, /Sync ESPN Archive/);
   assert.match(html, /CHAIN VALID/);
+});
+
+test("forward evaluateLog records tied finals as pushes instead of pending", () => {
+  const now = 1800000000000;
+  const log = buildLog([{ eventId: "g-tie" }], now);
+  const ev = FT.evaluateLog(log, [
+    { id: "g-tie", completed: true, homeScore: 20, awayScore: 20, closeHomeMl: -110, closeAwayMl: -110 }
+  ]);
+  assert.equal(ev.pushes, 1);
+  assert.equal(ev.pending, 0);
+  assert.equal(ev.settled, 0);
+  assert.equal(ev.wins, 0);
+  assert.equal(ev.losses, 0);
+  assert.equal(ev.flatStake.pushes, 1);
+  assert.equal(ev.flatStake.winRate, null);
+  assert.equal(ev.evidence.status, "NO PROVEN EDGE");
 });

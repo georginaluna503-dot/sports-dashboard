@@ -15,6 +15,19 @@
 
   let chartLedgerEquity = null;
 
+  function ledgerStakeOf(b) {
+    const raw = b && b.stakeUnits;
+    const n = raw !== null && raw !== undefined && raw !== "" && typeof raw !== "boolean" ? Number(raw) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : 1;
+  }
+
+  function ledgerPnlOf(b) {
+    const raw = b && b.pnlUnits;
+    if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+
   function renderLedgerEquityFallback(ledger) {
     const host = document.getElementById("ledgerEquitySvgFallback");
     const canvas = document.getElementById("chartLedgerEquity");
@@ -46,13 +59,13 @@
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     const _settledBets = (Array.isArray(_state.betLedger) ? _state.betLedger : []).filter(b => /^(WIN|LOSS|PUSH)$/.test(String(b && b.status || "").toUpperCase()));
     const _settled = _settledBets.length;
+    const _pnlBets = _settledBets.filter(b => ledgerPnlOf(b) !== null);
     if (_U && typeof _U.sampleGate === "function") {
-      const _settledReturns = _settledBets.map(b => {
-        const stake = (b && b.stakeUnits !== null && b.stakeUnits !== undefined && Number.isFinite(Number(b.stakeUnits)) && Number(b.stakeUnits) > 0) ? Number(b.stakeUnits) : 1;
-        return (b && b.pnlUnits !== null && b.pnlUnits !== undefined && Number.isFinite(Number(b.pnlUnits))) ? Number(b.pnlUnits) / stake : 0;
-      });
+      const _settledReturns = _pnlBets.map(b => ledgerPnlOf(b) / ledgerStakeOf(b));
       const _power = typeof _U.returnsPowerGate === "function" ? _U.returnsPowerGate(_settledReturns, { minN: 100, targetEffect: 0.02 }) : null;
-      set("riskViewSampleGate", `${_U.sampleGate(_settled, 100, { powerGate: _power }).text} · settled-bet floor is 100 with 80% power for a 2pp ROI edge; Brier and CLV are less noisy than ROI`);
+      const _missingPnl = _settled - _pnlBets.length;
+      const _gateText = _U.sampleGate(_pnlBets.length, 100, { powerGate: _power }).text;
+      set("riskViewSampleGate", `${_gateText}${_missingPnl > 0 ? ` · ${_missingPnl} settled lack pnlUnits` : ""} · settled-bet floor is 100 with 80% power for a 2pp ROI edge; Brier and CLV are less noisy than ROI`);
     } else set("riskViewSampleGate", `${_settled} settled`);
     // Bankroll Monte Carlo drawdown distribution from settled ledger bets.
     try {
@@ -117,19 +130,20 @@
     for (let i = 0; i < ledger.length; i++) {
       const b = ledger[i];
       const st = String(b.status || "OPEN").toUpperCase();
-      const stake = isNum(b.stakeUnits) ? Number(b.stakeUnits) : 1;
+      const stake = ledgerStakeOf(b);
+      const settled = st === "WIN" || st === "LOSS" || st === "PUSH";
       if (isNum(b.evPct)) { evSum += Number(b.evPct); evCnt++; }
-      if (isNum(b.clvPct)) { clvSum += Number(b.clvPct); clvCnt++; clvValues.push(Number(b.clvPct)); }
-      if (st === "WIN" || st === "LOSS" || st === "PUSH") {
+      if (settled && isNum(b.clvPct)) { clvSum += Number(b.clvPct); clvCnt++; clvValues.push(Number(b.clvPct)); }
+      if (settled) {
         if (st === "WIN") wins++;
         else if (st === "LOSS") losses++;
         else pushes++;
-        settledStake += stake;
-        const hasPnl = b.pnlUnits !== null && b.pnlUnits !== undefined && b.pnlUnits !== "" && Number.isFinite(Number(b.pnlUnits));
-        if (hasPnl) pnlRows++;
-        const pnlU = hasPnl ? Number(b.pnlUnits) : 0;
+        const pnlVal = ledgerPnlOf(b);
+        const hasPnl = pnlVal !== null;
+        if (hasPnl) { pnlRows++; settledStake += stake; }
+        const pnlU = pnlVal ?? 0;
         netUnits += pnlU;
-        unitReturns.push(stake > 0 ? pnlU / stake : 0);
+        if (hasPnl) unitReturns.push(pnlU / stake);
         eqLabels.push(`#${eqLabels.length}`);
         eqUnits.push(Number(netUnits.toFixed(2)));
       }
@@ -144,13 +158,14 @@
     const _U = (typeof window !== "undefined" && window.Uncertainty) ? window.Uncertainty : (typeof globalThis !== "undefined" ? globalThis.Uncertainty : null);
     if (_U) {
       const _power = typeof _U.returnsPowerGate === "function" ? _U.returnsPowerGate(unitReturns, { minN: 100, targetEffect: 0.02 }) : null;
-      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(wins + losses + pushes, 100, { powerGate: _power }) : null;
+      const _gate = typeof _U.sampleGate === "function" ? _U.sampleGate(pnlRows, 100, { powerGate: _power }) : null;
       const _roiCi = typeof _U.roiCi95 === "function" ? _U.roiCi95(unitReturns) : null;
       const _clvCi = typeof _U.meanCi95 === "function" ? _U.meanCi95(clvValues) : null;
+      const _missingPnl = (wins + losses + pushes) - pnlRows;
       const _roiBandTxt = pnlRows === 0 && (wins + losses + pushes) > 0
         ? "— (settled rows lack pnlUnits)"
         : (_roiCi && _roiCi.mean !== null
-          ? (_roiCi.halfWidth !== null ? `${_roiCi.mean >= 0 ? "+" : ""}${_roiCi.mean.toFixed(1)}% ±${_roiCi.halfWidth.toFixed(1)}% (n=${_roiCi.n})` : `${_roiCi.mean >= 0 ? "+" : ""}${_roiCi.mean.toFixed(1)}% (n=1, no CI)`)
+          ? `${_roiCi.mean >= 0 ? "+" : ""}${_roiCi.mean.toFixed(1)}%${_roiCi.halfWidth !== null ? ` ±${_roiCi.halfWidth.toFixed(1)}%` : ""} (n=${_roiCi.n}${_missingPnl > 0 ? `; ${_missingPnl} settled lack pnlUnits` : ""})`
           : "—");
       const _clvBandTxt = _clvCi && _clvCi.mean !== null
         ? (_clvCi.halfWidth !== null ? `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% ±${_clvCi.halfWidth.toFixed(2)}% (n=${_clvCi.n})` : `${_clvCi.mean >= 0 ? "+" : ""}${_clvCi.mean.toFixed(2)}% (n=1, no CI)`)
@@ -166,7 +181,7 @@
     } else {
       tbody.innerHTML = ledger.slice().reverse().map(b => {
         const st = String(b.status || "OPEN").toUpperCase();
-        const stCls = st === "WIN" ? "bg-emerald-500/20 text-emerald-300" : st === "LOSS" ? "bg-rose-500/20 text-rose-300" : st === "PUSH" ? "bg-slate-700 text-slate-200" : "bg-sky-500/20 text-sky-300";
+        const stCls = st === "WIN" ? "bg-emerald-500/20 text-emerald-300" : st === "LOSS" ? "bg-rose-500/20 text-rose-300" : (st === "PUSH" || st === "VOID" || st === "CANCELED" || st === "CANCELLED") ? "bg-slate-700 text-slate-200" : "bg-sky-500/20 text-sky-300";
         const pnl = isNum(b.pnlUnits) ? `${Number(b.pnlUnits) >= 0 ? "+" : ""}${Number(b.pnlUnits).toFixed(2)}u` : "—";
         const clvStr = isNum(b.clvPct) ? `${Number(b.clvPct) >= 0 ? "+" : ""}${Number(b.clvPct).toFixed(2)}%` : "—";
         const dt = b.createdAt ? new Date(b.createdAt).toLocaleDateString() : "—";
@@ -176,7 +191,7 @@
             <td class="px-3 py-2"><div class="font-semibold text-white">${escapeHtml(b.selection || "")}</div><div class="text-[10px] text-slate-400">${escapeHtml(b.league || "")} · ${escapeHtml(b.matchup || "")}</div></td>
             <td class="px-3 py-2">${escapeHtml(b.sportsbook || "ESPN BET")} <span class="text-sky-300">${fmtOdds(b.odds)}</span></td>
             <td class="px-3 py-2 text-right">${isNum(b.modelProb) ? (Number(b.modelProb) * 100).toFixed(1) + "%" : "—"} <span class="text-slate-400">(${isNum(b.evPct) ? (Number(b.evPct) >= 0 ? "+" : "") + Number(b.evPct).toFixed(1) + "%" : "—"})</span></td>
-            <td class="px-3 py-2 text-right font-semibold text-amber-300">${(Number.isFinite(Number(b.stakeUnits)) ? Number(b.stakeUnits) : 1).toFixed(2)}u</td>
+            <td class="px-3 py-2 text-right font-semibold text-amber-300">${ledgerStakeOf(b).toFixed(2)}u</td>
             <td class="px-3 py-2 text-right">${clvStr}</td>
             <td class="px-3 py-2 text-center"><span class="rounded px-2 py-0.5 text-[10px] font-bold ${stCls}">${escapeHtml(st)}</span></td>
             <td class="px-3 py-2 text-right font-semibold">${pnl}</td>

@@ -55,10 +55,11 @@
   quotes and never claim a sharp book or a live market.
 - Forward evidence (`forward-test.js`, `scripts/check-calibration-report.js`) reports a flat
   1-unit W-L-P record, profit and ROI from frozen quote odds, CLV against closing odds, paired
-  Brier improvement with a 95% confidence interval, and sample progress toward 200 paired
-  games. `PROVEN EDGE` is shown only when the 200-game floor AND a positive confidence
-  interval both pass. The committed report currently says `NO PROVEN EDGE` (319/200 paired
-  games, CI -0.0049 to 0.0018), and the report check rejects a false or stale status. The
+  Brier improvement with a 95% confidence interval, CLV with a 95% confidence interval, and
+  sample progress toward 500 paired games. `PROVEN EDGE` is shown only when the 500-game
+  floor, a positive Brier confidence interval, and a positive CLV confidence interval all
+  pass. The committed report currently says `NO PROVEN EDGE` (500/500 paired games, Brier CI
+  -0.0040 to 0.0016, CLV CI -0.0048 to 0.0075), and the report check rejects a false or stale status. The
   protocol is frozen in `reports/evidence-preregistration.json`: do not tune a model on the
   evaluation games; fit on the chronological training split and score once on a later holdout.
 - Ledger risk gate (`ledger-risk-gate.js`) hard-blocks entries with missing model data,

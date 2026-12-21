@@ -32,12 +32,19 @@
     const headers = [
       "id", "createdAt", "type", "sport", "league", "gameId", "matchup", "player", "marketKey", "selection",
       "side", "line", "actualValue", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits",
-      "sportsbook", "status", "pnlUnits", "closingOdds", "fairClosingProb", "clvPct"
+      "sportsbook", "status", "pnlUnits", "closingOdds", "fairClosingProb", "clvPct",
+      "market", "eventId", "espnEventId", "lineDisplay", "sourceQuoteAt", "predictionAt", "kickoffAt",
+      "outcomeAvailableAt", "engineVersion", "quote", "inputs"
     ];
+    const jsonFields = new Set(["quote", "inputs"]);
     const lines = [headers.join(",")];
     for (const e of entries) {
       if (!e || typeof e !== "object") continue;
-      lines.push(headers.map(h => escapeCsvCell(e[h] ?? "")).join(","));
+      lines.push(headers.map(h => {
+        let val = h === "market" ? (e.market ?? e.marketKey ?? "") : (e[h] ?? "");
+        if (jsonFields.has(h) && val && typeof val === "object") val = JSON.stringify(val);
+        return escapeCsvCell(val);
+      }).join(","));
     }
     return lines.join("\n");
   }
@@ -65,7 +72,11 @@
     const lines = String(csvText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (lines.length < 2) return [];
     const headers = parseCsvRow(lines[0]).map(h => h.trim());
-    const numFields = new Set(["line", "actualValue", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits", "pnlUnits", "closingOdds", "fairClosingProb", "clvPct"]);
+    const numFields = new Set([
+      "line", "actualValue", "odds", "fairOdds", "modelProb", "evPct", "stakeUnits", "pnlUnits",
+      "closingOdds", "fairClosingProb", "clvPct", "sourceQuoteAt", "predictionAt", "kickoffAt", "outcomeAvailableAt"
+    ]);
+    const jsonFields = new Set(["quote", "inputs"]);
     const out = [];
     for (let i = 1; i < lines.length; i++) {
       const vals = parseCsvRow(lines[i]);
@@ -79,10 +90,18 @@
         if (numFields.has(k)) {
           const n = raw === "" ? null : Number(raw);
           obj[k] = Number.isFinite(n) ? n : null;
+        } else if (jsonFields.has(k)) {
+          if (raw === "") obj[k] = null;
+          else {
+            try { obj[k] = JSON.parse(raw); } catch (_) { obj[k] = null; }
+          }
         } else {
           obj[k] = raw;
         }
       }
+      // Older CSV files used marketKey only. Accept it as the market alias.
+      if (!obj.market && obj.marketKey) obj.market = obj.marketKey;
+      if (!obj.marketKey && obj.market) obj.marketKey = obj.market;
       if (obj.selection || obj.matchup) {
         obj.id = obj.id || `ledger-csv-${Date.now()}-${i}`;
         obj.status = obj.status || "OPEN";

@@ -87,7 +87,8 @@
             (Array.isArray(idbData.teamEfficiency) && idbData.teamEfficiency.length) ||
             Object.keys(obj(idbData.teamHistory) || {}).length > 0 ||
             Object.keys(obj(idbData.leagueStats) || {}).length > 0 ||
-            Object.keys(obj(idbData.pregameSnapshots) || {}).length > 0
+            Object.keys(obj(idbData.pregameSnapshots) || {}).length > 0 ||
+            Object.keys(obj(idbData.marketSteamHistory) || {}).length > 0
           );
           if (hasIdbCacheData) {
             if (idbScores) scoresStore.setScores(dedupeGamesList(idbScores.map(sanitizeCachedGame).filter(Boolean)));
@@ -96,6 +97,8 @@
             if (propsStore.getBetBetterProps().length) propsStore.setProps(dedupePropsList([...propsStore.getProps().filter(p => p.sportsbook !== "BetBetter"), ...propsStore.getBetBetterProps()]));
             const pregameSnapshots = obj(idbData.pregameSnapshots);
             if (pregameSnapshots) cacheStore.setPregameSnapshots(pregameSnapshots);
+            const marketSteamHistory = obj(idbData.marketSteamHistory);
+            if (marketSteamHistory) state.marketSteamHistory = marketSteamHistory;
             if (arr(idbData.betLedger)) cacheStore.setBetLedger(idbData.betLedger);
             if (idbData.backtestResults) cacheStore.setBacktestResults(idbData.backtestResults);
             providersStore.setProviders(arr(idbData.providers) || []);

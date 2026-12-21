@@ -1,18 +1,22 @@
 {
   "schema": "sports-evidence-preregistration-v1",
   "registeredAt": "2026-12-20",
+  "amendedAt": "2026-12-21",
+  "amendment": "Raised sample floor from 200 to 500 paired games and added a CLV confidence gate. No model weight, feature, filter, or calibration was changed.",
   "status": "frozen",
-  "hypothesis": "The market-informed model blend at weight 0.25 has lower Brier loss than the closing no-vig market on binary games.",
+  "hypothesis": "The market-informed model blend at weight 0.25 has lower Brier loss than the closing no-vig market on binary games and positive CLV against the closing line.",
   "evaluationData": "Real completed ESPN games with Core v2 open/close moneyline odds. No synthetic odds or imputed prices.",
   "primaryMetric": "paired-brier-improvement",
   "secondaryMetrics": [
     "log-loss",
     "ECE",
+    "CLV",
     "soccer-three-way-RPS"
   ],
-  "sampleFloor": 200,
+  "sampleFloor": 500,
   "confidenceLevel": 0.95,
-  "decisionRule": "Report PROVEN EDGE only when pairedGames >= 200 and the two-sided 95% paired t interval for paired Brier improvement is entirely above zero. Otherwise report NO PROVEN EDGE.",
+  "clvGate": "The two-sided 95% interval for mean CLV must sit entirely above zero on the same evaluation run.",
+  "decisionRule": "Report PROVEN EDGE only when pairedGames >= 500, the two-sided 95% paired t interval for paired Brier improvement is entirely above zero, and the 95% interval for CLV is entirely above zero. Otherwise report NO PROVEN EDGE.",
   "modelChangePolicy": "Do not fit, select, or tune weights, features, filters, or calibration on the evaluation games. Fit a model change on the chronological training split only, then score it once on an untouched later holdout.",
   "holdoutRule": "Freeze a model change before scoring games that start after the freeze time. Games used for scoring must not enter fitting or model selection.",
   "allowRetuningOnCurrentReport": false

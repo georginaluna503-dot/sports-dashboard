@@ -135,7 +135,7 @@
           exportedAt: new Date().toISOString(),
           dataSettings: (({ sbrProxyToken, ...rest }) => rest)(state.dataSettings || {}),
           settings: state.settings,
-          pregameSnapshots: cacheStore.getPregameSnapshots(),
+          pregameSnapshots: cacheStore.getPregameSnapshots(), marketSteamHistory: state.marketSteamHistory || {},
           scores: scoresStore.getScores().slice(-1500),
           betBetterProps: propsStore.getBetBetterProps(),
           prizePicksProps: propsStore.getProps().filter(p => p.sportsbook === "PrizePicks"),
@@ -182,9 +182,8 @@
           const importedSnaps = (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object")
             ? parsed.pregameSnapshots
             : (parsed.clientOddsSnapshots && typeof parsed.clientOddsSnapshots === "object" ? parsed.clientOddsSnapshots : null);
-          if (importedSnaps) {
-            cacheStore.setPregameSnapshots({ ...(cacheStore.getPregameSnapshots() || {}), ...importedSnaps });
-          }
+          if (importedSnaps) cacheStore.setPregameSnapshots({ ...(cacheStore.getPregameSnapshots() || {}), ...importedSnaps });
+          if (parsed.marketSteamHistory && typeof parsed.marketSteamHistory === "object") state.marketSteamHistory = { ...(state.marketSteamHistory || {}), ...parsed.marketSteamHistory };
           if (Array.isArray(parsed.scores) && parsed.scores.length) {
             mergeImportedGamesIntoScores(parsed.scores);
           }

@@ -70,9 +70,12 @@
       const primary = bookOdds.find(b => b.providerId === "58") || bookOdds[0];
       g.homeSpread = primary.spread ?? g.homeSpread ?? null; g.overUnder = primary.overUnder ?? g.overUnder ?? null;
       g.homeMl = primary.homeMl ?? g.homeMl ?? null; g.awayMl = primary.awayMl ?? g.awayMl ?? null;
+      g.drawMl = primary.drawMl ?? g.drawMl ?? null;
       g.openHomeMl = primary.openHomeMl ?? g.openHomeMl ?? null; g.openAwayMl = primary.openAwayMl ?? g.openAwayMl ?? null;
+      g.openDrawMl = primary.openDrawMl ?? g.openDrawMl ?? null;
       g.openSpread = primary.openSpread ?? g.openSpread ?? null; g.openTotal = primary.openTotal ?? g.openTotal ?? null;
       g.closeHomeMl = primary.closeHomeMl ?? g.closeHomeMl ?? null; g.closeAwayMl = primary.closeAwayMl ?? g.closeAwayMl ?? null;
+      g.closeDrawMl = primary.closeDrawMl ?? g.closeDrawMl ?? null;
       g.closeSpread = primary.closeSpread ?? g.closeSpread ?? null; g.closeTotal = primary.closeTotal ?? g.closeTotal ?? null;
       g.homeSpreadOdds = primary.homeSpreadOdds ?? g.homeSpreadOdds ?? null; g.awaySpreadOdds = primary.awaySpreadOdds ?? g.awaySpreadOdds ?? null;
       g.bookName = primary.providerName || g.bookName;

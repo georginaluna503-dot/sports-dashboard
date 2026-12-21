@@ -1242,4 +1242,50 @@ describe("UI & HTML Regression Suite", () => {
     assert.ok(html.includes("Pinnacle H +2.34% / A -3.12% / D -1.11%"));
     assert.ok(html.includes("CLOSE"));
   });
+
+  it("excludes settled rows without pnlUnits from ROI and uses the 1u stake fallback consistently", () => {
+    const { AR, state, getEl, sandbox } = loadRenderersHarness({
+      betLedger: [
+        { id: "win-null-stake", createdAt: "2026-12-11T12:00:00Z", type: "MARKET", selection: "BOS ML", stakeUnits: null, status: "WIN", pnlUnits: 0.91, clvPct: 2 },
+        { id: "win-no-pnl", createdAt: "2026-12-11T13:00:00Z", type: "MARKET", selection: "LAL ML", stakeUnits: 1, status: "WIN", pnlUnits: null, clvPct: null }
+      ]
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "uncertainty.js"), "utf8"), sandbox);
+    AR.renderBetLedger();
+    assert.equal(getEl("ledgerRecord").textContent, "2-0-0");
+    assert.equal(getEl("ledgerRealizedRoi").textContent, "+91.0%");
+    assert.equal(getEl("ledgerNetUnits").textContent, "+0.91u");
+    assert.match(getEl("ledgerRoiBand").textContent, /n=1; 1 settled lack pnlUnits/);
+    assert.match(getEl("ledgerTableBody").innerHTML, />1\.00u</);
+    assert.match(getEl("riskViewSampleGate").textContent, /1 settled lack pnlUnits/);
+  });
+
+  it("grades recap model badges only from frozen pregame model probability", () => {
+    const baseGame = {
+      league: "NBA", sport: "basketball", away: "LAL", awayFull: "Lakers", home: "BOS", homeFull: "Celtics",
+      completed: true, status: "Final", homeMl: -200, awayMl: 170, startTimestamp: 1700000000000
+    };
+    const { AR, state, getEl } = loadRenderersHarness({
+      scores: [
+        { ...baseGame, id: "with-prob", homeScore: 110, awayScore: 100 },
+        { ...baseGame, id: "no-prob", homeScore: 110, awayScore: 100 },
+        { ...baseGame, id: "missing-score", homeScore: null, awayScore: null }
+      ],
+      pregameSnapshots: { "no-prob": {} },
+      marketSteamHistory: { "with-prob": { modelProbHome: 0.6 } }
+    });
+    AR.renderRecapAndStandingsTab();
+    let html = getEl("matchRecapContainer").innerHTML;
+    assert.match(html, /Model Hit/);
+    assert.doesNotMatch(html, /Elo Hit|Upset/);
+    assert.doesNotMatch(html, /data-game-id="missing-score"/);
+    const noProbCard = html.split('data-game-id="no-prob"')[1].split("data-game-id=")[0];
+    assert.doesNotMatch(noProbCard, /Model (Hit|Miss)/, "market odds and final Elo must not stand in for pregame model probability");
+
+    state.scores = [{ ...baseGame, id: "with-prob", homeScore: 100, awayScore: 110 }];
+    state.marketSteamHistory = { "with-prob": { modelProbHome: 0.6 } };
+    AR.renderRecapAndStandingsTab();
+    html = getEl("matchRecapContainer").innerHTML;
+    assert.match(html, /Model Miss/);
+  });
 });

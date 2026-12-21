@@ -459,7 +459,8 @@
       state.marketSteamHistory[g.id] = snap;
     } else if (!g.completed && (!g.statusState || g.statusState === "pre")) {
       snap.closeHomeMl = effHomeMl; snap.closeAwayMl = effAwayMl; snap.closeSpread = effHomeSpread;
-      snap.modelProbHome = mlHomeProb;
+      // Do not erase a valid pregame model probability when a late poll has no ML.
+      if (Number.isFinite(Number(mlHomeProb))) snap.modelProbHome = mlHomeProb;
     }
     if (!Array.isArray(snap.history)) snap.history = [];
     const prevBooks = snap.books && typeof snap.books === "object" ? snap.books : null;

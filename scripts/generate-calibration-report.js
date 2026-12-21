@@ -71,10 +71,18 @@ function buildReport() {
   if (bankroll && typeof bankroll === "object") delete bankroll.mcBets;
 
   const informedBrier = sep && sep.informedVsMarket && sep.informedVsMarket.brierImprovement;
+  const clvEvidence = {
+    n: Number.isFinite(Number(matchup.clvGames)) ? Number(matchup.clvGames) : 0,
+    mean: Number.isFinite(Number(matchup.avgClv)) ? Number(matchup.avgClv) : null,
+    ciLow: Array.isArray(matchup.clvCi95) && Number.isFinite(Number(matchup.clvCi95[0])) ? Number(matchup.clvCi95[0]) : null,
+    ciHigh: Array.isArray(matchup.clvCi95) && Number.isFinite(Number(matchup.clvCi95[1])) ? Number(matchup.clvCi95[1]) : null,
+    source: matchup.clvSource || null
+  };
   const evidence = FT.classifyEvidence({
     pairedGames: sep && Number.isFinite(Number(sep.pairedN)) ? Number(sep.pairedN) : 0,
     brierImprovement: informedBrier || {},
-    minGames: 200
+    clv: { n: clvEvidence.n, low: clvEvidence.ciLow, high: clvEvidence.ciHigh, mean: clvEvidence.mean },
+    minGames: 500
   });
   const baseline = {
     modelInformedBrier: sep && sep.marketInformed ? sep.marketInformed.brier : null,
@@ -91,7 +99,7 @@ function buildReport() {
 
   return {
     schema: "sports-calibration-report-v1",
-    generatedAt: "2026-12-20",
+    generatedAt: "2026-12-21",
     generatedBy: "scripts/generate-calibration-report.js",
     evidencePreregistration: "reports/evidence-preregistration.json",
     sources: {
@@ -100,7 +108,7 @@ function buildReport() {
       provenance: "Real completed ESPN games with open/close Core v2 odds; no synthetic odds.",
       seedRecords: sourceRecs.length
     },
-    defaults: { modelWeight: BR.DEFAULT_MODEL_WEIGHT, minEdgePct: BR.DEFAULT_MIN_EDGE_PCT, minBets: 100, minGames: 200 },
+    defaults: { modelWeight: BR.DEFAULT_MODEL_WEIGHT, minEdgePct: BR.DEFAULT_MIN_EDGE_PCT, minBets: 100, minGames: 500 },
     dataset: {
       games: games.length,
       binaryGames: binaryGames.length,
@@ -110,6 +118,7 @@ function buildReport() {
       leagues: Array.from(new Set(games.map(g => g.league))).sort()
     },
     evidence,
+    clvEvidence,
     separateBacktests: sep,
     leagueWeightFit: matchup.leagueWeightFit,
     leagueReliability: matchup.leagueReliability,
@@ -130,7 +139,7 @@ function buildReport() {
     notes: [
       "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
       "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
-      "Evidence is NO PROVEN EDGE unless at least 200 paired games exist and the paired Brier improvement 95% CI is entirely above zero.",
+      "Evidence is NO PROVEN EDGE unless at least 500 paired games exist, the paired Brier improvement 95% CI is entirely above zero, and the CLV 95% CI is entirely above zero.",
       "The evaluation protocol is frozen in reports/evidence-preregistration.json. Do not tune a model on evaluation games.",
       "Soccer three-way RPS uses walk-forward Dixon-Coles probabilities; lower RPS is better.",
       "ROI sample gate requires 200 games, 100 bets, and 80% power for a 2% ROI edge; Brier and CLV are the headline evidence."
