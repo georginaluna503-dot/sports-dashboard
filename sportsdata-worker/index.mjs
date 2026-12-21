@@ -208,7 +208,7 @@ function preferSharpFallback(env = {}) {
   return String(env?.SHARP_FEED_SOURCE || "").trim().toLowerCase() === "fly" && Boolean(sharpFallbackBase(env));
 }
 
-async function proxyFeedFromFallback(url, env, deps = {}) {
+async function fetchFallbackJson(pathAndQuery, env, deps = {}) {
   const base = sharpFallbackBase(env);
   if (!base) return null;
   const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
@@ -218,18 +218,26 @@ async function proxyFeedFromFallback(url, env, deps = {}) {
   try {
     const init = { method: "GET", headers: { accept: "application/json" } };
     if (ctrl) init.signal = ctrl.signal;
-    const res = await fetchImpl(`${base}${url.pathname}${url.search}`, init);
+    const res = await fetchImpl(`${base}${pathAndQuery}`, init);
     if (!res || !res.ok) return null;
     const text = await res.text();
     let body;
     try { body = JSON.parse(text); } catch (_) { return null; }
     if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-    return jsonResponse({ ...body, fallback: true, fallbackSource: base }, 200, { "x-sharp-fallback": "fly" });
+    return body;
   } catch (_) {
     return null;
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+async function proxyFeedFromFallback(url, env, deps = {}) {
+  const base = sharpFallbackBase(env);
+  if (!base) return null;
+  const body = await fetchFallbackJson(`${url.pathname}${url.search}`, env, deps);
+  if (!body) return null;
+  return jsonResponse({ ...body, fallback: true, fallbackSource: base }, 200, { "x-sharp-fallback": "fly" });
 }
 
 async function cachedFeedResponse(request, env, ttlSeconds, build) {
@@ -378,17 +386,31 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && (path === "/" || path === "/v1/health")) {
-      const lastRun = await store.getLatestRun();
+      const mirrorBase = sharpFallbackBase(env);
+      const useMirror = preferSharpFallback(env);
+      // In fly mode the mirror owns collection and last-run status. Read its
+      // health first so the Worker does not show the old Cloudflare D1 run.
+      const mirror = useMirror ? await fetchFallbackJson("/v1/health", env, deps) : null;
+      const lastRun = mirror ? (mirror.lastRun ?? null) : await store.getLatestRun();
+      const storage = mirror ? String(mirror.storage || "sqlite") : store.kind;
       return jsonResponse({
         ok: true,
         service: SERVICE_NAME,
         version: SERVICE_VERSION,
         generatedAt: new Date(nowMs).toISOString(),
-        storage: store.kind,
-        durable: store.kind === "d1" || store.kind === "d1-failover",
-        fallbackConfigured: Boolean(env && (env.DB_FALLBACK || sharpFallbackBase(env))),
-        sharpFeedSource: preferSharpFallback(env) ? "fly" : "d1",
-        sharpFallbackUrl: sharpFallbackBase(env) || null,
+        storage,
+        durable: mirror ? mirror.durable !== false : (store.kind === "d1" || store.kind === "d1-failover"),
+        fallbackConfigured: Boolean(env && (env.DB_FALLBACK || mirrorBase)),
+        sharpFeedSource: useMirror && mirror ? "fly" : "d1",
+        sharpFallbackUrl: mirrorBase || null,
+        sharpMirror: mirrorBase ? {
+          url: mirrorBase,
+          active: Boolean(mirror),
+          service: mirror?.service || null,
+          generatedAt: mirror?.generatedAt || null,
+          lastRun: mirror ? (mirror.lastRun ?? null) : null
+        } : null,
+        lastRunSource: mirror ? "fly" : "d1",
         feedCacheTtlSeconds: feedCacheTtl(env),
         lastRun,
         providers: {
@@ -467,6 +489,10 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
     if (method === "GET" && path === "/v1/odds-snapshots") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
+        if (preferSharpFallback(env)) {
+          const proxied = await proxyFeedFromFallback(url, env, deps);
+          if (proxied) return proxied;
+        }
         try {
           const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
           const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);

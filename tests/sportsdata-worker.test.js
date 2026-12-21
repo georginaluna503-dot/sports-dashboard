@@ -1707,3 +1707,58 @@ test("sharp feed uses the Fly fallback when D1 hits the daily read limit", async
   assert.ok(err.retryAt.endsWith("T00:00:00.000Z"));
   assert.ok(Number(noFallback.headers.get("retry-after")) > 0);
 });
+
+test("health and odds snapshots prefer the Fly mirror in fly mode", async () => {
+  const W = await importWorker("index.mjs");
+  const flyHealth = {
+    ok: true, service: "sportsdata-sharp-feed-fly", version: "1.2.0",
+    generatedAt: "2026-12-21T17:50:26.918Z", storage: "sqlite", durable: true, fallback: true,
+    lastRun: { id: 11, startedAt: 1, finishedAt: 2, oddsCount: 0, sharpCount: 3, errors: "", warnings: "", ok: true }
+  };
+  const flyOdds = {
+    schema: "sports-odds-collector-v1", generatedAt: "2026-12-21T17:50:26.514Z",
+    source: "sportsdata-sharp-fallback (Fly.io mirror)", fallback: true, count: 0, events: []
+  };
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.endsWith("/v1/health")) return { ok: true, status: 200, text: async () => JSON.stringify(flyHealth) };
+    if (u.includes("/v1/odds-snapshots")) return { ok: true, status: 200, text: async () => JSON.stringify(flyOdds) };
+    return { ok: false, status: 404, text: async () => "{}" };
+  };
+  let d1Reads = 0;
+  const d1 = {
+    kind: "d1",
+    async getLatestRun() { d1Reads++; return { id: 1318, ok: true }; },
+    async getOddsFeedRows() { d1Reads++; throw new Error("D1_ERROR: row read limit exceeded"); }
+  };
+  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
+
+  const healthRes = await W.handleRequest(new Request("https://worker.test/v1/health"), env, { store: d1, fetchImpl, nowMs: NOW });
+  assert.equal(healthRes.status, 200);
+  const hb = await healthRes.json();
+  assert.equal(hb.service, "sportsdata-sharp-feed");
+  assert.equal(hb.lastRun.id, 11);
+  assert.equal(hb.lastRunSource, "fly");
+  assert.equal(hb.sharpFeedSource, "fly");
+  assert.equal(hb.storage, "sqlite");
+  assert.equal(hb.sharpMirror.active, true);
+  assert.equal(hb.sharpMirror.lastRun.id, 11);
+  assert.equal(hb.sbrProxy.configured, false);
+  assert.equal(d1Reads, 0, "health must not read D1 when the Fly mirror answers");
+
+  const oddsRes = await W.handleRequest(new Request("https://worker.test/v1/odds-snapshots?limit=1"), env, { store: d1, fetchImpl, nowMs: NOW });
+  assert.equal(oddsRes.status, 200);
+  const ob = await oddsRes.json();
+  assert.equal(ob.schema, "sports-odds-collector-v1");
+  assert.equal(ob.fallback, true);
+  assert.equal(ob.fallbackSource, "https://sharp-fallback.test");
+  assert.ok(calls.includes("https://sharp-fallback.test/v1/odds-snapshots?limit=1"));
+  assert.equal(d1Reads, 0, "odds feed must not read D1 when the Fly mirror answers");
+
+  const fallbackRes = await W.handleRequest(new Request("https://worker.test/v1/health"), {}, { store: { kind: "memory", async getLatestRun() { return null; } }, nowMs: NOW });
+  const fb = await fallbackRes.json();
+  assert.equal(fb.lastRunSource, "d1");
+  assert.equal(fb.sharpMirror, null);
+});
