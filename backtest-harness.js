@@ -397,8 +397,8 @@
         roiFdrSignificant: false, clvFdrSignificant: false, roiFdrQValue: null, clvFdrQValue: null,
         fdrControl: evaluateBacktestFdr(null, null, opts.fdrAlpha),
         evaluationScope: "walk-forward-chronological",
-        clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
-        sharpClvAvailable: false,
+        clvSource: opts.clvSource || "ESPN closing odds proxy (not sharp-book CLV)",
+        sharpClvAvailable: Boolean(opts.sharpClvAvailable),
         marketBaseline: { brier: null, logLoss: null, ece: null, games: 0, note: "De-vigged ESPN closing odds; no in-sample fit" },
         sampleGate: { minGames: 200, minBets: 100, games: 0, bets: 0, powerGate: null, passed: false },
         separateBacktests: null, leagueWeightFit: null, leagueReliability: { leagues: [] },
@@ -492,11 +492,10 @@
         }
       });
 
-      const pModel = clamp(sim && Number.isFinite(sim.probHome) ? sim.probHome : baseProbHome, 0.01, 0.99);
       const hasValidClose = Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds));
       const pClose = hasValidClose ? clamp(Array.isArray(closeNV) && Number.isFinite(closeNV[0]) ? closeNV[0] : baseProbHome, 0.01, 0.99) : null;
-      // Separate backtests: model-only never sees a price; market-informed blends with the opening no-vig price.
-      let pModelOnly = clamp(sim && Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : pModel, 0.01, 0.99);
+      // Separate backtests: model-only never sees a price.
+      let pModelOnly = clamp(sim && Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : (sim && Number.isFinite(sim.probHome) ? sim.probHome : baseProbHome), 0.01, 0.99);
       if (QE && typeof QE.runEnsembleSimulationForMatchup === "function") {
         try {
           const simOnly = QE.runEnsembleSimulationForMatchup({
@@ -507,6 +506,11 @@
           if (simOnly && Number.isFinite(simOnly.probHome)) pModelOnly = clamp(simOnly.modelOnlyProbHome ?? simOnly.probHome, 0.01, 0.99);
         } catch (_) {}
       }
+      // Production, the backtest harness, and the evidence report use one
+      // formula: blend the no-vig market price with the pure model at the
+      // configured model weight. sim.probHome already contains a market
+      // blend, so reusing it here double-counted the market.
+      const pModel = clamp(SU.blendLogit(baseProbHome, pModelOnly, modelWeight), 0.01, 0.99);
       separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose });
       evaluatedGames.push({
         id: g.id ?? null, sport: g.sport || "", league: String(g.league || "").toUpperCase(),
@@ -640,8 +644,8 @@
       bssPct: (pairedBrier !== null && marketBrier > 0) ? Number(((1 - pairedBrier / marketBrier) * 100).toFixed(1)) : null,
       evaluationScope: "walk-forward-chronological",
       lookaheadGuard: "prior games require availableAt/endTimestamp before kickoff",
-      clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
-      sharpClvAvailable: false,
+      clvSource: opts.clvSource || "ESPN closing odds proxy (not sharp-book CLV)",
+      sharpClvAvailable: Boolean(opts.sharpClvAvailable),
       marketBaseline: { brier: marketBrier, logLoss: marketLogLoss, ece: marketEce, games: marketPreds.length, note: "De-vigged ESPN closing odds; no in-sample fit" },
       sampleGate: { minGames, minBets, games: n, bets, powerGate: samplePower, passed: samplePassed, gateBasis: "statistical-power-2pct-ROI-80pct" },
       separateBacktests,

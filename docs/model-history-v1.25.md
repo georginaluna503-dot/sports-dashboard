@@ -1,3 +1,18 @@
+## Model blend and sharp-feed CLV (2026-12-21)
+
+- One market blend everywhere: the moneyline model probability now blends the
+  no-vig market price with the pure model at the configured model weight
+  (`bbWeight`, default 0.25) in the engine evaluation and the matchup backtest.
+  The engine previously blended market into `sim.probHome` at 0.34 and then
+  blended market again, while the harness used `sim.probHome` (about 66% model).
+  The report's Brier numbers did not change; the CLV sample now covers the 236
+  bets the 25% model blend selects (95% CI -0.0052 to +0.0130).
+- Sharp-feed CLV sample worker: `sharp-clv-evaluator.js` runs in `quant-worker.js`
+  (task `sharp-clv`) and scores up to 7,500 games from `sportsdata-sharp-feed`
+  opening and closing lines, with de-vigged CLV, 95% interval, dedupe, and
+  sample progress. No real 7,500-game sharp-feed sample exists yet, so the
+  committed report keeps the ESPN closing price proxy.
+
 ## Research upgrades (v1.25.0) — defaults and new evidence
 
 - Default model-vs-market weight is 0.25 (was 0.65). A simulated efficient market with a noisy
@@ -59,7 +74,7 @@
   sample progress toward 500 paired games. `PROVEN EDGE` is shown only when the 500-game
   floor, a positive Brier confidence interval, and a positive CLV confidence interval all
   pass. The committed report currently says `NO PROVEN EDGE` (500/500 paired games, Brier CI
-  -0.0040 to 0.0016, CLV CI -0.0048 to 0.0075), and the report check rejects a false or stale status. The
+  -0.0040 to 0.0016, CLV CI -0.0052 to 0.0130 on 236 bets), and the report check rejects a false or stale status. The
   protocol is frozen in `reports/evidence-preregistration.json`: do not tune a model on the
   evaluation games; fit on the chronological training split and score once on a later holdout.
 - Ledger risk gate (`ledger-risk-gate.js`) hard-blocks entries with missing model data,

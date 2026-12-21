@@ -10,7 +10,7 @@ From `reports/calibration-report.json` (generated `2026-12-21`):
 
 - Paired sample: **500 / 500 games** across 17 leagues. The sample floor is met.
 - Paired Brier improvement: **-0.0012**, 95% CI **-0.0040 to +0.0016**. The interval includes zero.
-- CLV: 409 bets, 95% CI **-0.0048 to +0.0075**. The interval includes zero.
+- CLV: 236 bets on the market-informed 25% model blend, 95% CI **-0.0052 to +0.0130**. The interval includes zero.
 - Model-only is worse than the closing line by **0.0424 Brier** and **0.1076 log-loss** on 500 paired games.
 - Soccer three-way RPS: **0.2274** on 224 scored games.
 - No league has passed its own reliability gate yet. Treat every league as **THIN** until it clears out-of-sample log-loss and confidence gates.
@@ -49,7 +49,7 @@ npm run test:e2e
 
 - **Simple view** answers: What can I play now? Is the quote fresh? What is the suggested unit size? It blocks missing or stale quotes and hides dense diagnostics.
 - **Pro view** exposes all tabs, model internals, backtests, the Data Retrieval Terminal, the Bet Ledger, archive tools and research panels.
-- **Calibration report**: `reports/calibration-report.json` is committed and checked by `npm run report:check`. The checker fails on calibration regression, evidence drift, a false `PROVEN EDGE` claim, or a missing preregistration.
+- **Calibration report**: `reports/calibration-report.json` is committed and checked by `npm run report:check`. The sharp-feed CLV worker task (`sharp-clv` in `quant-worker.js`) scores up to 7,500 games from `sportsdata-sharp-feed` closing lines; the committed report still uses the ESPN closing price proxy. The checker fails on calibration regression, evidence drift, a false `PROVEN EDGE` claim, or a missing preregistration.
 - **Backups**: plain JSON exports carry a SHA-256 integrity block. Encrypted backups use PBKDF2-SHA256 and AES-GCM-256 in the browser. Passphrases never leave the device.
 - **Storage**: cache, snapshots and the ledger live in browser IndexedDB/localStorage. Data settings, including the SBR Worker token, use a dedicated local key so they survive reloads, Clear Cache and Reset Defaults. The token field has Show and Copy controls. Backups strip the SBR token. Export a backup to move other data between browsers.
 

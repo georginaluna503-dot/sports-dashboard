@@ -16,12 +16,14 @@
     "dixon-coles",
     "copula",
     "portfolio-kelly",
-    "walk-forward-backtest"
+    "walk-forward-backtest",
+    "sharp-clv"
   ]);
 
   const WORKER_SCRIPTS = Object.freeze([
     "./sport-models.js",
     "./stats-utils.js",
+    "./sharp-clv-evaluator.js",
     "./engine-math.js",
     "./sim-tennis.js",
     "./engine-soccer.js",
@@ -83,11 +85,12 @@
   }
 
   /**
-   * @param {{ QE?: any, EHO?: any }} [deps]
+   * @param {{ QE?: any, EHO?: any, SCE?: any }} [deps]
    */
   function createQuantWorkerHandler(deps = {}) {
     const getQE = () => deps.QE || (root && root.QuantEngine) || null;
     const getEHO = () => deps.EHO || (root && root.EspnHistoricalOdds) || null;
+    const getSCE = () => deps.SCE || (root && root.SharpClvEvaluator) || null;
 
     /**
      * @param {string} task
@@ -128,6 +131,15 @@
           mult,
           body.options || null
         );
+      }
+      if (type === "sharp-clv" || type === "sharp-clv-sample") {
+        const sce = getSCE();
+        if (!sce || typeof sce.evaluateSharpClv !== "function") throw new Error("SharpClvEvaluator.evaluateSharpClv is unavailable in worker");
+        // Accept rows directly or a sharp-feed payload with an events array.
+        const rows = Array.isArray(body.rows) ? body.rows
+          : (Array.isArray(body.games) ? body.games
+            : (Array.isArray(body.events) ? body.events : []));
+        return sce.evaluateSharpClv(rows, body.opts || body);
       }
       if (type === "walk-forward-backtest" || type === "backtest") {
         const eho = getEHO();
@@ -190,7 +202,8 @@
       for (const script of WORKER_SCRIPTS) importScripts(script);
       const handler = createQuantWorkerHandler({
         QE: root.QuantEngine || null,
-        EHO: root.EspnHistoricalOdds || null
+        EHO: root.EspnHistoricalOdds || null,
+        SCE: root.SharpClvEvaluator || null
       });
       root.onmessage = (event) => {
         const response = handler.handleMessage(event && event.data);

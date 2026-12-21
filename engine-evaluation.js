@@ -513,7 +513,11 @@
     const hasMlMarket = hasMlLine && Number.isFinite(nvHome) && Number.isFinite(nvAway);
     const nvHomeShare = hasMlMarket ? (isSoccer ? (soccer3Way ? nvHome : toPointsShare(nvHome, mlDrawProb)) : nvHome) : null;
     const nvAwayShare = hasMlMarket ? (isSoccer ? (soccer3Way ? nvAway : toPointsShare(nvAway, mlDrawProb)) : nvAway) : null;
-    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, sim.probHome, state.settings.bbWeight) : sim.probHome;
+    // Blend the market with the pure model at the configured model weight.
+    // sim.probHome already contains a market blend, so using it here
+    // over-weighted the market and did not match the evaluated formula.
+    const pureModelProb = Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : sim.probHome;
+    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, pureModelProb, state.settings.bbWeight) : sim.probHome;
     const mlAwayShare = hasMlMarket ? clampProb(1 - mlHomeShare) : sim.probAway;
     let mlHomeProb = mlHomeShare, mlAwayProb = mlAwayShare;
     if (isSoccer) {

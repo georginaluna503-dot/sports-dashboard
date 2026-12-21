@@ -13,13 +13,14 @@
   const DEFAULT_WORKER_URL = "./quant-worker.js?v=1.26.0";
 
   /**
-   * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any }} [deps]
+   * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any, getSCE?: () => any }} [deps]
    */
   function createQuantWorkerClient(deps = {}) {
     const WorkerCtor = deps.Worker || (root && root.Worker) || null;
     const workerUrl = deps.workerUrl || DEFAULT_WORKER_URL;
     const getQE = typeof deps.getQE === "function" ? deps.getQE : () => (root && root.QuantEngine) || null;
     const getEHO = typeof deps.getEHO === "function" ? deps.getEHO : () => (root && root.EspnHistoricalOdds) || null;
+    const getSCE = typeof deps.getSCE === "function" ? deps.getSCE : () => (root && root.SharpClvEvaluator) || null;
     let worker = null;
     let seq = 0;
     /** @type {Map<number, { resolve: (v: any) => void, reject: (e: any) => void }>} */
@@ -46,6 +47,14 @@
         const mult = Number.isFinite(Number(body.mult)) ? Number(body.mult) : undefined;
         const exposure = body.maxGrossExposure === null || body.maxGrossExposure === undefined ? null : Number(body.maxGrossExposure);
         return qe.solvePortfolioKelly(Array.isArray(body.bets) ? body.bets : [], exposure, mult, body.options || null);
+      }
+      if (type === "sharp-clv" || type === "sharp-clv-sample") {
+        const sce = getSCE();
+        if (!sce || typeof sce.evaluateSharpClv !== "function") throw new Error("SharpClvEvaluator.evaluateSharpClv is unavailable");
+        const rows = Array.isArray(body.rows) ? body.rows
+          : (Array.isArray(body.games) ? body.games
+            : (Array.isArray(body.events) ? body.events : []));
+        return sce.evaluateSharpClv(rows, body.opts || body);
       }
       if (type === "walk-forward-backtest" || type === "backtest") {
         const eho = getEHO();
@@ -134,6 +143,7 @@
       copula: (payload = {}) => request("copula", payload),
       portfolioKelly: (payload = {}) => request("portfolio-kelly", payload),
       walkForwardBacktest: (payload = {}) => request("walk-forward-backtest", payload),
+      sharpClv: (payload = {}) => request("sharp-clv", payload),
       terminate
     };
   }

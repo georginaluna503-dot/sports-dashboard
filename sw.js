@@ -12,6 +12,7 @@ const SHELL_ASSETS = [
   "./sport-models.js",
   "./calibration.js",
   "./stats-utils.js?v=1.26.0",
+  "./sharp-clv-evaluator.js?v=1.26.0",
   "./prop-calibration.js?v=1.26.0",
   "./ml-ratings.js",
   "./engine-math.js",

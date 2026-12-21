@@ -968,7 +968,7 @@ describe("QuantEngine Regression Suite", () => {
     const [, rawHome] = QE.noVigTwoWay(scheduled.awayMl, scheduled.homeMl);
     assert.ok(Math.abs(row.nvHome - rawHome) < 1e-9, `The raw no-vig home probability changed from ${rawHome} to ${row.nvHome}`);
     const nvHomeShare = QE.clampProb((1 - row.mlDrawProb) * row.nvHome + 0.5 * row.mlDrawProb);
-    const expectedHome = QE.blendLogitProbability(nvHomeShare, sim.probHome, 0.65) - 0.5 * row.mlDrawProb;
+    const expectedHome = QE.blendLogitProbability(nvHomeShare, sim.modelOnlyProbHome, 0.65) - 0.5 * row.mlDrawProb;
     assert.ok(Math.abs(row.mlHomeProb - expectedHome) < 1e-6, `Expected the model-draw home conversion ${expectedHome}, got ${row.mlHomeProb}`);
   });
 
