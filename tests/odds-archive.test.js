@@ -399,6 +399,43 @@ test("concluded-game detection accepts post status state without a completed fla
   assert.equal(QE.isGameConcluded({ completed: true, statusState: "in", status: "In Progress" }), true);
 });
 
+test("archive seed loader waits for idle, loads the seed on demand and skips when records exist", async () => {
+  const seed = require("../espn-archive-seed.js");
+  const storage = createStorage();
+  OA.configure({ storage });
+  await OA.clearArchive();
+  const appended = [];
+  const fakeScript = {};
+  const idleCalls = [];
+  const fakeWindow = { requestIdleCallback: (fn) => { idleCalls.push(fn); return 1; } };
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  global.window = fakeWindow;
+  global.document = {
+    createElement: () => fakeScript,
+    head: { appendChild: (el) => appended.push(el) }
+  };
+  try {
+    assert.equal(OA.scheduleSeedImport("./espn-archive-seed.js?v=test"), true);
+    assert.equal(idleCalls.length, 1, "seed load must wait for idle time");
+    assert.equal(appended.length, 0, "the seed script must not load before idle runs");
+    idleCalls[0]();
+    assert.equal(appended.length, 1);
+    assert.equal(fakeScript.src, "./espn-archive-seed.js?v=test");
+    assert.equal(fakeScript.async, true);
+    fakeWindow.ESPN_ARCHIVE_SEED = { records: [seed.records[0]] };
+    fakeScript.onload();
+    assert.equal(OA.getSummary().recordCount, 1);
+    fakeScript.onload();
+    assert.equal(OA.getSummary().recordCount, 1, "a repeated seed load must stay idempotent");
+    assert.equal(OA.scheduleSeedImport("./espn-archive-seed.js?v=test"), false, "the seed is skipped when records exist");
+  } finally {
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    await OA.clearArchive();
+  }
+});
+
 test("seed refresh script parses options, rewrites blocked ESPN hosts and serializes compactly", async () => {
   const script = require("../scripts/fetch-espn-archive-seed.js");
   const defaults = script.parseArgs([]);

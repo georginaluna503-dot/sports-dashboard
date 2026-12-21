@@ -670,6 +670,37 @@
     return result;
   }
 
+  // The bundled seed is large (~943 KB). Load it only after first paint and
+  // only when the local archive has no records yet, so it stays off the
+  // startup critical path.
+  function scheduleSeedImport(seedUrl = "./espn-archive-seed.js?v=1.26.0") {
+    try {
+      initState();
+      if (_summary && Number(_summary.recordCount) > 0) return false;
+      const root = typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null);
+      if (!root || typeof document === "undefined") return false;
+      const run = () => {
+        try {
+          if (root.ESPN_ARCHIVE_SEED) {
+            if (getSummary().recordCount === 0) importArchive(root.ESPN_ARCHIVE_SEED);
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = seedUrl;
+          script.async = true;
+          script.onload = () => {
+            try { if (root.ESPN_ARCHIVE_SEED && getSummary().recordCount === 0) importArchive(root.ESPN_ARCHIVE_SEED); } catch (_) {}
+          };
+          script.onerror = () => {};
+          (document.head || document.body || document.documentElement).appendChild(script);
+        } catch (_) {}
+      };
+      if (typeof root.requestIdleCallback === "function") root.requestIdleCallback(run, { timeout: 4000 });
+      else setTimeout(run, 1500);
+      return true;
+    } catch (_) { return false; }
+  }
+
   return Object.freeze({
     SCHEMA,
     META_KEY,
@@ -689,6 +720,7 @@
     getQuota,
     fetchEspnArchive,
     flushArchive,
+    scheduleSeedImport,
     parseTimestamp: U.parseTimestamp
   });
 });

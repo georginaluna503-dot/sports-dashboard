@@ -16,7 +16,7 @@ function loadServiceWorker(options = {}) {
   const deleted = [];
   const opened = [];
   const puts = [];
-  const state = { skipWaitingCalls: 0, claimCalls: 0, fetchImpl: options.fetchImpl || options.fetch, cached: options.cached || null };
+  const state = { skipWaitingCalls: 0, claimCalls: 0, fetchCount: 0, fetchImpl: options.fetchImpl || options.fetch, cached: options.cached || null };
 
   const cache = {
     add: async (asset) => {
@@ -49,7 +49,7 @@ function loadServiceWorker(options = {}) {
   };
   const sandbox = {
     self, caches, Response, URL, Promise, console, Math, Date, Error,
-    fetch: (req) => state.fetchImpl(req)
+    fetch: (req) => { state.fetchCount += 1; return state.fetchImpl(req); }
   };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(root, "sw.js"), "utf8"), sandbox, { filename: "sw.js" });
@@ -86,12 +86,11 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     assert.ok(sw.added.includes("./app-ui-auto-refresh.js"));
     assert.ok(sw.added.includes("./app-ui-events-controls.js?v=1.26.0"));
     assert.ok(sw.added.includes("./odds-archive.js?v=1.26.0"));
-    assert.ok(sw.added.includes("./espn-archive-seed.js?v=1.26.0"));
     assert.ok(sw.added.includes("./research-audit.js?v=1.26.0"));
     assert.ok(sw.added.includes("./app-ui-events-io.js"));
     assert.ok(sw.added.includes("./app-ui.js?v=1.26.0"));
     const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
-    const scriptSrcs = [...idxHtml.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]);
+    const scriptSrcs = [...idxHtml.matchAll(/<script\s+[^>]*src="([^"]+)"/g)].map(m => m[1]);
     assert.ok(scriptSrcs.length > 20, "index.html must load external scripts");
     const shellScripts = sw.added.filter(a => /\.js(\?|$)/.test(a)).sort();
     assert.deepEqual(shellScripts, [...new Set(scriptSrcs)].sort(), "Service worker shell script URLs must match index.html script URLs");
@@ -102,6 +101,11 @@ describe("Runtime listeners (service worker and pagehide)", () => {
       assert.equal(new URL(src, "https://app.example").searchParams.get("v"), swVersion, `Script version must match service worker cache version: ${src}`);
     }
     assert.ok(idxHtml.includes(`navigator.serviceWorker.register("./sw.js?v=${swVersion}")`), "Service worker registration URL must match cache version");
+    assert.equal(/<script[^>]+src="[^"]*espn-archive-seed\.js/.test(idxHtml), false, "the archive seed must load off the startup path");
+    const externalTags = [...idxHtml.matchAll(/<script\s+([^>]*?)src="([^"]+)"/g)];
+    const deferredTags = externalTags.filter(m => /\bdefer\b/.test(m[1])).map(m => m[2]);
+    assert.ok(deferredTags.length >= externalTags.length - 1, "startup scripts must be deferred except the blocking Tailwind vendor script");
+    assert.equal(deferredTags.includes("./vendor/tailwind-3.4.17.js"), false, "Tailwind must remain blocking for the inline config");
     assert.ok(sw.added.includes("./fonts/PaperMono[wght].woff2"));
     assert.ok(!sw.added.some(u => /PaperMono-(Regular|Medium|SemiBold|Bold|ExtraBold|Light|ExtraLight|Thin)\.woff2/.test(u)), "install must not preload static PaperMono weights");
     assert.ok(sw.added.length > 20, "install must request every shell asset");
@@ -188,6 +192,27 @@ describe("Runtime listeners (service worker and pagehide)", () => {
     const offlineOut = await offlineEv.responded;
     assert.equal(offlineOut.status, 503);
     assert.match(offlineOut.body, /Offline: resource unavailable/);
+  });
+
+  it("service worker serves cached static assets without a network fetch and keeps HTML network-first", async () => {
+    const sw = loadServiceWorker({
+      fetchImpl: async (req) => ({ ok: true, type: "basic", clone: () => ({}), url: req.url })
+    });
+    const fetchHandler = sw.listeners.get("fetch");
+    const cachedResp = { ok: true, fromCache: true };
+    sw.state.cached = cachedResp;
+    const assetEv = fetchEvent("https://app.example/app-ui.js?v=1.26.0");
+    fetchHandler(assetEv);
+    const assetOut = await assetEv.responded;
+    await settle(5);
+    assert.equal(assetOut, cachedResp, "cached static assets must return immediately");
+    assert.equal(sw.state.fetchCount, 0, "cached static assets must not flood the network with revalidation");
+    sw.state.cached = null;
+    const htmlEv = fetchEvent("https://app.example/index.html");
+    fetchHandler(htmlEv);
+    const htmlOut = await htmlEv.responded;
+    assert.equal(htmlOut.ok, true);
+    assert.equal(sw.state.fetchCount, 1, "HTML must stay network-first so new deploys load at once");
   });
 
   it("service worker periodicsync posts CLV closing ticks to window clients", async () => {

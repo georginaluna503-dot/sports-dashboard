@@ -45,7 +45,6 @@ const SHELL_ASSETS = [
   "./sportsdataverse.js?v=1.26.0",
   "./data-feeds.js?v=1.26.0",
   "./odds-archive.js?v=1.26.0",
-  "./espn-archive-seed.js?v=1.26.0",
   "./compliance-credits.js",
   "./backtest-harness.js?v=1.26.0",
   "./research-audit.js?v=1.26.0",
@@ -119,17 +118,34 @@ self.addEventListener("fetch", (event) => {
   // Live sports/odds APIs are never cached.
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    fetch(req, { cache: "no-cache" })
-      .then((res) => {
-        if (res && res.ok && res.type === "basic") {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then((cached) => cached || new Response("Offline: resource unavailable", { status: 503 })))
-  );
+  const revalidate = () => fetch(req, { cache: "no-cache" }).then((res) => {
+    if (res && res.ok && res.type === "basic") {
+      const clone = res.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+    }
+    return res;
+  });
+
+  const isHtml = req.mode === "navigate" || /\.html($|\?)/.test(url.pathname) || url.pathname === "/";
+  event.respondWith((async () => {
+    // Keep HTML fresh so a new deploy loads at once; fall back to cache offline.
+    if (isHtml) {
+      try { return await revalidate(); } catch (_) {
+        const fallback = await caches.match(req);
+        return fallback || new Response("Offline: resource unavailable", { status: 503 });
+      }
+    }
+    // Serve cached static assets first for fast, stable warm starts. A new
+    // service worker install refreshes the shell cache; only misses hit the
+    // network. This avoids flooding the network with revalidation requests.
+    const cached = await caches.match(req);
+    if (cached) return cached;
+    try {
+      return await revalidate();
+    } catch (_) {
+      return new Response("Offline: resource unavailable", { status: 503 });
+    }
+  })());
 });
 
 self.addEventListener("periodicsync", (event) => {

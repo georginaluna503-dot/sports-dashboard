@@ -1208,11 +1208,15 @@
   function persistDataSettings() {
     return writeStorage(getDataSettingsKey(), JSON.stringify(redactDataSettings(state.dataSettings)));
   }
-  async function persistSecureSecrets() {
+  async function persistSecureSecrets(options = {}) {
     const api = getSecretCrypto();
+    const unlockTyped = Boolean(options && options.unlockTyped);
     for (const field of TOKEN_FIELDS) {
-      if (_secretLocked[field]) continue;
       const plain = String((state.dataSettings && state.dataSettings[field]) || "").trim();
+      // An explicit Save with a non-empty token replaces a stored value that
+      // could not be decrypted. A blank Save keeps the old ciphertext intact.
+      if (unlockTyped && _secretLocked[field] && plain) _secretLocked[field] = false;
+      if (_secretLocked[field]) continue;
       if (state.dataSettings && typeof state.dataSettings[field] === "string") state.dataSettings[field] = plain;
       if (_persistedSecretValues[field] === plain) continue;
       if (_persistedSecretValues[field] === undefined && !plain && readStorage(getSecretStorageKey(field))) continue;
@@ -1239,8 +1243,8 @@
     persistDataSettings();
     return true;
   }
-  function queueSecretPersistence() {
-    _secretWriteChain = _secretWriteChain.then(() => persistSecureSecrets(), () => persistSecureSecrets());
+  function queueSecretPersistence(options = {}) {
+    _secretWriteChain = _secretWriteChain.then(() => persistSecureSecrets(options), () => persistSecureSecrets(options));
     return _secretWriteChain;
   }
   function scrubCachedTokenFields() {
@@ -1295,7 +1299,7 @@
       stripTokenFields(parsed);
       adoptLegacyTokens(legacy);
       let changed = assignSafeSettings(state.dataSettings, parsed);
-      if (Object.keys(legacy).length) changed = true;
+      if (Object.keys(legacy).length) { changed = true; persistDataSettings(); }
       // One-time move from the old 8-way default to the faster 12-way default.
       const concKey = "apexquant_max_concurrency_12_migrated";
       if (!localStorage.getItem(concKey)) {

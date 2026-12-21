@@ -65,7 +65,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
-    hydrateDataSettingsFromStorage, persistDataSettings, persistSecureSecrets, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
+    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
@@ -206,7 +206,7 @@
   });
 
   window.OddsArchive.configure({ getState: () => state, ALL_ESPN_LEAGUES, SPORT_CONFIG, ESPN_SCOREBOARD_LIMIT, yyyymmddOffset, fetchJsonWithTimeout, mapWithConcurrency, parseEspnScoreboard, fetchEspnEventOdds, aggregateMultiBookProviders, isGameConcluded, setProgress: setTerminalProgress, log: logTerminal, ingestArchiveGames: (games) => { state.scores = dedupeGamesList([...(state.scores || []), ...games]); recordClientOddsSnapshots(games, Date.now(), { skipArchive: true }); saveDataCache(); } });
-  if (window.ESPN_ARCHIVE_SEED && window.OddsArchive.getSummary().recordCount === 0) window.OddsArchive.importArchive(window.ESPN_ARCHIVE_SEED);
+  window.OddsArchive.scheduleSeedImport?.("./espn-archive-seed.js?v=1.26.0");
   DF.configure({
     getState: () => state, oddsArchive: window.OddsArchive,
     CACHE_KEY,
@@ -281,7 +281,7 @@
     applyDashboardLanguage, autoRefreshStore, clamp, evaluateAllProps, getActiveOddsModalGameId,
     ingestPrizePicksRaw, logTerminal, oddsModal, openOddsModalForGameId, openPropModalById, ppModal,
     propModal, propsStore, ratingStore, refreshAllTrackedPlayers, refreshEspnSinglePlayer, renderAll,
-    renderPropsTable, runEspnCalibration, persistSecureSecrets, saveDataCache, scheduleAutoRefresh,
+    renderPropsTable, runEspnCalibration, queueSecretPersistence, saveDataCache, scheduleAutoRefresh,
     setActiveOddsModalGameId, state, syncDataSettingsForm
   }));
   eventsData.bindEvents();
@@ -294,6 +294,6 @@
   }
   window.AppUiResearch?.init({ renderAll, logTerminal, downloadJsonFile, saveDataCache });
   window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });
-  window.QuantWorkerClient?.init({ getQE: () => QE, getEHO: () => EHO });
+  window.QuantWorkerClient?.init({ getQE: () => QE, getEHO: () => EHO }); window.QuantWorker?.request?.("ping").catch(() => {});
   initDashboardData(false);
 })();

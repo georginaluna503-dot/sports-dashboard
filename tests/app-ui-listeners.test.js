@@ -4,6 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const BC = require("../backup-crypto.js");
 const {
   dispatch, settle, waitFor, waitReady,
   loadAppUi, gameFixture, propFixture, queryButton
@@ -517,6 +518,64 @@ describe("App UI listeners (DOM stub)", () => {
     assert.match(getEl("dsSettingsFeedback").textContent, /^Imported backup from legacy\.json/);
   });
 
+  it("Save & Apply serializes token encryption so a newer token wins", async () => {
+    let releaseFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    const harness = loadAppUi({
+      beforeAppUi: (sandbox) => {
+        const real = sandbox.window.BackupCrypto;
+        sandbox.window.BackupCrypto = {
+          ...real,
+          encryptSecret: async (plain, passphrase) => {
+            if (plain === "token-A") await gate;
+            return real.encryptSecret(plain, passphrase);
+          }
+        };
+      }
+    });
+    const { sandbox, getEl } = harness;
+    await waitReady(harness);
+    const state = sandbox.window.__QUANT_STATE__;
+    const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
+    getEl("dsSbrToken").value = "token-A";
+    dispatch(getEl("btnSaveDataSettings"), "click");
+    await settle(30);
+    getEl("dsSbrToken").value = "token-B";
+    dispatch(getEl("btnSaveDataSettings"), "click");
+    await settle(30);
+    assert.equal(harness.storage.map.has(secretKey), false, "second token save must wait behind the blocked first encryption");
+    releaseFirst();
+    await waitFor(() => harness.storage.map.has(secretKey), 1500);
+    await settle(100);
+    assert.equal(state.dataSettings.sbrProxyToken, "token-B");
+    assert.equal(await BC.decryptSecret(JSON.parse(harness.storage.map.get(secretKey)), "Sportsbook_Review"), "token-B");
+  });
+
+  it("new token typed in Save & Apply replaces a stored token that failed to decrypt without reload", async () => {
+    const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
+    const badEnvelope = await BC.encryptSecret("old-token", "Wrong_Passphrase");
+    const harness = loadAppUi({ storage: { [secretKey]: JSON.stringify(badEnvelope) } });
+    const { sandbox, getEl } = harness;
+    await waitReady(harness);
+    const state = sandbox.window.__QUANT_STATE__;
+    const rawBefore = harness.storage.map.get(secretKey);
+    assert.equal(state.dataSettings.sbrProxyToken, "", "a token that fails to decrypt must not load as a value");
+
+    // A blank Save keeps the old ciphertext because the user typed no replacement.
+    getEl("dsSbrToken").value = "";
+    dispatch(getEl("btnSaveDataSettings"), "click");
+    await settle(80);
+    assert.equal(harness.storage.map.get(secretKey), rawBefore, "blank save must keep an undecryptable token");
+
+    getEl("dsSbrToken").value = "fresh-token";
+    dispatch(getEl("btnSaveDataSettings"), "click");
+    await waitFor(() => harness.storage.map.get(secretKey) !== rawBefore, 1500);
+    const rawAfter = harness.storage.map.get(secretKey);
+    assert.equal(rawAfter.includes("fresh-token"), false);
+    assert.equal(await sandbox.window.BackupCrypto.decryptSecret(JSON.parse(rawAfter), "Sportsbook_Review"), "fresh-token");
+    assert.equal(state.dataSettings.sbrProxyToken, "fresh-token");
+  });
+
   it("wires data settings, prop table actions, modal bodies, compliance footer and error listeners", async () => {
     const harness = loadAppUi();
     const { sandbox, getEl, document } = harness;
@@ -577,6 +636,7 @@ describe("App UI listeners (DOM stub)", () => {
     assert.ok(state.autoRefreshTimer, "saving settings while auto-refresh is on must recreate the timer");
 
     // Reset data settings to defaults while auto-refresh is on: timer and label must follow the 60s default.
+    assert.ok(state.autoRefreshTimer, "saving settings must create the auto-refresh timer before reset");
     const timerBeforeReset = state.autoRefreshTimer;
     dispatch(getEl("btnResetDataSettings"), "click");
     assert.notEqual(state.autoRefreshTimer, timerBeforeReset, "reset must replace the auto-refresh timer");

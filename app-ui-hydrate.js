@@ -140,7 +140,6 @@
                 if (!ratingStore.betBetterSrs.has(`${r.sportCat}:${canonicalTeamKey(r.team)}`)) ratingStore.betBetterSrs.set(`${r.sportCat}:${canonicalTeamKey(r.team)}`, r);
               }
             }
-            if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
             if (state) state.cachedPropsEvalVersion = idbData.propsEvalVersion || null;
             scoresStore.setLastUpdated(idbData.savedAt || Date.now());
             scoresStore.setDataSource((idbData.dataSource || "IndexedDB").replace(/\s*\(IndexedDB\)$/, "") + " (IndexedDB)");
