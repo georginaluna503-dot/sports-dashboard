@@ -15,11 +15,10 @@
   "d1_databases": [
     {
       "binding": "DB",
-      // Shares the account D1 database. This Worker creates and uses only
-      // sdv_model_snapshots and sdv_collector_runs. To use a dedicated database,
-      // run: npx wrangler d1 create sportsdataverse_py and paste its id here.
-      "database_name": "sportsdata_collector",
-      "database_id": "1f8d1606-2bf8-4400-9c75-d2f121004f22",
+      // Dedicated D1 database for this Worker. It creates and uses only
+      // sdv_model_snapshots and sdv_collector_runs.
+      "database_name": "sportsdataverse_py",
+      "database_id": "8cd2ec20-b181-4fa3-959c-97437e006f83",
       "migrations_dir": "migrations"
     }
   ],

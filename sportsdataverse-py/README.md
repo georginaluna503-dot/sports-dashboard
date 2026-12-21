@@ -4,7 +4,7 @@ Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scorebo
 
 - Runs on Cloudflare Workers with the `python_workers` flag. No Python packages are needed.
 - Scheduled cron `*/10 * * * *` collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
-- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot). Collector runs are logged in `sdv_collector_runs`. The tables use the `sdv_` prefix because the Worker shares the `sportsdata_collector` D1 database with `sportsdata-sharp-feed` (in `sportsdata-worker/`). It does not read or change that Worker's tables. This Worker creates its tables on first use with `CREATE TABLE IF NOT EXISTS`.
+- Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot). Collector runs are logged in `sdv_collector_runs`. The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use with `CREATE TABLE IF NOT EXISTS`. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
 - The Worker does not have a model. You pass `modelProbability` to `/v1/edge`. A positive result compares your model with the market line; it does not prove an edge.
 
 ## Endpoints
@@ -96,12 +96,10 @@ curl -s -X POST "https://sportsdataverse-py.georginaluna503.workers.dev/v1/edge"
 
 Requires Cloudflare account, Wrangler, and permission to create a D1 database and deploy Workers.
 
-The deployed Worker uses the account's existing `sportsdata_collector` D1 database with prefixed tables, because the current deploy token cannot create a new D1 database. To use a dedicated database instead, create it and paste its id and name into `wrangler.jsonc`:
+The Worker uses the dedicated D1 database `sportsdataverse_py`. Create the database in the Cloudflare dashboard (**Storage & Databases** → **D1 SQL Database**), then paste its name and id into `wrangler.jsonc`:
 
 ```bash
 cd sportsdataverse-py
-npx wrangler d1 create sportsdataverse_py
-# Paste the returned database_id and database_name into wrangler.jsonc.
 # Optional when running the migration yourself; the Worker also creates tables at runtime.
 npx wrangler d1 migrations apply sportsdataverse_py --remote
 printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN
@@ -135,7 +133,7 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 - Each run makes at most `ESPN_MAX_LEAGUES_PER_RUN` external fetches (default 3, one host per league when it succeeds). Each run does two schema checks, one D1 upsert per successful league, and one run insert; this stays inside Workers Free limits (50 external subrequests and 50 D1 queries per invocation).
 - ESPN's odds payload has two shapes across leagues and pages: nested `moneyline`/`pointSpread`/`total` with `open` and `close`, and the older flat `homeTeamOdds`/`awayTeamOdds`/`spread`/`overUnder`. The parser accepts both. ESPN odds arrays can contain `null` or provider entries without numbers; those are skipped.
 - A Worker snapshot replaces the previous league snapshot. Store history elsewhere if you need time-series snapshots. Collector runs are logged in `sdv_collector_runs`.
-- `sportsdata-sharp-feed` and this Python Worker are separate Workers, but they share the `sportsdata_collector` D1 database. The Python Worker uses only the `sdv_` tables.
+- `sportsdata-sharp-feed` and this Python Worker are separate Workers with separate D1 databases (`sportsdata_collector` and `sportsdataverse_py`).
 
 ## Tests
 
