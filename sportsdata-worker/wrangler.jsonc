@@ -48,6 +48,11 @@
     "RETENTION_DAYS": "14",
     "PRUNE_INTERVAL_MINUTES": "60",
     "FEED_CACHE_TTL_SECONDS": "30",
-    "PROVIDER_TIMEOUT_MS": "8000"
+    "PROVIDER_TIMEOUT_MS": "8000",
+    // Fly.io mirror of the sharp feed (SQLite, no D1 row-read limit). The
+    // Worker reads it first so D1 stays below the free-tier daily read limit.
+    // Set SHARP_FEED_SOURCE to "d1" to read D1 first and use Fly only on error.
+    "SHARP_FALLBACK_URL": "https://sportsdata-sharp-fallback.fly.dev",
+    "SHARP_FEED_SOURCE": "fly"
   }
 }

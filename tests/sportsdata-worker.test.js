@@ -1677,3 +1677,33 @@ test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {
     db.close();
   }
 });
+
+test("sharp feed uses the Fly fallback when D1 hits the daily read limit", async () => {
+  const W = await importWorker("index.mjs");
+  const quota = "D1_ERROR: Your account has exceeded D1's free tier daily row read limit.";
+  const failing = {
+    kind: "d1",
+    async getSharpFeedRows() { throw new Error(quota); },
+    async getLatestRun() { return null; }
+  };
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ schema: "sports-sharp-feed-v1", count: 0, events: [] }) };
+  };
+  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
+  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), env, { store: failing, fetchImpl, nowMs: NOW });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.fallback, true);
+  assert.equal(body.fallbackSource, "https://sharp-fallback.test");
+  assert.deepEqual(calls, ["https://sharp-fallback.test/v1/sharp-feed?limit=5"]);
+  assert.equal(res.headers.get("x-sharp-fallback"), "fly");
+
+  const noFallback = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), {}, { store: failing, nowMs: NOW });
+  assert.equal(noFallback.status, 503, "D1 quota errors must return a clear 503, not an opaque Worker exception");
+  const err = await noFallback.json();
+  assert.match(err.error, /row read limit/);
+  assert.ok(err.retryAt.endsWith("T00:00:00.000Z"));
+  assert.ok(Number(noFallback.headers.get("retry-after")) > 0);
+});

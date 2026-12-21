@@ -36,6 +36,9 @@
     "ESPN_MAX_LEAGUES_PER_RUN": "3",
     // Leave empty to try site.api.espn.com then site.web.api.espn.com.
     "ESPN_SITE_BASE_URL": "",
-    "MODELING_DATA_LIMIT": "500"
+    "MODELING_DATA_LIMIT": "500",
+    // Fly.io fallback service. /snapshot.json uses it when D1 hits the free
+    // daily row-read limit, so the Worker URL stays usable.
+    "SNAPSHOT_FALLBACK_URL": "https://sportsdataverse-py-fallback.fly.dev/snapshot.json"
   }
 }

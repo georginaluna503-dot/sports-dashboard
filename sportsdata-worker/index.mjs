@@ -198,6 +198,40 @@ function feedCacheTtl(env = {}) {
   return clampInt(env?.FEED_CACHE_TTL_SECONDS, 0, 300, 30);
 }
 
+function sharpFallbackBase(env = {}) {
+  return String(env?.SHARP_FALLBACK_URL || "").trim().replace(/\/+$/, "");
+}
+
+// SHARP_FEED_SOURCE=fly reads the Fly.io mirror first so D1 stays below the
+// free-tier daily row-read limit. D1 stays the archive and the fallback.
+function preferSharpFallback(env = {}) {
+  return String(env?.SHARP_FEED_SOURCE || "").trim().toLowerCase() === "fly" && Boolean(sharpFallbackBase(env));
+}
+
+async function proxyFeedFromFallback(url, env, deps = {}) {
+  const base = sharpFallbackBase(env);
+  if (!base) return null;
+  const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
+  if (typeof fetchImpl !== "function") return null;
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+  try {
+    const init = { method: "GET", headers: { accept: "application/json" } };
+    if (ctrl) init.signal = ctrl.signal;
+    const res = await fetchImpl(`${base}${url.pathname}${url.search}`, init);
+    if (!res || !res.ok) return null;
+    const text = await res.text();
+    let body;
+    try { body = JSON.parse(text); } catch (_) { return null; }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+    return jsonResponse({ ...body, fallback: true, fallbackSource: base }, 200, { "x-sharp-fallback": "fly" });
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function cachedFeedResponse(request, env, ttlSeconds, build) {
   const cache = ttlSeconds > 0 && typeof caches !== "undefined" && caches && caches.default ? caches.default : null;
   if (!cache) return build();
@@ -352,7 +386,9 @@ export async function handleRequest(request, env = {}, deps = {}) {
         generatedAt: new Date(nowMs).toISOString(),
         storage: store.kind,
         durable: store.kind === "d1" || store.kind === "d1-failover",
-        fallbackConfigured: Boolean(env && env.DB_FALLBACK),
+        fallbackConfigured: Boolean(env && (env.DB_FALLBACK || sharpFallbackBase(env))),
+        sharpFeedSource: preferSharpFallback(env) ? "fly" : "d1",
+        sharpFallbackUrl: sharpFallbackBase(env) || null,
         feedCacheTtlSeconds: feedCacheTtl(env),
         lastRun,
         providers: {
@@ -375,63 +411,85 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && path === "/v1/sharp-feed") {
-      return cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-        const provider = String(url.searchParams.get("provider") || "").trim();
-        const feedRows = typeof store.getSharpFeedRows === "function"
-          ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
-          : null;
-        const events = feedRows
-          ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
-          : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
-        return jsonResponse({
-          schema: "sports-sharp-feed-v1",
-          generatedAt: new Date(nowMs).toISOString(),
-          source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
-          fallback: false,
-          count: events.length,
-          events
-        });
+      return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
+        if (preferSharpFallback(env)) {
+          const proxied = await proxyFeedFromFallback(url, env, deps);
+          if (proxied) return proxied;
+        }
+        try {
+          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+          const provider = String(url.searchParams.get("provider") || "").trim();
+          const feedRows = typeof store.getSharpFeedRows === "function"
+            ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
+            : null;
+          const events = feedRows
+            ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
+            : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+          return jsonResponse({
+            schema: "sports-sharp-feed-v1",
+            generatedAt: new Date(nowMs).toISOString(),
+            source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
+            fallback: false,
+            count: events.length,
+            events
+          });
+        } catch (err) {
+          const proxied = await proxyFeedFromFallback(url, env, deps);
+          if (proxied) return proxied;
+          throw err;
+        }
       });
     }
 
     if (method === "GET" && path === "/v1/sharp-history") {
       const eventKey = String(url.searchParams.get("eventKey") || "").trim();
       if (!eventKey) return jsonResponse({ error: "eventKey is required" }, 400);
-      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-      const provider = String(url.searchParams.get("provider") || "").trim();
-      const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
-      return jsonResponse({
-        schema: "sports-sharp-history-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        eventKey,
-        count: snapshots.length,
-        snapshots
-      });
+      try {
+        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+        const provider = String(url.searchParams.get("provider") || "").trim();
+        const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
+        return jsonResponse({
+          schema: "sports-sharp-history-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          eventKey,
+          count: snapshots.length,
+          snapshots
+        });
+      } catch (err) {
+        const proxied = await proxyFeedFromFallback(url, env, deps);
+        if (proxied) return proxied;
+        throw err;
+      }
     }
 
     if (method === "GET" && path === "/v1/odds-snapshots") {
-      return cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-        const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-        const feedRows = typeof store.getOddsFeedRows === "function"
-          ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
-          : null;
-        const events = feedRows
-          ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
-          : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
-        return jsonResponse({
-          schema: "sports-odds-collector-v1",
-          generatedAt: new Date(nowMs).toISOString(),
-          source: "sportsdata-worker scheduled ESPN odds collector",
-          count: events.length,
-          events
-        });
+      return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
+        try {
+          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+          const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+          const feedRows = typeof store.getOddsFeedRows === "function"
+            ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
+            : null;
+          const events = feedRows
+            ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
+            : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
+          return jsonResponse({
+            schema: "sports-odds-collector-v1",
+            generatedAt: new Date(nowMs).toISOString(),
+            source: "sportsdata-worker scheduled ESPN odds collector",
+            count: events.length,
+            events
+          });
+        } catch (err) {
+          const proxied = await proxyFeedFromFallback(url, env, deps);
+          if (proxied) return proxied;
+          throw err;
+        }
       });
     }
 
@@ -485,7 +543,16 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
     return jsonResponse({ error: "Not found" }, 404);
   } catch (err) {
-    return jsonResponse({ error: String(err?.message || err) }, 500);
+    const message = String(err?.message || err);
+    // D1 free-tier limits reset at midnight UTC. Report a clear 503 with the
+    // retry time instead of an opaque Worker exception (HTTP 1101).
+    if (/D1_ERROR|row read limit|row write limit|exceeded/i.test(message)) {
+      const midnight = new Date(nowMs);
+      midnight.setUTCHours(24, 0, 0, 0);
+      const retryAfter = Math.max(1, Math.ceil((midnight.getTime() - nowMs) / 1000));
+      return jsonResponse({ error: message, retryAt: midnight.toISOString() }, 503, { "retry-after": String(retryAfter) });
+    }
+    return jsonResponse({ error: message }, 500);
   }
 }
 

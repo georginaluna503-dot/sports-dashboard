@@ -397,6 +397,40 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(health["storage"], "d1")
         self.assertIn("D1 unavailable", health["storageError"])
 
+    async def test_snapshot_falls_back_to_fly_when_storage_fails(self):
+        class BrokenDB:
+            def prepare(self, sql):
+                raise RuntimeError("D1_ERROR: daily row read limit exceeded")
+
+        env = dict(self.env)
+        env["DB"] = BrokenDB()
+        env["SNAPSHOT_FALLBACK_URL"] = "https://fly.fallback.test/snapshot.json"
+        fallback = {
+            "schema": "sportsdataverse-snapshot-v1",
+            "generatedAt": 1234,
+            "count": 1,
+            "games": [{"gameId": "espn:1"}],
+        }
+
+        async def fetch_fallback(url):
+            self.assertEqual(url, "https://fly.fallback.test/snapshot.json")
+            return fallback
+
+        status, payload = await service.route(
+            "GET", "/snapshot.json", "", {}, None, env, fetch_fallback, now_ms=9000
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["fallback"])
+        self.assertEqual(payload["fallbackSource"], "https://fly.fallback.test/snapshot.json")
+        self.assertEqual(payload["servedBy"], "sportsdataverse-py")
+        self.assertEqual(payload["games"], fallback["games"])
+
+        status, health = await service.route(
+            "GET", "/v1/health", "", {}, None, env, fetch_fallback, now_ms=9000
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(health["snapshotFallbackUrl"], "https://fly.fallback.test/snapshot.json")
+
     async def test_direct_edge_get_and_post(self):
         status, payload = await service.route(
             "GET",

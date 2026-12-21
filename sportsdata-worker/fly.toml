@@ -1,0 +1,35 @@
+app = "sportsdata-sharp-fallback"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.fly"
+
+[env]
+  PORT = "8080"
+  SQLITE_PATH = "/data/sportsdata-sharp.sqlite"
+  COLLECT_ENABLED = "1"
+  COLLECT_INTERVAL_SECONDS = "60"
+  ESPN_COLLECTION_ENABLED = "false"
+  MAX_FETCH_REQUESTS = "20"
+  PINNACLE_SPORTS = "Basketball,Baseball,Soccer,Football,Hockey,Tennis,MMA,Boxing"
+  PINNACLE_MAX_SPORTS = "5"
+  PINNACLE_MAX_MATCHUPS = "14"
+  SHARP_LOOKAHEAD_HOURS = "168"
+  RETENTION_DAYS = "14"
+  PRUNE_INTERVAL_MINUTES = "60"
+  PROVIDER_TIMEOUT_MS = "8000"
+
+[[mounts]]
+  source = "sharp_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

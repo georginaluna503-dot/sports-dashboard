@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+// @ts-check
+/* ═══════════════════════════════════════════════════════════════════════
+ * sportsdata-worker/fly_server.mjs — Fly.io mirror for the sharp feed
+ *
+ * Runs the same Pinnacle collector and D1 store SQL as the Cloudflare
+ * sportsdata-sharp-feed Worker, backed by SQLite on a Fly volume. The
+ * Cloudflare Worker proxies /v1/sharp-feed here when D1 hits its daily
+ * free-tier row-read limit or when SHARP_FEED_SOURCE=fly is set.
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createSqliteD1 } from "./fly_sqlite.mjs";
+import {
+  buildOddsFeedFromRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
+} from "./providers.mjs";
+import { createD1Store } from "./store.mjs";
+import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const FLY_SERVICE_NAME = `${SERVICE_NAME}-fly`;
+export const FLY_SERVICE_VERSION = SERVICE_VERSION;
+export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
+export const DEFAULT_RETENTION_DAYS = 14;
+
+const MIGRATIONS = [
+  "0001_init.sql",
+  "0002_collector_run_warnings.sql",
+  "0003_cleanup_pre_fix_minor_pinnacle_rows.sql",
+  "0004_quote_state.sql"
+];
+
+const CORS_HEADERS = Object.freeze({
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type, accept"
+});
+
+export function applyMigrations(db, migrationsDir = join(HERE, "migrations")) {
+  for (const file of MIGRATIONS) {
+    const sql = readFileSync(join(migrationsDir, file), "utf8");
+    try {
+      db.exec(sql);
+    } catch (err) {
+      // Fresh databases get the column from 0001; older ones need 0002.
+      if (!/duplicate column/i.test(String(err?.message || err))) throw err;
+    }
+  }
+}
+
+function parseSince(raw, fallback) {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  const s = String(raw).trim();
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : fallback;
+}
+
+function healthPayload(env, store, nowMs) {
+  return store.getLatestRun().then((lastRun) => ({
+    ok: true,
+    service: FLY_SERVICE_NAME,
+    version: FLY_SERVICE_VERSION,
+    generatedAt: new Date(nowMs).toISOString(),
+    storage: store.kind,
+    durable: store.kind === "d1" || store.kind === "sqlite",
+    fallback: true,
+    feedCacheTtlSeconds: clampInt(env?.FEED_CACHE_TTL_SECONDS, 0, 300, 30),
+    lastRun,
+    providers: {
+      pinnacle: {
+        source: "sportsdata-mcp Pinnacle Arcadia port",
+        baseUrl: env?.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1"
+      },
+      espn: { enabled: false }
+    },
+    endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots"]
+  }));
+}
+
+export async function handleFlyRequest(method, url, env, store, nowMs = Date.now()) {
+  const path = String(url.pathname || "/").replace(/\/+$/, "") || "/";
+  const verb = String(method || "GET").toUpperCase();
+  if (verb === "OPTIONS") return { status: 204, body: null };
+  if (verb !== "GET") return { status: 405, body: { error: "Method not allowed" } };
+
+  if (path === "/" || path === "/v1/health") {
+    return { status: 200, body: await healthPayload(env, store, nowMs) };
+  }
+
+  if (path === "/v1/sharp-feed") {
+    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+    const provider = String(url.searchParams.get("provider") || "").trim();
+    const rows = await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs });
+    const events = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit });
+    return {
+      status: 200,
+      body: {
+        schema: "sports-sharp-feed-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        source: "sportsdata-sharp-fallback (Fly.io mirror)",
+        fallback: true,
+        count: events.length,
+        events
+      }
+    };
+  }
+
+  if (path === "/v1/sharp-history") {
+    const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+    if (!eventKey) return { status: 400, body: { error: "eventKey is required" } };
+    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+    const provider = String(url.searchParams.get("provider") || "").trim();
+    const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
+    return {
+      status: 200,
+      body: {
+        schema: "sports-sharp-history-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        eventKey,
+        count: snapshots.length,
+        snapshots
+      }
+    };
+  }
+
+  if (path === "/v1/odds-snapshots") {
+    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+    const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+    const rows = await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs });
+    const events = buildOddsFeedFromRows(rows, { nowMs, sinceMs, sport, eventKey, limit });
+    return {
+      status: 200,
+      body: {
+        schema: "sports-odds-collector-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        source: "sportsdata-sharp-fallback (Fly.io mirror)",
+        fallback: true,
+        count: events.length,
+        events
+      }
+    };
+  }
+
+  return { status: 404, body: { error: "Not found" } };
+}
+
+export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl = fetch) {
+  const errors = [];
+  const warnings = [];
+  let saved = 0;
+  try {
+    const result = await collectPinnacleSharp({
+      env, fetchImpl, nowMs, maxRequests: requestBudget(env)
+    });
+    errors.push(...(result.errors || []));
+    warnings.push(...(result.warnings || []));
+    try {
+      saved = await store.saveSharpSnapshots(result.rows || []);
+    } catch (err) {
+      errors.push(`store sharp save: ${err?.message || err}`);
+    }
+  } catch (err) {
+    errors.push(`collector: ${err?.message || err}`);
+  }
+
+  const retentionDays = clampInt(env?.RETENTION_DAYS, 1, 90, DEFAULT_RETENTION_DAYS);
+  const pruneEveryMin = clampInt(env?.PRUNE_INTERVAL_MINUTES, 1, 1440, 60);
+  if (Math.floor(nowMs / 60000) % pruneEveryMin === 0) {
+    try {
+      await store.prune(nowMs - retentionDays * 86400000);
+    } catch (err) {
+      errors.push(`store prune: ${err?.message || err}`);
+    }
+  }
+
+  const run = {
+    startedAt: nowMs,
+    finishedAt: Math.max(nowMs, Date.now()),
+    oddsCount: 0,
+    sharpCount: saved,
+    errors: errors.slice(0, 12).join("; ").slice(0, 2000),
+    warnings: warnings.slice(0, 12).join("; ").slice(0, 2000),
+    ok: errors.length === 0
+  };
+  try {
+    await store.recordRun(run);
+  } catch (err) {
+    errors.push(`store run log: ${err?.message || err}`);
+  }
+  return {
+    ok: run.ok,
+    sharpCount: saved,
+    errors: errors.slice(0, 12),
+    warnings: warnings.slice(0, 12)
+  };
+}
+
+export function createSharpFlyServer({ env = process.env, store, nowMs = () => Date.now() } = {}) {
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const out = await handleFlyRequest(String(req.method || "GET").toUpperCase(), url, env, store, nowMs());
+      const headers = { ...CORS_HEADERS, "cache-control": "no-store" };
+      if (out.body === null) {
+        res.writeHead(out.status, headers);
+        res.end();
+        return;
+      }
+      const text = JSON.stringify(out.body);
+      res.writeHead(out.status, { ...headers, "content-type": "application/json; charset=utf-8" });
+      res.end(text);
+    } catch (err) {
+      const text = JSON.stringify({ error: String(err?.message || err) });
+      res.writeHead(500, { ...CORS_HEADERS, "content-type": "application/json; charset=utf-8" });
+      res.end(text);
+    }
+  });
+}
+
+export function startCollector(env, store, log = console.log) {
+  if (String(env?.COLLECT_ENABLED ?? "1") === "0") return () => {};
+  const seconds = clampInt(env?.COLLECT_INTERVAL_SECONDS, 10, 3600, 60);
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const summary = await collectSharpOnce(env, store, Date.now());
+      log("sportsdata-sharp-fallback collect: " + JSON.stringify(summary).slice(0, 1000));
+    } catch (err) {
+      console.error("sportsdata-sharp-fallback collect failed:", err);
+    } finally {
+      running = false;
+    }
+  };
+  const first = setTimeout(tick, 500);
+  const timer = setInterval(tick, seconds * 1000);
+  return () => {
+    clearTimeout(first);
+    clearInterval(timer);
+  };
+}
+
+async function main() {
+  const sqlitePath = process.env.SQLITE_PATH || "/data/sportsdata-sharp.sqlite";
+  const db = createSqliteD1(sqlitePath);
+  applyMigrations(db);
+  const store = createD1Store(db);
+  const env = { ...process.env, ESPN_COLLECTION_ENABLED: "false" };
+  const port = Number(process.env.PORT || 8080);
+  const server = createSharpFlyServer({ env, store });
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`sportsdata-sharp-fallback listening on 0.0.0.0:${port} with SQLite at ${sqlitePath}`);
+  });
+  startCollector(env, store);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((err) => {
+    console.error("sportsdata-sharp-fallback startup failed:", err);
+    process.exitCode = 1;
+  });
+}

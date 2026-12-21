@@ -121,9 +121,10 @@ The dashboard default **Sportsdataverse Worker URL** is `https://sportsdataverse
 
 - **Failover D1 database:** create `sportsdataverse_py_fallback`, apply migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The primary Worker reads and writes the fallback only after a primary D1 error.
 - **Fewer rows read:** `collect_all` loads only the selected leagues, `/v1/modeling-data` filters by league/sport in SQL, and `/v1/edge` game mode filters by league when supplied. Schema setup runs once per binding object.
+- **Snapshot fallback:** `SNAPSHOT_FALLBACK_URL` (default `https://sportsdataverse-py-fallback.fly.dev/snapshot.json`) serves `/snapshot.json` when D1 reads fail, for example after the free daily row-read limit. The payload keeps the `sportsdataverse-snapshot-v1` schema and adds `fallback: true` and `fallbackSource`.
 - **Fewer rows written:** unchanged snapshots (same games, ignoring per-run `capturedAt`) are not rewritten. Snapshot upserts and the run insert share one D1 batch when the binding supports it. The Fly SQLite adapter uses the same logic inside one transaction.
 
-`GET /v1/health` reports `storage` (`d1`, `sqlite` or `memory`) and `fallbackConfigured`.
+`GET /v1/health` reports `storage` (`d1`, `sqlite` or `memory`), `fallbackConfigured` and `snapshotFallbackUrl`.
 
 ## Deploy
 
@@ -158,6 +159,7 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 - `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 5-minute window.
 - `ESPN_SITE_BASE_URL`: optional comma list of ESPN site API hosts. Empty uses `https://site.api.espn.com` then `https://site.web.api.espn.com`.
 - `MODELING_DATA_LIMIT`: default `limit` for `/v1/modeling-data` (default 500, max 5000).
+- `SNAPSHOT_FALLBACK_URL`: Fly snapshot URL used when D1 reads fail (empty to turn off).
 - `COLLECTOR_TOKEN`: secret for `POST /v1/collect` (set with `wrangler secret put`).
 
 ## Limits and notes

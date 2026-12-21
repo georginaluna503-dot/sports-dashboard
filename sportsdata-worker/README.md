@@ -71,6 +71,7 @@ Provider base URLs can be overridden for tests: `PINNACLE_BASE_URL`, `MCP_ESPN_S
 - **Snapshot dedupe:** the collector stores a quote signature per provider/event in `quote_state`. It writes a snapshot row only when the price, line, start time or closing flag changes. Unchanged quotes no longer write a row every minute. Apply migration `0004_quote_state.sql` to enable this; before the migration, the store falls back to writing every snapshot as before.
 - **Feed response cache:** `/v1/sharp-feed` and `/v1/odds-snapshots` use the Workers Cache API with `FEED_CACHE_TTL_SECONDS` (default 30, set 0 to turn it off). Repeat polls inside the TTL do not read D1.
 - **Hourly prune:** retention deletes run once per `PRUNE_INTERVAL_MINUTES` (default 60) instead of every minute. Set it to 1 to prune every run.
+- **Fly.io sharp mirror:** `fly.toml`, `Dockerfile.fly`, `fly_server.mjs` and `fly_sqlite.mjs` run the same Pinnacle collector and store SQL on Fly.io with SQLite at `https://sportsdata-sharp-fallback.fly.dev`. With `SHARP_FALLBACK_URL` and `SHARP_FEED_SOURCE=fly` set in `wrangler.jsonc`, `/v1/sharp-feed`, `/v1/sharp-history` and `/v1/odds-snapshots` read the mirror first and use D1 only if the mirror fails. D1 quota errors without a fallback return HTTP 503 JSON with `retryAt` and `retry-after`. Deploy from `sportsdata-worker`: `fly apps create sportsdata-sharp-fallback`, `fly volumes create sharp_data -a sportsdata-sharp-fallback -r iad --size 1`, then `fly deploy --config fly.toml --depot`.
 - **Failover database:** create a second D1 database (`sportsdata_collector_fallback`), apply the migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The Worker reads the fallback only after a primary read error. It writes the fallback only after a primary write error. Normal runs do not double-read or double-write.
 
 ```bash
@@ -123,7 +124,7 @@ curl http://127.0.0.1:8787/v1/health
 - `PINNACLE_MAX_SPORTS` (default 5), `PINNACLE_MAX_MATCHUPS` (default 14), `SHARP_LOOKAHEAD_HOURS` (default 168).
 - `RETENTION_DAYS` (default 14), `PROVIDER_TIMEOUT_MS` (default 8000).
 
-Optional overrides: `PINNACLE_BASE_URL`, `PINNACLE_SPORT_IDS`, `PINNACLE_SPORTS`, `ESPN_SITE_BASE_URL`. Secrets: `COLLECTOR_TOKEN`, `SBR_PROXY_TOKEN`, and `ALLOWED_ORIGINS` (set with `wrangler secret put`, never commit them). `/v1/health` reports `sbrProxy.configured` as a boolean and never exposes token values.
+Optional overrides: `PINNACLE_BASE_URL`, `PINNACLE_SPORT_IDS`, `PINNACLE_SPORTS`, `ESPN_SITE_BASE_URL`, `SHARP_FALLBACK_URL`, `SHARP_FEED_SOURCE` (`fly` reads the mirror first). Secrets: `COLLECTOR_TOKEN`, `SBR_PROXY_TOKEN`, and `ALLOWED_ORIGINS` (set with `wrangler secret put`, never commit them). `/v1/health` reports `sbrProxy.configured` as a boolean and never exposes token values.
 
 The Worker uses the public Pinnacle web guest key from `sportsdata-mcp` and browser-like `Origin`/`Referer` headers. You can override the key with `PINNACLE_API_KEY` if Pinnacle rotates it.
 
@@ -148,5 +149,5 @@ Migration `migrations/0001_init.sql` creates:
 - Sharp quotes become executable Pinnacle book rows in the browser only when pregame, not live, and at most 2 minutes old. Older quotes stay as `game.sharpBenchmark` metadata, and a matched stale event removes the older Worker Pinnacle book row.
 - Opening and closing lines in feeds are snapshots captured by this Worker, not official sportsbook opening or closing lines. Closing is absent until after kickoff and requires a pre-start captured snapshot.
 - Workers Free allows 5 cron triggers per account. A temporary preview account can fail to attach cron triggers with a limit of 0 cron triggers; claim the account or use a normal account for scheduled runs. Use `POST /v1/collect` to test collection when cron is not active.
-- Every-minute collection writes more D1 rows than a five-minute cron. Free-tier daily write limits can be reached; lower `PINNACLE_MAX_MATCHUPS`, trim `ESPN_LEAGUES`, or slow the cron if needed.
+- Every-minute collection writes more D1 rows than a five-minute cron. Free-tier daily write limits can be reached; lower `PINNACLE_MAX_MATCHUPS`, trim `ESPN_LEAGUES`, or slow the cron if needed. The Free plan also limits D1 rows read per day (5 million). The Fly mirror keeps feed reads off D1, so quota errors no longer break the dashboard feeds.
 - Scheduled collection depends on the deployment's Cloudflare plan and limits. Check `/v1/health` `lastRun.errors` and `lastRun.warnings` after deploy.

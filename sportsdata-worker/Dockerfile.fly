@@ -1,0 +1,24 @@
+FROM node:24-slim
+
+WORKDIR /app
+
+COPY fly_server.mjs fly_sqlite.mjs providers.mjs store.mjs version.mjs ./
+COPY migrations ./migrations
+
+ENV PORT=8080 \
+    SQLITE_PATH=/data/sportsdata-sharp.sqlite \
+    COLLECT_ENABLED=1 \
+    COLLECT_INTERVAL_SECONDS=60 \
+    ESPN_COLLECTION_ENABLED=false \
+    MAX_FETCH_REQUESTS=20 \
+    PINNACLE_SPORTS=Basketball,Baseball,Soccer,Football,Hockey,Tennis,MMA,Boxing \
+    PINNACLE_MAX_SPORTS=5 \
+    PINNACLE_MAX_MATCHUPS=14 \
+    SHARP_LOOKAHEAD_HOURS=168 \
+    RETENTION_DAYS=14 \
+    PRUNE_INTERVAL_MINUTES=60 \
+    PROVIDER_TIMEOUT_MS=8000
+
+EXPOSE 8080
+
+CMD ["node", "fly_server.mjs"]

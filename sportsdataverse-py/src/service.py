@@ -239,6 +239,7 @@ async def health_payload(env, now_ms=None):
         "time": int(now_ms) if now_ms is not None else int(time.time() * 1000),
         "storage": storage.storage_kind(env),
         "fallbackConfigured": storage.get_fallback_db(env) is not None,
+        "snapshotFallbackUrl": str(env_get(env, "SNAPSHOT_FALLBACK_URL") or "").strip() or None,
         "collectorTokenConfigured": bool(env_get(env, "COLLECTOR_TOKEN")),
         "sources": {
             "espn": {
@@ -454,9 +455,24 @@ async def modeling_data(env, query, now_ms=None):
     }
 
 
-async def snapshot_data(env, now_ms=None):
-    snapshots = await storage.load_snapshots(env)
-    ticks = await storage.load_ticks(env)
+async def snapshot_data(env, fetch_json=None, now_ms=None):
+    try:
+        snapshots = await storage.load_snapshots(env)
+        ticks = await storage.load_ticks(env)
+    except Exception:
+        # D1 free-tier limits reset at midnight UTC. Keep /snapshot.json
+        # working through the Fly.io fallback service while D1 is unavailable.
+        fallback_url = str(env_get(env, "SNAPSHOT_FALLBACK_URL") or "").strip()
+        if not fallback_url or fetch_json is None:
+            raise
+        payload = await fetch_json(fallback_url)
+        if not isinstance(payload, dict) or not isinstance(payload.get("games"), list):
+            raise
+        result = dict(payload)
+        result["fallback"] = True
+        result["fallbackSource"] = fallback_url
+        result["servedBy"] = SERVICE_NAME
+        return result
     generated = int(now_ms) if now_ms is not None else int(time.time() * 1000)
     return snapshot_builder.build_snapshot(snapshots, ticks, generated)
 
@@ -498,7 +514,7 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
     if clean_path in ("/snapshot.json", "/v1/snapshot.json"):
         if verb != "GET":
             return 405, {"error": "Method not allowed"}
-        return 200, await snapshot_data(env, now_ms=now_ms)
+        return 200, await snapshot_data(env, fetch_json=fetch_json, now_ms=now_ms)
 
     if clean_path == "/v1/ticks":
         if verb != "GET":
