@@ -1391,7 +1391,14 @@
     const bbRaw = bbRef || [];
     const workerRes = await evaluatePropsViaCloudWorker(propsRaw, bbRaw, options);
     if (workerRes) {
-      if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
+      if (state.props !== propsRef || state.betBetterProps !== bbRef) {
+        return {
+          props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker",
+          fetched: propsRaw.length + bbRaw.length,
+          active: (state.props || []).length + (state.betBetterProps || []).length,
+          requests: Number(workerRes.workerRequests) || 0, ms: Number(workerRes.workerMs) || 0
+        };
+      }
       if (!workerRes.appliedPortfolio) {
         const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
         await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);
@@ -1429,7 +1436,13 @@
     if (state.props !== propsRef) return null;
     const betBetterProps = await buildEvaluatedPropsAsync(bbRaw, listOptions(true));
     if (betBetterProps === null) return null;
-    if (state.props !== propsRef || state.betBetterProps !== bbRef) return null;
+    if (state.props !== propsRef || state.betBetterProps !== bbRef) {
+      return {
+        props: props.length, betBetterProps: betBetterProps.length, source: "local",
+        fetched: propsRaw.length + bbRaw.length,
+        active: (state.props || []).length + (state.betBetterProps || []).length
+      };
+    }
     state.props = props;
     state.betBetterProps = betBetterProps;
     state.sgpCopulaByGame = mergeCopulaSummaries([...props, ...betBetterProps]);

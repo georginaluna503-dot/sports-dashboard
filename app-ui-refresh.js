@@ -67,9 +67,8 @@
       const fetched = result && Number.isFinite(Number(result.fetched)) ? Number(result.fetched) : active;
       const prev = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
       state.propsPipeline = { ...prev, fetched, active, cap: 3000, cached: Number.isFinite(Number(prev.cached)) ? Number(prev.cached) : null };
-      const fmtN = (n) => Number(n || 0).toLocaleString("en-US"), stageText = `${fmtN(fetched)} fetched · ${fmtN(active)} active`;
       if (source && providersStore && typeof providersStore.setProviderSyncEntry === "function") {
-        providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req · ${stageText}` } : { status: "warn", detail: `Local fallback · ${stageText}` }); renderProviderSyncBadge();
+        providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req` } : { status: "warn", detail: "Local fallback" }); renderProviderSyncBadge();
       }
       return { source, requests };
     };

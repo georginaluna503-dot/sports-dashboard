@@ -1650,7 +1650,7 @@
       const compactProps = compactPropsForCache(state.props, 3000);
       const compactBbProps = compactPropsForCache(state.betBetterProps, 500);
       { const prevPipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
-        state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : state.props.length, active: state.props.length, cached: compactProps.length, cap: 3000 }; }
+        state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : (state.props.length + (state.betBetterProps || []).length), active: state.props.length + (state.betBetterProps || []).length, cached: compactProps.length, cap: 3000 }; }
       const compactPlayers = compactPlayerStatsForCache(ratingStore.playerStats.entries(), 600);
       const compactLeagueStats = compactLeagueStatsForCache(state.leagueStats);
       const idbPayload = {

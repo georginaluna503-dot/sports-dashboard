@@ -52,9 +52,10 @@
     const bbCount = (state.betBetterProps || []).length;
     const activeBbPreds = betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []).length;
     const pipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : null;
+    const fmtStage = (n) => (Number(n) || 0).toLocaleString("en-US");
     const pipelineText = pipe
-      ? `${Number(pipe.fetched) || 0} fetched · ${Number(pipe.active ?? state.props.length) || 0} active · ${Number(pipe.cached) || 0} cached (cap ${Number(pipe.cap) || 3000})`
-      : `${state.props.length} active · cache stages pending`;
+      ? `${fmtStage(pipe.fetched)} fetched · ${fmtStage(pipe.active ?? state.props.length)} active · ${fmtStage(pipe.cached)} cached (cap ${fmtStage(pipe.cap || 3000)})`
+      : `${fmtStage(state.props.length)} active · cache stages pending`;
     const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
     const liveUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : null;
     const usage = liveUsage || { used: 0, limit: 100000, remaining: 100000, day: "" };
@@ -191,7 +192,7 @@
       const sharpTransitions = sharpHealth.transitions;
       const sharpFresh = sharpHealth.freshCount;
       const sharpPanelStatus = !sharpEnabled ? "idle" : (sharpBase === "syncing" ? "idle" : sharpHealth.status);
-      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props (missing: Pinnacle related feed exposes Game Props only)"} · ${ps.sharpFeed?.detail || "synced"} · sharp CLV ${sharpClvProgress}${playerClvText}`;
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props (missing: Pinnacle related feed exposes Game Props only)"} · ${ps.sharpFeed?.detail || "synced"}${playerClvText}`;
       const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
       const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
       const sourceRows = [
