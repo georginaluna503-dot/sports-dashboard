@@ -48,6 +48,7 @@ function feedEvent(overrides = {}) {
     home: "Boston Celtics",
     startMs: Date.UTC(2026, 11, 19, 0, 30),
     capturedAt: now - 30000,
+    sourceQuoteAt: now - 30000,
     source: "sportsdata-mcp Pinnacle Arcadia",
     latest: { capturedAt: now - 30000, homeMl: -205, awayMl: 175, spread: -4.5, spreadOdds: -110, total: 226.5, overOdds: -108, underOdds: -112 },
     opening: { capturedAt: now - 7200000, homeMl: -180, awayMl: 155, spread: -4, total: 225 },
@@ -155,7 +156,7 @@ test("applySharpBenchmarkToGames keeps stale, live and concluded quotes as metad
   const S = loadSharpFeed();
   const nowMs = Date.UTC(2026, 11, 18, 12, 0);
   const stale = game({ id: "stale" });
-  S.applySharpBenchmarkToGames([stale], { events: [feedEvent({ capturedAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000 } })] }, { nowMs });
+  S.applySharpBenchmarkToGames([stale], { events: [feedEvent({ capturedAt: nowMs - 180000, sourceQuoteAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000, sourceQuoteAt: nowMs - 180000 } })] }, { nowMs });
   assert.equal(stale.sharpBenchmark.fresh, false);
   assert.equal(stale.allOdds.length, 1);
   assert.equal(stale.allOdds[0].providerName, "ESPN BET");
@@ -379,7 +380,7 @@ test("applySharpBenchmarkToGames removes a matched stale worker Pinnacle row and
     ],
     oddsConsensus: { providerCount: 3, sharpIncluded: true }
   });
-  const staleEv = feedEvent({ capturedAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000 } });
+  const staleEv = feedEvent({ capturedAt: nowMs - 180000, sourceQuoteAt: nowMs - 180000, latest: { ...feedEvent().latest, capturedAt: nowMs - 180000, sourceQuoteAt: nowMs - 180000 } });
   const stats = S.applySharpBenchmarkToGames([g], { events: [staleEv] }, {
     nowMs,
     aggregateMultiBookProviders: (rows) => ({ providerCount: rows.length, homeMl: -195, awayMl: 165 })

@@ -644,8 +644,11 @@
     const totalBbTargets = Math.max(1, targetLeagues.length * 2 + targetSports.length * (browserNoCors ? 1 : 2));
     const bbPct = Math.min(100, Math.round((okHits / totalBbTargets) * 100));
     const totalBbPropsCount = (state.betBetterProps || []).length;
+    const activeBbPreds = (typeof root !== "undefined" && root.StatsUtils && typeof root.StatsUtils.betBetterPredictionsInScope === "function")
+      ? root.StatsUtils.betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []).length
+      : (state.betBetterPredictions || []).length;
     setProviderSyncEntry("betbetter", okHits > 0
-      ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P · ${state.betBetterPredictions.length} pred)` }
+      ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P · ${activeBbPreds} pred)` }
       : (totalBbPropsCount > 0
         ? { status: "ok", detail: `Imported (${totalBbPropsCount}P · ESPN Fallback)` }
         : { status: "warn", detail: "0% (ESPN Fallback)" }));
@@ -1646,11 +1649,14 @@
       }
       const compactProps = compactPropsForCache(state.props, 3000);
       const compactBbProps = compactPropsForCache(state.betBetterProps, 500);
+      { const prevPipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
+        state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : state.props.length, active: state.props.length, cached: compactProps.length, cap: 3000 }; }
       const compactPlayers = compactPlayerStatsForCache(ratingStore.playerStats.entries(), 600);
       const compactLeagueStats = compactLeagueStatsForCache(state.leagueStats);
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
         propsEvalVersion: state.propsEvalVersion || "props-eval-v2",
+        propsPipeline: state.propsPipeline || null,
         scores: state.scores.slice(-1500), props: compactProps,
         betBetterProps: compactBbProps,
         betLedger: (state.betLedger || []).slice(),
@@ -1706,7 +1712,7 @@
         flushPendingIdbWrite().then(ok => {
           if (ok) {
             updateCacheUi();
-            logTerminal("CACHE", `IndexedDB synced (${idbPayload.scores.length}G, ${idbPayload.props.length}P, ${idbPayload.betBetterProps.length}BB, ${idbPayload.playerStats.length} players).`);
+            logTerminal("CACHE", `IndexedDB synced (${idbPayload.scores.length}G, ${idbPayload.props.length}P cached cap ${idbPayload.propsPipeline?.cap || 3000} of ${idbPayload.propsPipeline?.active ?? idbPayload.props.length} active / ${idbPayload.propsPipeline?.fetched ?? idbPayload.props.length} fetched, ${idbPayload.betBetterProps.length}BB, ${idbPayload.playerStats.length} players).`);
           }
         });
       }, 450);
@@ -1760,6 +1766,11 @@
       if (parsed.intelShadowResult && typeof parsed.intelShadowResult === "object") state.intelShadowResult = parsed.intelShadowResult;
       if (Array.isArray(parsed.props)) state.props = dedupePropsList(parsed.props.map(sanitizeCachedProp).filter(Boolean));
       if (Array.isArray(parsed.betBetterProps)) state.betBetterProps = dedupePropsList(parsed.betBetterProps.map(sanitizeCachedProp).filter(Boolean));
+      if (parsed.propsPipeline && typeof parsed.propsPipeline === "object") {
+        state.propsPipeline = { ...parsed.propsPipeline, cached: Number.isFinite(Number(parsed.propsPipeline.cached)) ? Number(parsed.propsPipeline.cached) : (Array.isArray(parsed.props) ? parsed.props.length : 0), active: Number.isFinite(Number(parsed.propsPipeline.active)) ? Number(parsed.propsPipeline.active) : state.props.length };
+      } else if (Array.isArray(parsed.props)) {
+        state.propsPipeline = { fetched: Number.isFinite(Number(parsed.propsPipeline?.fetched)) ? Number(parsed.propsPipeline.fetched) : state.props.length, active: state.props.length, cached: parsed.props.length, cap: 3000 };
+      }
       if (state.betBetterProps.length) state.props = dedupePropsList([...(state.props || []).filter(p => p.sportsbook !== "BetBetter"), ...state.betBetterProps]);
       if (Array.isArray(parsed.providers)) state.providers = parsed.providers;
       if (Array.isArray(parsed.futures)) state.futures = parsed.futures;

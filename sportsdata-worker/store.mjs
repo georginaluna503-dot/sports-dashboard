@@ -9,14 +9,18 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 const SHARP_INSERT = `INSERT OR IGNORE INTO sharp_snapshots
-  (event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+  (event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
    home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const ODDS_INSERT = `INSERT OR IGNORE INTO odds_snapshots
-  (event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+  (event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at, source_quote_at,
    home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+// D1 databases that predate migration 0006 keep working until an operator applies it.
+const SHARP_INSERT_LEGACY = SHARP_INSERT.replace("captured_at, source_quote_at, source", "captured_at, source").replace("?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?", "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?");
+const ODDS_INSERT_LEGACY = ODDS_INSERT.replace("captured_at, source_quote_at,", "captured_at,").replace("?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?", "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?");
 
 const QUOTE_STATE_UPSERT = `INSERT INTO quote_state
   (kind, provider, event_key, signature, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -24,7 +28,7 @@ const QUOTE_STATE_UPSERT = `INSERT INTO quote_state
   signature = excluded.signature, updated_at = excluded.updated_at`;
 
 const SHARP_FEED_SQL = `WITH filtered AS (
-  SELECT id, event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+  SELECT id, event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
     home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
   FROM sharp_snapshots WHERE %WHERE%
 ),
@@ -57,7 +61,7 @@ ranked AS (
     COUNT(*) OVER (PARTITION BY b.provider, b.event_key) AS total_count
   FROM base b
 )
-SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
   home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing,
   CASE WHEN rn_first = 1 THEN 1 ELSE 0 END AS is_first,
   CASE WHEN rn_last = 1 THEN 1 ELSE 0 END AS is_last,
@@ -68,7 +72,7 @@ WHERE rn_first = 1 OR rn_last = 1 OR rn_close = 1
 ORDER BY sort_group ASC, sort_value ASC, last_at DESC, provider ASC, event_key ASC, captured_at ASC, id ASC`;
 
 const ODDS_FEED_SQL = `WITH filtered AS (
-  SELECT id, event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+  SELECT id, event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at, source_quote_at,
     home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
   FROM odds_snapshots WHERE %WHERE%
 ),
@@ -101,7 +105,7 @@ ranked AS (
     COUNT(*) OVER (PARTITION BY b.provider_id, b.event_key) AS total_count
   FROM base b
 )
-SELECT event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+SELECT event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at, source_quote_at,
   home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing,
   CASE WHEN rn_first = 1 THEN 1 ELSE 0 END AS is_first,
   CASE WHEN rn_last = 1 THEN 1 ELSE 0 END AS is_last,
@@ -137,18 +141,20 @@ function sharpValues(r) {
   return [
     String(r.eventKey || ""), String(r.provider || "Pinnacle"), String(r.sport || "other"),
     String(r.league || ""), String(r.away || ""), String(r.home || ""),
-    r.startMs ?? null, Number(r.capturedAt) || 0, String(r.source || ""),
+    r.startMs ?? null, Number(r.capturedAt) || 0, r.sourceQuoteAt ?? null, String(r.source || ""),
     r.homeMl ?? null, r.awayMl ?? null, r.drawMl ?? null,
     r.spread ?? null, r.spreadOdds ?? null, r.total ?? null, r.overOdds ?? null, r.underOdds ?? null,
     r.isClosing ? 1 : 0
   ];
 }
+function sharpValuesLegacy(r) { const v = sharpValues(r); v.splice(8, 1); return v; }
+function oddsValuesLegacy(r) { const v = oddsValues(r); v.splice(9, 1); return v; }
 
 function oddsValues(r) {
   return [
     String(r.eventKey || ""), String(r.providerId || "espn"), String(r.providerName || "ESPN"),
     String(r.sport || "other"), String(r.league || ""), String(r.away || ""), String(r.home || ""),
-    r.startMs ?? null, Number(r.capturedAt) || 0,
+    r.startMs ?? null, Number(r.capturedAt) || 0, r.sourceQuoteAt ?? null,
     r.homeMl ?? null, r.awayMl ?? null, r.drawMl ?? null, r.spread ?? null, r.total ?? null,
     r.isPregame === false ? 0 : 1, r.isClosing ? 1 : 0
   ];
@@ -159,6 +165,7 @@ function mapSharpRow(r) {
   return {
     eventKey: r.event_key, provider: r.provider, sport: r.sport, league: r.league,
     away: r.away, home: r.home, startMs: r.start_ms ?? null, capturedAt: Number(r.captured_at) || 0,
+    sourceQuoteAt: r.source_quote_at === null || r.source_quote_at === undefined ? null : Number(r.source_quote_at) || null,
     source: r.source, homeMl: r.home_ml ?? null, awayMl: r.away_ml ?? null, drawMl: r.draw_ml ?? null,
     spread: r.spread ?? null, spreadOdds: r.spread_odds ?? null, total: r.total ?? null,
     overOdds: r.over_odds ?? null, underOdds: r.under_odds ?? null, isClosing: Boolean(r.is_closing)
@@ -171,6 +178,7 @@ function mapOddsRow(r) {
     eventKey: r.event_key, providerId: r.provider_id, providerName: r.provider_name,
     sport: r.sport, league: r.league, away: r.away, home: r.home,
     startMs: r.start_ms ?? null, capturedAt: Number(r.captured_at) || 0,
+    sourceQuoteAt: r.source_quote_at === null || r.source_quote_at === undefined ? null : Number(r.source_quote_at) || null,
     homeMl: r.home_ml ?? null, awayMl: r.away_ml ?? null, drawMl: r.draw_ml ?? null,
     spread: r.spread ?? null, total: r.total ?? null,
     isPregame: Boolean(r.is_pregame), isClosing: Boolean(r.is_closing)
@@ -208,6 +216,13 @@ function chunk(list, size) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
   return out;
+}
+
+function quoteSqlFor(sql, useSourceQuote) {
+  if (useSourceQuote) return sql;
+  return sql
+    .replaceAll("captured_at, source_quote_at, source", "captured_at, source")
+    .replaceAll("captured_at, source_quote_at,", "captured_at,");
 }
 
 function mapCompactSharp(r) {
@@ -265,6 +280,8 @@ export function createMemoryStore(seed = {}) {
   const sharp = Array.isArray(seed.sharp) ? seed.sharp.slice() : [];
   const odds = Array.isArray(seed.odds) ? seed.odds.slice() : [];
   const sharpProps = Array.isArray(seed.sharpProps) ? seed.sharpProps.map(r => ({ ...r })) : [];
+  const clvSignals = new Map();
+  for (const s of Array.isArray(seed.clvSignals) ? seed.clvSignals : []) clvSignals.set(clvKey(s), { ...s });
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
   const sharpKeys = new Set(sharp.map(r => `${r.provider}|${r.eventKey}|${r.capturedAt}`));
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
@@ -303,6 +320,9 @@ export function createMemoryStore(seed = {}) {
   function clampFeedLimit(value) {
     return Math.max(1, Math.min(500, Number(value) || 200));
   }
+  function clvKey(s) {
+    return `${String(s?.kind || "sharp")}|${String(s?.provider || "Pinnacle")}|${String(s?.eventKey || "")}|${String(s?.market || "moneyline")}|${String(s?.side || "")}`.toLowerCase();
+  }
 
   return {
     kind: "memory",
@@ -319,6 +339,7 @@ export function createMemoryStore(seed = {}) {
             const prior = sharp[i];
             if (String(prior.eventKey) === String(row.eventKey) && String(prior.provider) === String(row.provider)) {
               prior.capturedAt = row.capturedAt;
+              if (row.sourceQuoteAt !== null && row.sourceQuoteAt !== undefined) prior.sourceQuoteAt = row.sourceQuoteAt;
               break;
             }
           }
@@ -346,6 +367,7 @@ export function createMemoryStore(seed = {}) {
             const prior = odds[i];
             if (String(prior.eventKey) === String(row.eventKey) && String(prior.providerId) === String(row.providerId)) {
               prior.capturedAt = row.capturedAt;
+              if (row.sourceQuoteAt !== null && row.sourceQuoteAt !== undefined) prior.sourceQuoteAt = row.sourceQuoteAt;
               break;
             }
           }
@@ -425,6 +447,28 @@ export function createMemoryStore(seed = {}) {
     async getLatestRun() {
       return runs.length ? { ...runs[runs.length - 1] } : null;
     },
+    async saveClvSignal(sig) {
+      if (!sig || !sig.eventKey || !sig.side) return 0;
+      const key = clvKey(sig);
+      const prev = clvSignals.get(key);
+      if (!prev) { clvSignals.set(key, { ...sig }); return 1; }
+      if (sig.closedAt && !prev.closedAt) {
+        prev.closedAt = sig.closedAt;
+        prev.closeProb = sig.closeProb;
+        prev.clvPct = sig.clvPct;
+        prev.updatedAt = sig.updatedAt || prev.updatedAt;
+        return 1;
+      }
+      return 0;
+    },
+    async getClvSignals(filter = {}) {
+      return Array.from(clvSignals.values()).filter(s =>
+        (!filter.kind || s.kind === filter.kind) &&
+        (!filter.provider || String(s.provider || "").toLowerCase() === String(filter.provider).toLowerCase()) &&
+        (!filter.eventKey || String(s.eventKey) === String(filter.eventKey)) &&
+        (filter.openOnly !== true || !s.closedAt)
+      ).map(s => ({ ...s }));
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
@@ -445,6 +489,9 @@ export function createMemoryStore(seed = {}) {
       for (let i = sharpProps.length - 1; i >= 0; i--) {
         if (Number(sharpProps[i].capturedAt) < cutoff) { sharpProps.splice(i, 1); removed++; }
       }
+      for (const [key, s] of clvSignals) {
+        if (Number(s.takenAt) < cutoff) { clvSignals.delete(key); removed++; }
+      }
       sharpState.clear();
       for (const row of sharp) sharpState.set(quoteStateKey("sharp", row), quoteSignature("sharp", row));
       oddsState.clear();
@@ -459,7 +506,8 @@ export function createMemoryStore(seed = {}) {
 
 export function createD1Store(db) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 binding DB is required");
-  async function saveChanged(kind, insertSql, rows, valuesFn) {
+  let sourceQuoteColumn = null;
+  async function saveChanged(kind, insertSql, rows, valuesFn, useSourceQuote = true) {
     const unique = [];
     const seen = new Set();
     for (const raw of Array.isArray(rows) ? rows : []) {
@@ -515,11 +563,16 @@ export function createD1Store(db) {
     // Unchanged prices do not add snapshot rows, but their latest row must
     // carry the new observation time so fresh-quote gates keep a valid anchor.
     const touchSql = kind === "sharp"
-      ? "UPDATE sharp_snapshots SET captured_at = ? WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
-      : "UPDATE odds_snapshots SET captured_at = ? WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)";
+      ? (useSourceQuote
+        ? "UPDATE sharp_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
+        : "UPDATE sharp_snapshots SET captured_at = ? WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)")
+      : (useSourceQuote
+        ? "UPDATE odds_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
+        : "UPDATE odds_snapshots SET captured_at = ? WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)");
     for (const part of chunk(unchanged, 50)) {
       const touchStatements = part.map(row => db.prepare(touchSql).bind(
         Number(row.capturedAt) || 0,
+        ...(useSourceQuote ? [row.sourceQuoteAt ?? null] : []),
         String(row.provider || row.providerId || ""),
         String(row.eventKey || "")
       ));
@@ -544,10 +597,28 @@ export function createD1Store(db) {
   return {
     kind: "d1",
     async saveSharpSnapshots(rows) {
-      return saveChanged("sharp", SHARP_INSERT, rows, sharpValues);
+      if (sourceQuoteColumn === false) return saveChanged("sharp", SHARP_INSERT_LEGACY, rows, sharpValuesLegacy, false);
+      try {
+        const n = await saveChanged("sharp", SHARP_INSERT, rows, sharpValues, true);
+        if (sourceQuoteColumn === null) sourceQuoteColumn = true;
+        return n;
+      } catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        sourceQuoteColumn = false;
+        return saveChanged("sharp", SHARP_INSERT_LEGACY, rows, sharpValuesLegacy, false);
+      }
     },
     async saveOddsSnapshots(rows) {
-      return saveChanged("odds", ODDS_INSERT, rows, oddsValues);
+      if (sourceQuoteColumn === false) return saveChanged("odds", ODDS_INSERT_LEGACY, rows, oddsValuesLegacy, false);
+      try {
+        const n = await saveChanged("odds", ODDS_INSERT, rows, oddsValues, true);
+        if (sourceQuoteColumn === null) sourceQuoteColumn = true;
+        return n;
+      } catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        sourceQuoteColumn = false;
+        return saveChanged("odds", ODDS_INSERT_LEGACY, rows, oddsValuesLegacy, false);
+      }
     },
     async getSharpSnapshots(filter = {}) {
       const where = ["captured_at >= ?"];
@@ -556,10 +627,19 @@ export function createD1Store(db) {
       if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       args.push(limit);
-      const sql = `SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source,
+      const baseCols = "event_key, provider, sport, league, away, home, start_ms, captured_at, source,";
+      const sql = `SELECT ${sourceQuoteColumn === false ? baseCols : baseCols.replace("captured_at, source,", "captured_at, source_quote_at, source,")}
         home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
         FROM sharp_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`;
-      const res = await db.prepare(sql).bind(...args).all();
+      let res;
+      try { res = await db.prepare(sql).bind(...args).all(); }
+      catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        sourceQuoteColumn = false;
+        res = await db.prepare(`SELECT ${baseCols}
+          home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
+          FROM sharp_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`).bind(...args).all();
+      }
       const rows = Array.isArray(res?.results) ? res.results.map(mapSharpRow).filter(Boolean) : [];
       return rows.reverse();
     },
@@ -570,10 +650,18 @@ export function createD1Store(db) {
       if (filter.providerId) { where.push("provider_id = ?"); args.push(String(filter.providerId)); }
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       args.push(limit);
-      const sql = `SELECT event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,
+      const baseCols = "event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,";
+      const sql = `SELECT ${sourceQuoteColumn === false ? baseCols : `${baseCols} source_quote_at,`}
         home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
         FROM odds_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`;
-      const res = await db.prepare(sql).bind(...args).all();
+      let res;
+      try { res = await db.prepare(sql).bind(...args).all(); }
+      catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        res = await db.prepare(`SELECT ${baseCols}
+          home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
+          FROM odds_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`).bind(...args).all();
+      }
       const rows = Array.isArray(res?.results) ? res.results.map(mapOddsRow).filter(Boolean) : [];
       return rows.reverse();
     },
@@ -585,8 +673,14 @@ export function createD1Store(db) {
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
       const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
       args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
-      const sql = SHARP_FEED_SQL.replace("%WHERE%", where.join(" AND "));
-      const res = await db.prepare(sql).bind(...args).all();
+      const baseSql = quoteSqlFor(SHARP_FEED_SQL, sourceQuoteColumn !== false);
+      let res;
+      try { res = await db.prepare(baseSql.replace("%WHERE%", where.join(" AND "))).bind(...args).all(); }
+      catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        sourceQuoteColumn = false;
+        res = await db.prepare(quoteSqlFor(SHARP_FEED_SQL, false).replace("%WHERE%", where.join(" AND "))).bind(...args).all();
+      }
       return Array.isArray(res?.results) ? res.results.map(mapCompactSharp).filter(Boolean) : [];
     },
     async getOddsFeedRows(filter = {}) {
@@ -597,8 +691,14 @@ export function createD1Store(db) {
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
       const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
       args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
-      const sql = ODDS_FEED_SQL.replace("%WHERE%", where.join(" AND "));
-      const res = await db.prepare(sql).bind(...args).all();
+      const baseSql = quoteSqlFor(ODDS_FEED_SQL, sourceQuoteColumn !== false);
+      let res;
+      try { res = await db.prepare(baseSql.replace("%WHERE%", where.join(" AND "))).bind(...args).all(); }
+      catch (err) {
+        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
+        sourceQuoteColumn = false;
+        res = await db.prepare(quoteSqlFor(ODDS_FEED_SQL, false).replace("%WHERE%", where.join(" AND "))).bind(...args).all();
+      }
       return Array.isArray(res?.results) ? res.results.map(mapCompactOdds).filter(Boolean) : [];
     },
     async saveSharpProps(eventRows) {
@@ -663,6 +763,48 @@ export function createD1Store(db) {
       ).first();
       return mapRunRow(row);
     },
+    async getClvSignals(filter = {}) {
+      const where = ["1=1"];
+      const args = [];
+      if (filter.kind) { where.push("kind = ?"); args.push(String(filter.kind)); }
+      if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
+      if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
+      if (filter.openOnly === true) where.push("closed_at IS NULL");
+      const res = await db.prepare(`SELECT kind, provider, event_key, market, side, event_start_ms, opened_at, open_prob,
+        taken_at, taken_prob, closed_at, close_prob, clv_pct, source, updated_at FROM clv_signals WHERE ${where.join(" AND ")} ORDER BY id ASC LIMIT 10000`)
+        .bind(...args).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({
+        kind: r.kind, provider: r.provider, eventKey: r.event_key, market: r.market, side: r.side,
+        eventStartMs: r.event_start_ms ?? null, openedAt: r.opened_at ?? null, openProb: r.open_prob ?? null,
+        takenAt: Number(r.taken_at) || 0, takenProb: r.taken_prob ?? null,
+        closedAt: r.closed_at ?? null, closeProb: r.close_prob ?? null, clvPct: r.clv_pct ?? null,
+        source: r.source || "", updatedAt: Number(r.updated_at) || 0
+      }));
+    },
+    async saveClvSignal(sig) {
+      if (!sig || !sig.eventKey || !sig.side) return 0;
+      const kind = String(sig.kind || "sharp");
+      const provider = String(sig.provider || "Pinnacle");
+      const market = String(sig.market || "moneyline");
+      const side = String(sig.side);
+      const existing = await db.prepare("SELECT id, closed_at, opened_at, open_prob, event_start_ms FROM clv_signals WHERE kind = ? AND provider = ? AND event_key = ? AND market = ? AND side = ? LIMIT 1")
+        .bind(kind, provider, sig.eventKey, market, side).first();
+      if (existing) {
+        if (sig.closedAt && !existing.closed_at) {
+          await db.prepare("UPDATE clv_signals SET closed_at = ?, close_prob = ?, clv_pct = ?, updated_at = ? WHERE id = ?")
+            .bind(Number(sig.closedAt) || 0, sig.closeProb ?? null, sig.clvPct ?? null, Number(sig.updatedAt) || Date.now(), existing.id).run();
+          return 1;
+        }
+        return 0;
+      }
+      await db.prepare(`INSERT INTO clv_signals
+        (kind, provider, event_key, market, side, event_start_ms, opened_at, open_prob, taken_at, taken_prob, closed_at, close_prob, clv_pct, source, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(kind, provider, String(sig.eventKey), market, side, sig.eventStartMs ?? null, sig.openedAt ?? null, sig.openProb ?? null,
+          Number(sig.takenAt) || 0, sig.takenProb ?? null, sig.closedAt ?? null, sig.closeProb ?? null, sig.clvPct ?? null,
+          String(sig.source || ""), Number(sig.updatedAt) || Number(sig.takenAt) || Date.now()).run();
+      return 1;
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
@@ -671,13 +813,14 @@ export function createD1Store(db) {
         "DELETE FROM odds_snapshots WHERE captured_at < ?",
         "DELETE FROM quote_state WHERE updated_at < ?",
         "DELETE FROM collector_runs WHERE started_at < ?",
-        "DELETE FROM sharp_props WHERE captured_at < ?"
+        "DELETE FROM sharp_props WHERE captured_at < ?",
+        "DELETE FROM clv_signals WHERE taken_at < ?"
       ]) {
         try {
           const res = await db.prepare(sql).bind(cutoff).run();
           removed += Number(res?.meta?.changes ?? 0);
         } catch (err) {
-          if (/quote_state|sharp_props/.test(sql)) continue;
+          if (/quote_state|sharp_props|clv_signals/.test(sql)) continue;
           throw err;
         }
       }
@@ -691,7 +834,8 @@ export function createFailoverStore(primary, secondary) {
   if (!secondary) return primary;
   const methods = [
     "saveSharpSnapshots", "saveOddsSnapshots", "getSharpSnapshots", "getOddsSnapshots",
-    "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune"
+    "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune",
+    "saveClvSignal", "getClvSignals"
   ];
   const store = {
     kind: primary.kind === "d1" ? "d1-failover" : `${primary.kind}-failover`,

@@ -19,6 +19,7 @@ import {
   buildOddsFeedFromSharpRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
+import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,9 @@ const MIGRATIONS = [
   "0002_collector_run_warnings.sql",
   "0003_cleanup_pre_fix_minor_pinnacle_rows.sql",
   "0004_quote_state.sql",
-  "0005_sharp_props.sql"
+  "0005_sharp_props.sql",
+  "0006_source_quote_at.sql",
+  "0007_clv_positions.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -82,15 +85,36 @@ function healthPayload(env, store, nowMs) {
       },
       espn: { enabled: false }
     },
-    endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots"]
+    endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals"]
   }));
 }
 
-export async function handleFlyRequest(method, url, env, store, nowMs = Date.now()) {
+export async function handleFlyRequest(method, url, env, store, nowMs = Date.now(), body = null) {
   const path = String(url.pathname || "/").replace(/\/+$/, "") || "/";
   const verb = String(method || "GET").toUpperCase();
   if (verb === "OPTIONS") return { status: 204, body: null };
+  if (verb === "POST" && (path === "/v1/clv/signals" || path === "/v1/clv/signal")) {
+    const rawList = Array.isArray(body?.signals) ? body.signals : (body && typeof body === "object" ? [body] : []);
+    if (!rawList.length) return { status: 400, body: { error: "signals array is required" } };
+    if (rawList.length > 250) return { status: 400, body: { error: "at most 250 signals per request" } };
+    const results = [];
+    let recorded = 0;
+    for (const raw of rawList) {
+      try {
+        const res = await recordClvSignal(store, raw, nowMs);
+        if (res.recorded) recorded++;
+        results.push(res);
+      } catch (err) {
+        results.push({ recorded: false, reason: String(err?.message || err) });
+      }
+    }
+    return { status: 200, body: { ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) } };
+  }
   if (verb !== "GET") return { status: 405, body: { error: "Method not allowed" } };
+
+  if (path === "/v1/clv/summary") {
+    return { status: 200, body: await getClvSummary(store, nowMs) };
+  }
 
   if (path === "/" || path === "/v1/health") {
     return { status: 200, body: await healthPayload(env, store, nowMs) };
@@ -119,7 +143,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     }
     const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
     const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
-    const freshCount = events.filter(e => { const ts = Number(e.capturedAt ?? e.latest?.capturedAt); return Number.isFinite(ts) && nowMs - ts <= 120000; }).length;
+    const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
     return {
       status: 200,
       body: {
@@ -131,6 +155,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
         snapshotCount,
         transitionCount,
         freshCount,
+        clv: await getClvSummary(store, nowMs),
         events
       }
     };
@@ -208,6 +233,16 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     errors.push(`collector: ${err?.message || err}`);
   }
 
+  // Freeze closed CLV positions server-side at start_time from the last
+  // pre-kickoff snapshot, even when no browser tab is open.
+  let clvClosed = 0;
+  try {
+    const clvRes = await closeOpenClvSignals(store, nowMs);
+    clvClosed = Number(clvRes.closed) || 0;
+  } catch (err) {
+    warnings.push(`clv close: ${err?.message || err}`);
+  }
+
   const retentionDays = clampInt(env?.RETENTION_DAYS, 1, 90, DEFAULT_RETENTION_DAYS);
   const pruneEveryMin = clampInt(env?.PRUNE_INTERVAL_MINUTES, 1, 1440, 60);
   if (Math.floor(nowMs / 60000) % pruneEveryMin === 0) {
@@ -236,6 +271,7 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     ok: run.ok,
     sharpCount: saved,
     sharpPropCount: savedProps,
+    clvClosed,
     errors: errors.slice(0, 12),
     warnings: warnings.slice(0, 12)
   };
@@ -245,7 +281,21 @@ export function createSharpFlyServer({ env = process.env, store, nowMs = () => D
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-      const out = await handleFlyRequest(String(req.method || "GET").toUpperCase(), url, env, store, nowMs());
+      const method = String(req.method || "GET").toUpperCase();
+      let body = null;
+      if (method === "POST") {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > 512 * 1024) { res.writeHead(413, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Request body too large" })); return; }
+          chunks.push(buf);
+        }
+        const text = Buffer.concat(chunks).toString("utf8").trim();
+        if (text) { try { body = JSON.parse(text); } catch (_) { res.writeHead(400, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Invalid JSON body" })); return; } }
+      }
+      const out = await handleFlyRequest(method, url, env, store, nowMs(), body);
       const headers = { ...CORS_HEADERS, "cache-control": "no-store" };
       if (out.body === null) {
         res.writeHead(out.status, headers);

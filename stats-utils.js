@@ -310,7 +310,66 @@
     return arr[lo] + (arr[hi] - arr[lo]) * (x - lo);
   }
 
+  // Shared BetBetter scope + active date/status filter. The tab and the Data
+  // Providers counts both call this so predictions and game rows agree.
+  function betBetterPredictionsInScope(preds, state, games) {
+    const list = Array.isArray(preds) ? preds : [];
+    const st = state && typeof state === "object" ? state : {};
+    const gameList = Array.isArray(games) ? games : (Array.isArray(st.scores) ? st.scores : []);
+    const sportCat = st.sportCat || "all";
+    const leagueFilter = String(st.leagueFilter || "ALL").toUpperCase();
+    const now = finite(st.__nowMs) ?? Date.now();
+    const key = (v) => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "").trim();
+    const sameTeam = (a, b) => { const x = key(a), y = key(b); return Boolean(x && y) && (x === y || (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x)))); };
+    return list.filter((p) => {
+      if (!p || typeof p !== "object") return false;
+      if (sportCat !== "all" && p.sportCat !== sportCat) return false;
+      if (leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== leagueFilter) return false;
+      const away = p.away || p.away_team || p.visitor || "";
+      const home = p.home || p.home_team || "";
+      const linked = gameList.find(g => g && (g.sport === p.sportCat || g.sportCat === p.sportCat) &&
+        ((home && sameTeam(g.homeFull || g.home, home)) || (away && sameTeam(g.awayFull || g.away, away))));
+      if (linked) {
+        const stt = String(linked.statusState || linked.status || "").toLowerCase();
+        if (linked.completed === true || stt === "post" || /\b(final|completed)\b/.test(stt)) return false;
+      }
+      const tsRaw = finite(p.startTimestamp ?? p.startTime ?? p.commence_time);
+      const startMs = tsRaw !== null ? (tsRaw < 1e12 ? tsRaw * 1000 : tsRaw) : Date.parse(String(p.startTime || p.commence_time || p.date || p.game_time || ""));
+      if (!linked && Number.isFinite(startMs) && startMs > 0 && startMs < now - 6 * 3600 * 1000) return false;
+      return true;
+    });
+  }
+
+  // One shared sharp health verdict for the terminal log and Data Providers.
+  function computeSharpHealth(input) {
+    const opts = input && typeof input === "object" ? input : {};
+    const fly = opts.fly && typeof opts.fly === "object" ? opts.fly : null;
+    const worker = opts.worker && typeof opts.worker === "object" ? opts.worker : null;
+    const events = Array.isArray(opts.events) ? opts.events : [];
+    const now = finite(opts.nowMs) ?? Date.now();
+    const freshMs = finite(opts.freshMs) ?? 120000;
+    const fresh = Number.isFinite(Number(opts.freshCount))
+      ? Math.max(0, Number(opts.freshCount))
+      : events.filter((e) => { const ts = Number(e?.latest?.capturedAt ?? e?.sourceQuoteAt ?? e?.capturedAt); return Number.isFinite(ts) && ts > 0 && (now - ts) <= freshMs; }).length;
+    const transitions = events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
+    const reasons = [];
+    const feedStatus = String(opts.feedStatus || "").toLowerCase();
+    if (feedStatus === "error" || feedStatus === "warn") reasons.push(`feed ${feedStatus}`);
+    if (fly && fly.ok === false) reasons.push("Fly mirror unavailable");
+    if (fly && fly.lastRun && fly.lastRun.ok === false) reasons.push("Fly last run failed");
+    const mirror = worker && worker.sharpMirror && typeof worker.sharpMirror === "object" ? worker.sharpMirror : null;
+    if (mirror && mirror.ok === false) reasons.push("mirror unavailable");
+    if (mirror && mirror.lastRun && mirror.lastRun.ok === false) reasons.push("mirror last run failed");
+    if (worker && worker.ok === false) reasons.push("Worker unavailable");
+    if (worker && worker.lastRun && worker.lastRun.ok === false) reasons.push("D1 last run failed");
+    if (opts.checkEmpty !== false && events.length === 0) reasons.push("0 events");
+    if (fresh === 0) reasons.push("0 fresh quotes");
+    const status = feedStatus === "error" ? "error" : (reasons.length ? "warn" : "ok");
+    return { status, code: status.toUpperCase(), freshCount: fresh, eventCount: events.length, transitions, reasons };
+  }
+
   return Object.freeze({
+    betBetterPredictionsInScope, computeSharpHealth,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

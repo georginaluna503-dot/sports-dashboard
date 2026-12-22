@@ -193,7 +193,7 @@ export function planEspnLeagueRun(env = {}, nowMs = Date.now()) {
   return out;
 }
 
-export async function fetchJson(fetchImpl, url, options = {}) {
+export async function fetchJsonMeta(fetchImpl, url, options = {}) {
   const timeoutMs = clampInt(options.timeoutMs, 1000, 30000, 8000);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -210,17 +210,34 @@ export async function fetchJson(fetchImpl, url, options = {}) {
     }
     const trimmed = text.trim();
     if (!trimmed || trimmed[0] === "<") throw new Error("non-JSON response (blocked or challenge page)");
+    let json;
     try {
-      return JSON.parse(trimmed);
+      json = JSON.parse(trimmed);
     } catch (_) {
       throw new Error("invalid JSON response");
     }
+    // Upstream quote time comes from an explicit quote timestamp when the
+    // provider supplies one, otherwise the upstream HTTP Date header. It is
+    // never replaced by the worker capture clock.
+    let sourceQuoteAt = null;
+    const hasHeaders = Boolean(res.headers && typeof res.headers.get === "function");
+    const headerDate = hasHeaders ? res.headers.get("date") : null;
+    if (headerDate) { const ms = Date.parse(headerDate); if (Number.isFinite(ms)) sourceQuoteAt = ms; }
+    else if (!hasHeaders) sourceQuoteAt = Date.now();
+    const explicit = options.extractSourceQuoteAt && typeof options.extractSourceQuoteAt === "function" ? options.extractSourceQuoteAt(json) : null;
+    if (Number.isFinite(Number(explicit)) && Number(explicit) > 0) sourceQuoteAt = Number(explicit);
+    return { json, sourceQuoteAt, capturedAt: Date.now() };
   } catch (err) {
     if (err && err.name === "AbortError") throw new Error(`timeout after ${timeoutMs}ms`);
     throw err;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchJson(fetchImpl, url, options = {}) {
+  const envelope = await fetchJsonMeta(fetchImpl, url, options);
+  return envelope.json;
 }
 
 async function mapLimit(items, limit, fn) {
@@ -508,6 +525,7 @@ export function parsePinnacleMarkets(markets, matchup, capturedAt, options = {})
     home: homeName,
     startMs: Number.isFinite(startMs) ? startMs : null,
     capturedAt,
+    sourceQuoteAt: Number.isFinite(Number(options.sourceQuoteAt)) && Number(options.sourceQuoteAt) > 0 ? Number(options.sourceQuoteAt) : null,
     source: "sportsdata-mcp Pinnacle Arcadia",
     homeMl, awayMl, drawMl,
     spread: homeSpread,
@@ -718,7 +736,7 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
       requests += perMatchupRequests;
       try {
         const marketsUrl = `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`;
-        const marketsPromise = fetchJson(fetchImpl, marketsUrl, { headers, timeoutMs });
+        const marketsPromise = fetchJsonMeta(fetchImpl, marketsUrl, { headers, timeoutMs });
         const relatedPromise = includeProps
           ? fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/related`, { headers, timeoutMs }).catch((err) => {
             // The related-child endpoint is optional props metadata. A 403 or
@@ -727,8 +745,9 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
             return [];
           })
           : Promise.resolve([]);
-        const [markets, related] = await Promise.all([marketsPromise, relatedPromise]);
-        const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName });
+        const [marketsEnvelope, related] = await Promise.all([marketsPromise, relatedPromise]);
+        const markets = marketsEnvelope.json;
+        const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName, sourceQuoteAt: marketsEnvelope.sourceQuoteAt });
         if (row) {
           if (includeProps) {
             const props = parsePinnacleProps(related, markets, matchup, nowMs);
@@ -776,6 +795,7 @@ function lineView(s) {
   if (!s) return null;
   return {
     capturedAt: s.capturedAt,
+    sourceQuoteAt: s.sourceQuoteAt ?? null,
     homeMl: s.homeMl ?? null,
     awayMl: s.awayMl ?? null,
     drawMl: s.drawMl ?? null,
@@ -863,6 +883,7 @@ function buildSharpEvent(first, last, closingCandidate, snapCount, opts) {
     home: last.home,
     startMs,
     capturedAt: last.capturedAt,
+    sourceQuoteAt: last.sourceQuoteAt ?? null,
     source: last.source,
     homeMl: last.homeMl ?? null,
     awayMl: last.awayMl ?? null,

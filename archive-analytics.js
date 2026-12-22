@@ -101,12 +101,13 @@
       if (homeMl === null || awayMl === null) continue;
       const pH = implied(homeMl), pA = implied(awayMl), pD = drawMl !== null ? implied(drawMl) : null;
       const twoWaySum = pH + pA;
-      // A real sportsbook quote must carry a positive overround. Reject
-      // negative/zero-hold prices instead of feeding impossible de-vig fits.
+      const recSoccer = /soccer/i.test(String(rec.sport || rec.espnSport || ""));
+      // Soccer moneyline is 3-way: all three legs must come from the same book
+      // quote and sum to at least 0.99. Never mix a draw from another book.
       if (drawMl !== null && pD !== null) {
         const threeSum = pH + pA + pD;
-        if (threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
-      } else if (twoWaySum > 1.0001 && twoWaySum <= 1.35) {
+        if (threeSum >= 0.99 && threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
+      } else if (!recSoccer && twoWaySum > 1.0001 && twoWaySum <= 1.35) {
         out.push({ book: name, homeMl, awayMl, drawMl: null, overround: twoWaySum - 1, probs: [pH, pA] });
       }
     }
@@ -479,15 +480,42 @@
     let spread = finite(g.homeSpread ?? g.spread);
     let total = finite(g.overUnder ?? g.total);
     let pMarketHome = null, pHold = null;
+    const allBooks = Array.isArray(g.allOdds) ? g.allOdds : (Array.isArray(g.books) ? g.books : []);
+    if (sport === "soccer") {
+      // Fail closed for soccer 3-way: require all three legs, each from one
+      // book and one timestamp, with implied sum >= 0.99.
+      if (homeMl !== null && awayMl !== null && drawMl === null) {
+        add("INCOMPLETE_THREE_WAY", "error", "Soccer 3-way moneyline is missing the draw leg — quote rejected", "moneyline");
+      }
+      for (const bk of allBooks) {
+        if (!bk || typeof bk !== "object") continue;
+        const h = validOdds(bk.homeMl ?? bk.homeOdds), a = validOdds(bk.awayMl ?? bk.awayOdds), d = validOdds(bk.drawMl ?? bk.drawOdds);
+        if (h === null || a === null) continue;
+        const bkName = String(bk.book || bk.providerName || bk.name || "book");
+        if (d === null) { add("INCOMPLETE_THREE_WAY", "error", `${bkName} soccer 3-way quote is missing the draw leg — rejected`, "moneyline"); continue; }
+        const times = [bk.homeSourceQuoteAt, bk.awaySourceQuoteAt, bk.drawSourceQuoteAt].filter(v => v !== undefined && v !== null);
+        if (times.length >= 2 && new Set(times.map(Number)).size > 1) {
+          add("MIXED_QUOTE_TIMESTAMP", "error", `${bkName} soccer legs have different quote timestamps — rejected`, "moneyline"); continue;
+        }
+        const s = implied(h) + implied(a) + implied(d);
+        if (s < 0.99) add("NEGATIVE_HOLD", "error", `${bkName} soccer 3-way hold is negative (${((s - 1) * 100).toFixed(2)}%) — quote rejected`, "moneyline");
+      }
+    }
     if (homeMl !== null && awayMl !== null) {
       const pH = implied(homeMl), pA = implied(awayMl), pD = drawMl !== null ? implied(drawMl) : null;
+      const isSoccer3Way = sport === "soccer";
       const sum = pH + pA + (pD || 0);
       pHold = sum - 1;
-      if (sum < 0.985) add("NEGATIVE_HOLD", "error", `Two-way hold is negative (${(pHold * 100).toFixed(1)}%) — quotes are un-synchronized or arbitrage`, "moneyline");
-      else if (pHold > 0.15) add("HIGH_HOLD", "warn", `Moneyline hold is high (${(pHold * 100).toFixed(1)}%) — wide or stale market`, "moneyline");
-      const nv = (pD !== null && sport === "soccer") ? (_BM && _BM.noVigMultiWay ? _BM.noVigMultiWay([awayMl, drawMl, homeMl]) : null) : standardNoVig([homeMl, awayMl]);
-      // Two-way standardNoVig returns [home, away]; soccer 3-way was ordered [away, draw, home].
-      if (Array.isArray(nv) && nv.length >= 2) pMarketHome = (pD !== null && sport === "soccer") ? nv[nv.length - 1] : nv[0];
+      if (isSoccer3Way && pD === null) {
+        // Missing draw leg was already flagged above; do not grade this quote.
+      } else if (sum < 0.99) {
+        add("NEGATIVE_HOLD", "error", `${isSoccer3Way ? "Soccer 3-way" : "Two-way"} hold is negative (${(pHold * 100).toFixed(1)}%) — quotes are un-synchronized or arbitrage — rejected`, "moneyline");
+      } else if (pHold > 0.15) add("HIGH_HOLD", "warn", `Moneyline hold is high (${(pHold * 100).toFixed(1)}%) — wide or stale market`, "moneyline");
+      if (!(isSoccer3Way && (pD === null || sum < 0.99))) {
+        const nv = (pD !== null && sport === "soccer") ? (_BM && _BM.noVigMultiWay ? _BM.noVigMultiWay([awayMl, drawMl, homeMl]) : null) : standardNoVig([homeMl, awayMl]);
+        // Two-way standardNoVig returns [home, away]; soccer 3-way was ordered [away, draw, home].
+        if (Array.isArray(nv) && nv.length >= 2) pMarketHome = (pD !== null && sport === "soccer") ? nv[nv.length - 1] : nv[0];
+      }
     }
     if (total !== null) {
       if (total <= 0) { add("TOTAL_NONPOSITIVE", "error", `Total line ${total} is not positive`, "total"); }
@@ -512,7 +540,6 @@
       }
     }
     // Multi-book dispersion when per-book lines are attached.
-    const allBooks = Array.isArray(g.allOdds) ? g.allOdds : (Array.isArray(g.books) ? g.books : []);
     if (allBooks.length >= 2) {
       const spreads = [], totals = [], probs = [];
       for (const bk of allBooks) {

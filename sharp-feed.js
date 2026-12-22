@@ -26,6 +26,48 @@
     hou: "houston", ind: "indiana", mia: "miami", min: "minnesota", bkn: "brooklyn",
     atl: "atlanta", cha: "charlotte", orl: "orlando", tor: "toronto", wsh: "washington"
   };
+  // Canonical full-name aliases used by Pinnacle vs ESPN box scores.
+  const TEAM_KEY_ALIASES = {
+    athleticbilbao: "athleticclub", miamiohio: "miamioh", miamioh: "miamioh",
+    ullafayette: "louisiana", louisianalafayette: "louisiana",
+    internazionale: "inter", intermilano: "inter", intermilan: "inter",
+    psg: "parissaintgermain", parissaintgermain: "parissaintgermain",
+    mancity: "manchestercity", manutd: "manchesterunited", manchesterutd: "manchesterunited",
+    spurs: "tottenhamhotspur", tottenham: "tottenhamhotspur",
+    wolves: "wolverhamptonwanderers", wolverhampton: "wolverhamptonwanderers",
+    lasvegasaces: "aces", nyliberty: "liberty", connecticutsun: "sun", indianafever: "fever"
+  };
+  // Single canonical league map for Pinnacle raw strings and ESPN labels.
+  const LEAGUE_ALIASES = Object.freeze({
+    "russia - kontinental hockey league": "KHL", "khl": "KHL", "kontinental hockey league": "KHL",
+    "russia - vysshaya hokkeinaya liga": "VHL", "vhl": "VHL", "vysshaya hokkeinaya liga": "VHL",
+    "italy - super cup": "ITA SUPER CUP", "supercoppa italiana": "ITA SUPER CUP", "ita super cup": "ITA SUPER CUP",
+    "england - premier league": "EPL", "english premier league": "EPL", "premier league": "EPL", "epl": "EPL",
+    "spain - la liga": "LA LIGA", "la liga": "LA LIGA", "laliga": "LA LIGA",
+    "italy - serie a": "SERIE A", "serie a": "SERIE A",
+    "germany - bundesliga": "BUNDESLIGA", "bundesliga": "BUNDESLIGA",
+    "france - ligue 1": "LIGUE 1", "ligue 1": "LIGUE 1",
+    "usa - nba": "NBA", "nba": "NBA", "usa - nfl": "NFL", "nfl": "NFL",
+    "usa - nhl": "NHL", "nhl": "NHL", "usa - mlb": "MLB", "mlb": "MLB",
+    "ncaa": "NCAA", "ncaab": "NCAAB", "ncaaf": "NCAAF", "ncaaw": "NCAAW",
+    "uefa europa conference league": "UECL", "uecl": "UECL",
+    "uefa europa league": "UEL", "uel": "UEL", "uefa champions league": "UCL", "ucl": "UCL"
+  });
+  function canonicalLeagueKey(league, sport) {
+    const raw = normText(league);
+    if (!raw) return normalizeSport(sport) || "";
+    const mapped = LEAGUE_ALIASES[raw];
+    if (mapped) return mapped.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (raw === "ncaa") return normalizeSport(sport) === "football" ? "ncaaf" : "ncaab";
+    return raw;
+  }
+  function canonicalLeagueLabel(league, sport) {
+    const raw = normText(league);
+    if (!raw) return "";
+    if (LEAGUE_ALIASES[raw]) return LEAGUE_ALIASES[raw];
+    if (raw === "ncaa") return normalizeSport(sport) === "football" ? "NCAAF" : "NCAAB";
+    return String(league || "").trim().toUpperCase();
+  }
 
   function finiteNum(v) {
     if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
@@ -46,7 +88,8 @@
       if (TEAM_ALIASES[tok]) expanded.push(TEAM_ALIASES[tok]);
       else expanded.push(tok);
     }
-    return expanded.join("");
+    const joined = expanded.join("");
+    return TEAM_KEY_ALIASES[joined] || joined;
   }
   function teamTokens(name) {
     return normText(name).split(/\s+/).filter(Boolean).flatMap(tok => TEAM_ALIASES[tok] ? [TEAM_ALIASES[tok]] : [tok]);
@@ -96,7 +139,8 @@
       total,
       overOdds: oddsNum(raw.overOdds),
       underOdds: oddsNum(raw.underOdds),
-      capturedAt: finiteNum(raw.capturedAt)
+      capturedAt: finiteNum(raw.capturedAt),
+      sourceQuoteAt: finiteNum(raw.sourceQuoteAt ?? raw.source_quote_at)
     };
   }
 
@@ -133,12 +177,13 @@
     const startRaw = finiteNum(raw.startMs ?? raw.startTimestamp);
     const startMs = startRaw !== null ? (startRaw < 1e12 ? startRaw * 1000 : startRaw) : (Number.isFinite(Date.parse(String(raw.startTime || raw.start || ""))) ? Date.parse(String(raw.startTime || raw.start || "")) : null);
     const capturedAt = finiteNum(raw.capturedAt) ?? latest.capturedAt ?? opening?.capturedAt ?? closing?.capturedAt ?? null;
+    const sourceQuoteAt = finiteNum(raw.sourceQuoteAt ?? raw.source_quote_at ?? latest.sourceQuoteAt ?? opening?.sourceQuoteAt ?? closing?.sourceQuoteAt);
     return {
       eventKey: String(raw.eventKey || raw.id || `${raw.provider || "Pinnacle"}:${sport}:${away}@${home}`),
       provider: String(raw.provider || "Pinnacle"),
       source: String(raw.source || "sportsdata-worker"),
-      sport, league: String(raw.league || ""),
-      away, home, startMs, capturedAt,
+      sport, league: String(raw.league || ""), leagueLabel: canonicalLeagueLabel(raw.league, sport),
+      away, home, startMs, capturedAt, sourceQuoteAt,
       latest, opening, closing,
       props: normalizeSharpProps(raw.props),
       homeClvPct: finiteNum(raw.homeClvPct),
@@ -198,15 +243,19 @@
       const live = status === "in" || /\b(live|in progress|halftime|1st half|2nd half|ot)\b/.test(status);
       const concluded = Boolean(isConcluded(game));
       const start = gs;
-      const quoteTs = ev.latest.capturedAt ?? ev.capturedAt;
+      // Freshness uses the upstream source_quote_at only. A missing timestamp
+      // must never look fresh; capturedAt is only the worker observation time.
+      const quoteTs = ev.latest.sourceQuoteAt ?? ev.sourceQuoteAt ?? null;
+      const capturedAt = ev.latest.capturedAt ?? ev.capturedAt ?? null;
       const fresh = !concluded && !live && (start === null || start > nowMs) &&
-        quoteTs !== null && quoteTs <= nowMs && (nowMs - quoteTs) <= maxQuoteAgeMs;
+        quoteTs !== null && quoteTs > 0 && quoteTs <= nowMs && (nowMs - quoteTs) <= maxQuoteAgeMs;
 
       const benchmark = {
         provider: ev.provider,
         source: ev.source,
         eventKey: ev.eventKey,
-        capturedAt: quoteTs,
+        capturedAt: capturedAt,
+        sourceQuoteAt: quoteTs,
         startMs: ev.startMs,
         homeMl: ev.latest.homeMl,
         awayMl: ev.latest.awayMl,
@@ -338,6 +387,56 @@
     return rows;
   }
 
+  // Build timestamped model signals for the server-side CLV lifecycle. Only
+  // pregame events with an opening quote and a real evaluated side are sent.
+  function buildClvSignalPayload(feed, games, picks, options = {}) {
+    const rawEvents = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.events) ? feed.events : []);
+    const nowMs = finiteNum(options.nowMs) ?? Date.now();
+    const list = Array.isArray(games) ? games : [];
+    const sideById = new Map();
+    const keepSide = (id, rawSide) => {
+      const s = String(rawSide || "").trim().toLowerCase();
+      if (id !== undefined && id !== null && (s === "home" || s === "away" || s === "draw")) sideById.set(String(id), s);
+    };
+    if (Array.isArray(picks)) {
+      for (const m of picks) if (m && typeof m === "object") keepSide(m.id, chosenSideOfGame(m));
+    } else if (picks && typeof picks.get === "function") {
+      for (const [id, side] of picks) keepSide(id, side);
+    }
+    const out = [];
+    const seen = new Set();
+    for (const raw of rawEvents) {
+      const ev = normalizeSharpEvent(raw);
+      if (!ev || !ev.opening || !ev.startMs || ev.startMs <= nowMs) continue;
+      const game = list.find(g => g && matchSharpEventToGame(ev, g));
+      if (!game) continue;
+      const side = sideById.get(String(game.id)) || chosenSideOfGame(game);
+      if (!side) continue;
+      const key = `${ev.eventKey}|moneyline|${side}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: "sharp", eventKey: ev.eventKey, market: "moneyline", side, source: String(options.source || "app-model"), takenAt: nowMs });
+    }
+    return out;
+  }
+
+  // Fire-and-forget POST of model signals to the server CLV lifecycle.
+  function postClvSignals(url, payload, options = {}) {
+    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (!fetchImpl || !Array.isArray(payload) || !payload.length) return Promise.resolve(null);
+    const root = String(url || "").trim().replace(/\/v1\/sharp-feed\/?$/i, "").replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(root)) return Promise.resolve(null);
+    return Promise.resolve()
+      .then(() => fetchImpl(`${root}/v1/clv/signals`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ signals: payload }) }))
+      .then(r => (r && r.ok ? r.json() : null))
+      .then(res => {
+        const clv = res && res.clv ? res.clv : null;
+        if (clv && typeof options.onClv === "function") { try { options.onClv(clv); } catch (_) {} }
+        return clv;
+      })
+      .catch(() => null);
+  }
+
   function buildSharpFeedUrl(base) {
     const raw = String(base || "").trim();
     if (!raw) return "";
@@ -389,10 +488,8 @@
   function sharpLeagueLabel(ev) {
     const lg = String(ev?.league || "").trim();
     const sport = normalizeSport(ev?.sport || "");
-    if (/premier league/i.test(lg)) return "EPL";
-    if (/la liga/i.test(lg)) return "LA LIGA";
-    if (/^ncaa$/i.test(lg)) return sport === "football" ? "NCAAF" : (sport === "basketball" ? "NCAAB" : lg.toUpperCase());
-    return lg ? lg.toUpperCase() : (sport ? sport.toUpperCase() : "—");
+    const mapped = canonicalLeagueLabel(lg, sport);
+    return mapped || (sport ? sport.toUpperCase() : "—");
   }
 
   function normalizedEvents(feed) {
@@ -451,8 +548,9 @@
 
   return Object.freeze({
     DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, fetchSharpFeed, applySharpBenchmarkToGames,
-    buildSharpClvRows, chosenSideOfGame,
+    buildSharpClvRows, buildClvSignalPayload, postClvSignals, chosenSideOfGame,
     normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport,
+    canonicalLeagueKey, canonicalLeagueLabel,
     findSharpEventForGame, buildPinnaclePropRows, sharpLeagueLabel
   });
 });

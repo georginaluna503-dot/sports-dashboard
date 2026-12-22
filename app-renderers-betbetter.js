@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, hasNum, numOrNull, cmpNumDir, pctText, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge, setText } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, cmpNumDir, pctText, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, getAllEspnLeagues, getSportConfig, clamp, clampProb, probToAmerican, blendLogitProbability, calibrateProbability, getEmpiricalBinConfidence, getEloState, getTeamFeature, normalizeTeamKey, canonicalTeamKey, teamsMatchFuzzy, parseRecordWinPct, buildScoreLookupIndex, isGameConcluded, isPropGameConcluded, resolveGameTimestampForProp, infoBtnGame, infoBtnProp, applyChartTheme, formatPlayRecBadge, setText, betBetterPredictionsInScope } = core;
 
   let chartBbProbOutcome = null;
   const bbDisplayPlayer = (p) => {
@@ -45,7 +45,8 @@
       if (!marketsBySport.has(m.sport)) marketsBySport.set(m.sport, []);
       marketsBySport.get(m.sport).push(m);
     }
-    const livePreds = (state.betBetterPredictions || []).filter(p => matchScope(p.sportCat, p.league));
+    const scopedPreds = betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []);
+    const livePreds = scopedPreds.filter(p => matchScope(p.sportCat, p.league));
     for (const p of livePreds) {
       let away = p.away || p.away_team || p.visitor || "";
       let home = p.home || p.home_team || "";
@@ -311,6 +312,12 @@
     const typeF = state.filters.bbType || "ALL";
     const sigF = state.filters.bbSignal || "ALL";
     const q = (state.filters.bbSearch || "").toLowerCase();
+    const matchScope = (sp, lg) => {
+      if (state.sportCat !== "all" && sp !== state.sportCat) return false;
+      if (state.leagueFilter !== "ALL" && String(lg || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      return true;
+    };
+    const livePreds = betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []).filter(p => matchScope(p.sportCat, p.league));
 
     document.querySelectorAll(".bb-nav-pill").forEach(btn => {
       const active = btn.dataset.bbType === typeF;
@@ -383,15 +390,34 @@
     const srcBadge = document.getElementById("betBetterSourceBadge");
     if (srcBadge) srcBadge.textContent = hasLiveBb ? "BetBetter: Live Feed" : "BetBetter: Model-Derived Fallback";
 
-    const hitVals = gameRows.map(g => numOrNull(g.hitRate)).filter(v => v !== null);
-    const avgHit = hitVals.length ? (hitVals.reduce((s, v) => s + v, 0) / hitVals.length).toFixed(1) + "%" : "—";
-    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0, (numOrNull(g.hitRate) ?? 0) / 100), 0);
-    const syncedPredCount = (state.betBetterPredictions || []).filter(p => (state.sportCat === "all" || p.sportCat === state.sportCat) && (state.leagueFilter === "ALL" || String(p.league || "").toUpperCase() === state.leagueFilter.toUpperCase())).length;
+    // Hit rate uses only settled outcomes from completed games, never predicted
+    // probabilities. If no prediction is settled yet, show a dash.
+    const allScopedPreds = (state.betBetterPredictions || []).filter(p => matchScope(p.sportCat, p.league));
+    let settledHits = 0, settledTotal = 0;
+    for (const p of allScopedPreds) {
+      const away = p.away || p.away_team || p.visitor || "";
+      const home = p.home || p.home_team || "";
+      const linked = (state.scores || []).find(s => s && isGameConcluded(s) && s.sport === p.sportCat &&
+        ((home && teamsMatchFuzzy(s.homeFull || s.home, home)) || (away && teamsMatchFuzzy(s.awayFull || s.away, away))));
+      if (!linked) continue;
+      const hs = Number(linked.homeScore), as = Number(linked.awayScore);
+      if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
+      const pick = String(p.team || p.pick || "").trim();
+      if (!pick) continue;
+      const winner = hs === as ? "DRAW" : (hs > as ? (linked.homeFull || linked.home || "") : (linked.awayFull || linked.away || ""));
+      const hit = winner === "DRAW" ? /draw|tie/i.test(pick) : teamsMatchFuzzy(pick, winner);
+      settledTotal += 1;
+      if (hit) settledHits += 1;
+    }
+    const avgHit = settledTotal > 0 ? `${(100 * settledHits / settledTotal).toFixed(1)}%` : "—";
+    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0), 0);
+    const syncedPredCount = livePreds.length;
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;
     document.getElementById("bbKpiProps").textContent = String(propRows.length);
     document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => p.signal === "OVER").length} OVER / ${propRows.filter(p => p.signal === "UNDER").length} UNDER`;
     document.getElementById("bbKpiHitRate").textContent = avgHit;
+    { const hitEl = document.getElementById("bbKpiHitRate"); if (hitEl && hitEl.setAttribute) hitEl.setAttribute("title", settledTotal > 0 ? `Settled outcomes only: ${settledHits}/${settledTotal} predictions hit` : "No settled BetBetter predictions yet"); }
     document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";
     const bbMlTopEl = document.getElementById("bbTopProbableMoneylinesBody");
     const bbSpTopEl = document.getElementById("bbTopProbableSpreadsBody");

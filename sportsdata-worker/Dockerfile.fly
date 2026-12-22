@@ -2,7 +2,7 @@ FROM node:24-slim
 
 WORKDIR /app
 
-COPY fly_server.mjs fly_sqlite.mjs providers.mjs store.mjs version.mjs ./
+COPY fly_server.mjs fly_sqlite.mjs providers.mjs store.mjs clv.mjs version.mjs ./
 COPY migrations ./migrations
 
 ENV PORT=8080 \

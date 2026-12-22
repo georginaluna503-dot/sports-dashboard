@@ -17,6 +17,16 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
+  const _SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || ((typeof module === "object" && module.exports && typeof require === "function") ? require("./stats-utils.js") : null);
+  function betBetterPredictionsInScope(preds, state, games) {
+    if (_SU && typeof _SU.betBetterPredictionsInScope === "function") return _SU.betBetterPredictionsInScope(preds, state, games);
+    return Array.isArray(preds) ? preds : [];
+  }
+  function computeSharpHealth(input) {
+    if (_SU && typeof _SU.computeSharpHealth === "function") return _SU.computeSharpHealth(input);
+    return { status: "warn", code: "WARN", freshCount: 0, eventCount: 0, transitions: 0, reasons: ["health helper unavailable"] };
+  }
+
   function safeHref(raw) {
     try {
       const u = new URL(String(raw || ""), (typeof location !== "undefined" && location.href) ? location.href : "https://localhost/");
@@ -405,6 +415,8 @@
 
   return Object.freeze({
     configure,
+    betBetterPredictionsInScope,
+    computeSharpHealth,
     getState,
     getQE,
     getEHO,

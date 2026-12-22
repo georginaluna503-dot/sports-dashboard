@@ -104,8 +104,10 @@
     document.getElementById("toggleTerminalLabel").textContent = state.terminalVisible ? "Hide Terminal" : "Show Terminal";
     document.getElementById("dataSourceBadge").textContent = state.dataSource;
     renderProviderSyncBadge();
+    const configuredSports = new Set(ALL_ESPN_LEAGUES.map(l => l.sportCat)).size;
+    const activeSports = new Set((state.scores || []).map(g => g && (g.sportCat || g.sport)).filter(Boolean)).size;
     document.getElementById("statusMessage").textContent =
-      `Showing ${state.sportCat === "all" ? "all 11 sports" : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;
+      `Showing ${state.sportCat === "all" ? `${activeSports} active / ${configuredSports} configured sports` : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;
 
     let evaluatedMarkets = [];
     if (typeof evaluateAllMatchupsProgressive === "function") {
@@ -249,7 +251,7 @@
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
     });
 
-    const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${new Set(ALL_ESPN_LEAGUES.map(l => l.sportCat)).size} sports · ${ALL_ESPN_LEAGUES.length} leagues`;
+    const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
     document.getElementById("kpiGames").textContent = String(filteredMarkets.length);
     document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
     const topWinProb = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);

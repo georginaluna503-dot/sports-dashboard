@@ -170,20 +170,19 @@
         const stats = sharpFeed.applySharpBenchmarkToGames(targetGames, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
         // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.
         if (cacheStore && typeof cacheStore.setSharpFeed === "function") {
-          cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle") });
+          cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle"), clv: feed?.clv || null });
         }
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;
         const provider = stats?.provider || "Pinnacle";
         try { if (oddsArchive && typeof oddsArchive.recordSharpFeedSnapshots === "function") { const addedSharp = oddsArchive.recordSharpFeedSnapshots(feed, Date.now()); if (addedSharp > 0) await globalThis.AppUiIntel?.refreshAnalyticsFromArchive?.(false); } } catch (_) {}
-        // Score the sharp-feed CLV sample in the web worker when available.
-        // Raw scoreboard games do not carry mlRecSide, so take the chosen side
-        // from the evaluated matchups for these games.
         let clvSample = null;
         let picks = [];
         if (typeof evaluateAllMatchups === "function") {
           try { picks = evaluateAllMatchups(targetGames) || []; } catch (_) { picks = []; }
         }
+        const signalPayload = typeof sharpFeed.buildClvSignalPayload === "function" ? sharpFeed.buildClvSignalPayload(feed.events, targetGames, picks, { nowMs: Date.now(), source: "app-model" }) : [];
+        if (signalPayload.length && typeof sharpFeed.postClvSignals === "function") void sharpFeed.postClvSignals(url, signalPayload, { fetchImpl: typeof fetch === "function" ? fetch : null, onClv: (clv) => { const st = typeof getState === "function" ? getState() : null; if (st && st.sharpFeed) st.sharpFeed.clv = clv; } });
         const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, targetGames, picks) : [];
         if (quantWorker && typeof quantWorker.sharpClv === "function") {
           try {
@@ -193,7 +192,8 @@
             if (typeof logTerminal === "function") logTerminal("WARN", `Sharp CLV sample skipped (${err?.message || err}).`, "warn");
           }
         }
-        const clvProgress = clvSample ? `${Number(clvSample.n) || 0}/${Number(clvSample.targetGames) || 7500}` : "";
+        const serverClv = feed?.clv?.sharp && typeof feed.clv.sharp === "object" ? feed.clv.sharp : null;
+        const clvProgress = serverClv ? `${Number(serverClv.n) || 0}/${Number(serverClv.targetGames) || 7500}` : (clvSample ? `${Number(clvSample.n) || 0}/${Number(clvSample.targetGames) || 7500}` : "");
         const clvText = clvProgress ? ` · sharp CLV ${clvProgress}` : "";
         setStatus(matched > 0 ? "ok" : "warn", (matched > 0 ? `${matched} matched · ${applied} fresh · ${provider}` : "0 matched · browser fallback") + clvText);
         if (typeof logTerminal === "function") {

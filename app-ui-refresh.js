@@ -56,25 +56,24 @@
     const prewarmDixonColesModels = () => {
       if (hydrateTools && typeof hydrateTools.prewarmDixonColesModels === "function") return hydrateTools.prewarmDixonColesModels();
       const hydrate = (typeof globalThis !== "undefined" && globalThis.AppUiHydrate) || (typeof require === "function" ? require("./app-ui-hydrate.js") : null);
-      if (hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function") return hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores());
-      return null;
+      return hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function" ? hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores()) : null;
     };
     const fmtMs = (ms) => `${Math.max(0, Math.round(Number(ms) || 0))} ms`;
     const propsLabel = (source, requests) => (source === "worker" ? `Worker${requests ? `, ${requests} req` : ""}` : "local fallback");
     const publishPropsEval = (result) => {
       const source = result && result.source === "worker" ? "worker" : (result && result.source === "local" ? "local" : null);
       const requests = result && Number.isFinite(Number(result.requests)) ? Math.max(0, Math.round(Number(result.requests))) : 0;
+      const active = result && Number.isFinite(Number(result.active)) ? Number(result.active) : ((state.props || []).length + (state.betBetterProps || []).length);
+      const fetched = result && Number.isFinite(Number(result.fetched)) ? Number(result.fetched) : active;
+      const prev = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
+      state.propsPipeline = { ...prev, fetched, active, cap: 3000, cached: Number.isFinite(Number(prev.cached)) ? Number(prev.cached) : null };
+      const fmtN = (n) => Number(n || 0).toLocaleString("en-US"), stageText = `${fmtN(fetched)} fetched · ${fmtN(active)} active`;
       if (source && providersStore && typeof providersStore.setProviderSyncEntry === "function") {
-        providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req` } : { status: "warn", detail: "Local fallback" });
-        renderProviderSyncBadge();
+        providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req · ${stageText}` } : { status: "warn", detail: `Local fallback · ${stageText}` }); renderProviderSyncBadge();
       }
       return { source, requests };
     };
-    async function evaluatePropsForRefresh() {
-      if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();
-      evaluateAllProps();
-      return null;
-    }
+    async function evaluatePropsForRefresh() { if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync(); evaluateAllProps(); return null; }
     const mergeSharpProps = () => {
       const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed);
       const feed = state && state.sharpFeed;

@@ -12,7 +12,7 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function(core, calibration) {
   "use strict";
-  const { getState, getQE, escapeHtml, hasNum, numOrNull, mlProbView, spreadView, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal } = core;
+  const { getState, getQE, escapeHtml, hasNum, numOrNull, mlProbView, spreadView, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, noVigTwoWay, getEmpiricalWeights, isGameConcluded, runEspnWalkForwardBacktest, getChartThemeColors, applyChartTheme, getCurrentBacktestSignature, getPortfolioRiskSummary, formatPortfolioRiskSummary, logTerminal, betBetterPredictionsInScope, computeSharpHealth } = core;
   const _CAL = calibration;
   const auditVerifyCache = new WeakMap();
   let _nodeAuditApi = null;
@@ -50,6 +50,11 @@
     const espnDone = (state.scores || []).filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || ""))).length;
     const ppCount = (state.props || []).filter(p => /PrizePicks/i.test(String(p.source || p.sportsbook || ""))).length;
     const bbCount = (state.betBetterProps || []).length;
+    const activeBbPreds = betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []).length;
+    const pipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : null;
+    const pipelineText = pipe
+      ? `${Number(pipe.fetched) || 0} fetched · ${Number(pipe.active ?? state.props.length) || 0} active · ${Number(pipe.cached) || 0} cached (cap ${Number(pipe.cap) || 3000})`
+      : `${state.props.length} active · cache stages pending`;
     const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
     const liveUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : null;
     const usage = liveUsage || { used: 0, limit: 100000, remaining: 100000, day: "" };
@@ -72,18 +77,21 @@
     const sharpStatus = !sharpEnabled ? "idle" : (sharpUrl ? (ps.sharpFeed?.status || "idle") : "idle");
     const sharpDetail = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
     const sharpSample = state.sharpClvSample && typeof state.sharpClvSample === "object" ? state.sharpClvSample : null;
-    const sharpTarget = sharpSample && Number(sharpSample.targetGames) > 0 ? Number(sharpSample.targetGames) : 7500;
-    const sharpClvProgress = `${sharpSample ? Number(sharpSample.n) || 0 : 0}/${sharpTarget}`;
-    const sharpSub = sharpUrl
+    const serverSharpClv = state.sharpFeed?.clv?.sharp && typeof state.sharpFeed.clv.sharp === "object" ? state.sharpFeed.clv.sharp : null;
+    const serverPlayerClv = state.sharpFeed?.clv?.playerProps && typeof state.sharpFeed.clv.playerProps === "object" ? state.sharpFeed.clv.playerProps : null;
+    const sharpTarget = (serverSharpClv && Number(serverSharpClv.targetGames) > 0) ? Number(serverSharpClv.targetGames) : (sharpSample && Number(sharpSample.targetGames) > 0 ? Number(sharpSample.targetGames) : 7500);
+    const sharpClvProgress = `${serverSharpClv ? Number(serverSharpClv.n) || 0 : (sharpSample ? Number(sharpSample.n) || 0 : 0)}/${sharpTarget}`;
+    const playerClvText = serverPlayerClv ? ` · player props consensus CLV ${Number(serverPlayerClv.n) || 0}/${Number(serverPlayerClv.targetGames) || 7500}` : "";
+    const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
-      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`;
+      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText;
     const propsUrl = String(state.dataSettings?.propsWorkerUrl || state.dataSettings?.sharpFeedUrl || "").trim();
     const propsSync = ps.propsEval || {};
     const propsDetail = propsUrl ? (propsSync.detail || "Idle") : "Local fallback";
     const propsStatus = propsUrl ? (propsSync.status === "syncing" ? "idle" : (propsSync.status || "idle")) : "idle";
-    const propsSub = propsUrl
+    const propsSub = (propsUrl
       ? "Shared quant-engine · chunked requests · retries before local fallback"
-      : "No worker URL · props run in the browser (local fallback)";
+      : "No worker URL · props run in the browser (local fallback)") + ` · ${pipelineText}`;
     const dvUrl = String(state.dataSettings?.sportsdataverseUrl || "").trim();
     const dvEnabled = state.dataSettings?.enableSportsdataverse !== false;
     const dvLock = state.secretLocks?.sportsdataverseToken && state.secretLocks.sportsdataverseToken.locked ? state.secretLocks.sportsdataverseToken : null;
@@ -102,7 +110,7 @@
       { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
       { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
       { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: ps.espnStats?.detail || "Idle", sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
-      { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${(state.betBetterPredictions || []).length} pred` },
+      { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${activeBbPreds} active pred` },
       { title: "Cloudflare SBR Worker", status: workerStatus, detail: workerDetail, sub: workerSub },
       { title: "Cloudflare Sharp Feed", status: sharpStatus, detail: sharpDetail, sub: sharpSub },
       { title: "Sportsdataverse Python Worker", status: dvStatus, detail: dvDetail, sub: dvSub },
@@ -173,37 +181,44 @@
         else { sbrStatus = ps.sbrWorker?.status === "ok" ? "ok" : (ps.sbrWorker?.status || "idle"); sbrDetail = ps.sbrWorker?.detail || "Waiting for first sync"; }
       }
       const sharpBase = ps.sharpFeed?.status || (sharpEvents.length ? "ok" : "idle");
-      const sharpTransitions = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
-      const sharpFresh = sharpEvents.filter(e => { const ts = Number(e?.latest?.capturedAt ?? e?.capturedAt); return Number.isFinite(ts) && ts > 0 && (Date.now() - ts) <= 120000; }).length;
       const flySharpOk = Boolean(flyH && flyH.ok !== false && (!flyH.lastRun || flyH.lastRun.ok !== false));
-      const sharpPanelStatus = sharpEnabled && sharpBase === "ok" && flyH && !flySharpOk ? "warn" : sharpBase;
-      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props (missing: Pinnacle related feed exposes Game Props only)"} · ${ps.sharpFeed?.detail || "synced"}`;
+      const sharpHealth = computeSharpHealth({
+        fly: flyH, worker: workerH, events: sharpEvents,
+        feedStatus: sharpEnabled ? (sharpBase === "syncing" ? "" : (ps.sharpFeed?.status === "warn" || ps.sharpFeed?.status === "error" ? ps.sharpFeed.status : "ok")) : "ok",
+        checkEmpty: sharpEnabled, nowMs: Date.now()
+      });
+      state.syncHealth = { ...(sh || {}), sharp: sharpHealth };
+      const sharpTransitions = sharpHealth.transitions;
+      const sharpFresh = sharpHealth.freshCount;
+      const sharpPanelStatus = !sharpEnabled ? "idle" : (sharpBase === "syncing" ? "idle" : sharpHealth.status);
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props (missing: Pinnacle related feed exposes Game Props only)"} · ${ps.sharpFeed?.detail || "synced"} · sharp CLV ${sharpClvProgress}${playerClvText}`;
       const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
       const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
       const sourceRows = [
         { kind: "Source", name: "ESPN Site API v2", status: ps.espnSite?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnSite?.detail || "Idle"} · ${state.scores.length} games` },
         { kind: "Source", name: "ESPN Core API v2", status: ps.espnCore?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnCore?.detail || "Idle"} · ${state.providers.length} sportsbooks · ${state.futures.length} futures` },
         { kind: "Source", name: "ESPN Common API v3", status: ps.espnStats?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnStats?.detail || "Idle"} · ${ratingStore.playerStats.size} player profiles` },
-        { kind: "Source", name: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.betbetter?.detail || "Idle"} · ${bbCount} props · ${(state.betBetterPredictions || []).length} predictions` },
+        { kind: "Source", name: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.betbetter?.detail || "Idle"} · ${bbCount} props · ${activeBbPreds} active predictions` },
         { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: sbrLast, detail: sbrDetail },
-        { kind: "Source", name: "Pinnacle Sharp Feed (Fly mirror)", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail },
+        { kind: "Source", name: "Pinnacle Sharp Feed (Fly mirror)", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail, sharedHealth: sharpHealth },
         { kind: "Source", name: "Cloudflare Sharp Worker", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? (Date.parse(workerH.generatedAt || "") || workerH.lastRun?.finishedAt) : 0), detail: workerH ? `${workerH.service || "sportsdata-sharp-feed"} v${workerH.version || "?"} · source ${workerH.sharpFeedSource || "—"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}` : "Health not checked · click Check Sync Health" },
         { kind: "Source", name: "Sportsdataverse Python Worker", status: dvLock ? "warn" : (!dvEnabled ? "idle" : (ps.sportsdataverse?.status || "idle")), last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `${dvLock ? `${dvLockText} · ` : ""}storage ${dvH.storage || "—"} · last run ${dvH.lastRun?.ok ? "ok" : "warn"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : `${dvDetail}${dvUrl ? " · health not checked" : ""}` },
-        { kind: "Source", name: "Cloudflare Props Worker", status: propsStatus, last: atText(state.lastUpdated), detail: propsDetail },
+        { kind: "Source", name: "Cloudflare Props Worker", status: propsStatus, last: atText(state.lastUpdated), detail: `${propsDetail} · ${pipelineText}` },
         { kind: "Source", name: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", last: "—", detail: `${ppCount} props imported` }
       ];
       const databaseRows = [
-        { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${Number(state.lastIdbBytes) || 0} bytes · ${state.scores.length} games · ${state.props.length} props` },
+        { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${Number(state.lastIdbBytes) || 0} bytes · ${state.scores.length} games · props ${pipelineText}` },
         { kind: "Database", name: "Browser localStorage", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${(state.betLedger || []).length} ledger picks · settings and token envelopes` },
-        { kind: "Database", name: "Fly SQLite (sharp mirror)", status: flyH ? (flySharpOk ? "ok" : "warn") : "idle", last: atText(flyH ? (flyH.lastRun?.finishedAt || Date.parse(flyH.generatedAt || "")) : 0), detail: flyH ? `storage ${flyH.storage || "sqlite"} · last run ${flyH.lastRun?.ok ? "ok" : "warn"} · ${Number(flyH.lastRun?.sharpCount) || 0} new quotes${flyH.lastRun?.warnings?.length ? ` · ${flyH.lastRun.warnings.length} warnings` : ""}${flyH.viaWorker ? " · via Worker" : ""}` : "Health not checked" },
-        { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? Date.parse(workerH.generatedAt || "") : 0), detail: workerH ? `storage ${workerH.storage || "—"} · durable ${workerH.durable ? "yes" : "no"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}` : "Health not checked" },
+        { kind: "Database", name: "Fly SQLite (sharp mirror)", status: flyH ? (flySharpOk && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(flyH ? (flyH.lastRun?.finishedAt || Date.parse(flyH.generatedAt || "")) : 0), detail: flyH ? `storage ${flyH.storage || "sqlite"} · last run ${flyH.lastRun?.ok ? "ok" : "warn"} · ${Number(flyH.lastRun?.sharpCount) || 0} new quotes${flyH.lastRun?.warnings?.length ? ` · ${flyH.lastRun.warnings.length} warnings` : ""}${flyH.viaWorker ? " · via Worker" : ""} · sharp ${sharpHealth.code}` : "Health not checked" },
+        { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? (workerH.ok && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(workerH ? Date.parse(workerH.generatedAt || "") : 0), detail: workerH ? `storage ${workerH.storage || "—"} · durable ${workerH.durable ? "yes" : "no"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"} · sharp ${sharpHealth.code}` : "Health not checked" },
         { kind: "Database", name: "Sportsdataverse D1/SQLite", status: dvH ? (dvH.ok && (!dvH.lastRun || dvH.lastRun.ok) ? "ok" : "warn") : "idle", last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : "Health not checked" },
         { kind: "Database", name: "Local CLV & odds archive", status: snapshotCount + archiveCount > 0 ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${snapshotCount} pregame snapshots · ${archiveCount} archived odds records` }
       ];
       const allRows = [...sourceRows, ...databaseRows];
       const count = (kind, st) => allRows.filter(r => r.kind === kind && r.status === st).length;
+      const attentionText = (n) => `${n} ${n === 1 ? "needs" : "need"} attention`;
       if (syncSummary) {
-        syncSummary.innerHTML = `<span class="text-emerald-300">Sources: ${count("Source", "ok")} synced${count("Source", "warn") ? `, ${count("Source", "warn")} need attention` : ""}${count("Source", "idle") ? `, ${count("Source", "idle")} idle` : ""}</span> · <span class="text-emerald-300">Databases: ${count("Database", "ok")} synced${count("Database", "warn") ? `, ${count("Database", "warn")} need attention` : ""}${count("Database", "idle") ? `, ${count("Database", "idle")} idle` : ""}</span> · <span class="${pinnacleProps > 0 ? "text-emerald-300" : "text-amber-300"}">Pinnacle player props: ${pinnacleProps}${pinnacleProps === 0 ? " (missing)" : ""}</span> · health checked ${sh.checkedAt ? atText(sh.checkedAt) : "not yet"}`;
+        syncSummary.innerHTML = `<span class="text-emerald-300">Sources: ${count("Source", "ok")} synced${count("Source", "warn") ? `, ${attentionText(count("Source", "warn"))}` : ""}${count("Source", "idle") ? `, ${count("Source", "idle")} idle` : ""}</span> · <span class="text-emerald-300">Databases: ${count("Database", "ok")} synced${count("Database", "warn") ? `, ${attentionText(count("Database", "warn"))}` : ""}${count("Database", "idle") ? `, ${count("Database", "idle")} idle` : ""}</span> · <span class="${pinnacleProps > 0 ? "text-emerald-300" : "text-amber-300"}">Pinnacle player props: ${pinnacleProps}${pinnacleProps === 0 ? " (missing)" : ""}</span>${sharpEnabled ? ` · Sharp health: <span class="${sharpHealth.status === "ok" ? "text-emerald-300" : "text-amber-300"}">${sharpHealth.code}</span>` : ""} · health checked ${sh.checkedAt ? atText(sh.checkedAt) : "not yet"}`;
       }
       if (syncBody) {
         const renderRows = (title, list) => `<div class="mb-3"><div class="mb-1 text-[10px] font-bold uppercase tracking-wider text-sky-400">${title}</div><table class="w-full text-left text-[11px] tabular-nums"><thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1.5">Resource</th><th class="px-2 py-1.5">Status</th><th class="px-2 py-1.5">Last sync</th><th class="px-2 py-1.5">Detail</th></tr></thead><tbody>${list.map(r => `<tr class="border-b border-slate-800/50"><td class="px-2 py-2 font-semibold text-white">${escapeHtml(r.name)}</td><td class="px-2 py-2"><span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${r.status === "ok" ? "bg-emerald-500/15 text-emerald-300" : r.status === "warn" ? "bg-amber-500/15 text-amber-300" : "bg-slate-800 text-slate-300"}">${escapeHtml(stateText(r.status))}</span></td><td class="px-2 py-2 text-slate-400">${escapeHtml(r.last)}</td><td class="px-2 py-2 text-slate-300">${escapeHtml(r.detail)}</td></tr>`).join("")}</tbody></table></div>`;

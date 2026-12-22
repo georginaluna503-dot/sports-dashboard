@@ -43,15 +43,52 @@
     "modelLogitDiff", "restEdgeNorm", "b2bDiff", "travelNorm", "lineupDiff", "scratchDiff"
   ]);
 
-  function normalizeRows(input) {
+  // Accept 0-1 probabilities plus 0-100 percentage values and numeric strings.
+  function normProb(v) {
+    let n = finite(v);
+    if (n === null && typeof v === "string") {
+      const t = v.trim().replace(/%$/, "");
+      n = t !== "" && Number.isFinite(Number(t)) ? Number(t) : null;
+      if (n !== null && /%$/.test(v.trim()) && n > 1) n = n / 100;
+    }
+    if (n === null) return null;
+    if (n > 1 && n <= 100) n = n / 100;
+    return nf(n);
+  }
+  function normOutcome(r) {
+    const raw = r.homeWon ?? r.actualHomeWin ?? r.y ?? r.outcome ?? r.actual ?? r.won ?? r.homeWin ?? r.result;
+    if (raw === true || raw === 1 || raw === "1" || raw === "home" || raw === "won" || raw === "win" || raw === "home_win") return 1;
+    if (raw === false || raw === 0 || raw === "0" || raw === "away" || raw === "lost" || raw === "loss" || raw === "away_win") return 0;
+    const n = finite(raw);
+    return n === 0 || n === 1 ? n : null;
+  }
+  function normalizeRowsDetailed(input) {
     const rows = Array.isArray(input) ? input : (input && Array.isArray(input.rows) ? input.rows : []);
     const out = [];
+    const rejectedSamples = [];
+    const rejectCounts = {};
+    const reject = (idx, r, reason) => {
+      rejectCounts[reason] = (rejectCounts[reason] || 0) + 1;
+      if (rejectedSamples.length < 3) {
+        rejectedSamples.push({
+          index: idx,
+          id: r && typeof r === "object" ? String(r.id ?? r.eventId ?? r.gameId ?? idx) : null,
+          reason,
+          fields: r && typeof r === "object" ? Object.keys(r).slice(0, 12) : []
+        });
+      }
+    };
     rows.forEach((r, idx) => {
-      if (!r || typeof r !== "object") return;
-      const y = finite(r.homeWon ?? r.actualHomeWin ?? r.y);
-      const pMarket = nf(r.marketHomeProb ?? r.marketProb ?? r.market);
-      const pModel = nf(r.modelHomeProb ?? r.modelProb ?? r.model);
-      if ((y !== 0 && y !== 1) || (pMarket === null && pModel === null)) return;
+      if (!r || typeof r !== "object") { reject(idx, r, "row is not an object"); return; }
+      const y = normOutcome(r);
+      const pMarket = normProb(r.marketHomeProb ?? r.marketProb ?? r.market ?? r.devigMarketProb ?? r.marketNoVigHomeProb ?? r.market_prob);
+      const pModel = normProb(r.modelHomeProb ?? r.modelProb ?? r.model ?? r.model_prob ?? r.modelProbability);
+      if (y === null) {
+        const rawY = r.homeWon ?? r.actualHomeWin ?? r.y ?? r.outcome ?? r.actual ?? r.won ?? r.homeWin ?? r.result;
+        reject(idx, r, `outcome not 0/1 (got ${rawY === undefined ? "missing" : JSON.stringify(rawY)})`);
+        return;
+      }
+      if (pMarket === null && pModel === null) { reject(idx, r, "missing marketProb and modelProb"); return; }
       out.push({
         index: idx,
         startTimestamp: finite(r.startTimestamp ?? r.dateMs ?? r.ts) ?? 0,
@@ -73,7 +110,10 @@
       });
     });
     out.sort((a, b) => (a.startTimestamp - b.startTimestamp) || (a.index - b.index));
-    return out;
+    return { rows: out, rejectedSamples, rejectCounts, totalInputRows: rows.length };
+  }
+  function normalizeRows(input) {
+    return normalizeRowsDetailed(input).rows;
   }
 
   function splitChronological(rows, trainFraction = 0.7) {
@@ -492,11 +532,26 @@
 
   function runShadowChallenge(input, options = {}) {
     const opts = options && typeof options === "object" ? options : {};
-    const normalizedRows = normalizeRows(input);
+    const detailed = normalizeRowsDetailed(input);
+    const normalizedRows = detailed.rows;
+    const includeSegments = opts.includeSegments !== false;
     // A shadow challenge needs paired model and market probabilities on every row.
     const rows = normalizedRows.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
-    const includeSegments = opts.includeSegments !== false;
-    const out = runShadowNormalized(rows, { ...opts, __skippedUnpairedRows: normalizedRows.length - rows.length }, includeSegments);
+    const unpaired = normalizedRows.filter(r => r.marketHomeProb === null || r.modelHomeProb === null);
+    const out = runShadowNormalized(rows, { ...opts, __skippedUnpairedRows: unpaired.length }, includeSegments);
+    const samples = detailed.rejectedSamples.slice();
+    for (const r of unpaired) {
+      if (samples.length >= 3) break;
+      samples.push({
+        index: r.index, id: null,
+        reason: r.marketHomeProb === null ? "unpaired: marketProb missing/outside 0-1" : "unpaired: modelProb missing/outside 0-1",
+        fields: ["sport", "league", "market", "startTimestamp", "homeWon", "marketHomeProb", "modelHomeProb"]
+      });
+    }
+    out.rejectionSamples = samples.slice(0, 3);
+    out.rejectCounts = { ...detailed.rejectCounts, ...(unpaired.length ? { unpaired: unpaired.length } : {}) };
+    out.totalInputRows = detailed.totalInputRows;
+    out.skippedRejectedRows = Math.max(0, detailed.totalInputRows - normalizedRows.length);
     return out;
   }
 
@@ -631,6 +686,7 @@
     RESIDUAL_CANDIDATE,
     DEFAULT_MODEL_WEIGHT: 0.25,
     normalizeRows,
+    normalizeRowsDetailed,
     splitChronological,
     fitPlatt,
     evaluateCandidate,

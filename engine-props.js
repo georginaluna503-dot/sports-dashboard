@@ -1404,6 +1404,8 @@
         : mergeCopulaSummaries([...workerRes.props, ...workerRes.betBetterProps]);
       return {
         props: workerRes.props.length, betBetterProps: workerRes.betBetterProps.length, source: "worker",
+        fetched: propsRaw.length + bbRaw.length,
+        active: workerRes.props.length + workerRes.betBetterProps.length,
         requests: Number(workerRes.workerRequests) || 0, ms: Number(workerRes.workerMs) || 0
       };
     }
@@ -1431,7 +1433,11 @@
     state.props = props;
     state.betBetterProps = betBetterProps;
     state.sgpCopulaByGame = mergeCopulaSummaries([...props, ...betBetterProps]);
-    return { props: props.length, betBetterProps: betBetterProps.length, source: "local" };
+    return {
+      props: props.length, betBetterProps: betBetterProps.length, source: "local",
+      fetched: propsRaw.length + bbRaw.length,
+      active: props.length + betBetterProps.length
+    };
   }
     return Object.freeze({
       computeInjuryUsageShock,
