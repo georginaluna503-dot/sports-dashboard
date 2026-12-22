@@ -104,7 +104,7 @@
     document.getElementById("toggleTerminalLabel").textContent = state.terminalVisible ? "Hide Terminal" : "Show Terminal";
     document.getElementById("dataSourceBadge").textContent = state.dataSource;
     renderProviderSyncBadge();
-    const configuredSports = new Set(ALL_ESPN_LEAGUES.map(l => l.sportCat)).size;
+    const configuredSports = Object.keys(SPORT_CONFIG).length;
     const activeSports = new Set((state.scores || []).map(g => g && (g.sportCat || g.sport)).filter(Boolean)).size;
     document.getElementById("statusMessage").textContent =
       `Showing ${state.sportCat === "all" ? `${activeSports} active / ${configuredSports} configured sports` : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;

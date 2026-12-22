@@ -106,7 +106,7 @@
       // quote and sum to at least 0.99. Never mix a draw from another book.
       if (drawMl !== null && pD !== null) {
         const threeSum = pH + pA + pD;
-        if (threeSum >= 0.99 && threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
+        if (threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
       } else if (!recSoccer && twoWaySum > 1.0001 && twoWaySum <= 1.35) {
         out.push({ book: name, homeMl, awayMl, drawMl: null, overround: twoWaySum - 1, probs: [pH, pA] });
       }
@@ -483,7 +483,7 @@
     const allBooks = Array.isArray(g.allOdds) ? g.allOdds : (Array.isArray(g.books) ? g.books : []);
     if (sport === "soccer") {
       // Fail closed for soccer 3-way: require all three legs, each from one
-      // book and one timestamp, with implied sum >= 0.99.
+      // book and one timestamp, with a positive hold (implied sum > 1.0001).
       if (homeMl !== null && awayMl !== null && drawMl === null) {
         add("INCOMPLETE_THREE_WAY", "error", "Soccer 3-way moneyline is missing the draw leg — quote rejected", "moneyline");
       }
@@ -498,7 +498,7 @@
           add("MIXED_QUOTE_TIMESTAMP", "error", `${bkName} soccer legs have different quote timestamps — rejected`, "moneyline"); continue;
         }
         const s = implied(h) + implied(a) + implied(d);
-        if (s < 0.99) add("NEGATIVE_HOLD", "error", `${bkName} soccer 3-way hold is negative (${((s - 1) * 100).toFixed(2)}%) — quote rejected`, "moneyline");
+        if (s < 1.0001) add("NEGATIVE_HOLD", "error", `${bkName} soccer 3-way hold is negative (${((s - 1) * 100).toFixed(2)}%) — quote rejected`, "moneyline");
       }
     }
     if (homeMl !== null && awayMl !== null) {
@@ -508,10 +508,10 @@
       pHold = sum - 1;
       if (isSoccer3Way && pD === null) {
         // Missing draw leg was already flagged above; do not grade this quote.
-      } else if (sum < 0.99) {
+      } else if (sum < (isSoccer3Way ? 1.0001 : 0.99)) {
         add("NEGATIVE_HOLD", "error", `${isSoccer3Way ? "Soccer 3-way" : "Two-way"} hold is negative (${(pHold * 100).toFixed(1)}%) — quotes are un-synchronized or arbitrage — rejected`, "moneyline");
       } else if (pHold > 0.15) add("HIGH_HOLD", "warn", `Moneyline hold is high (${(pHold * 100).toFixed(1)}%) — wide or stale market`, "moneyline");
-      if (!(isSoccer3Way && (pD === null || sum < 0.99))) {
+      if (!(isSoccer3Way && (pD === null || sum < 1.0001))) {
         const nv = (pD !== null && sport === "soccer") ? (_BM && _BM.noVigMultiWay ? _BM.noVigMultiWay([awayMl, drawMl, homeMl]) : null) : standardNoVig([homeMl, awayMl]);
         // Two-way standardNoVig returns [home, away]; soccer 3-way was ordered [away, draw, home].
         if (Array.isArray(nv) && nv.length >= 2) pMarketHome = (pD !== null && sport === "soccer") ? nv[nv.length - 1] : nv[0];
