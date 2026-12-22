@@ -84,6 +84,7 @@
     }
 
     let activePrompt = null;
+    let sbrSyncBusy = false;
     function promptForSbrPassphrase() {
       if (activePrompt) return activePrompt;
       activePrompt = new Promise((resolve) => {
@@ -146,6 +147,7 @@
     async function syncSbrNow() {
       const fb = document.getElementById("sbrSyncFeedback");
       const setFeedback = (msg) => { if (fb) fb.textContent = String(msg || ""); };
+      if (sbrSyncBusy) { setFeedback("SBR sync is already running."); return null; }
       setFeedback("SBR passphrase prompt open. Enter the passphrase, choose Skip SBR Sync, or wait 15 seconds.");
       const promptResult = await promptForSbrPassphrase();
       const skipped = String(promptResult && promptResult.skipped || "");
@@ -168,6 +170,8 @@
         setFeedback("SBR module unavailable.");
         return null;
       }
+      sbrSyncBusy = true;
+      try {
       state.providerSync = state.providerSync || {};
       state.providerSync.sbrWorker = { status: "syncing", detail: "Syncing SBR odds..." };
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
@@ -192,8 +196,9 @@
       const updated = Number(stats && stats.updated) || 0;
       const requests = Number(stats && stats.requests) || 0;
       const skippedResult = stats && stats.skipped ? String(stats.skipped) : "";
-      const status = ok && (matched > 0 || updated > 0) ? "ok" : "warn";
+      let status = ok && (matched > 0 || updated > 0) ? "ok" : "warn";
       const validated = ok && (matched > 0 || updated > 0 || requests > 0);
+      let persisted = true;
       if (validated) {
         state.dataSettings = state.dataSettings || {};
         state.dataSettings.enableSbr = true;
@@ -203,7 +208,7 @@
         const tokenEl = document.getElementById("dsSbrToken");
         if (tokenEl) { tokenEl.value = pass; tokenEl.type = "password"; }
         if (typeof queueSecretPersistence === "function") {
-          try { await queueSecretPersistence({ unlockTyped: true }); } catch (_) {}
+          try { persisted = (await queueSecretPersistence({ unlockTyped: true })) !== false; } catch (_) { persisted = false; }
         }
       }
       const errorText = stats && stats.error ? `: ${stats.error}` : "";
@@ -212,7 +217,9 @@
         : skippedResult
           ? `No sync (${skippedResult})`
           : `${matched} matched · ${updated} updated · ${requests} calls`;
-      state.providerSync.sbrWorker = { status, detail };
+      const detailWithPersist = persisted ? detail : `${detail} · passphrase not saved`;
+      if (!persisted) status = "warn";
+      state.providerSync.sbrWorker = { status, detail: detailWithPersist };
       state.syncHealth = {
         ...(state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {}),
         sbrSyncedAt: Date.now(),
@@ -220,11 +227,16 @@
       };
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       logTerminal(status === "ok" ? "RES" : "WARN",
-        `SBR sync ${ok ? "finished" : "failed"}: ${detail}.`, status === "ok" ? undefined : "warn");
-      setFeedback(status === "ok" ? `SBR sync complete: ${detail}.` : `SBR sync failed: ${detail}.${validated ? "" : " The passphrase was not saved."}`);
+        `SBR sync ${ok ? "finished" : "failed"}: ${detailWithPersist}.`, status === "ok" ? undefined : "warn");
+      setFeedback(!ok
+        ? `SBR sync failed: ${detail}.${validated ? "" : " The passphrase was not saved."}`
+        : (persisted ? `SBR sync complete: ${detail}.` : `SBR sync complete, but the passphrase could not be saved in this browser: ${detail}.`));
       if (typeof renderAll === "function") { try { renderAll(); } catch (_) {} }
       if (typeof renderDataSourcesTab === "function") { try { renderDataSourcesTab(); } catch (_) {} }
-      return { ok, detail, stats };
+      return { ok, detail: detailWithPersist, stats };
+      } finally {
+        sbrSyncBusy = false;
+      }
     }
 
     function bindSyncCenter() {

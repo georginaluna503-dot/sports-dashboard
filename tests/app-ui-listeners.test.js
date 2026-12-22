@@ -4,7 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const BC = require("../backup-crypto.js");
+const { encryptLegacySecretV1 } = require("./legacy-secret-fixture.js");
 const {
   dispatch, settle, waitFor, waitReady,
   loadAppUi, gameFixture, propFixture, queryButton
@@ -573,7 +573,7 @@ describe("App UI listeners (DOM stub)", () => {
 
   it("new token typed in Save & Apply replaces a stored token that failed to decrypt without reload", async () => {
     const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
-    const badEnvelope = await BC.encryptSecret("old-token", "Wrong_Passphrase");
+    const badEnvelope = await encryptLegacySecretV1("old-token", "Wrong_Passphrase");
     const harness = loadAppUi({ storage: { [secretKey]: JSON.stringify(badEnvelope) } });
     const { sandbox, getEl } = harness;
     await waitReady(harness);
@@ -603,7 +603,7 @@ describe("App UI listeners (DOM stub)", () => {
 
   it("locks an old-format token with a clear notice and replaces it when the token is re-entered", async () => {
     const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
-    const legacy = await BC.encryptSecret("old-v1-token", "Sportsbook_Review");
+    const legacy = await encryptLegacySecretV1("old-v1-token");
     const harness = loadAppUi({ storage: { [secretKey]: JSON.stringify(legacy) } });
     await waitReady(harness);
     const { getEl } = harness;

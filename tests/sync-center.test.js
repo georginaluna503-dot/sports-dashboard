@@ -179,6 +179,30 @@ test("SBR sync failure does not store or enable the typed passphrase", async () 
   assert.match(getEl("sbrSyncFeedback").textContent, /passphrase was not saved/);
 });
 
+test("SBR sync reports when the validated passphrase could not be stored", async () => {
+  const harness = loadAppUi({
+    beforeAppUi(sandbox) {
+      const real = sandbox.window.SbrOdds;
+      sandbox.window.SbrOdds = {
+        ...real,
+        enrichGamesWithSbrOdds: async () => ({ ok: true, matched: 1, updated: 1, requests: 2 })
+      };
+    }
+  });
+  await waitReady(harness);
+  const { getEl } = harness;
+  const state = harness.sandbox.window.__QUANT_STATE__;
+  const realSetItem = harness.storage.setItem;
+  harness.storage.setItem = (k, v) => { if (String(k).includes("__secret_")) throw new Error("quota full"); realSetItem(k, v); };
+  dispatch(getEl("btnSyncSbr"), "click");
+  getEl("sbrPassInput").value = "good-but-unsaved";
+  dispatch(getEl("btnSbrPassSync"), "click");
+  await waitFor(() => /could not be saved/.test(getEl("sbrSyncFeedback").textContent), 800);
+  assert.equal(state.providerSync.sbrWorker.status, "warn");
+  assert.match(state.providerSync.sbrWorker.detail, /passphrase not saved/);
+  assert.equal(harness.storage.map.has("apexquant_espn_dashboard_v3__secret_sbr_token"), false);
+});
+
 test("Sync SBR Now has a Skip button and skips with no SBR calls or token change", async () => {
   let calls = 0;
   const harness = loadAppUi({

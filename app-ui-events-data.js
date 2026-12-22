@@ -78,12 +78,12 @@
           sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
           enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseFallbackUrl: String(document.getElementById("dsSportsdataverseFallbackUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
-        if (typeof queueSecretPersistence === "function") await queueSecretPersistence({ unlockTyped: true });
+        const secretsSaved = typeof queueSecretPersistence === "function" ? await queueSecretPersistence({ unlockTyped: true }) : true;
         if (typeof syncDataSettingsForm === "function") syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps(); saveDataCache(); renderAll();
         const fb = document.getElementById("dsSettingsFeedback");
-        if (fb) fb.textContent = `Settings saved & applied at ${new Date().toLocaleTimeString()}.`;
+        if (fb) fb.textContent = secretsSaved === false ? "Settings applied, but a token could not be saved in this browser. Check storage space and click Save & Apply again." : `Settings saved & applied at ${new Date().toLocaleTimeString()}.`;
       });
 
       document.getElementById("btnResetDataSettings")?.addEventListener("click", () => {

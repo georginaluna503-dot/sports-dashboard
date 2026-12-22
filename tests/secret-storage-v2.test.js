@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const BC = require("../backup-crypto.js");
+const { encryptLegacySecretV1 } = require("./legacy-secret-fixture.js");
 
 const root = path.join(__dirname, "..");
 
@@ -179,7 +180,7 @@ test("legacy v1 tokens are locked without the old passphrase and replaced by a r
   const storage = new Map();
   const loader = loadDataFeeds({ storage, fakeIDB });
   const secretKey = loader.DF.getSecretStorageKey("sbrProxyToken");
-  const legacy = await BC.encryptSecret("old-token", "Sportsbook_Review");
+  const legacy = await encryptLegacySecretV1("old-token");
   storage.set(secretKey, JSON.stringify(legacy));
 
   const first = loadDataFeeds({ storage, fakeIDB });
@@ -195,9 +196,18 @@ test("legacy v1 tokens are locked without the old passphrase and replaced by a r
   first.state.dataSettings.sbrProxyToken = "new-token";
   await first.DF.persistSecureSecrets({ unlockTyped: true });
   assert.equal(first.state.secretLocks.sbrProxyToken.locked, true, "a failed replacement encryption must keep the lock");
+
   assert.equal(storage.get(secretKey), JSON.stringify(legacy), "a failed replacement encryption must keep the old envelope");
   first.sandbox.crypto = realCrypto;
-  await first.DF.persistSecureSecrets({ unlockTyped: true });
+  const realSetItem = first.sandbox.localStorage.setItem;
+  first.sandbox.localStorage.setItem = (k, v) => { if (String(k).includes("__secret_")) throw new Error("quota full"); realSetItem(k, v); };
+  const writeResult = await first.DF.persistSecureSecrets({ unlockTyped: true });
+  assert.equal(writeResult, false, "a storage write failure must report failure");
+  assert.equal(first.state.secretLocks.sbrProxyToken.locked, true, "a storage write failure must keep the lock");
+  assert.equal(storage.get(secretKey), JSON.stringify(legacy), "a storage write failure must keep the old envelope");
+  first.sandbox.localStorage.setItem = realSetItem;
+  const retryResult = await first.DF.persistSecureSecrets({ unlockTyped: true });
+  assert.equal(retryResult, true);
   const replaced = JSON.parse(storage.get(secretKey));
   assert.equal(replaced.format, "sports-dashboard-secret-v2");
   assert.equal(replaced.scheme, "indexeddb-key");

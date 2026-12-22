@@ -1373,6 +1373,7 @@
   async function persistSecureSecrets(options = {}) {
     const unlockTyped = Boolean(options && options.unlockTyped);
     let lockCleared = false;
+    let failed = false;
     for (const field of TOKEN_FIELDS) {
       const plain = String((state.dataSettings && state.dataSettings[field]) || "").trim();
       // An explicit Save with a non-empty token replaces a stored token that is
@@ -1384,11 +1385,12 @@
       if (_persistedSecretValues[field] === plain) continue;
       if (_persistedSecretValues[field] === undefined && !plain && readStorage(getSecretStorageKey(field))) continue;
       if (!plain) {
-        removeStorage(getSecretStorageKey(field));
-        _persistedSecretValues[field] = "";
+        if (!removeStorage(getSecretStorageKey(field))) failed = true;
+        else _persistedSecretValues[field] = "";
         continue;
       }
       if (!getSecretWebCrypto()) {
+        failed = true;
         if (!_secretWarned) {
           _secretWarned = true;
           logTerminal("WARN", "Token encryption is unavailable; stored tokens are not saved.", "warn");
@@ -1397,18 +1399,19 @@
       }
       try {
         const envelope = await encryptStoredSecret(plain, field);
-        writeStorage(getSecretStorageKey(field), JSON.stringify(envelope));
+        if (!writeStorage(getSecretStorageKey(field), JSON.stringify(envelope))) throw new Error("browser storage write failed");
         _persistedSecretValues[field] = plain;
         if (_secretLocked[field] || _secretLockReasons[field]) { setSecretLock(field, ""); lockCleared = true; }
       } catch (err) {
-        logTerminal("WARN", `Could not encrypt stored token: ${err?.message || err}`, "warn");
+        failed = true;
+        logTerminal("WARN", `Could not save encrypted stored token: ${err?.message || err}`, "warn");
       }
     }
     persistDataSettings();
     if (lockCleared && typeof _host.syncDataSettingsForm === "function") {
       try { _host.syncDataSettingsForm(); } catch (_) {}
     }
-    return true;
+    return !failed;
   }
   function queueSecretPersistence(options = {}) {
     _secretWriteChain = _secretWriteChain.then(() => persistSecureSecrets(options), () => persistSecureSecrets(options));

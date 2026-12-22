@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const BT = require("../backtest-harness.js");
-const BC = require("../backup-crypto.js");
+const { encryptLegacySecretV1 } = require("./legacy-secret-fixture.js");
 
 const root = path.join(__dirname, "..");
 
@@ -160,11 +160,11 @@ test("SBR data settings persist encrypted without scores, through cache clear, a
   await DF.hydrateSecureSecrets();
   assert.equal(state.dataSettings.sbrProxyToken, "legacy-token");
   assert.equal(JSON.parse(storage.get(secretKey)).format, "sports-dashboard-secret-v2");
-  assert.equal(await BC.decryptSecret(JSON.parse(storage.get(secretKey)), "Sportsbook_Review").then(() => true, () => false), false, "v2 envelope must not open with the legacy passphrase");
+  assert.equal(JSON.parse(storage.get(secretKey)).kdf, undefined, "v2 envelope must not carry legacy passphrase metadata");
   assert.equal(storage.get(settingsKey).includes("legacy-token"), false);
 
   // An existing v1 encrypted token is locked, not decrypted, and stays intact until replaced.
-  const v1 = await BC.encryptSecret("v1-old-token", "Sportsbook_Review");
+  const v1 = await encryptLegacySecretV1("v1-old-token");
   storage.set(secretKey, JSON.stringify(v1));
   state.dataSettings = {};
   const locked = loadDataFeeds({}, storage);

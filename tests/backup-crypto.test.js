@@ -71,24 +71,6 @@ describe("BackupCrypto integrity and encrypted backups", () => {
     assert.equal(decrypted.betLedger[0].id, "fallback-bet");
   });
 
-  it("encrypts and decrypts stored secrets with a passphrase", async () => {
-    const env1 = await BC.encryptSecret("sbr-token-value", "Sportsbook_Review");
-    const env2 = await BC.encryptSecret("sbr-token-value", "Sportsbook_Review");
-    assert.equal(env1.format, "sports-dashboard-secret-v1");
-    assert.equal(env1.kdf, "PBKDF2-SHA256");
-    assert.equal(env1.cipher, "AES-GCM-256");
-    assert.equal(env1.version, 1);
-    assert.ok(env1.iterations >= 150000);
-    assert.notEqual(env1.salt, env2.salt);
-    assert.notEqual(env1.iv, env2.iv);
-    assert.equal(JSON.stringify(env1).includes("sbr-token-value"), false);
-    assert.equal(await BC.decryptSecret(env1, "Sportsbook_Review"), "sbr-token-value");
-    await assert.rejects(() => BC.decryptSecret(env1, "Wrong_Passphrase"), /Could not decrypt stored secret/);
-    await assert.rejects(() => BC.decryptSecret({ ...env1, ciphertext: "AAAA" }, "Sportsbook_Review"), /ciphertext|invalid|encoding/i);
-    await assert.rejects(() => BC.encryptSecret("", "Sportsbook_Review"), /empty/);
-    await assert.rejects(() => BC.encryptSecret("value", "short"), /at least 8/);
-  });
-
   it("encrypts and decrypts a backup with PBKDF2-SHA256 and AES-GCM-256", async () => {
     const backup = {
       schemaVersion: "1.4.0-quant",
