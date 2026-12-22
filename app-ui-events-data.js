@@ -79,6 +79,7 @@
           enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseFallbackUrl: String(document.getElementById("dsSportsdataverseFallbackUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
         if (typeof queueSecretPersistence === "function") await queueSecretPersistence({ unlockTyped: true });
+        if (typeof syncDataSettingsForm === "function") syncDataSettingsForm();
         if (autoRefreshStore.getAutoRefreshOn()) scheduleAutoRefresh();
         evaluateAllProps(); saveDataCache(); renderAll();
         const fb = document.getElementById("dsSettingsFeedback");

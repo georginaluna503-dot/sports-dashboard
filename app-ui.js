@@ -105,7 +105,7 @@
   const syncCenter = window.AppUiSyncCenter.createSyncCenter(wire({
     state, sbrOdds: window.SbrOdds, aggregateMultiBookProviders, isGameConcluded,
     runWithRequestSlot: EHO.runWithRequestSlot, renderAll, renderDataSourcesTab,
-    renderProviderSyncBadge, logTerminal
+    renderProviderSyncBadge, logTerminal, queueSecretPersistence
   }));
 
   const modalTools = window.AppUiModals.createModalTools(wire({

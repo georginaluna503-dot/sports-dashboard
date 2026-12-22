@@ -53,6 +53,27 @@
     if (sbrTokenEl) sbrTokenEl.type = "password";
     const sbrTokenToggle = document.getElementById("btnToggleSbrToken");
     if (sbrTokenToggle) sbrTokenToggle.textContent = "Show";
+    const sbrLock = state.secretLocks && state.secretLocks.sbrProxyToken && state.secretLocks.sbrProxyToken.locked ? state.secretLocks.sbrProxyToken : null;
+    const sbrLockNotice = document.getElementById("sbrTokenLockNotice");
+    if (sbrLockNotice) {
+      const oldFormat = sbrLock && sbrLock.reason === "old-format";
+      sbrLockNotice.textContent = sbrLock
+        ? (oldFormat
+          ? "Stored SBR token uses the old format and is locked. Re-enter the token above and click Save & Apply, or skip SBR sync."
+          : "Stored SBR token could not be decrypted and is locked. Re-enter the token above and click Save & Apply, or skip SBR sync.")
+        : "";
+      sbrLockNotice.classList.toggle("hidden", !sbrLock);
+    }
+    const sbrSyncFb = document.getElementById("sbrSyncFeedback");
+    if (sbrSyncFb) {
+      if (sbrLock) {
+        sbrSyncFb.textContent = sbrLock.reason === "old-format"
+          ? "Stored SBR token uses the old format and is locked. Re-enter the token above, or use Sync SBR and choose Skip SBR Sync."
+          : "Stored SBR token is locked. Re-enter the token above, or use Sync SBR and choose Skip SBR Sync.";
+      } else if (/locked/i.test(String(sbrSyncFb.textContent || ""))) {
+        sbrSyncFb.textContent = "Sync SBR asks for the passphrase, then syncs current games.";
+      }
+    }
     setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");
     setVal("dsSportsdataverseUrl", ds.sportsdataverseUrl || "");
     setVal("dsSportsdataverseFallbackUrl", ds.sportsdataverseFallbackUrl || "");
@@ -61,6 +82,17 @@
     if (dvTokenEl) dvTokenEl.type = "password";
     const dvTokenToggle = document.getElementById("btnToggleSportsdataverseToken");
     if (dvTokenToggle) dvTokenToggle.textContent = "Show";
+    const dvLock = state.secretLocks && state.secretLocks.sportsdataverseToken && state.secretLocks.sportsdataverseToken.locked ? state.secretLocks.sportsdataverseToken : null;
+    const dvLockNotice = document.getElementById("dsSportsdataverseTokenLockNotice");
+    if (dvLockNotice) {
+      const oldFormat = dvLock && dvLock.reason === "old-format";
+      dvLockNotice.textContent = dvLock
+        ? (oldFormat
+          ? "Stored Sportsdataverse token uses the old format and is locked. Re-enter the token above and click Save & Apply."
+          : "Stored Sportsdataverse token could not be decrypted and is locked. Re-enter the token above and click Save & Apply.")
+        : "";
+      dvLockNotice.classList.toggle("hidden", !dvLock);
+    }
   }
 
     return Object.freeze({

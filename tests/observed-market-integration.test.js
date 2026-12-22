@@ -163,19 +163,24 @@ test("SBR data settings persist encrypted without scores, through cache clear, a
   assert.equal(await BC.decryptSecret(JSON.parse(storage.get(secretKey)), "Sportsbook_Review").then(() => true, () => false), false, "v2 envelope must not open with the legacy passphrase");
   assert.equal(storage.get(settingsKey).includes("legacy-token"), false);
 
-  // An existing v1 encrypted token migrates to v2 and the old envelope is replaced.
-  const v1 = await BC.encryptSecret("v1-migrated-token", "Sportsbook_Review");
+  // An existing v1 encrypted token is locked, not decrypted, and stays intact until replaced.
+  const v1 = await BC.encryptSecret("v1-old-token", "Sportsbook_Review");
   storage.set(secretKey, JSON.stringify(v1));
   state.dataSettings = {};
-  const migrated = loadDataFeeds({}, storage);
-  await migrated.DF.hydrateSecureSecrets();
-  assert.equal(migrated.state.dataSettings.sbrProxyToken, "v1-migrated-token", "legacy token must remain usable after migration");
-  const migratedRaw = storage.get(secretKey);
-  assert.equal(JSON.parse(migratedRaw).format, "sports-dashboard-secret-v2");
-  assert.equal(migratedRaw.includes("v1-migrated-token"), false);
-  const migratedAgain = loadDataFeeds({}, storage);
-  await migratedAgain.DF.hydrateSecureSecrets();
-  assert.equal(migratedAgain.state.dataSettings.sbrProxyToken, "v1-migrated-token");
+  const locked = loadDataFeeds({}, storage);
+  await locked.DF.hydrateSecureSecrets();
+  assert.equal(String(locked.state.dataSettings.sbrProxyToken || ""), "", "old-format token must not load as a value");
+  assert.equal(locked.state.secretLocks.sbrProxyToken.locked, true);
+  assert.equal(locked.state.secretLocks.sbrProxyToken.reason, "old-format");
+  assert.equal(storage.get(secretKey), JSON.stringify(v1), "old envelope must stay intact until re-entered");
+  locked.state.dataSettings.sbrProxyToken = "v1-new-token";
+  await locked.DF.persistSecureSecrets({ unlockTyped: true });
+  const replacedRaw = storage.get(secretKey);
+  assert.equal(JSON.parse(replacedRaw).format, "sports-dashboard-secret-v2");
+  assert.equal(replacedRaw.includes("v1-new-token"), false);
+  const replacedAgain = loadDataFeeds({}, storage);
+  await replacedAgain.DF.hydrateSecureSecrets();
+  assert.equal(replacedAgain.state.dataSettings.sbrProxyToken, "v1-new-token");
 });
 
 test("stored old default concurrency migrates once from 8 to 12 and keeps later choices", () => {

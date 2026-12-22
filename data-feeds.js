@@ -1137,11 +1137,10 @@
   const SECRET_STORAGE_SUFFIX = "__secret_";
   const TOKEN_FIELDS = Object.freeze(["sbrProxyToken", "sportsdataverseToken"]);
   const SECRET_FILE_NAMES = Object.freeze({ sbrProxyToken: "sbr_token", sportsdataverseToken: "sportsdataverse_token" });
-  // New token envelopes use AES-GCM-256 with a random per-install key. The key
-  // is a non-extractable CryptoKey kept in IndexedDB. When IndexedDB is not
+  // Token envelopes use AES-GCM-256 with a random per-install key. The key is a
+  // non-extractable CryptoKey kept in IndexedDB. When IndexedDB is not
   // available, a random per-install key in localStorage is used. No fixed
-  // passphrase protects new data. The old v1 passphrase below is used only to
-  // decrypt and replace existing v1 envelopes during migration.
+  // passphrase exists in the app. Old v1 envelopes are locked, not decrypted.
   const SECRET_V2_FORMAT = "sports-dashboard-secret-v2";
   const SECRET_V2_VERSION = 2;
   const SECRET_V2_CIPHER = "AES-GCM-256";
@@ -1149,9 +1148,9 @@
   const SECRET_KEY_STORE = "secretKeys";
   const SECRET_KEY_ID = "browser_token_key_v2";
   const SECRET_LOCAL_KEY_STORAGE = "apexquant_browser_secret_key_v2";
-  const LEGACY_V1_PASSPHRASE = "Sportsbook_Review";
   const _persistedSecretValues = { sbrProxyToken: undefined, sportsdataverseToken: undefined };
   const _secretLocked = { sbrProxyToken: false, sportsdataverseToken: false };
+  const _secretLockReasons = { sbrProxyToken: "", sportsdataverseToken: "" };
   /** @type {Promise<any>} */
   let _secretWriteChain = Promise.resolve();
   let _secretWarned = false;
@@ -1309,10 +1308,14 @@
       throw new Error("Could not decrypt stored secret: wrong key or corrupted data.");
     }
   }
-  async function decryptLegacyV1Secret(envelope) {
-    const api = getSecretCrypto();
-    if (!api) throw new Error("BackupCrypto is unavailable");
-    return String(await api.decryptSecret(envelope, LEGACY_V1_PASSPHRASE) || "").trim();
+  function setSecretLock(field, reason) {
+    const code = String(reason || "");
+    _secretLocked[field] = Boolean(code);
+    _secretLockReasons[field] = code;
+    const locks = state.secretLocks && typeof state.secretLocks === "object" && !Array.isArray(state.secretLocks) ? { ...state.secretLocks } : {};
+    if (code) locks[field] = { locked: true, reason: code, at: Date.now() };
+    else delete locks[field];
+    state.secretLocks = locks;
   }
   function redactDataSettings(source) {
     const out = {};
@@ -1326,11 +1329,6 @@
   function readStorage(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
   function writeStorage(key, value) { try { localStorage.setItem(key, value); return true; } catch (_) { return false; } }
   function removeStorage(key) { try { localStorage.removeItem(key); return true; } catch (_) { return false; } }
-  function getSecretCrypto() {
-    if (_host.backupCrypto && typeof _host.backupCrypto.encryptSecret === "function") return _host.backupCrypto;
-    const api = root && root.BackupCrypto;
-    return api && typeof api.encryptSecret === "function" ? api : null;
-  }
   function adoptLegacyTokens(source) {
     if (!source || typeof source !== "object") return false;
     let adopted = false;
@@ -1374,12 +1372,14 @@
   }
   async function persistSecureSecrets(options = {}) {
     const unlockTyped = Boolean(options && options.unlockTyped);
+    let lockCleared = false;
     for (const field of TOKEN_FIELDS) {
       const plain = String((state.dataSettings && state.dataSettings[field]) || "").trim();
-      // An explicit Save with a non-empty token replaces a stored value that
-      // could not be decrypted. A blank Save keeps the old ciphertext intact.
-      if (unlockTyped && _secretLocked[field] && plain) _secretLocked[field] = false;
-      if (_secretLocked[field]) continue;
+      // An explicit Save with a non-empty token replaces a stored token that is
+      // locked or in the old format. A blank Save keeps the old ciphertext intact.
+      // Keep the lock until the new encrypted envelope is actually written.
+      const unlockAttempt = Boolean(unlockTyped && _secretLocked[field] && plain);
+      if (_secretLocked[field] && !unlockAttempt) continue;
       if (state.dataSettings && typeof state.dataSettings[field] === "string") state.dataSettings[field] = plain;
       if (_persistedSecretValues[field] === plain) continue;
       if (_persistedSecretValues[field] === undefined && !plain && readStorage(getSecretStorageKey(field))) continue;
@@ -1399,11 +1399,15 @@
         const envelope = await encryptStoredSecret(plain, field);
         writeStorage(getSecretStorageKey(field), JSON.stringify(envelope));
         _persistedSecretValues[field] = plain;
+        if (_secretLocked[field] || _secretLockReasons[field]) { setSecretLock(field, ""); lockCleared = true; }
       } catch (err) {
         logTerminal("WARN", `Could not encrypt stored token: ${err?.message || err}`, "warn");
       }
     }
     persistDataSettings();
+    if (lockCleared && typeof _host.syncDataSettingsForm === "function") {
+      try { _host.syncDataSettingsForm(); } catch (_) {}
+    }
     return true;
   }
   function queueSecretPersistence(options = {}) {
@@ -1425,30 +1429,29 @@
       for (const field of TOKEN_FIELDS) {
         const raw = readStorage(getSecretStorageKey(field));
         if (!raw) {
-          _secretLocked[field] = false;
+          setSecretLock(field, "");
           _persistedSecretValues[field] = undefined;
           continue;
         }
+        const label = field === "sbrProxyToken" ? "SBR" : "Sportsdataverse";
         try {
           const parsed = JSON.parse(raw);
-          let plain = "";
-          let migratedFromLegacy = false;
-          if (parsed && parsed.format === SECRET_V2_FORMAT) {
-            plain = String(await decryptStoredSecret(parsed, field) || "").trim();
-          } else {
-            plain = await decryptLegacyV1Secret(parsed);
-            migratedFromLegacy = Boolean(plain);
+          if (!parsed || typeof parsed !== "object" || parsed.format !== SECRET_V2_FORMAT) {
+            const oldErr = new Error("old token format");
+            oldErr.code = "OLD_SECRET_FORMAT";
+            throw oldErr;
           }
+          const plain = String(await decryptStoredSecret(parsed, field) || "").trim();
           state.dataSettings[field] = plain;
-          _persistedSecretValues[field] = migratedFromLegacy ? undefined : plain;
-          _secretLocked[field] = false;
-          if (migratedFromLegacy) {
-            logTerminal("CACHE", `Migrated stored ${field === "sbrProxyToken" ? "SBR" : "Sportsdataverse"} token to the per-install browser key.`, "info");
-          }
+          _persistedSecretValues[field] = plain;
+          setSecretLock(field, "");
         } catch (err) {
-          _secretLocked[field] = true;
+          const oldFormat = Boolean(err && err.code === "OLD_SECRET_FORMAT");
+          setSecretLock(field, oldFormat ? "old-format" : "decrypt-failed");
           _persistedSecretValues[field] = String(state.dataSettings[field] || "").trim();
-          logTerminal("WARN", `Stored ${field === "sbrProxyToken" ? "SBR" : "Sportsdataverse"} token could not be decrypted: ${err?.message || err}`, "warn");
+          logTerminal("WARN", oldFormat
+            ? `Stored ${label} token uses the old format and is locked. Re-enter the token in Data Providers to replace it, or skip SBR sync.`
+            : `Stored ${label} token could not be decrypted and is locked. Re-enter the token in Data Providers to replace it.`, "warn");
         }
       }
       _secretsHydrated = true;

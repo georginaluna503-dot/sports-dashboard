@@ -111,7 +111,7 @@ function loadDataFeeds({ storage = new Map(), state: customState = {}, fakeIDB }
   vm.runInContext(fs.readFileSync(path.join(root, "data-feeds.js"), "utf8"), sandbox);
   const DF = sandbox.window.DataFeeds;
   DF.configure(host);
-  return { DF, state, storage };
+  return { DF, state, storage, sandbox };
 }
 
 test("browser tokens use a non-extractable IndexedDB key with v2 AES-GCM envelopes", async () => {
@@ -170,7 +170,11 @@ test("v2 envelopes are bound to their token field and fail closed when moved", a
   assert.equal(storage.get(dvKey), sbrRaw, "a failed envelope stays intact until the user enters a replacement");
 });
 
-test("legacy v1 tokens migrate to the IndexedDB key and keep the same token", async () => {
+test("legacy v1 tokens are locked without the old passphrase and replaced by a re-entered token", async () => {
+  const source = fs.readFileSync(path.join(root, "data-feeds.js"), "utf8");
+  assert.equal(source.includes("Sportsbook_Review"), false, "the app must not contain the old fixed passphrase");
+  assert.equal(source.includes("LEGACY_V1_PASSPHRASE"), false);
+  assert.equal(source.includes("secret-v1"), false, "data-feeds must not decrypt old v1 token envelopes");
   const fakeIDB = createFakeIndexedDB();
   const storage = new Map();
   const loader = loadDataFeeds({ storage, fakeIDB });
@@ -180,14 +184,28 @@ test("legacy v1 tokens migrate to the IndexedDB key and keep the same token", as
 
   const first = loadDataFeeds({ storage, fakeIDB });
   await first.DF.hydrateSecureSecrets();
-  assert.equal(first.state.dataSettings.sbrProxyToken, "old-token");
-  const migrated = JSON.parse(storage.get(secretKey));
-  assert.equal(migrated.format, "sports-dashboard-secret-v2");
-  assert.equal(migrated.scheme, "indexeddb-key");
-  assert.equal(storage.get(secretKey).includes("old-token"), false);
-  assert.equal(fakeIDB.inspect("SportsAnalyticsSecretsDB", "secretKeys").size, 1);
+  assert.equal(String(first.state.dataSettings.sbrProxyToken || ""), "", "an old-format token must not load as a secret value");
+  assert.equal(first.state.secretLocks.sbrProxyToken.locked, true);
+  assert.equal(first.state.secretLocks.sbrProxyToken.reason, "old-format");
+  assert.equal(storage.get(secretKey), JSON.stringify(legacy), "the old envelope stays intact until the user enters a replacement");
+
+  // If replacement encryption fails, the lock and old ciphertext must stay intact.
+  const realCrypto = first.sandbox.crypto;
+  first.sandbox.crypto = null;
+  first.state.dataSettings.sbrProxyToken = "new-token";
+  await first.DF.persistSecureSecrets({ unlockTyped: true });
+  assert.equal(first.state.secretLocks.sbrProxyToken.locked, true, "a failed replacement encryption must keep the lock");
+  assert.equal(storage.get(secretKey), JSON.stringify(legacy), "a failed replacement encryption must keep the old envelope");
+  first.sandbox.crypto = realCrypto;
+  await first.DF.persistSecureSecrets({ unlockTyped: true });
+  const replaced = JSON.parse(storage.get(secretKey));
+  assert.equal(replaced.format, "sports-dashboard-secret-v2");
+  assert.equal(replaced.scheme, "indexeddb-key");
+  assert.equal(storage.get(secretKey).includes("new-token"), false);
+  assert.equal(first.state.secretLocks.sbrProxyToken, undefined, "a typed token must clear the lock");
 
   const second = loadDataFeeds({ storage, fakeIDB });
   await second.DF.hydrateSecureSecrets();
-  assert.equal(second.state.dataSettings.sbrProxyToken, "old-token");
+  assert.equal(second.state.dataSettings.sbrProxyToken, "new-token");
+  assert.equal(second.state.secretLocks.sbrProxyToken, undefined);
 });

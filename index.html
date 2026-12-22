@@ -1736,9 +1736,10 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                   <div class="mt-1 flex gap-1">
                     <button id="btnSyncSbr" type="button" class="flex-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25">Sync SBR Now (Passphrase Prompt)</button>
                   </div>
-                  <div id="sbrSyncFeedback" class="mt-1 text-[10px] leading-relaxed text-slate-400" role="status">Sync SBR asks for the passphrase, then syncs current games.</div>
+                  <div id="sbrTokenLockNotice" class="mt-1 hidden rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-relaxed text-amber-200" role="alert"></div>
+                  <div id="sbrSyncFeedback" class="mt-1 text-[10px] leading-relaxed text-slate-400" role="status">Sync SBR asks for the passphrase, then syncs current games. You can skip or wait 15 seconds.</div>
                 </div>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to the combined <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span> Worker (POST <span class="font-semibold text-slate-400">/</span> and <span class="font-semibold text-slate-400">/sbr</span>). The Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> are set. Click <span class="font-semibold text-slate-400">Sync SBR Now</span> to enter the passphrase when prompted; it is sent only to this URL as the shared token. You can also paste it above and Save &amp; Apply to keep it encrypted in this browser. The SBR token is stripped from backups.</div>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to the combined <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span> Worker (POST <span class="font-semibold text-slate-400">/</span> and <span class="font-semibold text-slate-400">/sbr</span>). The Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> are set. Click <span class="font-semibold text-slate-400">Sync SBR Now</span> to open the passphrase prompt. Pick <span class="font-semibold text-slate-400">Skip SBR Sync</span> or wait 15 seconds to continue without SBR. The token is sent only to this URL; you can also paste it above and Save &amp; Apply to keep it encrypted in this browser. The SBR token is stripped from backups. Old-format tokens are locked, never decrypted; re-enter the token to replace them.</div>
                 <label class="col-span-2 block text-[11px] text-slate-400">Sharp Feed Worker URL<input id="dsSharpFeedUrl" type="url" placeholder="https://sportsdata-sharp-feed.georginaluna503.workers.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span>. The Worker runs a one-minute cron that collects Pinnacle sharp benchmarks for CLV, evaluates player props (<span class="font-semibold text-slate-400">POST /v1/props/evaluate</span>), serves the SBR proxy, and exposes <span class="font-semibold text-slate-400">POST /mcp</span>. The dashboard syncs the sharp feed on every refresh and after auto-refresh. If the Worker is unreachable or busy, browser polling, the local CLV archive, and local prop math stay active.</div>
                 <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Worker URL<input id="dsSportsdataverseUrl" type="url" placeholder="https://sportsdataverse-py-fallback.fly.dev" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
@@ -1749,6 +1750,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                     <input id="dsSportsdataverseToken" type="password" autocomplete="off" placeholder="Set COLLECTOR_TOKEN in the Python Worker" class="min-w-0 flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
                     <button id="btnToggleSportsdataverseToken" type="button" class="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Show</button>
                   </div>
+                  <div id="dsSportsdataverseTokenLockNotice" class="mt-1 hidden rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-relaxed text-amber-200" role="alert"></div>
                   <div class="mt-1 flex gap-1">
                     <button id="btnClearSportsdataverseDb" type="button" class="flex-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25">Clear Sportsdataverse DB</button>
                   </div>
@@ -2001,12 +2003,27 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
     </div>
   </div>
 
+  <!-- SBR Passphrase Prompt (15 second timeout with Skip option) -->
+  <div id="sbrPassModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div role="dialog" aria-modal="true" aria-labelledby="sbrPassTitle" class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
+      <h3 id="sbrPassTitle" class="text-base font-bold text-white">Sync SBR Odds</h3>
+      <p class="mt-1 text-xs leading-relaxed text-slate-400">Enter the SBR passphrase (shared proxy token). The prompt closes and skips SBR sync after 15 seconds.</p>
+      <label for="sbrPassInput" class="mt-3 block text-[11px] text-slate-300">SBR Passphrase</label>
+      <input id="sbrPassInput" type="password" autocomplete="off" placeholder="Enter passphrase" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white" />
+      <div id="sbrPassCountdown" class="mt-1 text-[11px] text-amber-300" role="status">Skips automatically in 15s</div>
+      <div class="mt-4 flex flex-wrap justify-end gap-2">
+        <button id="btnSbrPassSkip" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700">Skip SBR Sync</button>
+        <button id="btnSbrPassSync" type="button" class="rounded-full bg-[#A8C7FA] px-3.5 py-1.5 text-xs font-semibold text-[#062E6F] hover:bg-sky-300">Sync SBR</button>
+      </div>
+    </div>
+  </div>
+
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=5d751414d506"></script>
+<script defer src="./app.bundle.js?v=3579e93b411c"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=5d751414d506").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=3579e93b411c").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

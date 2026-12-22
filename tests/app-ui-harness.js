@@ -46,6 +46,12 @@ function createStubElement(id = "") {
       if (!listeners.has(ev)) listeners.set(ev, []);
       listeners.get(ev).push(fn);
     },
+    removeEventListener(ev, fn) {
+      const list = listeners.get(ev);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
     appendChild(child) {
       children.push(child);
       el.childElementCount = children.length;

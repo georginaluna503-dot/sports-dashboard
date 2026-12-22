@@ -57,9 +57,12 @@
     const workerUrl = String(state.dataSettings?.sbrProxyUrl || "").trim();
     const sbrEnabled = Boolean(state.dataSettings?.enableSbr);
     const sbrHasToken = Boolean(String(state.dataSettings?.sbrProxyToken || "").trim());
+    const sbrLock = state.secretLocks?.sbrProxyToken && state.secretLocks.sbrProxyToken.locked ? state.secretLocks.sbrProxyToken : null;
+    const sbrLockOld = Boolean(sbrLock && sbrLock.reason === "old-format");
     const sbrProxyConfigured = state.syncHealth?.worker?.sbrProxy?.configured;
-    const workerStatus = !sbrEnabled ? "idle" : (!workerUrl || !sbrHasToken || sbrProxyConfigured === false ? "warn" : (usage.remaining > 0 ? "ok" : "warn"));
-    const workerDetail = `${fmtN(usage.remaining)} remaining${sbrEnabled && !sbrHasToken ? " · passphrase required" : ""}`;
+    const workerStatus = sbrLock ? "warn" : (!sbrEnabled ? "idle" : (!workerUrl || !sbrHasToken || sbrProxyConfigured === false ? "warn" : (usage.remaining > 0 ? "ok" : "warn")));
+    const sbrLockText = sbrLock ? (sbrLockOld ? " · old-format token locked · re-enter token" : " · token locked · re-enter token") : "";
+    const workerDetail = `${fmtN(usage.remaining)} remaining${sbrLockText || (sbrEnabled && !sbrHasToken ? " · passphrase required" : "")}`;
     const workerSub = liveUsage
       ? `${fmtN(usage.used)} / ${fmtN(usage.limit)} browser-tracked worker calls today${usage.day ? ` (UTC ${usage.day})` : ""}`
       : (ps.sbrWorker?.detail || "Daily worker request budget");
@@ -83,12 +86,15 @@
       : "No worker URL · props run in the browser (local fallback)";
     const dvUrl = String(state.dataSettings?.sportsdataverseUrl || "").trim();
     const dvEnabled = state.dataSettings?.enableSportsdataverse !== false;
+    const dvLock = state.secretLocks?.sportsdataverseToken && state.secretLocks.sportsdataverseToken.locked ? state.secretLocks.sportsdataverseToken : null;
+    const dvLockOld = Boolean(dvLock && dvLock.reason === "old-format");
+    const dvLockText = dvLock ? (dvLockOld ? "Old-format token locked · re-enter the Sportsdataverse token in Data Providers" : "Stored token locked · re-enter the Sportsdataverse token in Data Providers") : "";
     const dvCount = (state.scores || []).filter(g => g && g.dataverseBenchmark).length;
     const dvSample = state.dataverseClvSample && typeof state.dataverseClvSample === "object" ? state.dataverseClvSample : null;
     const dvTarget = dvSample && Number(dvSample.targetGames) > 0 ? Number(dvSample.targetGames) : 7500;
     const dvProgress = `${dvSample ? Number(dvSample.n) || 0 : 0}/${dvTarget}`;
-    const dvStatus = !dvEnabled ? "idle" : (dvUrl ? (ps.sportsdataverse?.status || "idle") : "idle");
-    const dvDetail = !dvEnabled ? "Disabled" : (dvUrl ? (ps.sportsdataverse?.detail || "Idle") : "Not configured");
+    const dvStatus = dvLock ? "warn" : (!dvEnabled ? "idle" : (dvUrl ? (ps.sportsdataverse?.status || "idle") : "idle"));
+    const dvDetail = dvLock ? dvLockText : (!dvEnabled ? "Disabled" : (dvUrl ? (ps.sportsdataverse?.detail || "Idle") : "Not configured"));
     const dvMean = dvSample && Number(dvSample.n) > 0 && Number.isFinite(Number(dvSample.meanPct)) ? ` · mean ${Number(dvSample.meanPct) >= 0 ? "+" : ""}${Number(dvSample.meanPct).toFixed(2)}%` : "";
     const dvGate = dvSample && Number(dvSample.n) > 0 ? ` · ${dvSample.gate}` : "";
     const dvSub = dvUrl ? `${dvCount} games with ESPN retail lines · retail CLV ${dvProgress}${dvMean}${dvGate} · frozen pregame closes` : "No worker URL · retail CLV and clear controls off";
@@ -121,7 +127,7 @@
       ["ESPN Core v2", "sports.core.api.espn.com/v2/.../odds, propBets, providers, futures", "Multi-book moneylines, spreads, totals, prop odds & futures", ps.espnCore?.detail || "Idle"],
       ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", ps.espnStats?.detail || "Idle"],
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
-      ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining${sbrEnabled && !sbrHasToken ? " · passphrase required" : ""} (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
+      ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining${sbrLockText || (sbrEnabled && !sbrHasToken ? " · passphrase required" : "")} (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
       ["Cloudflare Sharp Feed", sharpUrl || "sportsdata-worker (cron + /v1/sharp-feed)", "Pinnacle sharp benchmark for CLV; browser polling remains fallback", ps.sharpFeed?.detail || (sharpUrl ? "Idle" : "Browser fallback")],
       ["Sportsdataverse Python Worker", dvUrl ? `${dvUrl.replace(/\/+$/, "")}/v1/modeling-data` : "sportsdataverse-py (cron + /v1/modeling-data, /v1/edge, /v1/clear)", "ESPN retail open/close D1 snapshots for retail CLV and missing-odds edge fallback", dvDetail],
       ["Cloudflare Props Worker", propsUrl ? `${propsUrl.replace(/\/+$/, "")}/v1/props/evaluate` : "Local browser prop math (fallback)", "Chunked prop evaluation on the shared quant-engine; local math is the fallback", propsDetail],
@@ -156,7 +162,10 @@
       const stateText = (s) => s === "ok" ? "Synced" : s === "warn" ? "Needs attention" : s === "syncing" ? "Syncing" : "Idle";
       const sbrResult = sh.sbrResult && typeof sh.sbrResult === "object" ? sh.sbrResult : null;
       let sbrStatus = "idle", sbrDetail = "Disabled · click Sync SBR and enter the passphrase", sbrLast = "—";
-      if (sbrEnabled) {
+      if (sbrLock) {
+        sbrStatus = "warn";
+        sbrDetail = sbrLockOld ? "Old-format token locked · re-enter the SBR token in Data Providers, or skip SBR sync" : "Stored token locked · re-enter the SBR token in Data Providers, or skip SBR sync";
+      } else if (sbrEnabled) {
         if (workerH?.sbrProxy?.configured === false) { sbrStatus = "warn"; sbrDetail = "Worker SBR proxy is not configured"; }
         else if (!sbrHasToken) { sbrStatus = "warn"; sbrDetail = "Passphrase required · click Sync SBR"; }
         else if (sbrResult && sbrResult.ok === false) { sbrStatus = "warn"; sbrDetail = `Last sync failed${sbrResult.error ? `: ${sbrResult.error}` : ""}`; sbrLast = atText(sh.sbrSyncedAt); }
@@ -178,7 +187,7 @@
         { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: sbrLast, detail: sbrDetail },
         { kind: "Source", name: "Pinnacle Sharp Feed (Fly mirror)", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail },
         { kind: "Source", name: "Cloudflare Sharp Worker", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? (Date.parse(workerH.generatedAt || "") || workerH.lastRun?.finishedAt) : 0), detail: workerH ? `${workerH.service || "sportsdata-sharp-feed"} v${workerH.version || "?"} · source ${workerH.sharpFeedSource || "—"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}` : "Health not checked · click Check Sync Health" },
-        { kind: "Source", name: "Sportsdataverse Python Worker", status: !dvEnabled ? "idle" : (ps.sportsdataverse?.status || "idle"), last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · last run ${dvH.lastRun?.ok ? "ok" : "warn"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : `${dvDetail}${dvUrl ? " · health not checked" : ""}` },
+        { kind: "Source", name: "Sportsdataverse Python Worker", status: dvLock ? "warn" : (!dvEnabled ? "idle" : (ps.sportsdataverse?.status || "idle")), last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `${dvLock ? `${dvLockText} · ` : ""}storage ${dvH.storage || "—"} · last run ${dvH.lastRun?.ok ? "ok" : "warn"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : `${dvDetail}${dvUrl ? " · health not checked" : ""}` },
         { kind: "Source", name: "Cloudflare Props Worker", status: propsStatus, last: atText(state.lastUpdated), detail: propsDetail },
         { kind: "Source", name: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", last: "—", detail: `${ppCount} props imported` }
       ];

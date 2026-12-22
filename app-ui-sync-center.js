@@ -5,8 +5,9 @@
  * - Fetches /v1/health from the sharp Worker, Fly sharp mirror and
  *   Sportsdataverse worker so the Data Providers panel can show real
  *   source and database sync state.
- * - Sync SBR asks for a passphrase (the shared SBR proxy token) in a
- *   prompt, keeps it in memory, and runs SBR enrichment for current games.
+ * - Sync SBR opens an in-page passphrase prompt with a Skip button and a
+ *   15 second auto-skip timeout. A passphrase is kept in memory and sent
+ *   only to the configured SBR Worker proxy.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -17,11 +18,13 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
 
+  const SBR_PASS_TIMEOUT_MS = 15000;
+
   function createSyncCenter(ctx) {
     const {
       state, sbrOdds, aggregateMultiBookProviders, isGameConcluded,
       runWithRequestSlot, renderAll, renderDataSourcesTab,
-      renderProviderSyncBadge, logTerminal
+      renderProviderSyncBadge, logTerminal, queueSecretPersistence
     } = ctx;
 
     function serviceRoot(raw) {
@@ -80,39 +83,102 @@
       return state.syncHealth;
     }
 
+    let activePrompt = null;
+    function promptForSbrPassphrase() {
+      if (activePrompt) return activePrompt;
+      activePrompt = new Promise((resolve) => {
+        const modal = document.getElementById("sbrPassModal");
+        const input = document.getElementById("sbrPassInput");
+        const syncBtn = document.getElementById("btnSbrPassSync");
+        const skipBtn = document.getElementById("btnSbrPassSkip");
+        const countdown = document.getElementById("sbrPassCountdown");
+        const mainBtn = document.getElementById("btnSyncSbr");
+        let remaining = Math.ceil(SBR_PASS_TIMEOUT_MS / 1000);
+        let finished = false;
+        let timeoutId = null;
+        let countdownId = null;
+        const cleanup = () => {
+          if (timeoutId) clearTimeout(timeoutId);
+          if (countdownId) clearInterval(countdownId);
+          timeoutId = null;
+          countdownId = null;
+          if (modal) { modal.classList.add("hidden"); modal.classList.remove("flex"); }
+          if (input) {
+            input.value = "";
+            input.removeEventListener("keydown", onKey);
+          }
+          if (syncBtn) syncBtn.removeEventListener("click", onSubmit);
+          if (skipBtn) skipBtn.removeEventListener("click", onSkip);
+          if (mainBtn) mainBtn.disabled = false;
+          activePrompt = null;
+        };
+        const finish = (value, skipped) => {
+          if (finished) return;
+          finished = true;
+          cleanup();
+          resolve({ value, skipped: skipped || "" });
+        };
+        const updateCountdown = () => { if (countdown) countdown.textContent = `Skips automatically in ${remaining}s`; };
+        const onSubmit = () => finish(String(input && input.value || "").trim(), "");
+        const onSkip = () => finish(null, "skip");
+        const onKey = (ev) => {
+          if (!ev) return;
+          if (ev.key === "Escape") { finish(null, "skip"); return; }
+          if (ev.key === "Enter") { if (typeof ev.preventDefault === "function") ev.preventDefault(); onSubmit(); }
+        };
+        if (modal) { modal.classList.remove("hidden"); modal.classList.add("flex"); }
+        if (input) { input.value = ""; input.type = "password"; try { input.focus(); } catch (_) {} }
+        if (mainBtn) mainBtn.disabled = true;
+        updateCountdown();
+        timeoutId = setTimeout(() => finish(null, "timeout"), SBR_PASS_TIMEOUT_MS);
+        countdownId = setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) { remaining = 0; updateCountdown(); finish(null, "timeout"); return; }
+          updateCountdown();
+        }, 1000);
+        if (input) input.addEventListener("keydown", onKey);
+        if (syncBtn) syncBtn.addEventListener("click", onSubmit);
+        if (skipBtn) skipBtn.addEventListener("click", onSkip);
+      });
+      return activePrompt;
+    }
+
     async function syncSbrNow() {
       const fb = document.getElementById("sbrSyncFeedback");
       const setFeedback = (msg) => { if (fb) fb.textContent = String(msg || ""); };
-      const host = typeof globalThis !== "undefined" ? globalThis : root;
-      const promptFn = typeof host.prompt === "function" ? host.prompt : null;
-      if (!promptFn) { setFeedback("SBR passphrase prompt is unavailable."); return null; }
-      let pass = null;
-      try { pass = promptFn("Enter the SBR passphrase (shared proxy token) to sync SBR odds:"); }
-      catch (_) { pass = null; }
-      if (pass === null || pass === undefined) { setFeedback("SBR sync cancelled."); return null; }
-      pass = String(pass).trim();
-      if (!pass) { setFeedback("SBR sync needs a passphrase."); return null; }
+      setFeedback("SBR passphrase prompt open. Enter the passphrase, choose Skip SBR Sync, or wait 15 seconds.");
+      const promptResult = await promptForSbrPassphrase();
+      const skipped = String(promptResult && promptResult.skipped || "");
+      if (skipped === "timeout") {
+        setFeedback("SBR sync skipped: passphrase prompt timed out after 15 seconds. You can continue without SBR.");
+        logTerminal("SYNC", "SBR sync skipped: passphrase prompt timed out after 15 seconds.", "info");
+        return null;
+      }
+      if (skipped === "skip") {
+        setFeedback("SBR sync skipped. You can continue without SBR.");
+        logTerminal("SYNC", "SBR sync skipped by user.", "info");
+        return null;
+      }
+      const pass = String(promptResult && promptResult.value || "").trim();
+      if (!pass) {
+        setFeedback("SBR sync skipped: no passphrase entered.");
+        return null;
+      }
       if (!sbrOdds || typeof sbrOdds.enrichGamesWithSbrOdds !== "function") {
         setFeedback("SBR module unavailable.");
         return null;
       }
-      state.dataSettings = state.dataSettings || {};
-      state.dataSettings.enableSbr = true;
-      state.dataSettings.sbrProxyToken = pass;
-      const enableEl = document.getElementById("dsEnableSbr");
-      if (enableEl) enableEl.checked = true;
-      const tokenEl = document.getElementById("dsSbrToken");
-      if (tokenEl) { tokenEl.value = pass; tokenEl.type = "password"; }
       state.providerSync = state.providerSync || {};
       state.providerSync.sbrWorker = { status: "syncing", detail: "Syncing SBR odds..." };
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       if (typeof renderDataSourcesTab === "function") renderDataSourcesTab();
       setFeedback("Syncing SBR odds...");
+      const candidateSettings = { ...(state.dataSettings || {}), enableSbr: true, sbrProxyToken: pass };
       let stats = null;
       try {
         stats = await sbrOdds.enrichGamesWithSbrOdds(
           Array.isArray(state.scores) ? state.scores : [],
-          { ...state.dataSettings, enableSbr: true, sbrProxyToken: pass },
+          candidateSettings,
           {
             aggregateMultiBookProviders, isGameConcluded, log: logTerminal,
             runWithRequestSlot: typeof runWithRequestSlot === "function" ? runWithRequestSlot : undefined
@@ -125,24 +191,37 @@
       const matched = Number(stats && stats.matched) || 0;
       const updated = Number(stats && stats.updated) || 0;
       const requests = Number(stats && stats.requests) || 0;
-      const skipped = stats && stats.skipped ? String(stats.skipped) : "";
+      const skippedResult = stats && stats.skipped ? String(stats.skipped) : "";
       const status = ok && (matched > 0 || updated > 0) ? "ok" : "warn";
+      const validated = ok && (matched > 0 || updated > 0 || requests > 0);
+      if (validated) {
+        state.dataSettings = state.dataSettings || {};
+        state.dataSettings.enableSbr = true;
+        state.dataSettings.sbrProxyToken = pass;
+        const enableEl = document.getElementById("dsEnableSbr");
+        if (enableEl) enableEl.checked = true;
+        const tokenEl = document.getElementById("dsSbrToken");
+        if (tokenEl) { tokenEl.value = pass; tokenEl.type = "password"; }
+        if (typeof queueSecretPersistence === "function") {
+          try { await queueSecretPersistence({ unlockTyped: true }); } catch (_) {}
+        }
+      }
       const errorText = stats && stats.error ? `: ${stats.error}` : "";
       const detail = !ok
         ? `Sync failed${errorText}`
-        : skipped
-          ? `No sync (${skipped})`
+        : skippedResult
+          ? `No sync (${skippedResult})`
           : `${matched} matched · ${updated} updated · ${requests} calls`;
       state.providerSync.sbrWorker = { status, detail };
       state.syncHealth = {
         ...(state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {}),
         sbrSyncedAt: Date.now(),
-        sbrResult: { ok, matched, updated, requests, skipped, error: stats && stats.error ? String(stats.error) : "" }
+        sbrResult: { ok, matched, updated, requests, skipped: skippedResult, error: stats && stats.error ? String(stats.error) : "" }
       };
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       logTerminal(status === "ok" ? "RES" : "WARN",
         `SBR sync ${ok ? "finished" : "failed"}: ${detail}.`, status === "ok" ? undefined : "warn");
-      setFeedback(status === "ok" ? `SBR sync complete: ${detail}.` : `SBR sync failed: ${detail}.`);
+      setFeedback(status === "ok" ? `SBR sync complete: ${detail}.` : `SBR sync failed: ${detail}.${validated ? "" : " The passphrase was not saved."}`);
       if (typeof renderAll === "function") { try { renderAll(); } catch (_) {} }
       if (typeof renderDataSourcesTab === "function") { try { renderDataSourcesTab(); } catch (_) {} }
       return { ok, detail, stats };
@@ -160,5 +239,5 @@
     return Object.freeze({ refreshSyncHealth, syncSbrNow, bindSyncCenter });
   }
 
-  return Object.freeze({ createSyncCenter });
+  return Object.freeze({ createSyncCenter, SBR_PASS_TIMEOUT_MS });
 });

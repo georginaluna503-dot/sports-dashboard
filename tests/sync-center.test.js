@@ -51,6 +51,20 @@ test("sync panel lists every data source and database and marks missing Pinnacle
   assert.match(summary, /Pinnacle player props: 0 \(missing\)/);
   assert.match(summary, /Sources:/);
   assert.match(summary, /Databases:/);
+
+  state.secretLocks = {
+    sbrProxyToken: { locked: true, reason: "old-format", at: Date.now() },
+    sportsdataverseToken: { locked: true, reason: "old-format", at: Date.now() }
+  };
+  sandbox.window.AppRenderers.renderDataSourcesTab();
+  sandbox.window.AppUiSettings.createSettingsTools({ state }).syncDataSettingsForm();
+  const lockedBody = getEl("syncStatusPanelBody").innerHTML;
+  assert.match(lockedBody, /Old-format token locked · re-enter the SBR token in Data Providers, or skip SBR sync/);
+  assert.match(lockedBody, /Old-format token locked · re-enter the Sportsdataverse token in Data Providers/);
+  assert.match(getEl("sbrTokenLockNotice").textContent, /old format and is locked/i);
+  assert.equal(getEl("sbrTokenLockNotice").classList.contains("hidden"), false);
+  assert.match(getEl("dsSportsdataverseTokenLockNotice").textContent, /old format and is locked/i);
+  assert.equal(getEl("dsSportsdataverseTokenLockNotice").classList.contains("hidden"), false);
 });
 
 test("Check Sync Health fetches worker, Fly mirror and Sportsdataverse health and updates the panel", async () => {
@@ -93,12 +107,10 @@ test("Check Sync Health fetches worker, Fly mirror and Sportsdataverse health an
   assert.match(body, /22 games · 3 leagues ok/);
 });
 
-test("Sync SBR Now asks for a passphrase and syncs with it without printing it", async () => {
-  const prompts = [];
+test("Sync SBR Now opens a passphrase prompt, syncs with the typed passphrase and stores it encrypted", async () => {
   let captured = null;
   const harness = loadAppUi({
     beforeAppUi(sandbox) {
-      sandbox.window.prompt = (msg) => { prompts.push(String(msg)); return "secret-pass-42"; };
       const real = sandbox.window.SbrOdds;
       sandbox.window.SbrOdds = {
         ...real,
@@ -114,30 +126,63 @@ test("Sync SBR Now asks for a passphrase and syncs with it without printing it",
   const state = sandbox.window.__QUANT_STATE__;
   state.scores = [{ id: "g1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL", startTimestamp: Date.now() + 3600000, completed: false }];
   dispatch(getEl("btnSyncSbr"), "click");
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), false, "the passphrase prompt must open");
+  assert.equal(getEl("sbrPassModal").classList.contains("flex"), true);
+  assert.equal(getEl("sbrPassCountdown").textContent, "Skips automatically in 15s");
+  getEl("sbrPassInput").value = "secret-pass-42";
+  dispatch(getEl("btnSbrPassSync"), "click");
   await waitFor(() => captured !== null, 800);
-  await settle(20);
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /passphrase/i);
+  await settle(30);
   assert.equal(captured.settings.enableSbr, true);
   assert.equal(captured.settings.sbrProxyToken, "secret-pass-42");
   assert.equal(state.dataSettings.enableSbr, true);
   assert.equal(state.dataSettings.sbrProxyToken, "secret-pass-42");
   assert.equal(getEl("dsSbrToken").value, "secret-pass-42");
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), true, "prompt must close after Sync SBR");
+  assert.equal(getEl("sbrPassInput").value, "", "prompt must clear the typed passphrase");
   assert.equal(state.providerSync.sbrWorker.status, "ok");
   assert.match(state.providerSync.sbrWorker.detail, /2 matched · 1 updated · 4 calls/);
   assert.match(getEl("sbrSyncFeedback").textContent, /SBR sync complete: 2 matched · 1 updated · 4 calls/);
   assert.equal(state.syncHealth.sbrResult.matched, 2);
+  const rawSecret = harness.storage.map.get("apexquant_espn_dashboard_v3__secret_sbr_token") || "";
+  assert.equal(JSON.parse(rawSecret).format, "sports-dashboard-secret-v2");
+  assert.equal(rawSecret.includes("secret-pass-42"), false, "stored token must stay encrypted");
   const body = getEl("syncStatusPanelBody").innerHTML;
   assert.ok(body.includes("2 matched · 1 updated · 4 calls"));
   assert.equal(body.includes("secret-pass-42"), false, "the sync panel must never print the passphrase");
 });
 
-test("Sync SBR Now cancels cleanly when the passphrase prompt is cancelled or empty", async () => {
-  let calls = 0;
-  let answer = null;
+test("SBR sync failure does not store or enable the typed passphrase", async () => {
   const harness = loadAppUi({
     beforeAppUi(sandbox) {
-      sandbox.window.prompt = () => answer;
+      const real = sandbox.window.SbrOdds;
+      sandbox.window.SbrOdds = {
+        ...real,
+        enrichGamesWithSbrOdds: async () => ({ ok: false, error: "HTTP 401 unauthorized", errors: 1, matched: 0, updated: 0, requests: 1 })
+      };
+    }
+  });
+  await waitReady(harness);
+  const { getEl } = harness;
+  const state = harness.sandbox.window.__QUANT_STATE__;
+  state.dataSettings.enableSbr = false;
+  state.dataSettings.sbrProxyToken = "previous-good-token";
+  dispatch(getEl("btnSyncSbr"), "click");
+  getEl("sbrPassInput").value = "wrong-pass";
+  dispatch(getEl("btnSbrPassSync"), "click");
+  await waitFor(() => /SBR sync failed/.test(getEl("sbrSyncFeedback").textContent), 800);
+  await settle(30);
+  assert.equal(state.dataSettings.enableSbr, false, "a failed sync must not enable SBR");
+  assert.equal(state.dataSettings.sbrProxyToken, "previous-good-token", "a failed sync must keep the previous token");
+  assert.equal(getEl("dsSbrToken").value, "", "the rejected passphrase must not be placed in the token field");
+  assert.equal(harness.storage.map.has("apexquant_espn_dashboard_v3__secret_sbr_token"), false, "a failed sync must not store the passphrase");
+  assert.match(getEl("sbrSyncFeedback").textContent, /passphrase was not saved/);
+});
+
+test("Sync SBR Now has a Skip button and skips with no SBR calls or token change", async () => {
+  let calls = 0;
+  const harness = loadAppUi({
+    beforeAppUi(sandbox) {
       const real = sandbox.window.SbrOdds;
       sandbox.window.SbrOdds = {
         ...real,
@@ -146,14 +191,74 @@ test("Sync SBR Now cancels cleanly when the passphrase prompt is cancelled or em
     }
   });
   await waitReady(harness);
-  const { getEl } = harness;
+  const { sandbox, getEl } = harness;
+  const state = sandbox.window.__QUANT_STATE__;
+  state.dataSettings.sbrProxyToken = "";
   dispatch(getEl("btnSyncSbr"), "click");
-  await settle(20);
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), false);
+  dispatch(getEl("btnSbrPassSkip"), "click");
+  await settle(30);
   assert.equal(calls, 0);
-  assert.match(getEl("sbrSyncFeedback").textContent, /cancelled/);
-  answer = "   ";
+  assert.equal(state.dataSettings.enableSbr, false, "Skip must not enable SBR");
+  assert.equal(state.dataSettings.sbrProxyToken, "", "Skip must not store a passphrase");
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), true);
+  assert.match(getEl("sbrSyncFeedback").textContent, /SBR sync skipped/);
+
+  // Submitting an empty passphrase also skips cleanly.
   dispatch(getEl("btnSyncSbr"), "click");
-  await settle(20);
+  getEl("sbrPassInput").value = "   ";
+  dispatch(getEl("btnSbrPassSync"), "click");
+  await settle(30);
   assert.equal(calls, 0);
-  assert.match(getEl("sbrSyncFeedback").textContent, /needs a passphrase/);
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), true);
+  assert.match(getEl("sbrSyncFeedback").textContent, /skipped: no passphrase entered/);
+});
+
+test("SBR passphrase prompt times out after 15 seconds and skips SBR sync", async () => {
+  let calls = 0;
+  const harness = loadAppUi({
+    beforeAppUi(sandbox) {
+      const real = sandbox.window.SbrOdds;
+      sandbox.window.SbrOdds = {
+        ...real,
+        enrichGamesWithSbrOdds: async () => { calls += 1; return { ok: true, matched: 1, updated: 1, requests: 1 }; }
+      };
+    }
+  });
+  await waitReady(harness);
+  const { sandbox, getEl } = harness;
+  const state = sandbox.window.__QUANT_STATE__;
+  assert.equal(sandbox.window.AppUiSyncCenter.SBR_PASS_TIMEOUT_MS, 15000);
+  const realSetTimeout = sandbox.setTimeout;
+  const realSetInterval = sandbox.setInterval;
+  const realClearTimeout = sandbox.clearTimeout;
+  const realClearInterval = sandbox.clearInterval;
+  let timeoutMs = 0;
+  let timeoutFn = null;
+  let intervalFn = null;
+  sandbox.setTimeout = (fn, ms, ...args) => {
+    if (ms === 15000) { timeoutMs = ms; timeoutFn = fn; return 9001; }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  sandbox.setInterval = (fn, ms, ...args) => {
+    if (ms === 1000) { intervalFn = fn; return 9002; }
+    return realSetInterval(fn, ms, ...args);
+  };
+  sandbox.clearTimeout = (id) => { if (id !== 9001) realClearTimeout(id); };
+  sandbox.clearInterval = (id) => { if (id !== 9002) realClearInterval(id); };
+
+  dispatch(getEl("btnSyncSbr"), "click");
+  assert.equal(timeoutMs, 15000, "passphrase prompt must use a 15 second timeout");
+  assert.equal(typeof timeoutFn, "function");
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), false);
+  // Countdown updates each second without storing any passphrase.
+  intervalFn();
+  assert.equal(getEl("sbrPassCountdown").textContent, "Skips automatically in 14s");
+  timeoutFn();
+  await settle(30);
+  assert.equal(calls, 0);
+  assert.equal(state.dataSettings.enableSbr, false);
+  assert.equal(state.dataSettings.sbrProxyToken, "");
+  assert.equal(getEl("sbrPassModal").classList.contains("hidden"), true, "timeout must close the prompt");
+  assert.match(getEl("sbrSyncFeedback").textContent, /timed out after 15 seconds/);
 });

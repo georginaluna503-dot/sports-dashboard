@@ -156,6 +156,7 @@
       sharpClvSample: null,
       sharpFeed: null,
       syncHealth: { checkedAt: 0, worker: null, fly: null, dataverse: null, sbrSyncedAt: 0, sbrResult: null },
+      secretLocks: {},
       dataverseClvSample: null,
       betBetterRankings: [],
       betBetterPredictions: [],

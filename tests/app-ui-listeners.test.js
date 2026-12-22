@@ -601,13 +601,24 @@ describe("App UI listeners (DOM stub)", () => {
     assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "fresh-token");
   });
 
-  it("migrates a stored v1 token to the per-install key and replaces the old envelope", async () => {
+  it("locks an old-format token with a clear notice and replaces it when the token is re-entered", async () => {
     const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
     const legacy = await BC.encryptSecret("old-v1-token", "Sportsbook_Review");
     const harness = loadAppUi({ storage: { [secretKey]: JSON.stringify(legacy) } });
     await waitReady(harness);
+    const { getEl } = harness;
     const state = harness.sandbox.window.__QUANT_STATE__;
-    assert.equal(state.dataSettings.sbrProxyToken, "old-v1-token", "legacy token must stay usable during migration");
+    assert.equal(state.dataSettings.sbrProxyToken, "", "old-format token must stay locked and empty");
+    assert.equal(state.secretLocks.sbrProxyToken.locked, true);
+    assert.equal(state.secretLocks.sbrProxyToken.reason, "old-format");
+    assert.equal(harness.storage.map.get(secretKey), JSON.stringify(legacy), "old envelope must stay intact until re-entry");
+    assert.match(getEl("sbrTokenLockNotice").textContent, /old format and is locked/i);
+    assert.equal(getEl("sbrTokenLockNotice").classList.contains("hidden"), false);
+    assert.match(getEl("sbrSyncFeedback").textContent, /old format and is locked|Skip SBR Sync/i);
+
+    // Re-enter the token through Save & Apply; the new v2 envelope replaces the old one.
+    getEl("dsSbrToken").value = "reentered-token";
+    dispatch(getEl("btnSaveDataSettings"), "click");
     await waitFor(() => {
       try { return JSON.parse(harness.storage.map.get(secretKey) || "{}").format === "sports-dashboard-secret-v2"; } catch (_) { return false; }
     }, 1500);
@@ -615,11 +626,12 @@ describe("App UI listeners (DOM stub)", () => {
     const envelope = JSON.parse(raw);
     assert.equal(envelope.format, "sports-dashboard-secret-v2");
     assert.equal(envelope.scheme, "local-key");
-    assert.equal(envelope.kdf, undefined, "v2 envelope must not depend on a passphrase KDF");
-    assert.equal(raw.includes("old-v1-token"), false);
+    assert.equal(raw.includes("reentered-token"), false);
+    assert.equal(state.secretLocks.sbrProxyToken, undefined, "re-entry must clear the lock");
+    assert.equal(getEl("sbrTokenLockNotice").classList.contains("hidden"), true);
     const reloaded = loadAppUi({ storage: Object.fromEntries(harness.storage.map) });
     await waitReady(reloaded);
-    assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "old-v1-token");
+    assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "reentered-token");
   });
 
   it("wires data settings, prop table actions, modal bodies, compliance footer and error listeners", async () => {
