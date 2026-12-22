@@ -419,6 +419,16 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   #propsVirtualScrollWrap { max-height: 70vh; }
 }
 </style>
+<style id="layout-overflow-patch">
+.odds-table{min-width:980px}
+table.mobile-cards td{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+table.mobile-cards td[data-label]::before{white-space:normal}
+@media (max-width:767px){
+  .odds-table{min-width:0;width:100%}
+  table.mobile-cards,table.mobile-cards tbody,table.mobile-cards tbody tr,table.mobile-cards tbody td{max-width:100%;min-width:0}
+  table.mobile-cards tbody tr.market-row>td,table.mobile-cards tbody tr.prop-row>td,table.mobile-cards tbody tr.odds-row>td{overflow-wrap:anywhere;word-break:break-word}
+}
+</style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
   <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
@@ -562,28 +572,28 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
         <section class="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Games Analyzed</div>
-            <div class="mt-1 flex items-baseline justify-between">
+            <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
               <span id="kpiGames" class="text-2xl font-bold text-white tabular-nums">0</span>
               <span id="kpiSportsCount" class="text-xs text-sky-400">11 sports · 27 leagues</span>
             </div>
           </div>
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Clear Favorites (&ge;55%)</div>
-            <div class="mt-1 flex items-baseline justify-between">
+            <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
               <span id="kpiEvPicks" class="text-2xl font-bold text-emerald-400 tabular-nums">0</span>
               <span id="kpiTopEdge" class="text-xs text-slate-400 tabular-nums">Top Edge: —</span>
             </div>
           </div>
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Player Props</div>
-            <div class="mt-1 flex items-baseline justify-between">
+            <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
               <span id="kpiProps" class="text-2xl font-bold text-white tabular-nums">0</span>
               <span id="kpiPropSplit" class="text-xs text-indigo-400 tabular-nums">0 OVER / 0 UNDER</span>
             </div>
           </div>
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Calibration (Brier / ECE)</div>
-            <div class="mt-1 flex items-baseline justify-between">
+            <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
               <span id="kpiBrier" class="text-2xl font-bold text-amber-400 tabular-nums">—</span>
               <span id="kpiEce" class="text-xs text-slate-400 tabular-nums">ECE: —</span>
             </div>
@@ -923,7 +933,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               </div>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs mobile-cards">
+              <table class="w-full text-left text-xs mobile-cards odds-table">
                 <thead id="oddsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
                     <th scope="col" data-sort-col="matchup" class="odds-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">League / Matchup <span class="sort-ind"></span></th>
@@ -1282,28 +1292,28 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
           <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
               <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Moneylines &amp; Spreads</div>
-              <div class="mt-1 flex items-baseline justify-between">
+              <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
                 <span id="bbKpiGames" class="text-2xl font-bold text-white tabular-nums">0</span>
                 <span id="bbKpiGamesSub" class="text-xs text-violet-300 tabular-nums">0 favorites (&ge;55%)</span>
               </div>
             </div>
             <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
               <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">BetBetter Props</div>
-              <div class="mt-1 flex items-baseline justify-between">
+              <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
                 <span id="bbKpiProps" class="text-2xl font-bold text-emerald-400 tabular-nums">0</span>
                 <span id="bbKpiPropSplit" class="text-xs text-slate-400 tabular-nums">0 OVER / 0 UNDER</span>
               </div>
             </div>
             <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
               <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Avg Hit Rate</div>
-              <div class="mt-1 flex items-baseline justify-between">
+              <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
                 <span id="bbKpiHitRate" class="text-2xl font-bold text-sky-400 tabular-nums">—</span>
                 <span id="bbKpiTopEdge" class="text-xs text-amber-300 tabular-nums">Top Edge: —</span>
               </div>
             </div>
             <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
               <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">SRS Teams Ranked</div>
-              <div class="mt-1 flex items-baseline justify-between">
+              <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
                 <span id="bbKpiSrs" class="text-2xl font-bold text-white tabular-nums">0</span>
                 <span class="text-xs text-slate-400">Power Ratings</span>
               </div>
@@ -2019,11 +2029,11 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=ae4654db7970"></script>
+<script defer src="./app.bundle.js?v=d9caf1149cc5"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=ae4654db7970").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=d9caf1149cc5").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

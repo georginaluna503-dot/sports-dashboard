@@ -101,10 +101,12 @@
       if (homeMl === null || awayMl === null) continue;
       const pH = implied(homeMl), pA = implied(awayMl), pD = drawMl !== null ? implied(drawMl) : null;
       const twoWaySum = pH + pA;
+      // A real sportsbook quote must carry a positive overround. Reject
+      // negative/zero-hold prices instead of feeding impossible de-vig fits.
       if (drawMl !== null && pD !== null) {
         const threeSum = pH + pA + pD;
-        if (threeSum >= 0.97 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
-      } else if (twoWaySum >= 0.97 && twoWaySum <= 1.35) {
+        if (threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
+      } else if (twoWaySum > 1.0001 && twoWaySum <= 1.35) {
         out.push({ book: name, homeMl, awayMl, drawMl: null, overround: twoWaySum - 1, probs: [pH, pA] });
       }
     }
@@ -131,12 +133,13 @@
     const medianHold = median(acc.holds);
     const meanHold = acc.holds.reduce((s, v) => s + v, 0) / acc.holds.length;
     const sq = acc.holds.reduce((s, v) => s + (v - meanHold) * (v - meanHold), 0);
+    const powerK = solveGroupPowerK(acc.pairs);
     return {
       label: topLabel(acc.labels, fallbackLabel),
       samples,
       minSamples,
-      reliable: samples >= minSamples,
-      powerK: solveGroupPowerK(acc.pairs),
+      reliable: samples >= minSamples && meanHold > 0 && powerK > 1,
+      powerK,
       meanHold: Number((meanHold * 100).toFixed(3)),
       medianHold: Number((medianHold * 100).toFixed(3)),
       holdSd: samples > 1 ? Number((Math.sqrt(sq / (samples - 1)) * 100).toFixed(3)) : null,

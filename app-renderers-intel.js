@@ -94,7 +94,7 @@
         num(r.powerK) !== null ? Number(r.powerK).toFixed(3) : "—",
         fmtPct(r.meanHold, 2),
         fmtPct(r.medianHold, 2),
-        badge(r.reliable ? "PASS" : "SMALL", r.reliable ? "good" : "warn")
+        (num(r.meanHold) !== null && num(r.meanHold) <= 0) ? badge("INVALID", "bad") : badge(r.reliable ? "PASS" : "SMALL", r.reliable ? "good" : "warn")
       ]),
       "No de-vig calibration yet. Sync or import archived odds to fit book/league power curves.",
       ["", "", "text-right", "text-right", "text-right", "text-right", "text-right"]
@@ -200,7 +200,8 @@
       const segHtml = segs.length
         ? `<div class="mt-3"><div class="mb-1 text-xs font-semibold text-slate-300">One league / market at a time (no pooled edge)</div>${table(["League", "Market", "Rows", "Inc. LL", "Cand. LL", "ΔLL 95% CI", "Sharp CLV 95% CI", "Paper gate"], segRows, "", ["", "", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Showing top ${segs.length} of ${segTotal} league/market segments by rows. Each segment fits on its own chronological train split, uses the same 200/60 sample floor and cross-segment BH-FDR control, and needs a sharp-CLV 95% CI strictly above zero before paper review.</p></div>`
         : `<div class="mt-3 text-[11px] text-slate-400">No league/market segment has enough paired rows (min 20) yet for separate evaluation.</div>`;
-      shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${rows.length} paired games${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}.</div>
+      const pairedShown = Number.isFinite(Number(res.totalRows)) ? Number(res.totalRows) : rows.filter(r => r && r.marketHomeProb !== null && r.modelHomeProb !== null).length;
+      shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${pairedShown} paired games${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}${rowSource === "backtest" && bt && Number.isFinite(Number(bt.totalGames)) ? ` · ${bt.totalGames} completed games` : ""}.</div>
         <div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
         ${paperTxt}
         ${table(["Candidate", "Δ Log-Loss vs Inc.", "p", "FDR q", "Holdout LL", "Brier", "ECE", "Gate"], allRows, "", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}

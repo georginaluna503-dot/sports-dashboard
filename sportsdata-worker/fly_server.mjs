@@ -117,6 +117,9 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
         ev.props = byEvent.get(key) || [];
       }
     }
+    const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
+    const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+    const freshCount = events.filter(e => { const ts = Number(e.capturedAt ?? e.latest?.capturedAt); return Number.isFinite(ts) && nowMs - ts <= 120000; }).length;
     return {
       status: 200,
       body: {
@@ -125,6 +128,9 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
         source: "sportsdata-sharp-fallback (Fly.io mirror)",
         fallback: true,
         count: events.length,
+        snapshotCount,
+        transitionCount,
+        freshCount,
         events
       }
     };

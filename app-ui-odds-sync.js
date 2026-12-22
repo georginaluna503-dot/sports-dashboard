@@ -42,7 +42,7 @@
       quantWorker,
       onSharpClvSample,
       onDataverseClvSample,
-      evaluateAllMatchups
+      evaluateAllMatchups, oddsArchive, getState
     } = ctx;
     const MAX_ENRICH_GAMES = 48;
     function selectGamesForOddsEnrichment(scoresList) {
@@ -159,13 +159,15 @@
       if (settings.enableSharpFeed === false) { setStatus("idle", "Disabled · browser fallback"); return null; }
       const url = String(settings.sharpFeedUrl || "").trim();
       if (!url) { setStatus("idle", "Browser fallback"); return null; }
-      if (!Array.isArray(games) || !games.length) { setStatus("idle", "No games to match"); return null; }
+      const stateScores = typeof getState === "function" ? (getState()?.scores || []) : [];
+      const targetGames = Array.isArray(stateScores) && stateScores.length ? stateScores : (Array.isArray(games) ? games : []);
+      if (!targetGames.length) { setStatus("idle", "No games to match"); return null; }
       if (!sharpFeed || typeof sharpFeed.fetchSharpFeed !== "function" || typeof sharpFeed.applySharpBenchmarkToGames !== "function") { setStatus("warn", "Module unavailable · browser fallback"); return null; }
       setStatus("syncing", "Fetching...");
       try {
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
         const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500 });
-        const stats = sharpFeed.applySharpBenchmarkToGames(games, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
+        const stats = sharpFeed.applySharpBenchmarkToGames(targetGames, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
         // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.
         if (cacheStore && typeof cacheStore.setSharpFeed === "function") {
           cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle") });
@@ -173,15 +175,16 @@
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;
         const provider = stats?.provider || "Pinnacle";
+        try { if (oddsArchive && typeof oddsArchive.recordSharpFeedSnapshots === "function") { const addedSharp = oddsArchive.recordSharpFeedSnapshots(feed, Date.now()); if (addedSharp > 0) await globalThis.AppUiIntel?.refreshAnalyticsFromArchive?.(false); } } catch (_) {}
         // Score the sharp-feed CLV sample in the web worker when available.
         // Raw scoreboard games do not carry mlRecSide, so take the chosen side
         // from the evaluated matchups for these games.
         let clvSample = null;
         let picks = [];
         if (typeof evaluateAllMatchups === "function") {
-          try { picks = evaluateAllMatchups(games) || []; } catch (_) { picks = []; }
+          try { picks = evaluateAllMatchups(targetGames) || []; } catch (_) { picks = []; }
         }
-        const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, games, picks) : [];
+        const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, targetGames, picks) : [];
         if (quantWorker && typeof quantWorker.sharpClv === "function") {
           try {
             clvSample = await quantWorker.sharpClv({ rows: Array.isArray(rows) ? rows : [] });

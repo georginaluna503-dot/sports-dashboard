@@ -268,6 +268,63 @@
     return added;
   }
 
+  // Archive live Pinnacle sharp-feed snapshots so repeated syncs build real
+  // move history for book-leadership weights. Opening and latest lines are
+  // logged at their observed capture times; no prices are invented.
+  function recordSharpFeedSnapshots(feed, nowMs = Date.now()) {
+    initState();
+    const events = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.events) ? feed.events : []);
+    if (!events.length) return 0;
+    const added = [], seen = new Set();
+    const saveLine = (ev, line, capturedAtMs, archiveKind) => {
+      if (!ev || !line) return;
+      const homeMl = U.validOdds(line.homeMl) ?? null;
+      const awayMl = U.validOdds(line.awayMl) ?? null;
+      const drawMl = U.validOdds(line.drawMl) ?? null;
+      const spread = U.finiteNumber(line.spread);
+      const total = U.finiteNumber(line.total);
+      if (homeMl === null && awayMl === null && drawMl === null && spread === null && total === null) return;
+      const eventKey = String(ev.eventKey || `${ev.provider || "Pinnacle"}:${ev.away || ""}@${ev.home || ""}`);
+      const eventId = `sharp:${eventKey}`;
+      const ts = Number.isFinite(Number(capturedAtMs)) && Number(capturedAtMs) > 0 ? Number(capturedAtMs) : nowMs;
+      const sig = `${eventId}|${homeMl}|${awayMl}|${drawMl}|${spread}|${total}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      const opening = ev.opening || null, closing = ev.closing || null;
+      const book = {
+        book: String(ev.provider || "Pinnacle"), providerName: String(ev.provider || "Pinnacle"), providerId: "pinnacle",
+        homeMl, awayMl, drawMl, spread, total, overUnder: total,
+        openHomeMl: U.validOdds(opening && opening.homeMl) ?? null, openAwayMl: U.validOdds(opening && opening.awayMl) ?? null,
+        closeHomeMl: U.validOdds(closing && closing.homeMl) ?? null, closeAwayMl: U.validOdds(closing && closing.awayMl) ?? null,
+        sourceQuoteAt: ts
+      };
+      const game = {
+        id: eventId, sport: ev.sport || "unknown", league: ev.league || "Unknown",
+        away: ev.away || "", awayFull: ev.away || "", home: ev.home || "", homeFull: ev.home || "",
+        startTimestamp: ev.startMs ?? null, homeMl, awayMl, drawMl, homeSpread: spread, overUnder: total,
+        allOdds: [book], source: "Pinnacle Sharp Feed (Fly mirror)", quoteTs: ts
+      };
+      const rec = buildRecord(game, nowMs, "Pinnacle Sharp Feed (Fly mirror)", {
+        archiveKind, capturedAtMs: ts, archiveId: sig,
+        isPregame: ev.startMs ? ts < Number(ev.startMs) - 60000 : true
+      });
+      if (rec && storeRecord(rec)) added.push(rec);
+    };
+    for (const ev of events) {
+      if (!ev || typeof ev !== "object") continue;
+      const opening = ev.opening && typeof ev.opening === "object" ? ev.opening : null;
+      const latest = ev.latest && typeof ev.latest === "object" ? ev.latest : ev;
+      if (opening && Number(opening.capturedAt) > 0) saveLine(ev, opening, Number(opening.capturedAt), "sharp-feed-opening");
+      const latestTs = latest.capturedAt ?? ev.capturedAt ?? nowMs;
+      saveLine(ev, latest, latestTs, "sharp-feed-latest");
+    }
+    if (added.length) {
+      _store.persistRecords(added);
+      persistMeta();
+    }
+    return added.length;
+  }
+
   function getSummary() {
     initState();
     const s = _summary;
@@ -672,27 +729,33 @@
     return result;
   }
 
-  // The bundled seed is large (~943 KB). Load it only after first paint and
-  // only when the local archive has no records yet, so it stays off the
-  // startup critical path.
+  // The bundled seed is large (~943 KB). Load it after first paint and merge
+  // missing records even when live poll data already exists, so completed
+  // games gain real ESPN Core open/close odds without losing live records.
   function scheduleSeedImport(seedUrl = "./espn-archive-seed.js?v=1.26.0") {
     try {
       initState();
-      if (_summary && Number(_summary.recordCount) > 0) return false;
       const root = typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null);
       if (!root || typeof document === "undefined") return false;
+      const mergeSeed = () => {
+        try {
+          if (!root.ESPN_ARCHIVE_SEED) return false;
+          const before = getSummary().recordCount;
+          importArchive(root.ESPN_ARCHIVE_SEED);
+          const added = Math.max(0, getSummary().recordCount - before);
+          if (added > 0) {
+            try { root.AppUiIntel?.refreshAnalyticsFromArchive?.(true); } catch (_) {}
+          }
+          return added > 0;
+        } catch (_) { return false; }
+      };
       const run = () => {
         try {
-          if (root.ESPN_ARCHIVE_SEED) {
-            if (getSummary().recordCount === 0) importArchive(root.ESPN_ARCHIVE_SEED);
-            return;
-          }
+          if (root.ESPN_ARCHIVE_SEED) { mergeSeed(); return; }
           const script = document.createElement("script");
           script.src = seedUrl;
           script.async = true;
-          script.onload = () => {
-            try { if (root.ESPN_ARCHIVE_SEED && getSummary().recordCount === 0) importArchive(root.ESPN_ARCHIVE_SEED); } catch (_) {}
-          };
+          script.onload = () => { mergeSeed(); };
           script.onerror = () => {};
           (document.head || document.body || document.documentElement).appendChild(script);
         } catch (_) {}
@@ -709,6 +772,7 @@
     configure,
     recordGames,
     recordEspnArchiveGames,
+    recordSharpFeedSnapshots,
     getSummary,
     getHealth,
     computeDataHealth,

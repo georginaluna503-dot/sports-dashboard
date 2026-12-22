@@ -254,6 +254,29 @@ test("ESPN archive backfill stores Core v2 open/close odds from mocked scoreboar
   assert.equal(OA.getSummary().recordCount, 1);
 });
 
+test("sharp feed snapshots log opening/latest ticks and dedupe unchanged prices", async () => {
+  const AA = require("../archive-analytics.js");
+  const storage = createStorage();
+  OA.configure({ storage });
+  await OA.clearArchive();
+  const ev = {
+    eventKey: "pinnacle:99", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Away", home: "Home", startMs: 1797003600000, capturedAt: 1797000120000,
+    opening: { homeMl: -150, awayMl: 130, spread: -4, total: 220, capturedAt: 1797000000000 },
+    latest: { homeMl: -170, awayMl: 145, spread: -4.5, total: 221, capturedAt: 1797000120000 }
+  };
+  try {
+    assert.equal(OA.recordSharpFeedSnapshots({ events: [ev] }, 1797000120000), 2);
+    assert.equal(OA.recordSharpFeedSnapshots({ events: [ev] }, 1797000180000), 0, "unchanged prices must not add duplicate records");
+    const recs = await OA.getRecords({ limit: 100 });
+    assert.equal(recs.length, 2);
+    const lead = AA.computeBookLeadership(recs, { minEvents: 2, minQuotes: 2 });
+    assert.ok(lead.transitionCount >= 1, "opening to latest price change must produce a real transition");
+  } finally {
+    await OA.clearArchive();
+  }
+});
+
 test("bundled ESPN archive seed contains real historical records and imports idempotently", async () => {
   const seed = require("../espn-archive-seed.js");
   assert.equal(seed.schema, "sports-odds-archive-v1");
@@ -399,7 +422,7 @@ test("concluded-game detection accepts post status state without a completed fla
   assert.equal(QE.isGameConcluded({ completed: true, statusState: "in", status: "In Progress" }), true);
 });
 
-test("archive seed loader waits for idle, loads the seed on demand and skips when records exist", async () => {
+test("archive seed loader waits for idle, loads on demand and merges missing seed records", async () => {
   const seed = require("../espn-archive-seed.js");
   const storage = createStorage();
   OA.configure({ storage });
@@ -426,9 +449,15 @@ test("archive seed loader waits for idle, loads the seed on demand and skips whe
     fakeWindow.ESPN_ARCHIVE_SEED = { records: [seed.records[0]] };
     fakeScript.onload();
     assert.equal(OA.getSummary().recordCount, 1);
-    fakeScript.onload();
+    assert.equal(OA.scheduleSeedImport("./espn-archive-seed.js?v=test"), true, "the seed loader still runs when live records exist");
+    assert.equal(idleCalls.length, 2);
+    fakeWindow.ESPN_ARCHIVE_SEED = { records: [seed.records[0]] };
+    idleCalls[1]();
     assert.equal(OA.getSummary().recordCount, 1, "a repeated seed load must stay idempotent");
-    assert.equal(OA.scheduleSeedImport("./espn-archive-seed.js?v=test"), false, "the seed is skipped when records exist");
+    fakeWindow.ESPN_ARCHIVE_SEED = { records: [seed.records[0], seed.records[1]] };
+    assert.equal(OA.scheduleSeedImport("./espn-archive-seed.js?v=test"), true);
+    idleCalls[2]();
+    assert.equal(OA.getSummary().recordCount, 2, "new seed records merge even when the archive already has records");
   } finally {
     if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
     if (prevDocument === undefined) delete global.document; else global.document = prevDocument;

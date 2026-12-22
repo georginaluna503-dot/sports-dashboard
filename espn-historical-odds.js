@@ -2169,6 +2169,36 @@
       .sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
     const datasetSource = gamesList === state.scores ? "state.scores" : "custom";
 
+    // Real archived odds fallback: live completed scores often carry no ML.
+    // Use ESPN Core open/close records already in the local odds archive
+    // (including the bundled real seed) before marking a game unpaired.
+    const validMl = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n !== 0 && Math.abs(n) >= 100 && Math.abs(n) <= 1000000 ? n : null;
+    };
+    const archiveLookup = new Map();
+    const hostStateForArchive = _host && typeof _host.getState === "function" ? _host.getState() : null;
+    const memoryArchive = (typeof globalThis !== "undefined" && globalThis.OddsArchive && typeof globalThis.OddsArchive.getMemoryRecords === "function")
+      ? globalThis.OddsArchive.getMemoryRecords() : null;
+    for (const list of [state._archiveRecords, hostStateForArchive && hostStateForArchive._archiveRecords, memoryArchive]) {
+      if (!Array.isArray(list)) continue;
+      for (const rec of list) {
+        if (!rec || typeof rec !== "object" || rec.eventId === undefined || rec.eventId === null) continue;
+        const primary = rec.primary && typeof rec.primary === "object" ? rec.primary : null;
+        const books = Array.isArray(rec.books) ? rec.books : [];
+        const b0 = books.find(x => x && (validMl(x.openHomeMl ?? x.homeMl) !== null && validMl(x.openAwayMl ?? x.awayMl) !== null)) || books[0] || null;
+        const openH = validMl(rec.open && rec.open.homeMl) ?? validMl(b0 && b0.openHomeMl) ?? validMl(primary && primary.homeMl) ?? validMl(b0 && b0.homeMl);
+        const openA = validMl(rec.open && rec.open.awayMl) ?? validMl(b0 && b0.openAwayMl) ?? validMl(primary && primary.awayMl) ?? validMl(b0 && b0.awayMl);
+        if (openH === null || openA === null) continue;
+        const closeH = validMl(rec.close && rec.close.homeMl) ?? validMl(b0 && b0.closeHomeMl) ?? openH;
+        const closeA = validMl(rec.close && rec.close.awayMl) ?? validMl(b0 && b0.closeAwayMl) ?? openA;
+        const score = (rec.hasOpenClose ? 4 : 0) + (validMl(rec.close && rec.close.homeMl) !== null ? 2 : 0) + (/open-close/i.test(String(rec.archiveKind || "")) ? 1 : 0) + ((Number(rec.capturedAtMs) || 0) / 1e15);
+        const key = String(rec.eventId);
+        const prev = archiveLookup.get(key);
+        if (!prev || score > prev.score) archiveLookup.set(key, { score, openH, openA, closeH: closeH ?? openH, closeA: closeA ?? openA });
+      }
+    }
+
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();
     const equityCurve = [{ label: "Start", flatUnits: 0, kellyPct: 0 }];
     const bySport = new Map();
@@ -2185,10 +2215,13 @@
       qbInjury: { bets: 0, wins: 0, profit: 0 }
     };
     const minEdge = Number(minEdgePct) || 0;
+    const archiveRecordCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length
+      : (Array.isArray(memoryArchive) ? memoryArchive.length : 0);
     const datasetSignature = backtestDatasetSignature(completed, {
       pregameSnapshots: state.pregameSnapshots,
       bbWeight: state.settings.bbWeight,
       kellyMult: state.settings.kellyMult,
+      archiveCount: archiveRecordCount,
       minEdge
     });
 
@@ -2214,11 +2247,18 @@
 
       const modelOnlyH = clampProb(1 / (1 + Math.exp(-(0.42 * safeLogit(eloProbH) + 0.43 * safeLogit(glickoProbH) + 0.15 * safeLogit(pythProbH)))));
       const snap = state.pregameSnapshots?.[g.id];
+      const archiveOdds = archiveLookup.get(String(g.id)) || null;
       const snapOpenHome = snap && Number.isFinite(Number(snap.openHomeMl)) && Number(snap.openHomeMl) !== 0 ? Number(snap.openHomeMl) : null;
       const snapOpenAway = snap && Number.isFinite(Number(snap.openAwayMl)) && Number(snap.openAwayMl) !== 0 ? Number(snap.openAwayMl) : null;
-      const evalHomeMl = snapOpenHome !== null && snapOpenAway !== null ? snapOpenHome : g.homeMl;
-      const evalAwayMl = snapOpenHome !== null && snapOpenAway !== null ? snapOpenAway : g.awayMl;
-      const hasValidMl = Boolean((g.hasRealMl || snap) && Number.isFinite(Number(evalHomeMl)) && Number.isFinite(Number(evalAwayMl)) && evalHomeMl !== 0 && evalAwayMl !== 0);
+      const evalHomeMl = snapOpenHome !== null && snapOpenAway !== null
+        ? snapOpenHome
+        : (archiveOdds ? archiveOdds.openH : (g.hasRealMl ? validMl(g.homeMl) : null));
+      const evalAwayMl = snapOpenHome !== null && snapOpenAway !== null
+        ? snapOpenAway
+        : (archiveOdds ? archiveOdds.openA : (g.hasRealMl ? validMl(g.awayMl) : null));
+      const closeHomeMl = validMl(snap && snap.closeHomeMl) ?? (archiveOdds ? archiveOdds.closeH : null) ?? evalHomeMl;
+      const closeAwayMl = validMl(snap && snap.closeAwayMl) ?? (archiveOdds ? archiveOdds.closeA : null) ?? evalAwayMl;
+      const hasValidMl = Boolean(evalHomeMl !== null && evalAwayMl !== null);
       let [nvAway, nvHome] = hasValidMl ? noVigTwoWay(evalAwayMl, evalHomeMl) : [0.5, 0.5];
       if (hasValidMl) {
         const emp = empiricalDeVig(g, [evalAwayMl, evalHomeMl]);
@@ -2271,7 +2311,7 @@
 
       // Evaluate simulated +EV bet at the taken (open snapshot) price, then CLV vs close.
       if (hasValidMl && hSt.n >= 1 && aSt.n >= 1) {
-        const refNvHome = (snap && snap.closeAwayMl && snap.closeHomeMl) ? noVigTwoWay(snap.closeAwayMl, snap.closeHomeMl)[1] : nvHome;
+        const refNvHome = (closeAwayMl && closeHomeMl) ? noVigTwoWay(closeAwayMl, closeHomeMl)[1] : nvHome;
         const refNvAway = 1 - refNvHome;
         const evH = expectedValue(blendedH, evalHomeMl) * 100;
         const evA = expectedValue(1 - blendedH, evalAwayMl) * 100;
@@ -2298,7 +2338,7 @@
           if (uPnl > 0) grossWinU += uPnl; else grossLossU += Math.abs(uPnl);
           const kFrac = clamp(kellyFraction(pickProb, pickOdds, state.settings.kellyMult), 0, 0.05);
           kellyBankroll *= (1 + kFrac * uPnl);
-          if (snap && snap.closeHomeMl && snap.closeAwayMl) {
+          if (closeHomeMl && closeAwayMl) {
             // CLV = fair probability at the close minus fair probability at the
             // taken snapshot price (open when present).
             const [takenNvA, takenNvH] = noVigTwoWay(evalAwayMl, evalHomeMl);
@@ -2315,7 +2355,7 @@
                 matchup: `${g.away}@${g.home}`,
                 side: pickHome ? "HOME" : "AWAY",
                 betMl: pickOdds,
-                closeMl: pickHome ? snap.closeHomeMl : snap.closeAwayMl,
+                closeMl: pickHome ? closeHomeMl : closeAwayMl,
                 clvPct: Number(betClvPct.toFixed(2)),
                 won
               });
@@ -2526,6 +2566,8 @@
     const soccerBacktest = BR && typeof BR.runSoccerThreeWayBacktest === "function" ? BR.runSoccerThreeWayBacktest(completed, {}) : null;
     return {
       totalGames,
+      pairedGames: evaluatedGames.filter(ev => ev && ev.marketHomeProb !== null).length,
+      unpairedGames: evaluatedGames.filter(ev => ev && ev.marketHomeProb === null).length,
       bets,
       wins,
       winRatePct: bets ? Number(((wins / bets) * 100).toFixed(1)) : 0,

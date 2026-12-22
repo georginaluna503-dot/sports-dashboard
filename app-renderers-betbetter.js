@@ -118,7 +118,8 @@
           effEdge = Number(edgeNum.toFixed(1));
         }
       }
-      const hitRate = normProb !== null ? getEmpiricalBinConfidence(normProb) : null;
+      const empHit = normProb !== null ? getEmpiricalBinConfidence(normProb) : null;
+      const hitRate = empHit !== null && normProb !== null ? Math.min(empHit, clampProb(normProb) * 100) : empHit;
       const hNorm = canonicalTeamKey(displayHome), aNorm = canonicalTeamKey(displayAway);
       const srsH = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${hNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${hNorm}`))?.rating;
       const srsA = (ratingStore.betBetterSrs?.get(`${p.sportCat}:${String(p.league || "").toUpperCase()}:${aNorm}`) ?? ratingStore.betBetterSrs?.get(`${p.sportCat}:${aNorm}`))?.rating;
@@ -335,7 +336,7 @@
         if (/high|strong|lock|max/i.test(c)) return 80;
         if (/med|good|mod/i.test(c)) return 62;
         if (/lean/i.test(c)) return 55;
-        if (/low|weak/i.test(c)) return 45;
+        if (/low|weak|long.?shot/i.test(c)) return 40;
       }
       return hasNum(p.hitRate) ? Number(p.hitRate) : null;
     };
@@ -383,11 +384,11 @@
     if (srcBadge) srcBadge.textContent = hasLiveBb ? "BetBetter: Live Feed" : "BetBetter: Model-Derived Fallback";
 
     const hitVals = gameRows.map(g => numOrNull(g.hitRate)).filter(v => v !== null);
-    const propHitVals = propRows.map(p => getBbConfScore(p)).filter(v => v !== null);
-    const avgHit = propHitVals.length ? (propHitVals.reduce((s, v) => s + v, 0) / propHitVals.length).toFixed(1) + "%" : (hitVals.length ? (hitVals.reduce((s, v) => s + v, 0) / hitVals.length).toFixed(1) + "%" : "—");
-    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0), 0);
+    const avgHit = hitVals.length ? (hitVals.reduce((s, v) => s + v, 0) / hitVals.length).toFixed(1) + "%" : "—";
+    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0, (numOrNull(g.hitRate) ?? 0) / 100), 0);
+    const syncedPredCount = (state.betBetterPredictions || []).filter(p => (state.sportCat === "all" || p.sportCat === state.sportCat) && (state.leagueFilter === "ALL" || String(p.league || "").toUpperCase() === state.leagueFilter.toUpperCase())).length;
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
-    document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)`;
+    document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;
     document.getElementById("bbKpiProps").textContent = String(propRows.length);
     document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => p.signal === "OVER").length} OVER / ${propRows.filter(p => p.signal === "UNDER").length} UNDER`;
     document.getElementById("bbKpiHitRate").textContent = avgHit;

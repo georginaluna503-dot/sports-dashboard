@@ -721,7 +721,9 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
         const marketsPromise = fetchJson(fetchImpl, marketsUrl, { headers, timeoutMs });
         const relatedPromise = includeProps
           ? fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/related`, { headers, timeoutMs }).catch((err) => {
-            if (errors.length < 8) errors.push(`Pinnacle related ${matchup.id}: ${err?.message || err}`);
+            // The related-child endpoint is optional props metadata. A 403 or
+            // timeout here must not mark the whole sharp-mirror run as failed.
+            if (warnings.length < 8) warnings.push(`Pinnacle related ${matchup.id}: ${err?.message || err}`);
             return [];
           })
           : Promise.resolve([]);

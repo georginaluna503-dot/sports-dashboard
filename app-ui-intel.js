@@ -317,12 +317,14 @@
     const state = getState();
     if (!MG || !state) return null;
     const btRows = typeof MG.rowsFromBacktest === "function" ? MG.rowsFromBacktest(bt) : [];
-    const rows = btRows.length ? btRows : (typeof MG.rowsFromLiveState === "function" ? MG.rowsFromLiveState(state) : []);
+    const liveRows = typeof MG.rowsFromLiveState === "function" ? MG.rowsFromLiveState(state) : [];
+    const hasPaired = (list) => Array.isArray(list) && list.some(r => r && r.marketHomeProb !== null && r.marketHomeProb !== undefined && r.modelHomeProb !== null && r.modelHomeProb !== undefined);
+    const rows = (hasPaired(btRows) || !liveRows.length) ? btRows : liveRows;
     if (!rows.length) return null;
     const res = MG.runShadowChallenge(rows);
-    const source = btRows.length ? "backtest" : "live-archive";
+    const source = (rows === btRows && btRows.length) ? "backtest" : "live-archive";
     const rowSig = typeof MG.rowsSignature === "function" ? MG.rowsSignature(rows) : `${rows.length}:${rows[0]?.startTimestamp || 0}:${rows[rows.length - 1]?.startTimestamp || 0}`;
-    res.__sig = btRows.length
+    res.__sig = source === "backtest"
       ? `${bt.datasetSignature || `${bt.totalGames}:${bt.bets}:${bt.generatedAt}`}:${rowSig}`
       : `${source}:${rowSig}`;
     res.__source = source;
@@ -348,6 +350,7 @@
             minEdgePct: minEdge,
             hostState: {
               scores: state.scores || [], props: state.props || [], pregameSnapshots: state.pregameSnapshots || {},
+              _archiveRecords: state._archiveRecords || [],
               betLedger: state.betLedger || [], settings: state.settings || {}, dataSettings: state.dataSettings || {},
               filters: state.filters || {}, sportCat: state.sportCat || "all"
             }
@@ -372,6 +375,8 @@
       const res = computeShadowFromBacktest(bt);
       saveCache();
       render();
+      const paired = res && Number.isFinite(Number(res.totalRows)) ? Number(res.totalRows) : (Number(bt.pairedGames) || 0);
+      setStatus("intelModelsStatus", `Backtest complete: ${bt.totalGames || 0} concluded games, ${paired} paired with archived odds, ${bt.bets || 0} bets.`);
       return res;
     } catch (err) {
       setStatus("intelModelsStatus", `Backtest/shadow evaluation failed: ${errMsg(err)}`);

@@ -304,7 +304,7 @@
         return `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.hasRealMl ? 1 : 0}|${snapPart}`;
       })
       .sort();
-    const meta = `schema=2|bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|minEdge=${ctx.minEdge ?? ""}`;
+    const meta = `schema=2|bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|archive=${ctx.archiveCount ?? 0}|minEdge=${ctx.minEdge ?? ""}`;
     let h = 2166136261 >>> 0;
     const s = `${meta};${rows.join(";")}`;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -449,7 +449,9 @@
     const probCal = result.probCal;
     if (log) {
       const brier = probCal.brierCal !== null && probCal.brierCal !== undefined ? Number(probCal.brierCal).toFixed(4) : "--";
-      logMath(`Calibrated via ${probCal.sourceLabel} [${probCal.evaluationScope}]: T=${Number(probCal.temp).toFixed(3)}, Brier=${brier}`, "ok");
+      const appliedCal = getActiveCalibrationParams();
+      const appliedTemp = appliedCal && Number.isFinite(Number(appliedCal.temp)) ? Number(appliedCal.temp) : Number(probCal.temp);
+      logMath(`Calibrated via ${probCal.sourceLabel} [${probCal.evaluationScope}]: T=${appliedTemp.toFixed(3)}, Brier=${brier}`, "ok");
     }
     return probCal;
   }

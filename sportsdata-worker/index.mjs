@@ -449,12 +449,18 @@ export async function handleRequest(request, env = {}, deps = {}) {
           const events = feedRows
             ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
             : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+          const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
+          const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+          const freshCount = events.filter(e => { const ts = Number(e.capturedAt ?? e.latest?.capturedAt); return Number.isFinite(ts) && nowMs - ts <= 120000; }).length;
           return jsonResponse({
             schema: "sports-sharp-feed-v1",
             generatedAt: new Date(nowMs).toISOString(),
             source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
             fallback: false,
             count: events.length,
+            snapshotCount,
+            transitionCount,
+            freshCount,
             events
           });
         } catch (err) {

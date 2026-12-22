@@ -79,6 +79,20 @@ describe("Intelligence modules — uncertainty & archive analytics", () => {
     AA.setActiveProfile(before);
   });
 
+  it("rejects negative-hold quotes so impossible de-vig groups never pass", () => {
+    const base = 1797000000000;
+    const bad = [];
+    for (let i = 0; i < 25; i++) {
+      bad.push(snapRecord(`neg-${i}`, base + i * 60000, [quote("BadBook", 200, 250)]));
+    }
+    const prof = AA.fitDevigProfile(bad);
+    assert.equal(prof.samples, 0, "negative-hold quotes must be excluded from the fit");
+    assert.equal(prof.global, null);
+    assert.equal(prof.reliable, false);
+    const res = AA.empiricalNoVig([-110, -110], prof, { book: "BadBook" });
+    assert.equal(res.source, "fallback");
+  });
+
   it("scores book leadership only from observed move transitions, not tautological close agreement", () => {
     const base = 1797000000000;
     const t = (min) => base + min * 60000;

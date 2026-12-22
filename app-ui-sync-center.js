@@ -71,13 +71,15 @@
       ]);
       const mirror = worker && worker.sharpMirror && typeof worker.sharpMirror === "object" ? worker.sharpMirror : null;
       const fly = flyDirect || (mirror ? {
-        ok: true, service: mirror.service, generatedAt: mirror.generatedAt,
+        ok: mirror.ok !== false, service: mirror.service, generatedAt: mirror.generatedAt,
         lastRun: mirror.lastRun || null, storage: worker.storage || "", viaWorker: true
       } : null);
+      const flyLastRunOk = Boolean(fly && fly.ok !== false && (!fly.lastRun || fly.lastRun.ok !== false));
+      const flyHealth = !fly ? "unavailable" : (flyLastRunOk ? "ok" : "needs attention");
       state.syncHealth = { ...prev, checkedAt: Date.now(), worker, fly, dataverse: dv, errors };
-      logTerminal(errors.length ? "WARN" : "SYNC",
-        `Sync health: worker ${worker ? "ok" : "unavailable"}, sharp mirror ${fly ? "ok" : "unavailable"}, sportsdataverse ${dv ? "ok" : "unavailable"}.`,
-        errors.length ? "warn" : "info");
+      logTerminal(errors.length || (fly && !flyLastRunOk) ? "WARN" : "SYNC",
+        `Sync health: worker ${worker ? "ok" : "unavailable"}, sharp mirror ${flyHealth}, sportsdataverse ${dv ? "ok" : "unavailable"}.${fly && !flyLastRunOk ? " Fly last run failed." : ""}`,
+        errors.length || (fly && !flyLastRunOk) ? "warn" : "info");
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       if (typeof renderDataSourcesTab === "function") renderDataSourcesTab();
       return state.syncHealth;

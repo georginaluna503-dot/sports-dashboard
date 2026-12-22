@@ -645,7 +645,7 @@
     const bbPct = Math.min(100, Math.round((okHits / totalBbTargets) * 100));
     const totalBbPropsCount = (state.betBetterProps || []).length;
     setProviderSyncEntry("betbetter", okHits > 0
-      ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P)` }
+      ? { status: "ok", detail: `${bbPct}% (${state.betBetterRankings.length} SRS · ${totalBbPropsCount}P · ${state.betBetterPredictions.length} pred)` }
       : (totalBbPropsCount > 0
         ? { status: "ok", detail: `Imported (${totalBbPropsCount}P · ESPN Fallback)` }
         : { status: "warn", detail: "0% (ESPN Fallback)" }));
