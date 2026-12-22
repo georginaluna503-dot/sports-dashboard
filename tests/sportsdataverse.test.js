@@ -383,7 +383,11 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   const stored = JSON.parse(app.storage.map.get("apexquant_espn_dashboard_v3__data_settings") || "{}");
   assert.equal(stored.sportsdataverseToken, undefined, "plaintext Sportsdataverse token must not be stored in the settings key");
   assert.equal(app.storage.map.get(dvSecretKey).includes("dv-token"), false);
-  assert.equal(await sandbox.window.BackupCrypto.decryptSecret(JSON.parse(app.storage.map.get(dvSecretKey)), "Sportsbook_Review"), "dv-token");
+  const dvEnvelope = JSON.parse(app.storage.map.get(dvSecretKey));
+  assert.equal(dvEnvelope.format, "sports-dashboard-secret-v2");
+  assert.equal(dvEnvelope.scheme, "local-key");
+  assert.equal(dvEnvelope.cipher, "AES-GCM-256");
+  assert.equal(app.storage.map.get(dvSecretKey).includes("dv-token"), false);
 
   getEl("dsSportsdataverseToken").type = "password";
   dispatch(getEl("btnToggleSportsdataverseToken"), "click");

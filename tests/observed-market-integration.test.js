@@ -10,8 +10,7 @@ const BC = require("../backup-crypto.js");
 
 const root = path.join(__dirname, "..");
 
-function loadDataFeeds(customState = {}) {
-  const storage = new Map();
+function loadDataFeeds(customState = {}, storage = new Map()) {
   const localStorage = {
     getItem: (k) => (storage.has(String(k)) ? storage.get(String(k)) : null),
     setItem: (k, v) => { storage.set(String(k), String(v)); },
@@ -64,7 +63,9 @@ function loadDataFeeds(customState = {}) {
   };
   const sandbox = {
     window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON,
-    isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout, Promise,
+    isNaN, isFinite, parseFloat, parseInt, setTimeout, clearTimeout, Promise, Error,
+    Uint8Array, TextEncoder, TextDecoder, atob: globalThis.atob, btoa: globalThis.btoa,
+    crypto: globalThis.crypto,
     performance: { now: () => Date.now() },
     localStorage,
     BackupCrypto: require("../backup-crypto.js"),
@@ -123,11 +124,14 @@ test("SBR data settings persist encrypted without scores, through cache clear, a
   assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, undefined, "plaintext token must not be in the settings key");
   assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyUrl, "https://w.example/sbr");
   const envelope = JSON.parse(storage.get(secretKey));
-  assert.equal(envelope.format, "sports-dashboard-secret-v1");
-  assert.equal(envelope.kdf, "PBKDF2-SHA256");
+  assert.equal(envelope.format, "sports-dashboard-secret-v2");
+  assert.equal(envelope.scheme, "local-key");
   assert.equal(envelope.cipher, "AES-GCM-256");
+  assert.equal(envelope.kdf, undefined, "new token envelopes must not use a fixed passphrase KDF");
   assert.equal(storage.get(secretKey).includes("secret-token-1"), false);
-  assert.equal(await BC.decryptSecret(envelope, "Sportsbook_Review"), "secret-token-1");
+  const reloaded = loadDataFeeds({ dataSettings: { sbrProxyUrl: "https://w.example/sbr", enableSbr: true } }, storage);
+  await reloaded.DF.hydrateSecureSecrets();
+  assert.equal(reloaded.state.dataSettings.sbrProxyToken, "secret-token-1", "v2 token must decrypt with the per-install key");
 
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert.equal((storage.get("test-cache") || "{}").includes("secret-token-1"), false, "cache payload must redact tokens");
@@ -155,8 +159,23 @@ test("SBR data settings persist encrypted without scores, through cache clear, a
   assert.equal(JSON.parse(storage.get(settingsKey)).sbrProxyToken, undefined);
   await DF.hydrateSecureSecrets();
   assert.equal(state.dataSettings.sbrProxyToken, "legacy-token");
-  assert.equal(await BC.decryptSecret(JSON.parse(storage.get(secretKey)), "Sportsbook_Review"), "legacy-token");
+  assert.equal(JSON.parse(storage.get(secretKey)).format, "sports-dashboard-secret-v2");
+  assert.equal(await BC.decryptSecret(JSON.parse(storage.get(secretKey)), "Sportsbook_Review").then(() => true, () => false), false, "v2 envelope must not open with the legacy passphrase");
   assert.equal(storage.get(settingsKey).includes("legacy-token"), false);
+
+  // An existing v1 encrypted token migrates to v2 and the old envelope is replaced.
+  const v1 = await BC.encryptSecret("v1-migrated-token", "Sportsbook_Review");
+  storage.set(secretKey, JSON.stringify(v1));
+  state.dataSettings = {};
+  const migrated = loadDataFeeds({}, storage);
+  await migrated.DF.hydrateSecureSecrets();
+  assert.equal(migrated.state.dataSettings.sbrProxyToken, "v1-migrated-token", "legacy token must remain usable after migration");
+  const migratedRaw = storage.get(secretKey);
+  assert.equal(JSON.parse(migratedRaw).format, "sports-dashboard-secret-v2");
+  assert.equal(migratedRaw.includes("v1-migrated-token"), false);
+  const migratedAgain = loadDataFeeds({}, storage);
+  await migratedAgain.DF.hydrateSecureSecrets();
+  assert.equal(migratedAgain.state.dataSettings.sbrProxyToken, "v1-migrated-token");
 });
 
 test("stored old default concurrency migrates once from 8 to 12 and keeps later choices", () => {

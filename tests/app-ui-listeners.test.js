@@ -523,14 +523,28 @@ describe("App UI listeners (DOM stub)", () => {
     const gate = new Promise((resolve) => { releaseFirst = resolve; });
     const harness = loadAppUi({
       beforeAppUi: (sandbox) => {
-        const real = sandbox.window.BackupCrypto;
-        sandbox.window.BackupCrypto = {
-          ...real,
-          encryptSecret: async (plain, passphrase) => {
-            if (plain === "token-A") await gate;
-            return real.encryptSecret(plain, passphrase);
+        const realCrypto = sandbox.window.crypto;
+        sandbox.window.crypto = new Proxy(realCrypto, {
+          get(target, prop) {
+            if (prop === "subtle") {
+              return new Proxy(target.subtle, {
+                get(subtle, method) {
+                  if (method === "encrypt") {
+                    return async (alg, key, data) => {
+                      const text = new TextDecoder().decode(data);
+                      if (text === "token-A") await gate;
+                      return subtle.encrypt(alg, key, data);
+                    };
+                  }
+                  const value = subtle[method];
+                  return typeof value === "function" ? value.bind(subtle) : value;
+                }
+              });
+            }
+            const value = target[prop];
+            return typeof value === "function" ? value.bind(target) : value;
           }
-        };
+        });
       }
     });
     const { sandbox, getEl } = harness;
@@ -548,7 +562,13 @@ describe("App UI listeners (DOM stub)", () => {
     await waitFor(() => harness.storage.map.has(secretKey), 1500);
     await settle(100);
     assert.equal(state.dataSettings.sbrProxyToken, "token-B");
-    assert.equal(await BC.decryptSecret(JSON.parse(harness.storage.map.get(secretKey)), "Sportsbook_Review"), "token-B");
+    const envelope = JSON.parse(harness.storage.map.get(secretKey));
+    assert.equal(envelope.format, "sports-dashboard-secret-v2");
+    assert.equal(envelope.scheme, "local-key");
+    assert.equal(harness.storage.map.get(secretKey).includes("token-B"), false);
+    const reloaded = loadAppUi({ storage: Object.fromEntries(harness.storage.map) });
+    await waitReady(reloaded);
+    assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "token-B");
   });
 
   it("new token typed in Save & Apply replaces a stored token that failed to decrypt without reload", async () => {
@@ -572,8 +592,34 @@ describe("App UI listeners (DOM stub)", () => {
     await waitFor(() => harness.storage.map.get(secretKey) !== rawBefore, 1500);
     const rawAfter = harness.storage.map.get(secretKey);
     assert.equal(rawAfter.includes("fresh-token"), false);
-    assert.equal(await sandbox.window.BackupCrypto.decryptSecret(JSON.parse(rawAfter), "Sportsbook_Review"), "fresh-token");
+    const freshEnvelope = JSON.parse(rawAfter);
+    assert.equal(freshEnvelope.format, "sports-dashboard-secret-v2");
+    assert.equal(freshEnvelope.scheme, "local-key");
     assert.equal(state.dataSettings.sbrProxyToken, "fresh-token");
+    const reloaded = loadAppUi({ storage: Object.fromEntries(harness.storage.map) });
+    await waitReady(reloaded);
+    assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "fresh-token");
+  });
+
+  it("migrates a stored v1 token to the per-install key and replaces the old envelope", async () => {
+    const secretKey = "apexquant_espn_dashboard_v3__secret_sbr_token";
+    const legacy = await BC.encryptSecret("old-v1-token", "Sportsbook_Review");
+    const harness = loadAppUi({ storage: { [secretKey]: JSON.stringify(legacy) } });
+    await waitReady(harness);
+    const state = harness.sandbox.window.__QUANT_STATE__;
+    assert.equal(state.dataSettings.sbrProxyToken, "old-v1-token", "legacy token must stay usable during migration");
+    await waitFor(() => {
+      try { return JSON.parse(harness.storage.map.get(secretKey) || "{}").format === "sports-dashboard-secret-v2"; } catch (_) { return false; }
+    }, 1500);
+    const raw = harness.storage.map.get(secretKey);
+    const envelope = JSON.parse(raw);
+    assert.equal(envelope.format, "sports-dashboard-secret-v2");
+    assert.equal(envelope.scheme, "local-key");
+    assert.equal(envelope.kdf, undefined, "v2 envelope must not depend on a passphrase KDF");
+    assert.equal(raw.includes("old-v1-token"), false);
+    const reloaded = loadAppUi({ storage: Object.fromEntries(harness.storage.map) });
+    await waitReady(reloaded);
+    assert.equal(reloaded.sandbox.window.__QUANT_STATE__.dataSettings.sbrProxyToken, "old-v1-token");
   });
 
   it("wires data settings, prop table actions, modal bodies, compliance footer and error listeners", async () => {
@@ -612,8 +658,11 @@ describe("App UI listeners (DOM stub)", () => {
     const secretRaw = harness.storage.map.get(secretKey) || "";
     assert.equal(secretRaw.includes("saved-sbr-token"), false, "encrypted store must not contain the plaintext token");
     const secretEnvelope = JSON.parse(secretRaw);
-    assert.equal(secretEnvelope.format, "sports-dashboard-secret-v1");
-    assert.equal(await sandbox.window.BackupCrypto.decryptSecret(secretEnvelope, "Sportsbook_Review"), "saved-sbr-token");
+    assert.equal(secretEnvelope.format, "sports-dashboard-secret-v2");
+    assert.equal(secretEnvelope.cipher, "AES-GCM-256");
+    assert.equal(secretEnvelope.scheme, "local-key");
+    assert.equal(secretEnvelope.iv.length > 0, true);
+    assert.equal(secretRaw.includes("saved-sbr-token"), false);
     assert.equal(state.dataSettings.enableEspnSite, false);
     assert.equal(state.dataSettings.enableEspnCore, false);
     assert.equal(state.dataSettings.enableEspnStats, true);
