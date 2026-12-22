@@ -18,10 +18,6 @@ const ODDS_INSERT = `INSERT OR IGNORE INTO odds_snapshots
    home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-// D1 databases that predate migration 0006 keep working until an operator applies it.
-const SHARP_INSERT_LEGACY = SHARP_INSERT.replace("captured_at, source_quote_at, source", "captured_at, source").replace("?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?", "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?");
-const ODDS_INSERT_LEGACY = ODDS_INSERT.replace("captured_at, source_quote_at,", "captured_at,").replace("?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?", "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?");
-
 const QUOTE_STATE_UPSERT = `INSERT INTO quote_state
   (kind, provider, event_key, signature, updated_at) VALUES (?, ?, ?, ?, ?)
   ON CONFLICT(kind, provider, event_key) DO UPDATE SET
@@ -147,9 +143,6 @@ function sharpValues(r) {
     r.isClosing ? 1 : 0
   ];
 }
-function sharpValuesLegacy(r) { const v = sharpValues(r); v.splice(8, 1); return v; }
-function oddsValuesLegacy(r) { const v = oddsValues(r); v.splice(9, 1); return v; }
-
 function oddsValues(r) {
   return [
     String(r.eventKey || ""), String(r.providerId || "espn"), String(r.providerName || "ESPN"),
@@ -216,13 +209,6 @@ function chunk(list, size) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
   return out;
-}
-
-function quoteSqlFor(sql, useSourceQuote) {
-  if (useSourceQuote) return sql;
-  return sql
-    .replaceAll("captured_at, source_quote_at, source", "captured_at, source")
-    .replaceAll("captured_at, source_quote_at,", "captured_at,");
 }
 
 function mapCompactSharp(r) {
@@ -506,8 +492,7 @@ export function createMemoryStore(seed = {}) {
 
 export function createD1Store(db) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 binding DB is required");
-  let sourceQuoteColumn = null;
-  async function saveChanged(kind, insertSql, rows, valuesFn, useSourceQuote = true) {
+  async function saveChanged(kind, insertSql, rows, valuesFn) {
     const unique = [];
     const seen = new Set();
     for (const raw of Array.isArray(rows) ? rows : []) {
@@ -563,16 +548,12 @@ export function createD1Store(db) {
     // Unchanged prices do not add snapshot rows, but their latest row must
     // carry the new observation time so fresh-quote gates keep a valid anchor.
     const touchSql = kind === "sharp"
-      ? (useSourceQuote
-        ? "UPDATE sharp_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
-        : "UPDATE sharp_snapshots SET captured_at = ? WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)")
-      : (useSourceQuote
-        ? "UPDATE odds_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
-        : "UPDATE odds_snapshots SET captured_at = ? WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)");
+      ? "UPDATE sharp_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM sharp_snapshots WHERE provider = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)"
+      : "UPDATE odds_snapshots SET captured_at = ?, source_quote_at = COALESCE(?, source_quote_at) WHERE id = (SELECT id FROM odds_snapshots WHERE provider_id = ? AND event_key = ? ORDER BY captured_at DESC, id DESC LIMIT 1)";
     for (const part of chunk(unchanged, 50)) {
       const touchStatements = part.map(row => db.prepare(touchSql).bind(
         Number(row.capturedAt) || 0,
-        ...(useSourceQuote ? [row.sourceQuoteAt ?? null] : []),
+        row.sourceQuoteAt ?? null,
         String(row.provider || row.providerId || ""),
         String(row.eventKey || "")
       ));
@@ -597,28 +578,10 @@ export function createD1Store(db) {
   return {
     kind: "d1",
     async saveSharpSnapshots(rows) {
-      if (sourceQuoteColumn === false) return saveChanged("sharp", SHARP_INSERT_LEGACY, rows, sharpValuesLegacy, false);
-      try {
-        const n = await saveChanged("sharp", SHARP_INSERT, rows, sharpValues, true);
-        if (sourceQuoteColumn === null) sourceQuoteColumn = true;
-        return n;
-      } catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        sourceQuoteColumn = false;
-        return saveChanged("sharp", SHARP_INSERT_LEGACY, rows, sharpValuesLegacy, false);
-      }
+      return saveChanged("sharp", SHARP_INSERT, rows, sharpValues);
     },
     async saveOddsSnapshots(rows) {
-      if (sourceQuoteColumn === false) return saveChanged("odds", ODDS_INSERT_LEGACY, rows, oddsValuesLegacy, false);
-      try {
-        const n = await saveChanged("odds", ODDS_INSERT, rows, oddsValues, true);
-        if (sourceQuoteColumn === null) sourceQuoteColumn = true;
-        return n;
-      } catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        sourceQuoteColumn = false;
-        return saveChanged("odds", ODDS_INSERT_LEGACY, rows, oddsValuesLegacy, false);
-      }
+      return saveChanged("odds", ODDS_INSERT, rows, oddsValues);
     },
     async getSharpSnapshots(filter = {}) {
       const where = ["captured_at >= ?"];
@@ -627,19 +590,10 @@ export function createD1Store(db) {
       if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       args.push(limit);
-      const baseCols = "event_key, provider, sport, league, away, home, start_ms, captured_at, source,";
-      const sql = `SELECT ${sourceQuoteColumn === false ? baseCols : baseCols.replace("captured_at, source,", "captured_at, source_quote_at, source,")}
+      const sql = `SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
         home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
         FROM sharp_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`;
-      let res;
-      try { res = await db.prepare(sql).bind(...args).all(); }
-      catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        sourceQuoteColumn = false;
-        res = await db.prepare(`SELECT ${baseCols}
-          home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
-          FROM sharp_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`).bind(...args).all();
-      }
+      const res = await db.prepare(sql).bind(...args).all();
       const rows = Array.isArray(res?.results) ? res.results.map(mapSharpRow).filter(Boolean) : [];
       return rows.reverse();
     },
@@ -650,18 +604,10 @@ export function createD1Store(db) {
       if (filter.providerId) { where.push("provider_id = ?"); args.push(String(filter.providerId)); }
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       args.push(limit);
-      const baseCols = "event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at,";
-      const sql = `SELECT ${sourceQuoteColumn === false ? baseCols : `${baseCols} source_quote_at,`}
+      const sql = `SELECT event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at, source_quote_at,
         home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
         FROM odds_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`;
-      let res;
-      try { res = await db.prepare(sql).bind(...args).all(); }
-      catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        res = await db.prepare(`SELECT ${baseCols}
-          home_ml, away_ml, draw_ml, spread, total, is_pregame, is_closing
-          FROM odds_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`).bind(...args).all();
-      }
+      const res = await db.prepare(sql).bind(...args).all();
       const rows = Array.isArray(res?.results) ? res.results.map(mapOddsRow).filter(Boolean) : [];
       return rows.reverse();
     },
@@ -673,14 +619,7 @@ export function createD1Store(db) {
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
       const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
       args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
-      const baseSql = quoteSqlFor(SHARP_FEED_SQL, sourceQuoteColumn !== false);
-      let res;
-      try { res = await db.prepare(baseSql.replace("%WHERE%", where.join(" AND "))).bind(...args).all(); }
-      catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        sourceQuoteColumn = false;
-        res = await db.prepare(quoteSqlFor(SHARP_FEED_SQL, false).replace("%WHERE%", where.join(" AND "))).bind(...args).all();
-      }
+      const res = await db.prepare(SHARP_FEED_SQL.replace("%WHERE%", where.join(" AND "))).bind(...args).all();
       return Array.isArray(res?.results) ? res.results.map(mapCompactSharp).filter(Boolean) : [];
     },
     async getOddsFeedRows(filter = {}) {
@@ -691,14 +630,7 @@ export function createD1Store(db) {
       if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
       const nowMs = Number.isFinite(Number(filter.nowMs)) ? Number(filter.nowMs) : Date.now();
       args.push(nowMs, nowMs, Math.max(1, Math.min(500, Number(filter.limit) || 200)));
-      const baseSql = quoteSqlFor(ODDS_FEED_SQL, sourceQuoteColumn !== false);
-      let res;
-      try { res = await db.prepare(baseSql.replace("%WHERE%", where.join(" AND "))).bind(...args).all(); }
-      catch (err) {
-        if (!/no such column.*source_quote_at/i.test(String(err?.message || err))) throw err;
-        sourceQuoteColumn = false;
-        res = await db.prepare(quoteSqlFor(ODDS_FEED_SQL, false).replace("%WHERE%", where.join(" AND "))).bind(...args).all();
-      }
+      const res = await db.prepare(ODDS_FEED_SQL.replace("%WHERE%", where.join(" AND "))).bind(...args).all();
       return Array.isArray(res?.results) ? res.results.map(mapCompactOdds).filter(Boolean) : [];
     },
     async saveSharpProps(eventRows) {
