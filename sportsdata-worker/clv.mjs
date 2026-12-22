@@ -2,10 +2,10 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * sportsdata-worker/clv.mjs — Server-side CLV lifecycle
  *
- * Sharp CLV scope: moneyline, spread, total and game props from the Pinnacle
- * sharp feed. Pinnacle's related feed exposes Game Props only, so player
- * props use a separate consensus CLV bucket and never count as missing sharp
- * quotes.
+ * Sharp CLV scope: moneyline, spread and total from the Pinnacle sharp feed.
+ * Player props use a separate consensus CLV bucket and never count as missing
+ * sharp quotes. Game Props are not priced by the current feed parser, so they
+ * are not claimed as a sharp CLV market.
  *
  * A signal records:
  *   open   = first valid quote of the event (opening line)
@@ -16,8 +16,8 @@
 import { buildSharpFeedFromRows } from "./providers.mjs";
 
 export const CLV_TARGET_GAMES = 7500;
-export const SHARP_CLV_MARKETS = Object.freeze(["moneyline", "spread", "total", "game_prop"]);
-export const PLAYER_PROP_CLV_NOTE = "Pinnacle related feed exposes Game Props only; player props use separate consensus CLV.";
+export const SHARP_CLV_MARKETS = Object.freeze(["moneyline", "spread", "total"]);
+export const PLAYER_PROP_CLV_NOTE = "Player props use a separate consensus CLV; sharp CLV covers moneylines, spreads, and totals.";
 
 const SIDES = new Set(["home", "away", "draw", "over", "under"]);
 const FIELD_ALIASES = {
@@ -112,7 +112,7 @@ export async function recordClvSignal(store, raw, nowMs = Date.now()) {
   if (!raw.source) return { recorded: false, reason: "signal source is required" };
 
   if (kind === "sharp") {
-    if (!SHARP_CLV_MARKETS.includes(market)) return { recorded: false, reason: "market is outside sharp CLV scope (ML/Spread/Total/Game Props)" };
+    if (!SHARP_CLV_MARKETS.includes(market)) return { recorded: false, reason: "market is outside sharp CLV scope (ML/Spread/Total)" };
     const event = await fetchEvent(store, eventKey, nowMs);
     if (!event) return { recorded: false, reason: "event not found in sharp feed" };
     if (!event.startMs) return { recorded: false, reason: "event start time is missing" };
@@ -215,7 +215,7 @@ export function summarizeClvSignals(signals, nowMs = Date.now()) {
     generatedAt: new Date(nowMs).toISOString(),
     targetGames: CLV_TARGET_GAMES,
     sharpMarkets: SHARP_CLV_MARKETS,
-    sharp: summarize(sharpRows, "moneyline+spread+total+game_props", "Pinnacle sharp feed; open/taken/close are written by the worker."),
+    sharp: summarize(sharpRows, "moneyline+spread+total", "Pinnacle sharp feed; open/taken/close are written by the worker."),
     playerProps: summarize(playerRows, "player_props_consensus", PLAYER_PROP_CLV_NOTE),
     retail: summarize(list.filter(s => String(s.kind || "") === "retail_consensus"), "retail_consensus", "Retail CLV uses sportsdataverse frozen pregame closes.")
   };

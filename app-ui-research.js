@@ -184,7 +184,7 @@
     const currentParams = FT && FT.hashParams ? currentFreezeParams(state, FT) : null;
     const paramsMismatch = Boolean(currentParams && log.paramsHash && FT.hashParams(currentParams) !== log.paramsHash);
     const mismatchNote = paramsMismatch
-      ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. New captures are paused so the frozen log stays comparable. Archive this log to start a new one.</div>'
+      ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. The next capture archives this log and starts a new one tied to the current build. You can also archive it now.</div>'
       : '';
     const archiveAction = paramsMismatch
       ? '<button type="button" id="btnForwardStartNew" onclick="window.AppUiResearch.startNewLog()" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">Archive log and start new log</button>'
@@ -226,13 +226,24 @@
   function currentFreezeParams(state, FTmod) {
     const QE = (typeof window !== "undefined" && window.QuantEngine) || {};
     const cal = typeof QE.getActiveCalibrationParams === "function" ? (QE.getActiveCalibrationParams() || {}) : {};
+    const calibrationBySport = {};
+    const bySport = QE.ratingStore && QE.ratingStore.calibration && QE.ratingStore.calibration.bySport;
+    if (bySport && typeof bySport === "object" && typeof QE.getActiveCalibrationParams === "function") {
+      for (const sportKey of Object.keys(bySport).sort()) {
+        const p = QE.getActiveCalibrationParams(sportKey) || {};
+        if (Number.isFinite(Number(p.temp)) && Number.isFinite(Number(p.bias))) {
+          calibrationBySport[sportKey] = { temp: Number(p.temp), bias: Number(p.bias) };
+        }
+      }
+    }
     const params = FTmod.freezeParams({
       ...(state.settings || {}),
       sportsbook: (state.filters && state.filters.sportsbook) || "ALL",
       mcTrials: state.dataSettings && state.dataSettings.mcTrials,
       engineVersion: QE.version || "1.0",
       calibrationTemp: cal.temp,
-      calibrationBias: cal.bias
+      calibrationBias: cal.bias,
+      calibrationBySport
     });
     try {
       const fns = ["evaluateAllMatchups", "evaluateSingleMatchup", "quantKellySizing"].map(k => typeof QE[k] === "function" ? QE[k].toString() : "");

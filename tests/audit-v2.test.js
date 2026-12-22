@@ -540,3 +540,18 @@ describe("Dashboard research UI and forward log capture", () => {
     assert.match(app.getEl("riskViewSampleGate").textContent, /\/100/);
   });
 });
+
+it("computeSharpHealth counts only fresh upstream quote timestamps", () => {
+  const now = 1797504000000;
+  const stale = SU.computeSharpHealth({ nowMs: now, events: [{ latest: { capturedAt: now - 1000, sourceQuoteAt: now - 600000 } }] });
+  assert.equal(stale.freshCount, 0, "worker capture time must not make a stale upstream quote fresh");
+  assert.equal(stale.status, "warn");
+  const missing = SU.computeSharpHealth({ nowMs: now, events: [{ capturedAt: now - 1000, latest: { capturedAt: now - 1000 } }] });
+  assert.equal(missing.freshCount, 0, "missing sourceQuoteAt must not look fresh");
+  const fresh = SU.computeSharpHealth({ nowMs: now, events: [{ latest: { capturedAt: now - 600000, sourceQuoteAt: now - 30000 } }] });
+  assert.equal(fresh.freshCount, 1);
+  assert.equal(fresh.status, "ok");
+  const serverCount = SU.computeSharpHealth({ nowMs: now, freshCount: 3, events: [{ latest: { capturedAt: now - 1000, sourceQuoteAt: now - 600000 } }] });
+  assert.equal(serverCount.freshCount, 3, "server freshCount must be used when supplied");
+  assert.equal(serverCount.status, "ok");
+});

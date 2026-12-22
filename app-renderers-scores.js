@@ -38,6 +38,13 @@
   function sharpEventLeagueLabel(ev) {
     const lg = String(ev?.league || "").trim();
     const sport = String(ev?.sport || "").toLowerCase();
+    const SF = typeof globalThis !== "undefined" ? globalThis.SharpFeed : null;
+    if (SF && typeof SF.canonicalLeagueLabel === "function") {
+      const mapped = SF.canonicalLeagueLabel(lg, sport);
+      if (mapped) return mapped;
+    }
+    if (/russia - kontinental hockey league|^khl$/i.test(lg)) return "RUSSIA - KONTINENTAL HOCKEY LEAGUE";
+    if (/italy - super cup|supercoppa italiana/i.test(lg)) return "ITALY - SUPER CUP";
     if (/premier league/i.test(lg)) return "EPL";
     if (/la liga/i.test(lg)) return "LA LIGA";
     if (/^ncaa$/i.test(lg)) return sport === "football" ? "NCAAF" : (sport === "basketball" ? "NCAAB" : lg.toUpperCase());

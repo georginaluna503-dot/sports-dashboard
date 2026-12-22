@@ -45,7 +45,7 @@ test("sync panel lists every data source and database and marks missing Pinnacle
   ]) {
     assert.ok(body.includes(name), `sync panel must list ${name}`);
   }
-  assert.match(body, /0 Pinnacle player props \(missing: Pinnacle related feed exposes Game Props only\)/);
+  assert.match(body, /0 Pinnacle player props/);
   assert.match(body, /Passphrase required/);
   assert.match(body, /storage sqlite/);
   assert.match(summary, /Pinnacle player props: 0 \(missing\)/);

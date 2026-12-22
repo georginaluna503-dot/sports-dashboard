@@ -423,8 +423,10 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const mirror = useMirror ? await fetchFallbackJson("/v1/health", env, deps) : null;
       const lastRun = mirror ? (mirror.lastRun ?? null) : await store.getLatestRun();
       const storage = mirror ? String(mirror.storage || "sqlite") : store.kind;
+      const lastRunOk = !lastRun || lastRun.ok !== false;
+      const mirrorOk = mirror ? mirror.ok !== false : false;
       return jsonResponse({
-        ok: true,
+        ok: mirror ? (mirrorOk && lastRunOk) : lastRunOk,
         service: SERVICE_NAME,
         version: SERVICE_VERSION,
         generatedAt: new Date(nowMs).toISOString(),
@@ -436,6 +438,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         sharpMirror: mirrorBase ? {
           url: mirrorBase,
           active: Boolean(mirror),
+          ok: mirrorOk,
           service: mirror?.service || null,
           generatedAt: mirror?.generatedAt || null,
           lastRun: mirror ? (mirror.lastRun ?? null) : null
@@ -479,6 +482,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       if (preferSharpFallback(env)) {
         const proxied = await postFallbackJson("/v1/clv/signals", body, env, deps);
         if (proxied) return jsonResponse({ ...proxied, fallback: true, fallbackSource: sharpFallbackBase(env) });
+        return jsonResponse({ error: "Sharp mirror unavailable; CLV signal was not recorded. Retry when the mirror is reachable." }, 503);
       }
       const results = [];
       let recorded = 0;
@@ -496,10 +500,18 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
     if (method === "GET" && path === "/v1/sharp-feed") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        if (preferSharpFallback(env)) {
-          const proxied = await proxyFeedFromFallback(url, env, deps);
-          if (proxied) return proxied;
-        }
+        const mirrorBase = sharpFallbackBase(env);
+        const mirrorBody = preferSharpFallback(env)
+          ? await fetchFallbackJson(`${url.pathname}${url.search}`, env, deps)
+          : null;
+        const mirrorResponse = () => mirrorBody
+          ? jsonResponse({ ...mirrorBody, fallback: true, fallbackSource: mirrorBase }, 200, { "x-sharp-fallback": "fly" })
+          : null;
+        const mirrorFresh = Number(mirrorBody?.freshCount);
+        const mirrorFreshCount = Number.isFinite(mirrorFresh) ? mirrorFresh : null;
+        const mirrorHasFresh = mirrorFreshCount !== null && mirrorFreshCount > 0;
+        const mirrorLegacyFeed = mirrorFreshCount === null && Array.isArray(mirrorBody?.events) && mirrorBody.events.length > 0;
+        if (mirrorHasFresh || mirrorLegacyFeed) return mirrorResponse();
         try {
           const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
           const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
@@ -514,6 +526,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
           const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
           const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+          if (mirrorBody && freshCount <= (mirrorFreshCount ?? 0)) return mirrorResponse();
           return jsonResponse({
             schema: "sports-sharp-feed-v1",
             generatedAt: new Date(nowMs).toISOString(),
@@ -527,7 +540,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
             events
           });
         } catch (err) {
-          const proxied = await proxyFeedFromFallback(url, env, deps);
+          const proxied = mirrorResponse();
           if (proxied) return proxied;
           throw err;
         }

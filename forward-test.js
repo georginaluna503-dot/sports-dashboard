@@ -123,6 +123,17 @@
     if (s.engineVersion !== undefined) params.engineVersion = String(s.engineVersion);
     if (s.calibrationTemp !== undefined && SU.finite(s.calibrationTemp) !== null) params.calibrationTemp = Number(s.calibrationTemp);
     if (s.calibrationBias !== undefined && SU.finite(s.calibrationBias) !== null) params.calibrationBias = Number(s.calibrationBias);
+    const calBySportRaw = rawInput.calibrationBySport;
+    if (calBySportRaw && typeof calBySportRaw === "object") {
+      const cleaned = {};
+      for (const key of Object.keys(calBySportRaw).sort()) {
+        const row = calBySportRaw[key];
+        if (!row || typeof row !== "object") continue;
+        const temp = SU.finite(row.temp), bias = SU.finite(row.bias);
+        if (temp !== null && bias !== null) cleaned[key] = { temp: Number(temp), bias: Number(bias) };
+      }
+      if (Object.keys(cleaned).length) params.calibrationBySport = cleaned;
+    }
     if (typeof s.engineFingerprint === "string" && s.engineFingerprint.trim()) params.engineFingerprint = s.engineFingerprint.trim();
     return params;
   }

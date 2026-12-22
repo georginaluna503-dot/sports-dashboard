@@ -350,7 +350,7 @@
     const freshMs = finite(opts.freshMs) ?? 120000;
     const fresh = Number.isFinite(Number(opts.freshCount))
       ? Math.max(0, Number(opts.freshCount))
-      : events.filter((e) => { const ts = Number(e?.latest?.capturedAt ?? e?.sourceQuoteAt ?? e?.capturedAt); return Number.isFinite(ts) && ts > 0 && (now - ts) <= freshMs; }).length;
+      : events.filter((e) => { const ts = Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && (now - ts) <= freshMs; }).length;
     const transitions = events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
     const reasons = [];
     const feedStatus = String(opts.feedStatus || "").toLowerCase();

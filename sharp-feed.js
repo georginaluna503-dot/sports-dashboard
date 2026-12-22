@@ -39,16 +39,16 @@
   };
   // Single canonical league map for Pinnacle raw strings and ESPN labels.
   const LEAGUE_ALIASES = Object.freeze({
-    "russia - kontinental hockey league": "KHL", "khl": "KHL", "kontinental hockey league": "KHL",
-    "russia - vysshaya hokkeinaya liga": "VHL", "vhl": "VHL", "vysshaya hokkeinaya liga": "VHL",
-    "italy - super cup": "ITA SUPER CUP", "supercoppa italiana": "ITA SUPER CUP", "ita super cup": "ITA SUPER CUP",
-    "england - premier league": "EPL", "english premier league": "EPL", "premier league": "EPL", "epl": "EPL",
-    "spain - la liga": "LA LIGA", "la liga": "LA LIGA", "laliga": "LA LIGA",
-    "italy - serie a": "SERIE A", "serie a": "SERIE A",
-    "germany - bundesliga": "BUNDESLIGA", "bundesliga": "BUNDESLIGA",
-    "france - ligue 1": "LIGUE 1", "ligue 1": "LIGUE 1",
-    "usa - nba": "NBA", "nba": "NBA", "usa - nfl": "NFL", "nfl": "NFL",
-    "usa - nhl": "NHL", "nhl": "NHL", "usa - mlb": "MLB", "mlb": "MLB",
+    "russia kontinental hockey league": "RUSSIA - KONTINENTAL HOCKEY LEAGUE", "khl": "RUSSIA - KONTINENTAL HOCKEY LEAGUE", "kontinental hockey league": "RUSSIA - KONTINENTAL HOCKEY LEAGUE",
+    "russia vysshaya hokkeinaya liga": "VHL", "vhl": "VHL", "vysshaya hokkeinaya liga": "VHL",
+    "italy super cup": "ITALY - SUPER CUP", "supercoppa italiana": "ITALY - SUPER CUP", "ita super cup": "ITALY - SUPER CUP",
+    "england premier league": "EPL", "english premier league": "EPL", "premier league": "EPL", "epl": "EPL",
+    "spain la liga": "LA LIGA", "la liga": "LA LIGA", "laliga": "LA LIGA",
+    "italy serie a": "SERIE A", "serie a": "SERIE A",
+    "germany bundesliga": "BUNDESLIGA", "bundesliga": "BUNDESLIGA",
+    "france ligue 1": "LIGUE 1", "ligue 1": "LIGUE 1",
+    "usa nba": "NBA", "nba": "NBA", "usa nfl": "NFL", "nfl": "NFL",
+    "usa nhl": "NHL", "nhl": "NHL", "usa mlb": "MLB", "mlb": "MLB",
     "ncaa": "NCAA", "ncaab": "NCAAB", "ncaaf": "NCAAF", "ncaaw": "NCAAW",
     "uefa europa conference league": "UECL", "uecl": "UECL",
     "uefa europa league": "UEL", "uel": "UEL", "uefa champions league": "UCL", "ucl": "UCL"
@@ -56,16 +56,16 @@
   function canonicalLeagueKey(league, sport) {
     const raw = normText(league);
     if (!raw) return normalizeSport(sport) || "";
+    if (raw === "ncaa") return normalizeSport(sport) === "football" ? "ncaaf" : "ncaab";
     const mapped = LEAGUE_ALIASES[raw];
     if (mapped) return mapped.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (raw === "ncaa") return normalizeSport(sport) === "football" ? "ncaaf" : "ncaab";
     return raw;
   }
   function canonicalLeagueLabel(league, sport) {
     const raw = normText(league);
     if (!raw) return "";
-    if (LEAGUE_ALIASES[raw]) return LEAGUE_ALIASES[raw];
     if (raw === "ncaa") return normalizeSport(sport) === "football" ? "NCAAF" : "NCAAB";
+    if (LEAGUE_ALIASES[raw]) return LEAGUE_ALIASES[raw];
     return String(league || "").trim().toUpperCase();
   }
 
@@ -159,7 +159,7 @@
       const key = `${player.toLowerCase()}|${market.toLowerCase()}|${line}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ player, market, line, overOdds, underOdds, capturedAt: finiteNum(raw.capturedAt) });
+      out.push({ player, market, line, overOdds, underOdds, capturedAt: finiteNum(raw.capturedAt), sourceQuoteAt: finiteNum(raw.sourceQuoteAt ?? raw.source_quote_at) });
     }
     return out;
   }
@@ -408,6 +408,8 @@
     for (const raw of rawEvents) {
       const ev = normalizeSharpEvent(raw);
       if (!ev || !ev.opening || !ev.startMs || ev.startMs <= nowMs) continue;
+      const quoteAt = finiteNum(ev.sourceQuoteAt ?? ev.latest?.sourceQuoteAt);
+      if (quoteAt === null || quoteAt <= 0 || nowMs - quoteAt > DEFAULT_SHARP_QUOTE_MAX_AGE_MS) continue;
       const game = list.find(g => g && matchSharpEventToGame(ev, g));
       if (!game) continue;
       const side = sideById.get(String(game.id)) || chosenSideOfGame(game);
@@ -533,7 +535,7 @@
           market: prop.market, line: prop.line, lineDisplay: String(prop.line),
           overOdds: prop.overOdds, underOdds: prop.underOdds,
           sportsbook: "Pinnacle Odds", source: "Pinnacle", book: "Pinnacle Odds",
-          dataSourceLabel: sourceLabel, quoteTs: prop.capturedAt || ev.capturedAt || ev.latest?.capturedAt || null,
+          dataSourceLabel: sourceLabel, quoteTs: prop.sourceQuoteAt ?? ev.sourceQuoteAt ?? ev.latest?.sourceQuoteAt ?? null,
           propBookCount: 1, hasBookOdds: true, sharpFeed: true, importedBb: false, importedPp: false,
           gameId: game?.id || "", matchup,
           startTimestamp: startMs || null,

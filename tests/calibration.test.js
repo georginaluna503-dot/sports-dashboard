@@ -268,6 +268,35 @@ describe("Calibration module", () => {
     assert.equal(kept.probCal, result.probCal);
   });
 
+  it("reports neutral active metrics when the holdout gate fails", () => {
+    const ratingStore = { calibration: C.createDefaultCalibration() };
+    const deps = {
+      ratingStore,
+      scores: [{
+        id: "g1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL",
+        homeFull: "Boston Celtics", awayFull: "Los Angeles Lakers",
+        homeScore: 110, awayScore: 100, status: "Final", completed: true,
+        startTimestamp: 1000, source: "ESPN"
+      }],
+      isGameConcluded: (g) => Boolean(g.completed),
+      normalizeTeamKey: (s) => String(s).toLowerCase().replace(/\s+/g, ""),
+      getSportHfa: () => 60,
+      sportPythExp: { basketball: 13.91 },
+      getLeagueScoringBaseline: () => ({ avg: 110, homeAdv: 3 }),
+      toPointsShare: (p) => p,
+      poissonPMF: () => 0,
+      glicko2Step: (p) => p,
+      fitCalibrationTemperature: () => ({ temp: 1.1, bias: 0.02 }),
+      computeReliabilityBins: (_samples, temp) => ({ brierCal: temp === 1 ? 0.25 : 0.10, eceCal: temp === 1 ? 0.05 : 0.02, bins: [] })
+    };
+    const result = C.runEspnCalibration(deps);
+    assert.equal(result.probCal.sampleGate.passed, false);
+    assert.equal(result.probCal.temp, 1.0);
+    assert.equal(result.probCal.brierCal, 0.25, "failed gate must report neutral active Brier, not fitted Brier");
+    assert.equal(result.probCal.eceCal, 0.05);
+    assert.equal(result.probCal.brierInSample, 0.10);
+  });
+
   it("runs tennis calibration and infers Grand Slam formats from local stored odds and set scores", () => {
     const tennis = require("../sim-tennis.js");
     const sim = require("../sim-models.js");

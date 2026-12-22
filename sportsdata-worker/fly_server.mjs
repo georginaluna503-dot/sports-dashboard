@@ -35,7 +35,8 @@ const MIGRATIONS = [
   "0004_quote_state.sql",
   "0005_sharp_props.sql",
   "0006_source_quote_at.sql",
-  "0007_clv_positions.sql"
+  "0007_clv_positions.sql",
+  "0008_away_spread_odds.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -69,7 +70,7 @@ function parseSince(raw, fallback) {
 
 function healthPayload(env, store, nowMs) {
   return store.getLatestRun().then((lastRun) => ({
-    ok: true,
+    ok: lastRun ? lastRun.ok !== false : true,
     service: FLY_SERVICE_NAME,
     version: FLY_SERVICE_VERSION,
     generatedAt: new Date(nowMs).toISOString(),
@@ -210,13 +211,13 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
   const errors = [];
   const warnings = [];
   let saved = 0;
+  let savedProps = 0;
   try {
     const result = await collectPinnacleSharp({
       env, fetchImpl, nowMs, maxRequests: requestBudget(env)
     });
     errors.push(...(result.errors || []));
     warnings.push(...(result.warnings || []));
-    let savedProps = 0;
     try {
       saved = await store.saveSharpSnapshots(result.rows || []);
     } catch (err) {

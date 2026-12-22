@@ -416,6 +416,20 @@ test("applySharpBenchmarkToGames uses feed awaySpreadOdds and keeps drawMl", () 
   assert.equal(g.sharpBenchmark.latest.awaySpreadOdds, -105);
 });
 
+test("canonical league labels and CLV payload freshness follow upstream quote time", () => {
+  const S = loadSharpFeed();
+  assert.equal(S.canonicalLeagueLabel("Russia - Kontinental Hockey League", "hockey"), "RUSSIA - KONTINENTAL HOCKEY LEAGUE");
+  assert.equal(S.canonicalLeagueLabel("Italy - Super Cup", "soccer"), "ITALY - SUPER CUP");
+  const now = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game({ startTimestamp: now + 3600000 });
+  const stale = feedEvent({ startMs: now + 3600000, capturedAt: now - 1000, sourceQuoteAt: now - 600000, latest: { capturedAt: now - 1000, sourceQuoteAt: now - 600000, homeMl: -205, awayMl: 175 } });
+  const missing = feedEvent({ eventKey: "pinnacle:78", startMs: now + 3600000, capturedAt: now - 1000, sourceQuoteAt: null, latest: { capturedAt: now - 1000, homeMl: -205, awayMl: 175 } });
+  const fresh = feedEvent({ eventKey: "pinnacle:79", startMs: now + 3600000, capturedAt: now - 1000, sourceQuoteAt: now - 30000, latest: { capturedAt: now - 1000, sourceQuoteAt: now - 30000, homeMl: -205, awayMl: 175 } });
+  const payload = S.buildClvSignalPayload({ events: [stale, missing, fresh] }, [g], [{ id: "g-1", pickSide: "HOME" }], { nowMs: now, source: "test" });
+  assert.equal(payload.length, 1, "stale or missing upstream quote time must not create a CLV signal");
+  assert.equal(payload[0].eventKey, "pinnacle:79");
+});
+
 test("buildPinnaclePropRows maps event props to matched games and labels Pinnacle Odds", () => {
   const S = loadSharpFeed();
   const g = game();
@@ -436,7 +450,7 @@ test("buildPinnaclePropRows maps event props to matched games and labels Pinnacl
   assert.equal(points.market, "Total Points");
   assert.equal(points.overOdds, -115);
   assert.equal(points.underOdds, -105);
-  assert.equal(points.quoteTs, 123);
+  assert.equal(points.quoteTs, ev.sourceQuoteAt, "Pinnacle prop quote time must use the upstream quote timestamp, not worker capture time");
   assert.match(points.dataSourceLabel, /Fly mirror/);
   assert.ok(S.findSharpEventForGame(feed, g));
 });

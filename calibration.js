@@ -1023,6 +1023,7 @@
             spFitCount = spFitSamples.length; spHoldCount = spHoldSamples.length; spPassed = true;
           }
         }
+        if (!spPassed) spEval = computeReliabilityBins(spSamples, 1.0, 0.0, 10);
         bySport[sk] = {
           temp: spPassed ? spTemp : 1.0, bias: spPassed ? spBias : 0.0,
           tempInSample: spFit.temp, biasInSample: spFit.bias,
@@ -1061,13 +1062,14 @@
       : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30);
     const probCalTemp = gatePassed && holdFit ? holdFit.temp : 1.0;
     const probCalBias = gatePassed && holdFit ? holdFit.bias : 0.0;
+    const activeMetrics = gatePassed ? evalMetrics : computeReliabilityBins(samples, probCalTemp, probCalBias, 10);
     calibration.probCal = createProbCalRecord({
       evaluationScope,
       target: CALIBRATION_TARGETS.HOME_WIN_OR_POINTS_SHARE,
       sampleGate: { minGames: 30, minHoldout: 10, games: samples.length, holdoutCount: meta ? meta.holdoutCount : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? holdSamples.length : 0), passed: gatePassed, uncertainty: uncertaintyDiag },
       temp: probCalTemp, bias: probCalBias,
       tempInSample: fit.temp, biasInSample: fit.bias,
-      brierCal: evalMetrics.brierCal, eceCal: evalMetrics.eceCal, logLossCal: evalMetrics.logLossCal ?? null,
+      brierCal: activeMetrics.brierCal, eceCal: activeMetrics.eceCal, logLossCal: activeMetrics.logLossCal ?? null,
       brierInSample: metrics.brierCal, eceInSample: metrics.eceCal, logLossInSample: metrics.logLossCal ?? null,
       sampleCount: samples.length, espnCount, sourceLabel,
       fitCount: meta ? meta.fitCount : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE ? fitSamples.length : samples.length),
@@ -1081,7 +1083,7 @@
         lossMode: meta.lossMode, lambda: meta.lambda, splitRatio: meta.splitRatio,
         marketSampleCount: meta.marketSampleCount, prior: priorWeights
       } : null,
-      bins: evalMetrics.bins
+      bins: activeMetrics.bins
     });
     return { probCal: calibration.probCal, changed: true };
   }

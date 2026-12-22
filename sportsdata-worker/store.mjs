@@ -10,8 +10,8 @@
 
 const SHARP_INSERT = `INSERT OR IGNORE INTO sharp_snapshots
   (event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
-   home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+   home_ml, away_ml, draw_ml, spread, spread_odds, away_spread_odds, total, over_odds, under_odds, is_closing)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const ODDS_INSERT = `INSERT OR IGNORE INTO odds_snapshots
   (event_key, provider_id, provider_name, sport, league, away, home, start_ms, captured_at, source_quote_at,
@@ -25,7 +25,7 @@ const QUOTE_STATE_UPSERT = `INSERT INTO quote_state
 
 const SHARP_FEED_SQL = `WITH filtered AS (
   SELECT id, event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
-    home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
+    home_ml, away_ml, draw_ml, spread, spread_odds, away_spread_odds, total, over_odds, under_odds, is_closing
   FROM sharp_snapshots WHERE %WHERE%
 ),
 event_rank AS (
@@ -58,7 +58,7 @@ ranked AS (
   FROM base b
 )
 SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
-  home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing,
+  home_ml, away_ml, draw_ml, spread, spread_odds, away_spread_odds, total, over_odds, under_odds, is_closing,
   CASE WHEN rn_first = 1 THEN 1 ELSE 0 END AS is_first,
   CASE WHEN rn_last = 1 THEN 1 ELSE 0 END AS is_last,
   CASE WHEN rn_close = 1 THEN 1 ELSE 0 END AS is_close,
@@ -139,7 +139,7 @@ function sharpValues(r) {
     String(r.league || ""), String(r.away || ""), String(r.home || ""),
     r.startMs ?? null, Number(r.capturedAt) || 0, r.sourceQuoteAt ?? null, String(r.source || ""),
     r.homeMl ?? null, r.awayMl ?? null, r.drawMl ?? null,
-    r.spread ?? null, r.spreadOdds ?? null, r.total ?? null, r.overOdds ?? null, r.underOdds ?? null,
+    r.spread ?? null, r.spreadOdds ?? null, r.awaySpreadOdds ?? null, r.total ?? null, r.overOdds ?? null, r.underOdds ?? null,
     r.isClosing ? 1 : 0
   ];
 }
@@ -160,7 +160,7 @@ function mapSharpRow(r) {
     away: r.away, home: r.home, startMs: r.start_ms ?? null, capturedAt: Number(r.captured_at) || 0,
     sourceQuoteAt: r.source_quote_at === null || r.source_quote_at === undefined ? null : Number(r.source_quote_at) || null,
     source: r.source, homeMl: r.home_ml ?? null, awayMl: r.away_ml ?? null, drawMl: r.draw_ml ?? null,
-    spread: r.spread ?? null, spreadOdds: r.spread_odds ?? null, total: r.total ?? null,
+    spread: r.spread ?? null, spreadOdds: r.spread_odds ?? null, awaySpreadOdds: r.away_spread_odds ?? null, total: r.total ?? null,
     overOdds: r.over_odds ?? null, underOdds: r.under_odds ?? null, isClosing: Boolean(r.is_closing)
   };
 }
@@ -591,7 +591,7 @@ export function createD1Store(db) {
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       args.push(limit);
       const sql = `SELECT event_key, provider, sport, league, away, home, start_ms, captured_at, source_quote_at, source,
-        home_ml, away_ml, draw_ml, spread, spread_odds, total, over_odds, under_odds, is_closing
+        home_ml, away_ml, draw_ml, spread, spread_odds, away_spread_odds, total, over_odds, under_odds, is_closing
         FROM sharp_snapshots WHERE ${where.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`;
       const res = await db.prepare(sql).bind(...args).all();
       const rows = Array.isArray(res?.results) ? res.results.map(mapSharpRow).filter(Boolean) : [];
