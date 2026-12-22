@@ -81,7 +81,8 @@
     const serverSharpClv = state.sharpFeed?.clv?.sharp && typeof state.sharpFeed.clv.sharp === "object" ? state.sharpFeed.clv.sharp : null;
     const serverPlayerClv = state.sharpFeed?.clv?.playerProps && typeof state.sharpFeed.clv.playerProps === "object" ? state.sharpFeed.clv.playerProps : null;
     const sharpTarget = (serverSharpClv && Number(serverSharpClv.targetGames) > 0) ? Number(serverSharpClv.targetGames) : (sharpSample && Number(sharpSample.targetGames) > 0 ? Number(sharpSample.targetGames) : 7500);
-    const sharpClvProgress = `${serverSharpClv ? Number(serverSharpClv.n) || 0 : (sharpSample ? Number(sharpSample.n) || 0 : 0)}/${sharpTarget}`;
+    const sharpClvOpen = serverSharpClv ? Math.max(0, Number(serverSharpClv.open) || 0) : 0;
+    const sharpClvProgress = `${serverSharpClv ? Number(serverSharpClv.n) || 0 : (sharpSample ? Number(sharpSample.n) || 0 : 0)}/${sharpTarget}${sharpClvOpen ? ` (${sharpClvOpen} open)` : ""}`;
     const playerClvText = serverPlayerClv ? ` · player props consensus CLV ${Number(serverPlayerClv.n) || 0}/${Number(serverPlayerClv.targetGames) || 7500}` : "";
     const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
@@ -158,6 +159,7 @@
     if (syncBody || syncSummary) {
       const sh = state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {};
       const workerH = sh.worker && typeof sh.worker === "object" ? sh.worker : null;
+      const workerD1 = workerH && workerH.d1 && typeof workerH.d1 === "object" ? workerH.d1 : workerH;
       const flyH = sh.fly && typeof sh.fly === "object" ? sh.fly : null;
       const dvH = sh.dataverse && typeof sh.dataverse === "object" ? sh.dataverse : null;
       const sharpEvents = Array.isArray(state.sharpFeed?.events) ? state.sharpFeed.events : [];
@@ -184,9 +186,11 @@
       const sharpBase = ps.sharpFeed?.status || (sharpEvents.length ? "ok" : "idle");
       const flySharpOk = Boolean(flyH && flyH.ok !== false && (!flyH.lastRun || flyH.lastRun.ok !== false));
       const feedFresh = Number(state.sharpFeed?.freshCount);
+      const feedTransitions = Number(state.sharpFeed?.transitionCount);
       const sharpHealth = computeSharpHealth({
         fly: flyH, worker: workerH, events: sharpEvents,
         freshCount: Number.isFinite(feedFresh) ? feedFresh : undefined,
+        transitionCount: Number.isFinite(feedTransitions) ? feedTransitions : undefined,
         feedStatus: sharpEnabled ? (sharpBase === "syncing" ? "" : (ps.sharpFeed?.status === "warn" || ps.sharpFeed?.status === "error" ? ps.sharpFeed.status : "ok")) : "ok",
         checkEmpty: sharpEnabled, nowMs: Date.now()
       });
@@ -194,7 +198,8 @@
       const sharpTransitions = sharpHealth.transitions;
       const sharpFresh = sharpHealth.freshCount;
       const sharpPanelStatus = !sharpEnabled ? "idle" : (sharpBase === "syncing" ? "idle" : sharpHealth.status);
-      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · ${ps.sharpFeed?.detail || "synced"}${playerClvText}`;
+      const sharpMatched = Number(state.sharpFeed?.matched);
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions${Number.isFinite(sharpMatched) ? ` · ${sharpMatched} matched` : ""} · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · sharp CLV ${sharpClvProgress}${playerClvText}`;
       const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
       const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
       const warningCount = (w) => Array.isArray(w) ? w.length : String(w || "").split(";").map(s => s.trim()).filter(Boolean).length;
@@ -214,7 +219,7 @@
         { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${Number(state.lastIdbBytes) || 0} bytes · ${state.scores.length} games · props ${pipelineText}` },
         { kind: "Database", name: "Browser localStorage", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${(state.betLedger || []).length} ledger picks · settings and token envelopes` },
         { kind: "Database", name: "Fly SQLite (sharp mirror)", status: flyH ? (flySharpOk && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(flyH ? (flyH.lastRun?.finishedAt || Date.parse(flyH.generatedAt || "")) : 0), detail: flyH ? `storage ${flyH.storage || "sqlite"} · last run ${flyH.lastRun?.ok ? "ok" : "warn"} · ${Number(flyH.lastRun?.sharpCount) || 0} new quotes${warningCount(flyH.lastRun?.warnings) ? ` · ${warningCount(flyH.lastRun.warnings)} warnings` : ""}${flyH.viaWorker ? " · via Worker" : ""} · sharp ${sharpHealth.code}` : "Health not checked" },
-        { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? (workerH.ok && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(workerH ? Date.parse(workerH.generatedAt || "") : 0), detail: workerH ? `storage ${workerH.storage || "—"} · durable ${workerH.durable ? "yes" : "no"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"} · sharp ${sharpHealth.code}` : "Health not checked" },
+        { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? ((workerD1?.ok !== false) && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(workerD1?.lastRun?.finishedAt || 0), detail: workerH ? `storage ${workerD1?.storage || "—"} · durable ${workerD1?.durable ? "yes" : "no"} · last run ${workerD1?.lastRun ? (workerD1.lastRun.ok !== false ? "ok" : "warn") : "none"} · sharp ${sharpHealth.code}` : "Health not checked" },
         { kind: "Database", name: "Sportsdataverse D1/SQLite", status: dvH ? (dvH.ok && (!dvH.lastRun || dvH.lastRun.ok) ? "ok" : "warn") : "idle", last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : "Health not checked" },
         { kind: "Database", name: "Local CLV & odds archive", status: snapshotCount + archiveCount > 0 ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${snapshotCount} pregame snapshots · ${archiveCount} archived odds records` }
       ];

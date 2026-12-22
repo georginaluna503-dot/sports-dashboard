@@ -15,8 +15,63 @@
   const setTxt = (id, t) => { const e = el(id); if (e) e.textContent = t; };
   let deps = { renderAll: () => {}, logTerminal: () => {}, downloadJsonFile: null, saveDataCache: () => {} };
   let _report = null, _lastCapture = 0;
+  const _signalsPosted = new Set();
   const getState = () => (typeof window !== "undefined" && window.__QUANT_STATE__) || {};
   const EVIDENCE_FLOOR = Number.isFinite(Number(FT && FT.EVIDENCE_MIN_GAMES)) ? Number(FT.EVIDENCE_MIN_GAMES) : 500;
+  const getSharpFeed = () => (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" ? globalThis.SharpFeed : null);
+
+  function gameForRecord(state, record) {
+    const id = String(record && record.eventId !== undefined ? record.eventId : "");
+    const hit = (Array.isArray(state.scores) ? state.scores : []).find(g => g && (String(g.id) === id || String(g.espnEventId) === id));
+    if (hit) return hit;
+    const parts = String(record && record.matchup || "").split(" @ ");
+    return { id, sport: record.sport, league: record.league, away: parts[0] || "", home: parts[1] || "", startTimestamp: record.kickoffAt };
+  }
+
+  function pinnacleCloseMap(state, log) {
+    const SF = getSharpFeed();
+    const events = Array.isArray(state.sharpFeed && state.sharpFeed.events) ? state.sharpFeed.events : [];
+    const records = log && Array.isArray(log.records) ? log.records : [];
+    if (!SF || typeof SF.findSharpEventForGame !== "function" || !events.length || !records.length) return null;
+    const out = {};
+    for (const r of records) {
+      const ev = SF.findSharpEventForGame(events, gameForRecord(state, r));
+      const c = ev && ev.closing;
+      if (!c) continue;
+      const homeMl = c.homeMl, awayMl = c.awayMl;
+      if (!Number.isFinite(Number(homeMl)) || !Number.isFinite(Number(awayMl))) continue;
+      out[String(r.eventId)] = { homeMl, awayMl, drawMl: c.drawMl, capturedAt: c.capturedAt || null };
+    }
+    return out;
+  }
+
+  function syncForwardClvSignals(state, log, nowMs) {
+    const SF = getSharpFeed();
+    const url = (state.dataSettings && state.dataSettings.sharpFeedUrl) || (state.settings && state.settings.sharpFeedUrl);
+    const events = Array.isArray(state.sharpFeed && state.sharpFeed.events) ? state.sharpFeed.events : [];
+    const records = log && Array.isArray(log.records) ? log.records : [];
+    if (!SF || !url || typeof SF.findSharpEventForGame !== "function" || typeof SF.postClvSignals !== "function" || !events.length) return 0;
+    const signals = []; const keys = [];
+    for (const r of records) {
+      const key = `${r.eventId}|${r.predictionAt}|${r.side || "HOME"}`;
+      if (_signalsPosted.has(key) || r.quoteTimeVerified !== true || !(Number(r.kickoffAt) > nowMs)) continue;
+      const ev = SF.findSharpEventForGame(events, gameForRecord(state, r));
+      if (!ev || !ev.eventKey || !(Number(ev.startMs) > nowMs)) continue;
+      const side = String(r.side || "HOME").toLowerCase();
+      if (side !== "home" && side !== "away") continue;
+      signals.push({ kind: "sharp", eventKey: ev.eventKey, market: "moneyline", side, source: "forward-test", takenAt: r.predictionAt });
+      keys.push(key);
+    }
+    if (!signals.length) return 0;
+    keys.forEach(k => _signalsPosted.add(k));
+    try {
+      Promise.resolve(SF.postClvSignals(url, signals, {
+        fetchImpl: typeof fetch === "function" ? fetch : null,
+        onClv: (clv) => { if (state.sharpFeed) state.sharpFeed.clv = clv; }
+      })).then((clv) => { if (!clv) keys.forEach(k => _signalsPosted.delete(k)); }).catch(() => { keys.forEach(k => _signalsPosted.delete(k)); });
+    } catch (_) { keys.forEach(k => _signalsPosted.delete(k)); }
+    return signals.length;
+  }
 
   function ciText(ci) {
     if (!ci || typeof ci !== "object" || ci.low === null || ci.high === null || ci.low === undefined) return "95% CI —";
@@ -175,14 +230,16 @@
       return;
     }
     const verify = FT && FT.verifyLog ? FT.verifyLog(log) : { valid: false, errors: ["forward-test.js not loaded"] };
-    const ev = FT && FT.evaluateLog ? FT.evaluateLog(log, state.scores || []) : null;
+    const ev = FT && FT.evaluateLog ? FT.evaluateLog(log, state.scores || [], { pinnacleCloses: pinnacleCloseMap(state, log) }) : null;
     const evidence = (ev && ev.evidence) || noEdge;
+    const gateView = ev && ev.gates ? { status: ev.gates.status, proven: ev.gates.proven } : evidence;
+    const gateHtml = ev && ev.gates && window.ForwardGatesUi ? window.ForwardGatesUi.render(ev.gates, ev.slices || []) : "";
     const flat = (ev && ev.flatStake) || { wins: 0, losses: 0, pushes: 0, pricedBets: 0, profitUnits: null, roiPct: null };
     const clv = (ev && ev.clv) || { n: 0, meanPct: null, ciLow: null, ciHigh: null };
     const sample = (ev && ev.sampleProgress) || { pairedGames: 0, minGames: EVIDENCE_FLOOR, remaining: EVIDENCE_FLOOR };
     const params = log.paramsFrozen || {};
     const currentParams = FT && FT.hashParams ? currentFreezeParams(state, FT) : null;
-    const paramsMismatch = Boolean(currentParams && log.paramsHash && FT.hashParams(currentParams) !== log.paramsHash);
+    const paramsMismatch = Boolean(currentParams && log.paramsHash && !paramsCompatible(log, currentParams, FT));
     const mismatchNote = paramsMismatch
       ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. The next capture archives this log and starts a new one tied to the current build. You can also archive it now.</div>'
       : '';
@@ -204,7 +261,7 @@
       : "No closing odds matched yet";
     const evReasons = Array.isArray(evidence.reasons) && evidence.reasons.length ? evidence.reasons.join("; ") : "Sample floor and positive Brier and CLV confidence gates are satisfied.";
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><div class="flex flex-wrap items-center gap-1.5">${badgeHtml(evidence)}<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div></div>
+      <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><div class="flex flex-wrap items-center gap-1.5">${badgeHtml(gateView)}<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div></div>
       <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x, cal temp/bias ${num(params.calibrationTemp, 2)}/${num(params.calibrationBias, 2)} (rounded to 2 decimals)${params.engineFingerprint ? ` · engine code ${esc(String(params.engineFingerprint).slice(0, 12))}…` : ""} · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>
       ${ev && ev.settled ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Settled / pending</div><div class="font-bold text-white">${ev.settled} / ${ev.pending || 0}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Model / Mkt Brier</div><div class="font-bold text-sky-300">${num(ev.modelBrier)} / ${num(ev.marketBrier)}</div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Paired Brier improvement</div><div class="font-bold text-emerald-300">${num(ev.pairedBrierImprovement && ev.pairedBrierImprovement.mean)} <span class="text-[10px] font-normal text-slate-400">${esc(ciText(ev.pairedBrierImprovement))}</span></div></div><div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Power gate</div><div class="text-[11px] font-semibold text-amber-300">${esc((ev.powerGate || {}).text || "—")}</div></div></div>
       <div class="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
@@ -214,13 +271,14 @@
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Sample progress</div><div class="font-bold text-white">${sample.pairedGames}/${sample.minGames} paired games</div><div class="text-[10px] text-slate-400">${sample.remaining > 0 ? `${sample.remaining} more needed` : "Sample floor met"}</div></div>
       </div>
       <div class="mt-2 rounded-lg border ${evidence.proven ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/30 bg-amber-500/10"} px-3 py-2 text-[11px] ${evidence.proven ? "text-emerald-200" : "text-amber-200"} tabular-nums"><strong>${esc(evidence.status || "NO PROVEN EDGE")}</strong> · Brier improvement ${num(evidence.brierImprovementMean)} (95% CI ${num(evidence.brierImprovementCiLow)} to ${num(evidence.brierImprovementCiHigh)}) · CLV 95% CI ${num(evidence.clvCiLow)} to ${num(evidence.clvCiHigh)} · ${esc(evReasons)}. No proven edge is claimed until the ${EVIDENCE_FLOOR}-game floor and positive Brier and CLV confidence gates all pass.</div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p><div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 tabular-nums"><strong>NO PROVEN EDGE</strong> · 0/${sample.minGames} paired games. ${esc(evReasons)}</div>`}
+      ${gateHtml}
       ${growthHint}
       <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="mt-1 text-[10px] text-slate-500">${verify.valid ? "Every record timestamp is before kickoff and the hash chain matches." : esc((verify.errors || []).slice(0, 3).join("; "))}</div>
       ${mismatchNote}
       <div class="mt-2 flex flex-wrap gap-2">${mismatchNote ? archiveAction : ""}</div>
       ${footer}</div>`;
-    if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"} · ${evidence.status || "NO PROVEN EDGE"}`);
+    if (setStatus) setStatus(`Forward log: ${log.records.length} records · ${verify.valid ? "chain valid" : "CHAIN INVALID"} · ${gateView.status || evidence.status || "NO PROVEN EDGE"}`);
   }
 
   function currentFreezeParams(state, FTmod) {
@@ -255,6 +313,13 @@
     return params;
   }
 
+  function paramsCompatible(log, currentParams, FTmod) {
+    if (!log || !log.paramsHash || !FTmod || typeof FTmod.hashParams !== "function") return true;
+    if (FTmod.hashParams(currentParams) === log.paramsHash) return true;
+    const stripFingerprint = (p) => { const copy = { ...(p || {}) }; delete copy.engineFingerprint; return copy; };
+    return FTmod.hashParams(stripFingerprint(log.paramsFrozen)) === FTmod.hashParams(stripFingerprint(currentParams));
+  }
+
   function archiveAndResetLog(state, FTmod, nowMs, store, oldLog) {
     const key = FTmod.STORAGE_KEY || "sa_forward_predictions_v1";
     try {
@@ -282,7 +347,7 @@
     // A changed parameter hash or engine fingerprint automatically archives the
     // old frozen log and starts a fresh one tied to the current build, instead
     // of pausing captures until a manual archive.
-    if (log && log.paramsHash && FTmod.hashParams && FTmod.hashParams(currentParams) !== log.paramsHash) {
+    if (log && log.paramsHash && FTmod.hashParams && !paramsCompatible(log, currentParams, FTmod)) {
       const oldCount = Array.isArray(log.records) ? log.records.length : 0;
       log = archiveAndResetLog(state, FTmod, nowMs, store, log);
       if (oldCount && deps.logTerminal) {
@@ -303,13 +368,14 @@
       fresh.push(c);
     }
     const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
-    if (!avail.length) { renderForwardBox(); return 0; }
+    if (!avail.length) { try { syncForwardClvSignals(state, log, nowMs); } catch (_) {} renderForwardBox(); return 0; }
     if (!log) {
       log = FTmod.createLog({ params: currentParams, now: nowMs });
     }
     let added = 0;
+    const appendParams = log && log.paramsFrozen ? log.paramsFrozen : currentParams;
     try {
-      const out = FTmod.appendCandidates ? FTmod.appendCandidates(log, avail, { now: nowMs, params: currentParams }) : null;
+      const out = FTmod.appendCandidates ? FTmod.appendCandidates(log, avail, { now: nowMs, params: appendParams }) : null;
       added = out && typeof out.added === "number" ? out.added : (out && Array.isArray(out) ? out.length : 0);
       if (out && Array.isArray(out.skipped) && out.skipped.length && deps.logTerminal) {
         const reasons = Array.from(new Set(out.skipped.map(s => s.reason))).join(", ");
@@ -321,6 +387,7 @@
     }
     state.forwardLog = log;
     try { FTmod.saveLog && FTmod.saveLog(store, log); } catch (_) {}
+    try { syncForwardClvSignals(state, log, nowMs); } catch (_) {}
     renderForwardBox();
     return added;
   }
@@ -341,7 +408,7 @@
     const FTmod = FT || (typeof window !== "undefined" ? window.ForwardTest : null);
     if (!FTmod || !state.forwardLog) { deps.logTerminal && deps.logTerminal("ForwardTest", "No forward log to export.", "warn"); return; }
     try {
-      const ev = FTmod.evaluateLog(state.forwardLog, state.scores || []);
+      const ev = FTmod.evaluateLog(state.forwardLog, state.scores || [], { pinnacleCloses: pinnacleCloseMap(state, state.forwardLog) });
       const bundle = FTmod.buildAuditBundle(state.forwardLog, state.scores || [], { engineVersion: (typeof window !== "undefined" && window.QuantEngine?.version) || "1.0" }, { forwardSummary: ev });
       if (typeof deps.downloadJsonFile === "function") deps.downloadJsonFile("forward-test-audit-bundle.json", bundle);
       const evInfo = bundle && bundle.evaluation ? bundle.evaluation : {};

@@ -27,7 +27,7 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import {
-  buildOddsFeed, buildOddsFeedFromRows, buildSharpFeed, buildSharpFeedFromRows, clampInt,
+  attachPropsToSharpEvents, buildOddsFeed, buildOddsFeedFromRows, buildSharpFeed, buildSharpFeedFromRows, clampInt,
   collectEspnOdds, collectPinnacleSharp, DEFAULT_ESPN_LEAGUES, parseEspnLeagues, planEspnLeagueRun, requestBudget
 } from "./providers.mjs";
 import { createD1Store, createFailoverStore, createMemoryStore } from "./store.mjs";
@@ -336,9 +336,12 @@ export async function collectOnce(env = {}, deps = {}) {
     }
   }
 
-  let savedOdds = 0, savedSharp = 0;
+  let savedOdds = 0, savedSharp = 0, savedProps = 0;
   try { savedOdds = await store.saveOddsSnapshots(oddsRows); } catch (err) { errors.push(`store odds save: ${err?.message || err}`); }
   try { savedSharp = await store.saveSharpSnapshots(sharpRows); } catch (err) { errors.push(`store sharp save: ${err?.message || err}`); }
+  if (typeof store.saveSharpProps === "function") {
+    try { savedProps = await store.saveSharpProps(sharpRows); } catch (err) { errors.push(`store sharp props save: ${err?.message || err}`); }
+  }
   let clvClosed = 0;
   try {
     const clvRes = await closeOpenClvSignals(store, nowMs);
@@ -371,6 +374,7 @@ export async function collectOnce(env = {}, deps = {}) {
     finishedAt,
     oddsCount: savedOdds,
     sharpCount: savedSharp,
+    sharpPropCount: savedProps,
     clvClosed,
     requests,
     errors,
@@ -421,9 +425,14 @@ export async function handleRequest(request, env = {}, deps = {}) {
       // In fly mode the mirror owns collection and last-run status. Read its
       // health first so the Worker does not show the old Cloudflare D1 run.
       const mirror = useMirror ? await fetchFallbackJson("/v1/health", env, deps) : null;
-      const lastRun = mirror ? (mirror.lastRun ?? null) : await store.getLatestRun();
+      let d1LastRun = null;
+      let d1ReadError = null;
+      try { d1LastRun = await store.getLatestRun(); } catch (err) { d1ReadError = String(err?.message || err); }
+      const d1Durable = store.kind === "d1" || store.kind === "d1-failover";
+      const d1Ok = !d1ReadError && (!d1LastRun || d1LastRun.ok !== false);
+      const lastRun = mirror ? (mirror.lastRun ?? null) : d1LastRun;
       const storage = mirror ? String(mirror.storage || "sqlite") : store.kind;
-      const lastRunOk = !lastRun || lastRun.ok !== false;
+      const lastRunOk = mirror ? (!lastRun || lastRun.ok !== false) : (!d1ReadError && (!lastRun || lastRun.ok !== false));
       const mirrorOk = mirror ? mirror.ok !== false : false;
       return jsonResponse({
         ok: mirror ? (mirrorOk && lastRunOk) : lastRunOk,
@@ -439,11 +448,20 @@ export async function handleRequest(request, env = {}, deps = {}) {
           url: mirrorBase,
           active: Boolean(mirror),
           ok: mirrorOk,
+          storage: mirror ? String(mirror.storage || "sqlite") : null,
           service: mirror?.service || null,
           generatedAt: mirror?.generatedAt || null,
           lastRun: mirror ? (mirror.lastRun ?? null) : null
         } : null,
         lastRunSource: mirror ? "fly" : "d1",
+        d1: {
+          storage: store.kind,
+          durable: d1Durable,
+          ok: d1Ok,
+          lastRunSource: "d1",
+          lastRun: d1LastRun,
+          ...(d1ReadError ? { error: d1ReadError.slice(0, 200) } : {})
+        },
         feedCacheTtlSeconds: feedCacheTtl(env),
         lastRun,
         providers: {
@@ -479,10 +497,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const rawList = Array.isArray(body?.signals) ? body.signals : (body && typeof body === "object" ? [body] : []);
       if (!rawList.length) return jsonResponse({ error: "signals array is required" }, 400);
       if (rawList.length > 250) return jsonResponse({ error: "at most 250 signals per request" }, 400);
-      if (preferSharpFallback(env)) {
+      const flyPreferred = preferSharpFallback(env);
+      if (flyPreferred) {
         const proxied = await postFallbackJson("/v1/clv/signals", body, env, deps);
         if (proxied) return jsonResponse({ ...proxied, fallback: true, fallbackSource: sharpFallbackBase(env) });
-        return jsonResponse({ error: "Sharp mirror unavailable; CLV signal was not recorded. Retry when the mirror is reachable." }, 503);
+        // Fly.io is the preferred store, but Cloudflare D1 is the fallback.
+        // Never fail closed when the mirror is down; record locally instead.
       }
       const results = [];
       let recorded = 0;
@@ -495,7 +515,8 @@ export async function handleRequest(request, env = {}, deps = {}) {
           results.push({ recorded: false, reason: String(err?.message || err) });
         }
       }
-      return jsonResponse({ ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) });
+      const local = { ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) };
+      return jsonResponse(flyPreferred ? { ...local, fallback: true, fallbackSource: "d1", flyUnavailable: true } : local);
     }
 
     if (method === "GET" && path === "/v1/sharp-feed") {
@@ -523,6 +544,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
           const events = feedRows
             ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
             : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+          if (typeof store.getSharpProps === "function" && events.length) {
+            try {
+              const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
+              attachPropsToSharpEvents(events, propRows);
+            } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
+          }
           const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
           const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
           const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;

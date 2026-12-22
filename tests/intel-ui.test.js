@@ -73,6 +73,41 @@ describe("Intelligence UI wiring & navigation", () => {
     }
   });
 
+  it("labels local-only Book Leadership and shows sport-suffixed NCAA de-vig rows without wrapping", async () => {
+    const app = loadAppUi();
+    assert.equal(await waitReady(app), true);
+    const { sandbox } = app;
+    const state = sandbox.__QUANT_STATE__;
+    state.activeTab = "intel";
+    state.sharpFeed = { transitionCount: 41926, events: [] };
+    const group = (samples) => ({ samples, powerK: 1.07, meanHold: 0.0385, medianHold: 0.0385, reliable: true });
+    state.intelAnalytics = {
+      profile: {
+        global: group(305),
+        books: {},
+        leagues: {
+          "basketball|NCAA": { ...group(52), label: "NCAA" },
+          "football|NCAA": { ...group(18), label: "NCAA" },
+          "basketball|NCAAB": { ...group(5), label: "NCAAB" }
+        }
+      },
+      leadership: {
+        eventCount: 930, transitionCount: 47, openCloseEventCount: 0,
+        thresholds: { minEvents: 8 }, books: [{ book: "Pinnacle", quotes: 197, events: 106, leadRate: 1, leadMoves: 47, transitions: 47, followRate: 0, closingAgreeRate: null, closingMoves: 0, weight: 1.96, tier: "LEADER" }]
+      }
+    };
+    sandbox.renderAll();
+    const leadership = app.getEl("intelLeadershipBox").innerHTML;
+    assert.match(leadership, /Local archive only: 930 events · 47 transitions/);
+    assert.match(leadership, /41,926 single-book transitions/);
+    assert.match(leadership, /do not identify a leading book and are not used here/);
+    const devig = app.getEl("intelDevigBox").innerHTML;
+    assert.match(devig, /NCAA \(basketball\)/);
+    assert.match(devig, /NCAA \(football\)/);
+    assert.ok(devig.includes('<span class="whitespace-nowrap font-semibold text-white">NCAAB</span>'), "NCAAB must stay on one line");
+    assert.equal(devig.includes("NCAAB (basketball)"), false, "unique league labels must not get a sport suffix");
+  });
+
   it("watches games/props locally, routes Why buttons and shows attribution", async () => {
     const app = loadAppUi();
     assert.equal(await waitReady(app), true);

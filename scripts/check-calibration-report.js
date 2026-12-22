@@ -205,6 +205,19 @@ function runCheck(reportPath = path.join(ROOT, "reports", "calibration-report.js
   const soccerScored = fresh.soccerThreeWayRps ? fresh.soccerThreeWayRps.games : 0;
   if (paired < (guards.minPairedGames || 50)) failures.push(`Paired binary sample too small: ${paired}`);
   if (soccerScored < (guards.minSoccerScoredGames || 30)) failures.push(`Soccer RPS sample too small: ${soccerScored}`);
+  const cal = fresh.separateBacktests && fresh.separateBacktests.calibration;
+  if (!cal || !cal.marketInformed || !Array.isArray(cal.marketInformed.bins)) {
+    failures.push("Fresh report is missing the overall calibration curve");
+  } else {
+    const calN = (cal.marketInformed.bins || []).reduce((s, b) => s + Number(b && b.n || 0), 0);
+    if (cal.marketInformed.n !== paired || calN !== paired) {
+      failures.push(`Calibration curve sample ${cal.marketInformed.n}/${calN} differs from paired games ${paired}`);
+    }
+  }
+  const cCal = committed.separateBacktests && committed.separateBacktests.calibration;
+  if (!cCal || !cCal.marketInformed || !Array.isArray(cCal.marketInformed.bins)) {
+    failures.push("Committed report is missing the overall calibration curve; run npm run report:generate");
+  }
   // Evidence must be present, honest, and match the fresh gate.
   for (const f of validateReportEvidence(committed)) failures.push(`Committed report: ${f}`);
   for (const f of validateReportEvidence(fresh)) failures.push(`Fresh report: ${f}`);

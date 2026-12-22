@@ -26,5 +26,7 @@ jobs:
         run: npm test
       - name: Check Calibration Report (Regression Gate)
         run: npm run report:check
+      - name: Check Performance Summary Page
+        run: npm run performance:check
       - name: Run Playwright E2E Suite
         run: npm run test:e2e

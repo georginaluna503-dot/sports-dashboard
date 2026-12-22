@@ -379,8 +379,9 @@ function pinnaclePropPlayer(entry) {
  * @param {any} matchup
  * @param {number} capturedAt
  */
-export function parsePinnacleProps(related, markets, matchup, capturedAt) {
+export function parsePinnacleProps(related, markets, matchup, capturedAt, options = {}) {
   if (!Array.isArray(related) || !Array.isArray(markets) || !matchup) return [];
+  const sourceQuoteAt = Number.isFinite(Number(options.sourceQuoteAt)) && Number(options.sourceQuoteAt) > 0 ? Number(options.sourceQuoteAt) : null;
   const specials = related.filter(r => r && r.id !== undefined && r.id !== null && (String(r.type || "").toLowerCase() === "special" || r.special));
   const props = [];
   const seen = new Set();
@@ -425,7 +426,7 @@ export function parsePinnacleProps(related, markets, matchup, capturedAt) {
       const key = `${player.toLowerCase()}|${market}|${line}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      props.push({ player, market, line, overOdds, underOdds, capturedAt });
+      props.push({ player, market, line, overOdds, underOdds, capturedAt, sourceQuoteAt });
       if (props.length >= 400) return props;
     }
   }
@@ -740,17 +741,18 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
         const relatedPromise = includeProps
           ? fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/related`, { headers, timeoutMs }).catch((err) => {
             // The related-child endpoint is optional props metadata. A 403 or
-            // timeout here must not mark the whole sharp-mirror run as failed.
+            // timeout here must not mark the whole sharp-mirror run as failed,
+            // and null tells the store not to erase the last good prop lines.
             if (warnings.length < 8) warnings.push(`Pinnacle related ${matchup.id}: ${err?.message || err}`);
-            return [];
+            return null;
           })
           : Promise.resolve([]);
         const [marketsEnvelope, related] = await Promise.all([marketsPromise, relatedPromise]);
         const markets = marketsEnvelope.json;
         const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName, sourceQuoteAt: marketsEnvelope.sourceQuoteAt });
         if (row) {
-          if (includeProps) {
-            const props = parsePinnacleProps(related, markets, matchup, nowMs);
+          if (includeProps && Array.isArray(related)) {
+            const props = parsePinnacleProps(related, markets, matchup, nowMs, { sourceQuoteAt: marketsEnvelope.sourceQuoteAt });
             if (props.length) row.props = props;
           }
           rows.push(row);
@@ -936,6 +938,27 @@ function buildOddsEvent(first, last, closingCandidate, snapCount, opts) {
     started,
     snapshots: snapCount
   };
+}
+
+/** Attach stored player props to built feed events (Fly and Worker D1 paths). */
+export function attachPropsToSharpEvents(events, propRows) {
+  if (!Array.isArray(events) || !events.length || !Array.isArray(propRows) || !propRows.length) return events;
+  const byEvent = new Map();
+  for (const p of propRows) {
+    const key = `${String(p.provider || "Pinnacle").toLowerCase()}|${String(p.eventKey)}`;
+    if (!byEvent.has(key)) byEvent.set(key, []);
+    const list = byEvent.get(key);
+    if (list.length < 400) list.push({
+      player: p.player, market: p.market, line: p.line,
+      overOdds: p.overOdds, underOdds: p.underOdds, capturedAt: p.capturedAt,
+      sourceQuoteAt: p.sourceQuoteAt ?? null
+    });
+  }
+  for (const ev of events) {
+    const key = `${String(ev.provider || "Pinnacle").toLowerCase()}|${String(ev.eventKey)}`;
+    ev.props = byEvent.get(key) || [];
+  }
+  return events;
 }
 
 export function buildSharpFeed(snapshots, options = {}) {

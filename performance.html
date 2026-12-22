@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backtest Performance Summary — Sports Analytics</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #121318; color: #e2e8f0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 44px; }
+  a { color: #7dd3fc; }
+  .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .top nav { display: flex; gap: 12px; font-size: 13px; }
+  h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.2; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+  p { margin: 6px 0; }
+  .muted { color: #94a3b8; font-size: 13px; }
+  .card { background: #1b1d24; border: 1px solid #2f3139; border-radius: 14px; padding: 16px; margin-top: 14px; }
+  .status { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border-radius: 14px; padding: 14px 16px; margin-top: 14px; border: 1px solid #f59e0b66; background: #f59e0b1a; }
+  .badge { display: inline-block; border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 13px; background: #78350f; color: #fde68a; }
+  .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .kpi { background: #1b1d24; border: 1px solid #2f3139; border-radius: 12px; padding: 12px; }
+  .kpi .label { color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .value { margin-top: 4px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .sub { margin-top: 2px; color: #94a3b8; font-size: 12px; }
+  .split { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; align-items: start; }
+  .chart { width: 100%; height: auto; display: block; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 8px; border-bottom: 1px solid #2b2e38; text-align: left; }
+  th { color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+  td.r, th.r { text-align: right; }
+  .good { color: #6ee7b7; } .warn { color: #fcd34d; } .sky { color: #7dd3fc; } .indigo { color: #a5b4fc; }
+  .empty { border: 1px dashed #475569; border-radius: 10px; padding: 18px; text-align: center; color: #94a3b8; font-size: 13px; }
+  ul { margin: 6px 0 0; padding-left: 20px; } li { margin: 4px 0; }
+  footer { margin-top: 18px; color: #64748b; font-size: 12px; }
+  @media (max-width: 760px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div>
+      <h1>Backtest Performance Summary</h1>
+      <div class="muted">One-page summary from the committed real-data backtest · Report date 2026-12-21</div>
+    </div>
+    <nav><a href="./index.html">Open dashboard</a><a href="./reports/calibration-report.json">Source JSON</a></nav>
+  </div>
+
+  <div class="status">
+    <span class="badge">NO PROVEN EDGE</span>
+    <span>500/500 paired games · Brier improvement CI -0.0040 to 0.0016 · CLV CI -0.0052 to 0.0130</span>
+    <div class="muted" style="flex-basis:100%">paired Brier improvement 95% CI [-0.0040, 0.0016] includes zero; CLV 95% CI [-0.0052, 0.0130] is not above zero. No proven edge is claimed until the sample floor and both positive confidence gates pass.</div>
+  </div>
+
+  <div class="cards">
+    <div class="kpi"><div class="label">Sample size</div><div class="value">500/500</div><div class="sub">paired games with closing odds · 834 total completed games</div></div>
+    <div class="kpi"><div class="label">Brier vs closing</div><div class="value indigo">0.1885</div><div class="sub">model-informed vs closing line 0.1873 · lower is better</div></div>
+    <div class="kpi"><div class="label">Calibration ECE</div><div class="value sky">2.66%</div><div class="sub">market-informed · gap to perfect calibration</div></div>
+    <div class="kpi"><div class="label">Realized CLV</div><div class="value good">+0.39%</div><div class="sub">n=236 bets · 95% CI -0.52% to +1.30%</div></div>
+  </div>
+
+  <div class="split">
+    <section class="card">
+      <h2>Calibration plot</h2>
+      <p class="muted">Predicted win probability vs observed win rate for the market-informed model. Dashed line = perfect calibration. Bars = 95% Wilson intervals. Hollow gray squares = closing-line baseline.</p>
+      <svg viewBox="0 0 560 360" class="chart" role="img" aria-label="Calibration plot: predicted probability versus observed win rate for the market-informed model.">
+    <title>Calibration plot: predicted probability versus observed win rate</title>
+    <rect x="52" y="18" width="488" height="296" fill="#0b1220" stroke="#334155"/>
+    <line x1="52.0" y1="314.0" x2="52.0" y2="18.0" stroke="#263043" stroke-width="1"/><line x1="52.0" y1="314.0" x2="540.0" y2="314.0" stroke="#263043" stroke-width="1"/><text x="52.0" y="334.0" fill="#94a3b8" font-size="11" text-anchor="middle">0%</text><text x="42.0" y="318.0" fill="#94a3b8" font-size="11" text-anchor="end">0%</text><line x1="174.0" y1="314.0" x2="174.0" y2="18.0" stroke="#263043" stroke-width="1"/><line x1="52.0" y1="240.0" x2="540.0" y2="240.0" stroke="#263043" stroke-width="1"/><text x="174.0" y="334.0" fill="#94a3b8" font-size="11" text-anchor="middle">25%</text><text x="42.0" y="244.0" fill="#94a3b8" font-size="11" text-anchor="end">25%</text><line x1="296.0" y1="314.0" x2="296.0" y2="18.0" stroke="#263043" stroke-width="1"/><line x1="52.0" y1="166.0" x2="540.0" y2="166.0" stroke="#263043" stroke-width="1"/><text x="296.0" y="334.0" fill="#94a3b8" font-size="11" text-anchor="middle">50%</text><text x="42.0" y="170.0" fill="#94a3b8" font-size="11" text-anchor="end">50%</text><line x1="418.0" y1="314.0" x2="418.0" y2="18.0" stroke="#263043" stroke-width="1"/><line x1="52.0" y1="92.0" x2="540.0" y2="92.0" stroke="#263043" stroke-width="1"/><text x="418.0" y="334.0" fill="#94a3b8" font-size="11" text-anchor="middle">75%</text><text x="42.0" y="96.0" fill="#94a3b8" font-size="11" text-anchor="end">75%</text><line x1="540.0" y1="314.0" x2="540.0" y2="18.0" stroke="#263043" stroke-width="1"/><line x1="52.0" y1="18.0" x2="540.0" y2="18.0" stroke="#263043" stroke-width="1"/><text x="540.0" y="334.0" fill="#94a3b8" font-size="11" text-anchor="middle">100%</text><text x="42.0" y="22.0" fill="#94a3b8" font-size="11" text-anchor="end">100%</text>
+    <line x1="52.0" y1="314.0" x2="540.0" y2="18.0" stroke="#64748b" stroke-dasharray="5 4" stroke-width="1.5"/>
+    <rect x="104.3" y="275.5" width="6" height="6" fill="none" stroke="#94a3b8" stroke-width="1.5"><title>Closing baseline 0-20% n=25 predicted 11.3% observed 12.0%</title></rect><rect x="203.0" y="224.4" width="6" height="6" fill="none" stroke="#94a3b8" stroke-width="1.5"><title>Closing baseline 20-40% n=82 predicted 31.6% observed 29.3%</title></rect><rect x="296.7" y="156.6" width="6" height="6" fill="none" stroke="#94a3b8" stroke-width="1.5"><title>Closing baseline 40-60% n=163 predicted 50.8% observed 52.1%</title></rect><rect x="383.5" y="116.0" width="6" height="6" fill="none" stroke="#94a3b8" stroke-width="1.5"><title>Closing baseline 60-80% n=129 predicted 68.5% observed 65.9%</title></rect><rect x="494.7" y="35.5" width="6" height="6" fill="none" stroke="#94a3b8" stroke-width="1.5"><title>Closing baseline 80-100% n=101 predicted 91.3% observed 93.1%</title></rect>
+    <path d="M111.7,294.3 L210.5,237.1 L301.6,163.7 L387.6,105.3 L494.0,29.4" fill="none" stroke="#38bdf8" stroke-width="1.5" opacity="0.55"/>
+    <line x1="111.7" y1="310.5" x2="111.7" y2="225.7" stroke="#38bdf8" stroke-width="2" opacity="0.75"/><circle cx="111.7" cy="294.3" r="4.3" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5"><title>0-20% n=15 predicted 12.2% observed 6.7% (95% Wilson 1.2% to 29.8%)</title></circle><line x1="210.5" y1="262.2" x2="210.5" y2="205.2" stroke="#38bdf8" stroke-width="2" opacity="0.75"/><circle cx="210.5" cy="237.1" r="7.3" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5"><title>20-40% n=77 predicted 32.5% observed 26.0% (95% Wilson 17.5% to 36.7%)</title></circle><line x1="301.6" y1="184.5" x2="301.6" y2="142.9" stroke="#38bdf8" stroke-width="2" opacity="0.75"/><circle cx="301.6" cy="163.7" r="8.0" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5"><title>40-60% n=191 predicted 51.1% observed 50.8% (95% Wilson 43.8% to 57.8%)</title></circle><line x1="387.6" y1="129.1" x2="387.6" y2="84.7" stroke="#38bdf8" stroke-width="2" opacity="0.75"/><circle cx="387.6" cy="105.3" r="8.0" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5"><title>60-80% n=139 predicted 68.8% observed 70.5% (95% Wilson 62.5% to 77.5%)</title></circle><line x1="494.0" y1="49.7" x2="494.0" y2="21.9" stroke="#38bdf8" stroke-width="2" opacity="0.75"/><circle cx="494.0" cy="29.4" r="7.3" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5"><title>80-100% n=78 predicted 90.6% observed 96.2% (95% Wilson 89.3% to 98.7%)</title></circle>
+    <text x="280" y="352" fill="#cbd5e1" font-size="12" text-anchor="middle">Predicted probability</text>
+    <text x="14" y="180" fill="#cbd5e1" font-size="12" text-anchor="middle" transform="rotate(-90 14 180)">Observed win rate</text>
+  </svg>
+    </section>
+    <section class="card">
+      <h2>Calibration bins</h2>
+      <table class="bins"><thead><tr><th>Probability bin</th><th class="r">Games</th><th class="r">Predicted</th><th class="r">Observed</th><th class="r">95% Wilson interval</th></tr></thead><tbody><tr>
+    <td>0-20%</td><td class="r">15</td>
+    <td class="r">12.2%</td><td class="r">6.7%</td>
+    <td class="r">1.2% to 29.8%</td>
+  </tr><tr>
+    <td>20-40%</td><td class="r">77</td>
+    <td class="r">32.5%</td><td class="r">26.0%</td>
+    <td class="r">17.5% to 36.7%</td>
+  </tr><tr>
+    <td>40-60%</td><td class="r">191</td>
+    <td class="r">51.1%</td><td class="r">50.8%</td>
+    <td class="r">43.8% to 57.8%</td>
+  </tr><tr>
+    <td>60-80%</td><td class="r">139</td>
+    <td class="r">68.8%</td><td class="r">70.5%</td>
+    <td class="r">62.5% to 77.5%</td>
+  </tr><tr>
+    <td>80-100%</td><td class="r">78</td>
+    <td class="r">90.6%</td><td class="r">96.2%</td>
+    <td class="r">89.3% to 98.7%</td>
+  </tr></tbody></table>
+      <p class="muted">Five fixed probability bins across 500 paired games. ECE 2.66%.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Brier score vs. closing line</h2>
+    <table>
+      <thead><tr><th>Test</th><th class="r">Games</th><th class="r">Brier</th><th class="r">Log-loss</th><th class="r">ECE</th></tr></thead>
+      <tbody>
+        <tr><td>Model only (no market)</td><td class="r">500</td><td class="r">0.2297</td><td class="r">0.6511</td><td class="r">3.19%</td></tr>
+        <tr><td>Market-informed (w=0.25)</td><td class="r">500</td><td class="r">0.1885</td><td class="r">0.5490</td><td class="r">2.66%</td></tr>
+        <tr><td>Closing line baseline</td><td class="r">500</td><td class="r">0.1873</td><td class="r">0.5435</td><td class="r">1.90%</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:10px">Paired Brier improvement vs closing line: <strong class="warn">-0.0012</strong> · 95% CI -0.0040 to 0.0016 · n=500. Positive means the model beats the closing line. This interval includes zero, so the report claims no edge.</p>
+  </section>
+
+  <section class="card">
+    <h2>Realized CLV</h2>
+    <div class="cards" style="margin-top:4px">
+      <div class="kpi"><div class="label">Mean CLV</div><div class="value good">+0.39%</div><div class="sub">n=236 bets with open and closing prices</div></div>
+      <div class="kpi"><div class="label">95% interval</div><div class="value sky">-0.52% to +1.30%</div><div class="sub">Includes zero · not proven positive</div></div>
+      <div class="kpi" style="grid-column: span 2"><div class="label">Source</div><div class="value" style="font-size:14px">ESPN closing odds proxy (not sharp-book CLV)</div><div class="sub">Closing CLV is measured against observed closing prices, not a sharp book.</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>How to read this page</h2>
+    <ul>
+      <li>600 binary games and 234 soccer games come from real completed ESPN games with open/close Core v2 odds. No synthetic odds are used.</li>
+      <li>Model only never sees odds. Market-informed blends the model with closing no-vig odds at weight 0.25.</li>
+      <li>Soccer three-way RPS: 0.2274 vs baseline 0.2375 over 224 scored games (lower is better).</li>
+      <li>Evidence gate: at least 500 paired games, paired Brier improvement 95% CI entirely above zero, and CLV 95% CI entirely above zero. Current status: <strong>NO PROVEN EDGE</strong>.</li>
+    </ul>
+  </section>
+
+  <footer>Generated by <code>scripts/build-performance-page.js</code> from <code>reports/calibration-report.json</code>. Rebuild with <code>npm run performance:build</code>. Paper-trading and research tool only; not betting advice.</footer>
+</main>
+</body>
+</html>

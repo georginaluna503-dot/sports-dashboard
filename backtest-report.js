@@ -96,6 +96,12 @@
     const modelOnly = summarizePredictions(modelOnlyPreds, outcomes);
     const marketOnly = summarizePredictions(marketPreds, outcomes);
     const marketInformed = summarizePredictions(informedPreds, outcomes);
+    const calibration = {
+      bins: 5,
+      modelOnly: reliabilityCurve(modelOnlyPreds, outcomes, { bins: 5 }),
+      marketInformed: reliabilityCurve(informedPreds, outcomes, { bins: 5 }),
+      marketOnly: reliabilityCurve(marketPreds, outcomes, { bins: 5 })
+    };
     const modelOnlyVsMarket = pairAgainstMarket(modelOnlyPreds, marketPreds, outcomes);
     const informedVsMarket = pairAgainstMarket(informedPreds, marketPreds, outcomes);
     const informedVsModelOnly = pairAgainstMarket(informedPreds, modelOnlyPreds, outcomes);
@@ -117,7 +123,8 @@
         logLossImprovementMarketInformed: informedVsMarket.logLossImprovement,
         headline: "Brier and CLV are less noisy than ROI"
       },
-      powerGate
+      powerGate,
+      calibration
     };
   }
 

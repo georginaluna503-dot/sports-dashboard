@@ -73,9 +73,11 @@
       `No book leadership data yet. Archive snapshots with ≥${minEvents} events and open to close pairs are required.`,
       ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"]
     );
+    const serverTransitions = Number(state.sharpFeed?.transitionCount);
+    const serverNote = Number.isFinite(serverTransitions) && serverTransitions > 0 ? ` Server Pinnacle feed logs ${serverTransitions.toLocaleString("en-US")} single-book transitions; they do not identify a leading book and are not used here.` : "";
     setHtml("intelLeadershipBox", card(
       "Book Leadership & Consensus Weights",
-      `Who moves first in archived snapshots and who closes toward consensus. Shrunk to neutral 0.5, weight = 2×shrunk (0.50–2.00). Reliable requires ≥${minEvents} events, ≥10 quotes and ≥3 moves. ${leadership ? `${leadership.eventCount || 0} events · ${leadership.transitionCount || 0} transitions · ${leadership.openCloseEventCount || 0} open to close events` : ""}`,
+      `Who moves first in local multi-book archived snapshots and who closes toward consensus. Shrunk to neutral 0.5, weight = 2×shrunk (0.50–2.00). Reliable requires ≥${minEvents} events, ≥10 quotes and ≥3 moves. ${leadership ? `Local archive only: ${leadership.eventCount || 0} events · ${leadership.transitionCount || 0} transitions · ${leadership.openCloseEventCount || 0} open to close events.` : ""}${serverNote}`,
       `${leaderBody}<p class="mt-2 text-[11px] text-slate-400">Neutral weight is 1.00×. Weights feed multi-book consensus only for leadership-scored books; others stay at 1.00×. This is an observational proxy, not causal proof of sharpness.</p>`
     ));
 
@@ -83,13 +85,19 @@
     if (profile) {
       if (profile.global) devigRows.push({ group: "GLOBAL", label: "All archived quotes", ...profile.global });
       for (const [k, e] of Object.entries(profile.books || {})) devigRows.push({ group: "BOOK", label: e.label || k, ...e });
-      for (const [k, e] of Object.entries(profile.leagues || {})) devigRows.push({ group: "LEAGUE", label: String(e.label || k).replace("|", " · "), ...e });
+      const leagueRows = Object.entries(profile.leagues || {}).map(([k, e]) => { const parts = String(k).split("|"); return { group: "LEAGUE", label: String(e.label || parts.slice(1).join(" · ") || k), sport: parts[0] || "", ...e }; });
+      const leagueCounts = new Map();
+      for (const r of leagueRows) leagueCounts.set(r.label, (leagueCounts.get(r.label) || 0) + 1);
+      for (const r of leagueRows) {
+        if ((leagueCounts.get(r.label) || 0) > 1 && r.sport) r.label = `${r.label} (${r.sport})`;
+        devigRows.push(r);
+      }
     }
     const devigBody = table(
       ["Group", "Name", "Quotes", "Power k", "Mean Hold", "Median Hold", "Gate"],
       devigRows.slice(0, 20).map(r => [
         badge(r.group, r.group === "GLOBAL" ? "" : (r.group === "BOOK" ? "good" : "warn")),
-        `<span class="font-semibold text-white">${esc(r.label)}</span>`,
+        `<span class="whitespace-nowrap font-semibold text-white">${esc(r.label)}</span>`,
         String(r.samples ?? 0),
         num(r.powerK) !== null ? Number(r.powerK).toFixed(3) : "—",
         fmtPct(r.meanHold, 2),

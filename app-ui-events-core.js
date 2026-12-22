@@ -204,6 +204,27 @@
       document.getElementById("filterFuturesMarket").addEventListener("change", () => { renderFuturesTab(); applyDashboardLanguage(state.lang); });
       document.getElementById("filterOddsProvider").addEventListener("change", () => { renderFuturesTab(); applyDashboardLanguage(state.lang); });
       document.getElementById("filterOddsLeague")?.addEventListener("change", e => { if (state.filters) state.filters.oddsLeague = e.target.value || "ALL"; renderFuturesTab(); applyDashboardLanguage(state.lang); });
+      const hidePinnacleChk = document.getElementById("chkHidePinnacleOdds");
+      const syncPinnacleOptions = () => {
+        for (const id of ["filterPropBook", "selectSportsbook"]) {
+          const sel = document.getElementById(id);
+          for (const opt of Array.from(sel?.options || [])) if (/pinnacle/i.test(String(opt.value || ""))) opt.hidden = Boolean(state.hidePinnacleOdds);
+        }
+        if (state.hidePinnacleOdds && /pinnacle/i.test(String(state.filters?.sportsbook || ""))) {
+          state.filters.sportsbook = "PRIMARY";
+          const sb = document.getElementById("selectSportsbook"); if (sb) sb.value = "PRIMARY";
+        }
+      };
+      if (hidePinnacleChk) {
+        hidePinnacleChk.checked = Boolean(state.hidePinnacleOdds);
+        syncPinnacleOptions();
+        hidePinnacleChk.addEventListener("change", e => {
+          state.hidePinnacleOdds = Boolean(e.target && e.target.checked);
+          try { localStorage.setItem("sa_hide_pinnacle_odds", state.hidePinnacleOdds ? "1" : "0"); } catch (_) {}
+          syncPinnacleOptions();
+          renderAll();
+        });
+      }
       const debouncedBbSearch = debounce(() => renderAll(), 120);
       document.getElementById("searchBetBetter")?.addEventListener("input", e => { state.filters.bbSearch = e.target.value; debouncedBbSearch(); });
       document.getElementById("filterBetBetterType")?.addEventListener("change", e => { state.filters.bbType = e.target.value; renderAll(); });

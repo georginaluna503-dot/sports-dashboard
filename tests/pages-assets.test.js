@@ -35,7 +35,7 @@ test("Pages staging covers every index, service worker and worker runtime file",
       const rel = ref.split(/[?#]/)[0].replace(/^\.\//, "");
       assert.ok(fs.existsSync(path.join(tmp, rel)), `service worker shell asset is not staged: ${ref}`);
     }
-    for (const required of ["index.html", "manifest.webmanifest", "sw.js", "quant-worker.js", "reports/calibration-report.json"]) {
+    for (const required of ["index.html", "performance.html", "manifest.webmanifest", "sw.js", "quant-worker.js", "reports/calibration-report.json"]) {
       assert.ok(staged.includes(required), `staged site must include ${required}`);
     }
     assert.ok(!staged.includes("playwright.config.js"), "test config must stay out of the public site");

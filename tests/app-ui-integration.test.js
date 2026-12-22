@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  dispatch, settle, loadAppUi, gameFixture
+  dispatch, settle, waitReady, loadAppUi, gameFixture, propFixture
 } = require("./app-ui-harness");
 
 describe("App UI integration (DOM stub)", () => {
@@ -285,6 +285,90 @@ describe("App UI integration (DOM stub)", () => {
     assert.ok(propsHtml.includes("Test Player"), "Pinnacle prop row must render");
     assert.ok(propsHtml.includes("Pinnacle Odds"), "Pinnacle prop row must show the Pinnacle Odds book label");
     assert.ok(propsHtml.includes("Pinnacle sharp feed (Fly mirror)"), "Pinnacle prop row must show its source");
+  });
+
+  it("hides Pinnacle odds across views and persists the toggle", async () => {
+    const harness = loadAppUi();
+    const { sandbox, getEl, storage } = harness;
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    const startMs = Date.now() + 3600000;
+    const capturedAt = Date.now() - 15000;
+    const game = gameFixture({
+      id: "g-hide-pin", startTimestamp: startMs,
+      allOdds: [
+        { providerId: "58", providerName: "ESPN BET", awayMl: 150, homeMl: -170, spread: -3.5, homeSpreadOdds: -110, awaySpreadOdds: -110, overUnder: 221.5 },
+        { providerId: "pinnacle", providerName: "Pinnacle", sharp: true, sharpSource: "sportsdata-worker", awayMl: 145, homeMl: -165, spread: -3.5, homeSpreadOdds: -108, awaySpreadOdds: -112, overUnder: 220.5 }
+      ]
+    });
+    const event = {
+      eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+      away: "Los Angeles Lakers", home: "Boston Celtics", startMs, capturedAt, homeMl: -170, awayMl: 150,
+      spread: -3.5, spreadOdds: -110, total: 221.5, started: false,
+      latest: { capturedAt, homeMl: -170, awayMl: 150, spread: -3.5, spreadOdds: -110, total: 221.5 },
+      props: [{ player: "Pinnacle Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt }]
+    };
+    state.scores = [game];
+    state.sharpFeed = { source: "https://sportsdata-sharp-fallback.fly.dev", fallback: true, provider: "Pinnacle", events: [event] };
+    state.sportCat = "all";
+    state.leagueFilter = "ALL";
+    state.settings.minEdge = -100;
+    state.filters.propBook = "ALL";
+    state.props = [
+      propFixture({ id: "prop-keep", player: "Keep Player", sportsbook: "DraftKings" }),
+      ...sandbox.window.SharpFeed.buildPinnaclePropRows(state.sharpFeed, state.scores)
+    ];
+    state.activeTab = "futures";
+    sandbox.window.renderAll();
+    assert.ok(getEl("espnOddsTableBody").innerHTML.includes("Pinnacle Odds"));
+    const chk = getEl("chkHidePinnacleOdds");
+    assert.equal(chk.checked, false);
+    chk.checked = true;
+    dispatch(chk, "change", { target: chk });
+    assert.equal(state.hidePinnacleOdds, true);
+    assert.equal(storage.getItem("sa_hide_pinnacle_odds"), "1");
+    assert.equal(getEl("espnOddsTableBody").innerHTML.includes("Pinnacle"), false, "hidden Pinnacle odds must leave the odds table");
+    assert.equal(getEl("filterOddsProvider").innerHTML.includes("Pinnacle"), false, "hidden Pinnacle must leave the provider filter");
+
+    state.activeTab = "markets";
+    sandbox.window.renderAll();
+    assert.equal(getEl("marketsTableBody").innerHTML.includes("Pinnacle"), false, "hidden Pinnacle chip must leave market rows");
+    assert.equal(getEl("pinnacleMoneylineCard").classList.contains("hidden"), true, "hidden Pinnacle card must close");
+
+    state.activeTab = "props";
+    sandbox.window.renderAll();
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.equal(propsHtml.includes("Pinnacle"), false, "hidden Pinnacle props must leave the props table");
+    assert.ok(propsHtml.includes("Keep Player"), "other sportsbook props must remain visible");
+
+    chk.checked = false;
+    dispatch(chk, "change", { target: chk });
+    assert.equal(state.hidePinnacleOdds, false);
+    assert.equal(storage.getItem("sa_hide_pinnacle_odds"), "0");
+  });
+
+  it("keeps the previous KPI count while the next progressive matchup job is pending", async () => {
+    const harness = loadAppUi({
+      beforeAppUi(sandbox) {
+        const real = sandbox.window.QuantEngine;
+        const stub = Object.create(real);
+        Object.defineProperty(stub, "evaluateAllMatchupsProgressive", { value: () => ({ ready: false, pending: true, rows: [] }), enumerable: true });
+        sandbox.window.QuantEngine = stub;
+      }
+    });
+    assert.equal(await waitReady(harness), true);
+    const { sandbox, getEl } = harness;
+    const state = sandbox.window.__QUANT_STATE__;
+    state.activeTab = "sources";
+    state.scores = [];
+    state.sportCat = "all";
+    state.leagueFilter = "ALL";
+    state.settings.minEdge = -100;
+    state._lastEvaluatedMarkets = [{ id: "keep-kpi-1", sport: "hockey", league: "NHL", away: "A", home: "B", bestEdgePct: 5, startTimestamp: Date.now() + 3600000 }];
+    sandbox.window.renderAll();
+    assert.equal(state.marketsEvaluating, true);
+    assert.equal(getEl("kpiGames").textContent, "1", "KPI must not flip to 0 while the new progressive job is pending");
+    assert.equal(state._lastEvaluatedMarkets.length, 1);
   });
 
   it("renders every dashboard tab without throwing", async () => {

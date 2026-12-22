@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const FT = require("../forward-test.js");
+const GatesUi = require("../forward-gates-ui.js");
 const { validatePreregistration, validateReportEvidence, validateEvidencePair } = require("../scripts/check-calibration-report.js");
 const { loadAppUi, waitReady, settle } = require("./app-ui-harness.js");
 
@@ -27,7 +28,7 @@ function buildLog(specs, now) {
     quoteBook: "ESPN BET",
     homeOdds: s.homeOdds ?? -150,
     awayOdds: s.awayOdds ?? 130,
-    sourceQuoteAt: now - 1000,
+    sourceQuoteAt: s.sourceQuoteAt !== undefined ? s.sourceQuoteAt : now - 1000,
     source: "ESPN public feed"
   }));
   const added = FT.appendCandidates(log, candidates, { now, params });
@@ -236,6 +237,171 @@ test("dashboard report and forward box render record, CLV, sample progress and N
   assert.match(html, /1\/500 paired games/);
   assert.match(html, /Sync ESPN Archive/);
   assert.match(html, /CHAIN VALID/);
+});
+
+test("three ordered gates hold in paper mode until CLV and log-loss CIs clear, then require ROI, BH-FDR and DSR", () => {
+  const clv = { n: 350, meanPct: 1.2, ciLow: 0.4, ciHigh: 2.0 };
+  const ll = { n: 350, mean: 0.004, ciLow: 0.001, ciHigh: 0.007 };
+  const small = FT.classifyThreeGates({
+    settled: 100, sharpClv: { ...clv, n: 100 }, logLoss: { ...ll, n: 100 },
+    roi: { n: 100, meanPct: 4, ciLow: 1, ciHigh: 7 },
+    fdr: { qValue: 0.02 }, dsr: { dsr: 0.99 }
+  });
+  assert.equal(small.proven, false);
+  assert.equal(small.gates.every(g => g.passed === false), true);
+  assert.equal(small.stakePolicy.paperOnly, true);
+  assert.deepEqual(small.stakePolicy.liveStakeRangeX, [0, 0]);
+  assert.deepEqual(small.order, ["sharp-clv", "log-loss", "roi-fdr-dsr"]);
+
+  const early = FT.classifyThreeGates({
+    settled: 350, sharpClv: clv, logLoss: ll,
+    roi: { n: 350, meanPct: 4, ciLow: -1, ciHigh: 9 },
+    fdr: { qValue: 0.2 }, dsr: { dsr: 0.4 }
+  });
+  assert.equal(early.gates[0].passed, true);
+  assert.equal(early.gates[1].passed, true);
+  assert.equal(early.gates[2].passed, false);
+  assert.equal(early.earlyEvidenceEligible, true);
+  assert.equal(early.proven, false);
+  assert.equal(early.stakePolicy.paperOnly, false);
+  assert.deepEqual(early.stakePolicy.liveStakeRangeX, [0.10, 0.25]);
+
+  const proven = FT.classifyThreeGates({
+    settled: 1000, sharpClv: { ...clv, n: 1000 }, logLoss: { ...ll, n: 1000 },
+    roi: { n: 1000, meanPct: 3, ciLow: 1, ciHigh: 5 },
+    fdr: { qValue: 0.01 }, dsr: { dsr: 0.97 }
+  });
+  assert.equal(proven.proven, true);
+  assert.equal(proven.status, "PROVEN EDGE");
+  assert.equal(proven.stakePolicy.mode, "proven-repeatable");
+  const provenHtml = GatesUi.render(proven, []);
+  assert.match(provenHtml, /Proven repeatable edge/);
+  assert.doesNotMatch(provenHtml, /Tiny test stakes/, "proven gates must not show the early test-stake message");
+});
+
+test("forward sharp CLV uses de-vigged Pinnacle close minus taken price and 0.5% slippage on fresh quotes only", () => {
+  const now = 1800000000000;
+  const log = buildLog([
+    { eventId: "sharp-win", homeOdds: -150, awayOdds: 130 },
+    { eventId: "unverified", homeOdds: -120, awayOdds: 100, sourceQuoteAt: null }
+  ], now);
+  const games = [
+    { id: "sharp-win", completed: true, homeScore: 110, awayScore: 100 },
+    { id: "unverified", completed: true, homeScore: 105, awayScore: 99 }
+  ];
+  const closes = {
+    "sharp-win": { homeMl: -200, awayMl: 170 },
+    "unverified": { homeMl: -200, awayMl: 170 }
+  };
+  const ev = FT.evaluateLog(log, games, { pinnacleCloses: closes });
+  // De-vig home: 0.6667 / (0.6667 + 0.3704) = 0.642857; taken 0.6; minus 0.5% slippage.
+  const expectedClv = (0.642857142857 - 0.6) * 100 - 0.5;
+  assert.equal(ev.sharpClv.n, 1, "unverified provider time is not a fresh executable quote");
+  assert.ok(Math.abs(ev.sharpClv.meanPct - expectedClv) < 0.01, `sharp CLV ${ev.sharpClv.meanPct} vs ${expectedClv}`);
+  assert.equal(ev.sharpClv.slippagePct, 0.5);
+  assert.equal(ev.pinnacleLogLoss.n, 2);
+  const expectedLL = Math.log(0.6 / 0.642857142857);
+  assert.ok(Math.abs(ev.pinnacleLogLoss.mean - expectedLL) < 0.001, `log-loss diff ${ev.pinnacleLogLoss.mean} vs ${expectedLL}`);
+  assert.equal(ev.roiAfterSlippage.n, 2);
+  const dec1 = (1 + 100 / 150) * 0.995, dec2 = (1 + 100 / 120) * 0.995;
+  const expectedRoi = ((dec1 - 1) + (dec2 - 1)) / 2 * 100;
+  assert.ok(Math.abs(ev.roiAfterSlippage.meanPct - expectedRoi) < 0.05, `ROI ${ev.roiAfterSlippage.meanPct} vs ${expectedRoi}`);
+  assert.equal(ev.gates.status, "NO PROVEN EDGE");
+  assert.equal(ev.stakePolicy.paperOnly, true);
+  const nhl = ev.slices.find(s => s.id === "sport:nhl");
+  const nba = ev.slices.find(s => s.id === "sport:nba");
+  const spread = ev.slices.find(s => s.id === "market:spread");
+  const anchor = ev.slices.find(s => s.id === "track:sharp-anchor-lag");
+  assert.equal(nba.n, 2);
+  assert.equal(nhl.n, 0);
+  assert.equal(spread.n, 0);
+  assert.equal(anchor.n, 0);
+});
+
+test("capture posts forward picks to server CLV lifecycle and renders ordered gates and slices", async () => {
+  const calls = [];
+  const app = loadAppUi({
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("/v1/clv/signals")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true, recorded: 1, clv: { sharp: { taken: 1, closed: 0 } } }), text: async () => "" };
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}), text: async () => "" };
+    }
+  });
+  assert.equal(await waitReady(app), true);
+  await settle(30);
+  const { sandbox } = app;
+  const state = sandbox.__QUANT_STATE__;
+  const now = Date.now();
+  state.dataSettings.sharpFeedUrl = "https://sharp.example";
+  const eventKey = "pinnacle:nba:lal@bos";
+  const sharpEvent = {
+    eventKey, provider: "Pinnacle", sport: "basketball", league: "NBA", away: "LAL", home: "BOS", startMs: now + 3600000,
+    latest: { capturedAt: now - 1000, sourceQuoteAt: now - 1000, homeMl: -150, awayMl: 130 },
+    opening: { capturedAt: now - 7200000, sourceQuoteAt: now - 7200000, homeMl: -140, awayMl: 120 },
+    closing: { capturedAt: now + 3500000, sourceQuoteAt: now + 3500000, homeMl: -200, awayMl: 170 }
+  };
+  state.sharpFeed = { events: [sharpEvent] };
+  state.forwardLog = null;
+  state._lastEvaluatedMarkets = [{
+    id: "fwd-gate-1", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+    startTimestamp: now + 3600000, statusState: "pre", completed: false,
+    mlHomeProb: 0.62, nvHome: 0.55, effHomeMl: -150, effAwayMl: 130,
+    sourceQuoteAt: now - 2000, bookName: "ESPN BET"
+  }];
+  assert.equal(sandbox.AppUiResearch.capture(now), 1);
+  await settle(30);
+  const post = calls.find(c => c.url.includes("/v1/clv/signals"));
+  assert.ok(post, "capture must post forward picks to the server CLV lifecycle");
+  assert.equal(post.url, "https://sharp.example/v1/clv/signals", "forward signals must use the Data Providers sharp feed URL");
+  const body = JSON.parse(post.init.body);
+  assert.equal(body.signals.length, 1);
+  assert.equal(body.signals[0].eventKey, eventKey);
+  assert.equal(body.signals[0].side, "home");
+  assert.equal(body.signals[0].source, "forward-test");
+  state.scores = [{ id: "fwd-gate-1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL", startTimestamp: now + 3600000, completed: true, statusState: "post", homeScore: 110, awayScore: 101 }];
+  sandbox.AppUiResearch.renderForwardBox();
+  const html = app.getEl("intelForwardBox").innerHTML;
+  assert.match(html, /Three statistical gates/);
+  assert.match(html, /Sharp CLV/);
+  assert.match(html, /Log-loss vs Pinnacle close/);
+  assert.match(html, /ROI \+ BH-FDR \+ DSR/);
+  assert.match(html, /Paper mode/);
+  assert.match(html, /0\.00× live stakes/);
+  assert.match(html, /Model-Only/);
+  assert.match(html, /Sharp-Anchor Lag/);
+  assert.match(html, /CHAIN VALID/);
+});
+
+test("fingerprint-only change keeps the existing forward log and its params hash", async () => {
+  const app = loadAppUi();
+  assert.equal(await waitReady(app), true);
+  await settle(20);
+  const { sandbox } = app;
+  const state = sandbox.__QUANT_STATE__;
+  const FTmod = sandbox.ForwardTest;
+  const now = Date.now();
+  const cur = sandbox.AppUiResearch.currentFreezeParams(state, FTmod);
+  const oldParams = { ...cur, engineFingerprint: "b".repeat(64) };
+  const log = FTmod.createLog({ params: oldParams, now });
+  const added = FTmod.appendCandidates(log, [{
+    eventId: "old-build-game", sport: "basketball", league: "NBA", matchup: "LAL @ BOS", side: "HOME",
+    modelProbability: 0.62, marketProbability: 0.55, kickoffAt: now + 3600000, predictionAt: now,
+    quoteBook: "ESPN BET", homeOdds: -150, awayOdds: 130, sourceQuoteAt: now - 1000
+  }], { now, params: oldParams });
+  assert.equal(added.added, 1);
+  state.forwardLog = log;
+  const oldHash = log.paramsHash;
+  state._lastEvaluatedMarkets = [{
+    id: "new-build-game", sport: "basketball", league: "NBA", away: "DEN", home: "MIA",
+    startTimestamp: now + 7200000, statusState: "pre", completed: false,
+    mlHomeProb: 0.58, nvHome: 0.52, effHomeMl: -130, effAwayMl: 110, sourceQuoteAt: now - 1000, bookName: "ESPN BET"
+  }];
+  assert.equal(sandbox.AppUiResearch.capture(now), 1);
+  assert.equal(state.forwardLog.records.length, 2, "new picks append to the same frozen log");
+  assert.equal(state.forwardLog.paramsHash, oldHash, "params hash must not change mid-run");
+  assert.equal(FTmod.verifyLog(state.forwardLog).valid, true);
 });
 
 test("forward evaluateLog records tied finals as pushes instead of pending", () => {

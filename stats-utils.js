@@ -351,7 +351,9 @@
     const fresh = Number.isFinite(Number(opts.freshCount))
       ? Math.max(0, Number(opts.freshCount))
       : events.filter((e) => { const ts = Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && (now - ts) <= freshMs; }).length;
-    const transitions = events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
+    const transitions = Number.isFinite(Number(opts.transitionCount))
+      ? Math.max(0, Number(opts.transitionCount))
+      : events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
     const reasons = [];
     const feedStatus = String(opts.feedStatus || "").toLowerCase();
     if (feedStatus === "error" || feedStatus === "warn") reasons.push(`feed ${feedStatus}`);
@@ -361,7 +363,10 @@
     if (mirror && mirror.ok === false) reasons.push("mirror unavailable");
     if (mirror && mirror.lastRun && mirror.lastRun.ok === false) reasons.push("mirror last run failed");
     if (worker && worker.ok === false) reasons.push("Worker unavailable");
-    if (worker && worker.lastRun && worker.lastRun.ok === false) reasons.push("D1 last run failed");
+    const d1 = worker && worker.d1 && typeof worker.d1 === "object" ? worker.d1 : null;
+    if (d1 && d1.ok === false) reasons.push("D1 unavailable");
+    const d1Run = d1 ? d1.lastRun : (worker && worker.lastRun);
+    if (d1Run && d1Run.ok === false) reasons.push("D1 last run failed");
     if (opts.checkEmpty !== false && events.length === 0) reasons.push("0 events");
     if (fresh === 0) reasons.push("0 fresh quotes");
     const status = feedStatus === "error" ? "error" : (reasons.length ? "warn" : "ok");

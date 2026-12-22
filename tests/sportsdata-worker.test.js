@@ -488,6 +488,19 @@ test("D1 store binds snapshot rows, maps rows and prunes", async () => {
   assert.equal(await store.saveOddsSnapshots([odds]), 1);
   assert.equal(batchStatements[0].stmt.args.length, 17);
   assert.equal(batchStatements[0].stmt.args[9], NOW - 500);
+  batchStatements = [];
+  const propEvent = {
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA", away: "LAL", home: "BOS",
+    startMs: NOW + 3600000, capturedAt: NOW, sourceQuoteAt: NOW - 250, propsFetched: true,
+    props: [{ player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt: NOW, sourceQuoteAt: NOW - 300 }]
+  };
+  assert.equal(await store.saveSharpProps([propEvent]), 1);
+  assert.match(batchStatements[0].stmt.sql, /DELETE FROM sharp_props/);
+  assert.match(batchStatements[1].stmt.sql, /source_quote_at/);
+  assert.equal(batchStatements[1].stmt.args[8], NOW - 300, "prop source quote time is persisted");
+  batchStatements = [];
+  assert.equal(await store.saveSharpProps([{ ...propEvent, props: [], propsFetched: true }]), 0);
+  assert.equal(batchStatements.length, 0, "an empty or failed prop fetch must not delete stored props");
   const sharp = await store.getSharpSnapshots({ sinceMs: 0, provider: "Pinnacle", limit: 5 });
   assert.equal(sharp.length, 1);
   assert.equal(sharp[0].eventKey, "pinnacle:77");
@@ -1763,8 +1776,12 @@ test("health and odds snapshots prefer the Fly mirror in fly mode", async () => 
   assert.equal(hb.storage, "sqlite");
   assert.equal(hb.sharpMirror.active, true);
   assert.equal(hb.sharpMirror.lastRun.id, 11);
+  assert.equal(hb.sharpMirror.storage, "sqlite");
+  assert.equal(hb.d1.storage, "d1", "health must expose the D1 store separately from the Fly mirror");
+  assert.equal(hb.d1.lastRun.id, 1318);
+  assert.equal(hb.d1.lastRunSource, "d1");
   assert.equal(hb.sbrProxy.configured, false);
-  assert.equal(d1Reads, 0, "health must not read D1 when the Fly mirror answers");
+  assert.equal(d1Reads, 1, "health reads the latest D1 run once for the D1 row");
 
   const oddsRes = await W.handleRequest(new Request("https://worker.test/v1/odds-snapshots?limit=1"), env, { store: d1, fetchImpl, nowMs: NOW });
   assert.equal(oddsRes.status, 200);
@@ -1773,7 +1790,7 @@ test("health and odds snapshots prefer the Fly mirror in fly mode", async () => 
   assert.equal(ob.fallback, true);
   assert.equal(ob.fallbackSource, "https://sharp-fallback.test");
   assert.ok(calls.includes("https://sharp-fallback.test/v1/odds-snapshots?limit=1"));
-  assert.equal(d1Reads, 0, "odds feed must not read D1 when the Fly mirror answers");
+  assert.equal(d1Reads, 1, "odds feed must not read D1 when the Fly mirror answers");
 
   const fallbackRes = await W.handleRequest(new Request("https://worker.test/v1/health"), {}, { store: { kind: "memory", async getLatestRun() { return null; } }, nowMs: NOW });
   const fb = await fallbackRes.json();
@@ -1817,17 +1834,27 @@ test("Worker uses fresh D1 feed when the Fly mirror has 0 fresh quotes", async (
   assert.equal(body.events[0].eventKey, "pinnacle:77");
 });
 
-test("Worker does not write CLV signals to D1 when the preferred mirror fails", async () => {
+test("Worker falls back to D1 for CLV signals when the preferred mirror fails", async () => {
   const W = await importWorker("index.mjs");
   const S = await importWorker("store.mjs");
-  const store = S.createMemoryStore();
+  const base = {
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "LAL", home: "BOS", startMs: NOW + 3600000, source: "s", homeMl: -195, awayMl: 165,
+    capturedAt: NOW - 1000, sourceQuoteAt: NOW - 1000
+  };
+  const store = S.createMemoryStore({ sharp: [base] });
   const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
   const res = await W.handleRequest(new Request("https://worker.test/v1/clv/signals", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ signals: [{ eventKey: "pinnacle:77", market: "moneyline", side: "home", source: "app-model" }] })
+    body: JSON.stringify({ signals: [{ eventKey: "pinnacle:77", market: "moneyline", side: "home", source: "app-model", takenAt: NOW }] })
   }), env, { store, fetchImpl: async () => ({ ok: false, status: 503, text: async () => "{}" }), nowMs: NOW });
-  assert.equal(res.status, 503);
-  assert.equal((await store.getClvSignals({})).length, 0);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.recorded, 1);
+  assert.equal(body.fallback, true);
+  assert.equal(body.fallbackSource, "d1");
+  assert.equal(body.flyUnavailable, true);
+  assert.equal((await store.getClvSignals({})).length, 1);
 });
 
 test("server CLV records spread with away spread price and rejects unpriced game props", async () => {
@@ -1848,6 +1875,62 @@ test("server CLV records spread with away spread price and rejects unpriced game
   const gp = await recordClvSignal(store, { eventKey: "pinnacle:77", market: "game_prop", side: "over", source: "app-model", takenAt: NOW }, NOW);
   assert.equal(gp.recorded, false);
   assert.match(gp.reason, /outside sharp CLV scope/);
+});
+
+test("Worker D1 sharp feed attaches stored player props with source quote time", async () => {
+  const W = await importWorker("index.mjs");
+  const S = await importWorker("store.mjs");
+  const at = NOW - 1000;
+  const store = S.createMemoryStore({
+    sharp: [{
+      eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+      away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: at, sourceQuoteAt: at,
+      source: "s", homeMl: -195, awayMl: 165
+    }],
+    sharpProps: [{
+      provider: "Pinnacle", eventKey: "pinnacle:77", sport: "basketball", league: "NBA",
+      away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: at, sourceQuoteAt: at,
+      player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105
+    }]
+  });
+  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), {}, { store, nowMs: NOW });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.events[0].props.length, 1);
+  assert.equal(body.events[0].props[0].player, "Test Player");
+  assert.equal(body.events[0].props[0].sourceQuoteAt, at);
+});
+
+test("spread CLV uses handicap line movement even when prices do not move", async () => {
+  const S = await importWorker("store.mjs");
+  const { recordClvSignal, closeOpenClvSignals } = await import("../sportsdata-worker/clv.mjs");
+  const base = {
+    eventKey: "pinnacle:88", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "LAL", home: "BOS", startMs: NOW + 3600000, source: "s",
+    homeMl: -110, awayMl: -110, spread: -4.5, spreadOdds: -110, awaySpreadOdds: -110,
+    total: 220.5, overOdds: -110, underOdds: -110
+  };
+  const store = S.createMemoryStore({ sharp: [
+    { ...base, capturedAt: NOW - 3600000, sourceQuoteAt: NOW - 3600000 },
+    { ...base, capturedAt: NOW - 1000, sourceQuoteAt: NOW - 1000 }
+  ] });
+  const home = await recordClvSignal(store, { eventKey: "pinnacle:88", market: "spread", side: "home", source: "app-model", takenAt: NOW }, NOW);
+  const away = await recordClvSignal(store, { eventKey: "pinnacle:88", market: "spread", side: "away", source: "app-model", takenAt: NOW }, NOW);
+  assert.equal(home.recorded, true, home.reason);
+  assert.equal(home.signal.takenLine, -4.5);
+  assert.equal(away.signal.takenLine, 4.5);
+  // Close line moves two points toward the home team with identical prices.
+  await store.saveSharpSnapshots([{
+    ...base, spread: -6.5, capturedAt: base.startMs - 500, sourceQuoteAt: base.startMs - 500
+  }]);
+  const closed = await closeOpenClvSignals(store, base.startMs + 1000);
+  assert.equal(closed.closed, 2);
+  const signals = await store.getClvSignals({});
+  const closedHome = signals.find(s => s.side === "home");
+  const closedAway = signals.find(s => s.side === "away");
+  assert.ok(closedHome.clvPct > 0, `home -4.5 vs close -6.5 must earn positive line CLV, got ${closedHome.clvPct}`);
+  assert.ok(closedAway.clvPct < 0, `away +4.5 vs close +6.5 must show negative line CLV, got ${closedAway.clvPct}`);
+  assert.equal(closedHome.takenLine, -4.5);
 });
 
 test("Fly mirror odds feed serves Pinnacle sharp snapshots", async () => {
@@ -1882,6 +1965,8 @@ test("parsePinnacleProps reads player props from related special matchups", asyn
   const P = await importWorker("providers.mjs");
   const props = P.parsePinnacleProps(relatedPropsFixture(), marketsFixture(), matchupFixture(), NOW);
   assert.equal(props.length, 2);
+  const quoted = P.parsePinnacleProps(relatedPropsFixture(), marketsFixture(), matchupFixture(), NOW, { sourceQuoteAt: NOW - 250 });
+  assert.equal(quoted[0].sourceQuoteAt, NOW - 250, "props carry the markets quote time");
   const points = props.find(p => p.player === "Test Player");
   assert.equal(points.market, "Total Points");
   assert.equal(points.line, 24.5);
@@ -1975,4 +2060,11 @@ test("memory store replaces sharp props per event and serves them by window", as
   const replaced = await store.getSharpProps({ sinceMs: 0, eventKey: "pinnacle:77" });
   assert.equal(replaced.length, 1);
   assert.equal(replaced[0].player, "New Player");
+  await store.saveSharpProps([{
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Lakers", home: "Celtics", startMs: NOW + 3600000, capturedAt: NOW + 2000, props: [], propsFetched: true
+  }]);
+  const preserved = await store.getSharpProps({ sinceMs: 0, eventKey: "pinnacle:77" });
+  assert.equal(preserved.length, 1, "an empty prop fetch must not delete stored props");
+  assert.equal(preserved[0].player, "New Player");
 });

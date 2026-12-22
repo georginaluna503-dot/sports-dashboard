@@ -24,6 +24,12 @@
   const STORAGE_KEY = "sa_forward_predictions_v1";
   const MARKET = "moneyline-two-way";
   const EVIDENCE_MIN_GAMES = 500;
+  const GATE_CLV_MIN_BETS = 300;
+  const GATE_LOG_LOSS_MIN_BETS = 300;
+  const GATE_ROI_MIN_BETS = 1000;
+  const GATE_SLIPPAGE_PCT = 0.5;
+  const GATE_FDR_ALPHA = 0.05;
+  const GATE_DSR_THRESHOLD = 0.95;
 
   function roundOrNull(v, digits = 6) {
     const n = SU.finite(v);
@@ -104,6 +110,268 @@
       if (n !== null && SU.validAmericanOdds(n)) return n;
     }
     return null;
+  }
+
+  function sharpCloseProb(close, side) {
+    if (!close || typeof close !== "object") return null;
+    const homeMl = SU.finite(close.homeMl ?? close.closeHomeMl ?? close.closingHomeMl);
+    const awayMl = SU.finite(close.awayMl ?? close.closeAwayMl ?? close.closingAwayMl);
+    const drawMl = SU.finite(close.drawMl);
+    const hp = SU.impliedProb(homeMl), ap = SU.impliedProb(awayMl), dp = SU.impliedProb(drawMl);
+    if (hp === null || ap === null) return null;
+    const sum = hp + ap + (dp === null ? 0 : dp);
+    if (!(sum > 0)) return null;
+    const s = String(side || "HOME").toUpperCase();
+    if (s === "AWAY") return ap / sum;
+    if (s === "DRAW") return dp === null ? null : dp / sum;
+    return hp / sum;
+  }
+
+  function bhAdjust(pValues, alpha = GATE_FDR_ALPHA) {
+    const list = Array.isArray(pValues) ? pValues : [];
+    const n = list.length;
+    const a = SU.clamp(SU.finite(alpha) ?? GATE_FDR_ALPHA, 0, 1);
+    const indexed = list.map((p, idx) => {
+      const num = SU.finite(p);
+      return { p: num === null ? 1 : SU.clamp(num, 0, 1), idx };
+    }).sort((x, y) => x.p - y.p || x.idx - y.idx);
+    let maxRank = -1;
+    if (a > 0) for (let i = 0; i < n; i++) if (indexed[i].p <= ((i + 1) / n) * a) maxRank = i;
+    const qs = new Array(n);
+    let running = 1;
+    for (let i = n - 1; i >= 0; i--) {
+      running = Math.min(running, (indexed[i].p * n) / (i + 1));
+      qs[i] = SU.clamp(running, 0, 1);
+    }
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      out[indexed[i].idx] = {
+        pValue: indexed[i].p,
+        qValue: Number(qs[i].toFixed(5)),
+        rank: i + 1,
+        criticalThreshold: Number((((i + 1) / n) * a).toFixed(5)),
+        isSignificant: i <= maxRank
+      };
+    }
+    return out;
+  }
+
+  function calculateDeflatedSharpe(returns, numTrials = 1) {
+    const arr = (Array.isArray(returns) ? returns : []).filter(Number.isFinite);
+    const n = arr.length;
+    const empty = { sharpe: null, psr: null, dsr: null, skewness: 0, kurtosis: 3, adjustedBenchmarkSr: null, observations: n, trials: 0, sharpeBasis: "per-bet" };
+    if (n < 5) return empty;
+    const mean = arr.reduce((a, b) => a + b, 0) / n;
+    let varSum = 0, m3 = 0, m4 = 0;
+    for (const x of arr) { const d = x - mean; varSum += d * d; m3 += d * d * d; m4 += d * d * d * d; }
+    const variance = varSum / (n - 1);
+    if (!(variance > 1e-18)) return empty;
+    const sd = Math.sqrt(variance);
+    const sr = mean / sd;
+    const skew = (m3 / n) / Math.pow(sd, 3);
+    const kurt = (m4 / n) / Math.pow(sd, 4);
+    const trialRaw = SU.finite(numTrials);
+    const trials = trialRaw !== null && trialRaw >= 1 ? Math.floor(trialRaw) : 1;
+    const srVariance = (1 - skew * sr + ((kurt - 1) / 4) * sr * sr) / (n - 1);
+    if (!Number.isFinite(srVariance) || srVariance <= 1e-18) {
+      return { ...empty, sharpe: Number(sr.toFixed(3)), skewness: Number(skew.toFixed(3)), kurtosis: Number(kurt.toFixed(3)), trials };
+    }
+    const srSd = Math.sqrt(srVariance);
+    const emc = 0.5772156649;
+    let expectedMaxSr = 0;
+    if (trials > 1) {
+      const z1 = SU.normalInv(1 - 1 / trials);
+      const z2 = SU.normalInv(1 - 1 / (trials * Math.E));
+      if (Number.isFinite(z1) && Number.isFinite(z2)) expectedMaxSr = srSd * ((1 - emc) * z1 + emc * z2);
+    }
+    return {
+      sharpe: Number(sr.toFixed(3)),
+      psr: Number(SU.normalCdfPrecise(sr / srSd).toFixed(4)),
+      dsr: Number(SU.normalCdfPrecise((sr - expectedMaxSr) / srSd).toFixed(4)),
+      skewness: Number(skew.toFixed(3)),
+      kurtosis: Number(kurt.toFixed(3)),
+      adjustedBenchmarkSr: Number(expectedMaxSr.toFixed(3)),
+      observations: n,
+      trials,
+      sharpeBasis: "per-bet"
+    };
+  }
+
+  /** Apply the three forward gates in order and return the paper/stake policy. */
+  function classifyThreeGates(input = {}) {
+    const settled = Math.max(0, Math.floor(SU.finite(input.settled) ?? 0));
+    const clv = input.sharpClv && typeof input.sharpClv === "object" ? input.sharpClv : {};
+    const ll = input.logLoss && typeof input.logLoss === "object" ? input.logLoss : {};
+    const roi = input.roi && typeof input.roi === "object" ? input.roi : {};
+    const fdr = input.fdr && typeof input.fdr === "object" ? input.fdr : {};
+    const dsr = input.dsr && typeof input.dsr === "object" ? input.dsr : {};
+    const clvFloor = Math.max(1, Math.floor(SU.finite(input.minClvBets) ?? GATE_CLV_MIN_BETS));
+    const llFloor = Math.max(1, Math.floor(SU.finite(input.minLogLossBets) ?? GATE_LOG_LOSS_MIN_BETS));
+    const roiFloor = Math.max(1, Math.floor(SU.finite(input.minRoiBets) ?? GATE_ROI_MIN_BETS));
+    const alpha = SU.clamp(SU.finite(input.fdrAlpha) ?? GATE_FDR_ALPHA, 0, 1);
+    const dsrThreshold = SU.finite(input.dsrThreshold) ?? GATE_DSR_THRESHOLD;
+    const clvN = Math.max(0, Math.floor(SU.finite(clv.n) ?? 0));
+    const clvLow = SU.finite(clv.ciLow), clvHigh = SU.finite(clv.ciHigh), clvMean = SU.finite(clv.meanPct);
+    const clvReasons = [];
+    if (clvN < clvFloor) clvReasons.push(`${clvN}/${clvFloor} fresh executable bets`);
+    if (clvLow === null || clvHigh === null) clvReasons.push("95% CI unavailable");
+    else if (clvHigh < clvLow) clvReasons.push("95% CI invalid");
+    else if (!(clvLow > 0)) clvReasons.push(`95% CI [${clvLow.toFixed(2)}%, ${clvHigh.toFixed(2)}%] is not strictly above zero`);
+    const clvPassed = clvReasons.length === 0;
+    const gate1 = {
+      id: "sharp-clv", order: 1, label: "Sharp CLV", passed: clvPassed,
+      status: clvPassed ? "PASS" : "HOLD",
+      text: clvPassed
+        ? `PASS · n=${clvN}, mean ${clvMean === null ? "—" : clvMean.toFixed(2)}%, 95% CI low ${clvLow.toFixed(2)}% after 0.5% slippage`
+        : `HOLD · ${clvReasons.join("; ")}`,
+      sample: { n: clvN, min: clvFloor }, ciLow: roundOrNull(clvLow, 4), ciHigh: roundOrNull(clvHigh, 4), meanPct: roundOrNull(clvMean, 4)
+    };
+    const llN = Math.max(0, Math.floor(SU.finite(ll.n) ?? 0));
+    const llLow = SU.finite(ll.ciLow), llHigh = SU.finite(ll.ciHigh), llMean = SU.finite(ll.mean);
+    const llReasons = [];
+    if (llN < llFloor) llReasons.push(`${llN}/${llFloor} paired settled bets`);
+    if (llLow === null || llHigh === null) llReasons.push("95% CI unavailable");
+    else if (llHigh < llLow) llReasons.push("95% CI invalid");
+    else if (!(llLow > 0)) llReasons.push(`95% CI [${llLow.toFixed(4)}, ${llHigh.toFixed(4)}] is not strictly above zero`);
+    const llPassed = llReasons.length === 0;
+    const gate2 = {
+      id: "log-loss", order: 2, label: "Log-loss vs Pinnacle close", passed: llPassed,
+      status: llPassed ? "PASS" : "HOLD",
+      text: llPassed
+        ? `PASS · n=${llN}, log-loss improvement ${llMean === null ? "—" : llMean.toFixed(4)}, 95% CI low ${llLow.toFixed(4)}`
+        : `HOLD · ${llReasons.join("; ")}`,
+      sample: { n: llN, min: llFloor }, ciLow: roundOrNull(llLow, 6), ciHigh: roundOrNull(llHigh, 6), mean: roundOrNull(llMean, 6)
+    };
+    const roiN = Math.max(0, Math.floor(SU.finite(roi.n) ?? 0));
+    const roiLow = SU.finite(roi.ciLow), roiHigh = SU.finite(roi.ciHigh), roiMean = SU.finite(roi.meanPct);
+    const qValue = SU.finite(fdr.qValue);
+    const dsrValue = SU.finite(dsr.dsr);
+    const dsrPassed = dsrValue !== null && dsrValue >= dsrThreshold;
+    const roiReasons = [];
+    if (settled < roiFloor || roiN < roiFloor) roiReasons.push(`${Math.max(settled, roiN)}/${roiFloor} settled bets`);
+    if (roiLow === null || roiHigh === null) roiReasons.push("ROI 95% CI unavailable");
+    else if (roiHigh < roiLow) roiReasons.push("ROI 95% CI invalid");
+    else if (!(roiLow > 0)) roiReasons.push(`ROI 95% CI [${roiLow.toFixed(2)}%, ${roiHigh.toFixed(2)}%] is not strictly above zero`);
+    if (qValue === null) roiReasons.push("BH-FDR q unavailable");
+    else if (qValue > alpha) roiReasons.push(`BH-FDR q ${qValue.toFixed(4)} > ${alpha}`);
+    if (dsrValue === null) roiReasons.push("DSR unavailable");
+    else if (!dsrPassed) roiReasons.push(`DSR ${dsrValue.toFixed(3)} < ${dsrThreshold}`);
+    const gate3 = {
+      id: "roi-fdr-dsr", order: 3, label: "ROI + BH-FDR + DSR", passed: roiReasons.length === 0,
+      status: roiReasons.length === 0 ? "PASS" : "HOLD",
+      text: roiReasons.length === 0
+        ? `PASS · n=${roiN}, ROI ${roiMean === null ? "—" : roiMean.toFixed(2)}% after slippage, 95% CI low ${roiLow.toFixed(2)}%, q=${qValue.toFixed(4)}, DSR=${dsrValue.toFixed(3)}`
+        : `HOLD · ${roiReasons.join("; ")}`,
+      sample: { n: roiN, settled, min: roiFloor }, ciLow: roundOrNull(roiLow, 4), ciHigh: roundOrNull(roiHigh, 4), qValue: roundOrNull(qValue, 5), dsr: roundOrNull(dsrValue, 4)
+    };
+    const early = gate1.passed && gate2.passed;
+    const proven = early && gate3.passed;
+    const paperOnly = !early;
+    const stakePolicy = {
+      mode: proven ? "proven-repeatable" : (early ? "early-test-stakes" : "paper-only"),
+      paperOnly,
+      liveStakeX: 0,
+      liveStakeRangeX: early ? [0.10, 0.25] : [0, 0],
+      maxKelly: early ? 0.25 : 0,
+      note: proven
+        ? "All three gates pass. Keep manual review; small Kelly sizing only."
+        : (early
+          ? "Gates 1 and 2 pass. Eligible for tiny test stakes (0.10-0.25x Kelly) after manual review; track fill price vs quoted price."
+          : "Before any CI clears zero: paper mode, 0.00x live stakes.")
+    };
+    const reasons = [gate1, gate2, gate3].filter(g => !g.passed).map(g => `${g.label}: ${g.text.replace(/^HOLD · /, "")}`);
+    return {
+      status: proven ? "PROVEN EDGE" : "NO PROVEN EDGE",
+      label: proven ? "PROVEN EDGE" : "NO PROVEN EDGE",
+      proven,
+      earlyEvidenceEligible: early,
+      order: ["sharp-clv", "log-loss", "roi-fdr-dsr"],
+      gates: [gate1, gate2, gate3],
+      stakePolicy,
+      slippagePct: GATE_SLIPPAGE_PCT,
+      fdrAlpha: alpha,
+      reasons
+    };
+  }
+
+  function metricsForRows(rows) {
+    const list = Array.isArray(rows) ? rows : [];
+    const clvVals = list.map(r => r.sharpClvPct).filter(v => v !== null && Number.isFinite(v));
+    const llDiffs = list.map(r => r.sharpLogLossDiff).filter(v => v !== null && Number.isFinite(v));
+    const brierDiffs = list.map(r => r.sharpBrierDiff).filter(v => v !== null && Number.isFinite(v));
+    const roiReturns = list.map(r => r.roiReturn).filter(v => v !== null && Number.isFinite(v));
+    const clvCi = SU.meanCi95(clvVals), clvP = SU.pairedDiffCi(clvVals);
+    const llCi = SU.pairedDiffCi(llDiffs), brCi = SU.pairedDiffCi(brierDiffs);
+    const roiCi = SU.meanCi95(roiReturns), roiP = SU.pairedDiffCi(roiReturns);
+    return {
+      settled: list.length,
+      _roiReturns: roiReturns,
+      sharpClv: { n: clvCi.n, meanPct: roundOrNull(clvCi.mean, 4), ciLow: roundOrNull(clvCi.low, 4), ciHigh: roundOrNull(clvCi.high, 4), pValue: clvP.pValue },
+      logLoss: { n: llCi.n, mean: roundOrNull(llCi.mean, 6), ciLow: roundOrNull(llCi.low, 6), ciHigh: roundOrNull(llCi.high, 6), pValue: llCi.pValue },
+      brier: { n: brCi.n, mean: roundOrNull(brCi.mean, 6), ciLow: roundOrNull(brCi.low, 6), ciHigh: roundOrNull(brCi.high, 6), pValue: brCi.pValue },
+      roi: { n: roiCi.n, meanPct: roundOrNull(roiCi.mean === null ? null : roiCi.mean * 100, 2), ciLow: roundOrNull(roiCi.low === null ? null : roiCi.low * 100, 2), ciHigh: roundOrNull(roiCi.high === null ? null : roiCi.high * 100, 2), pValue: roiP.pValue }
+    };
+  }
+
+  function sliceRows(rows, id) {
+    if (id === "sport:nhl") return rows.filter(r => /nhl/i.test(String(r.league || "")) || r.sport === "hockey");
+    if (id === "sport:nba") return rows.filter(r => /nba/i.test(String(r.league || "")) && !/wnba/i.test(String(r.league || "")));
+    if (id === "sport:soccer") return rows.filter(r => r.sport === "soccer");
+    if (id === "market:ml") return rows.filter(r => r.market === MARKET);
+    if (id === "market:spread") return rows.filter(r => /spread/i.test(String(r.market || "")));
+    if (id === "market:props") return rows.filter(r => /prop/i.test(String(r.market || "")));
+    if (id === "market:soft-book-lag") return rows.filter(r => r.track === "soft-book-lag");
+    if (id === "track:model") return rows.filter(r => r.track === "model");
+    if (id === "track:model-only") return rows.filter(r => r.track === "model-only");
+    if (id === "track:sharp-anchor-lag") return rows.filter(r => r.track === "sharp-anchor-lag");
+    return [];
+  }
+
+  const FORWARD_SLICES = [
+    { id: "sport:nhl", kind: "sport", label: "NHL" },
+    { id: "sport:nba", kind: "sport", label: "NBA" },
+    { id: "sport:soccer", kind: "sport", label: "Soccer" },
+    { id: "market:ml", kind: "market", label: "Moneyline" },
+    { id: "market:spread", kind: "market", label: "Spread" },
+    { id: "market:props", kind: "market", label: "Props" },
+    { id: "market:soft-book-lag", kind: "market", label: "Soft-Book Lag" },
+    { id: "track:model", kind: "track", label: "Forward Model (blended)" },
+    { id: "track:model-only", kind: "track", label: "Model-Only (pure)" },
+    { id: "track:sharp-anchor-lag", kind: "track", label: "Sharp-Anchor Lag" }
+  ];
+
+  function evaluateGatesForRows(rows, opts = {}) {
+    const allRows = Array.isArray(rows) ? rows : [];
+    const overallMetrics = metricsForRows(allRows);
+    const sliceDefs = Array.isArray(opts.slices) && opts.slices.length ? opts.slices : FORWARD_SLICES;
+    const sliceEvals = sliceDefs.map(def => ({ def, rows: sliceRows(allRows, def.id) }));
+    sliceEvals.forEach(s => { s.metrics = metricsForRows(s.rows); });
+    const familyPs = [overallMetrics.roi.pValue, ...sliceEvals.map(s => s.metrics.roi.pValue)];
+    const adjusted = bhAdjust(familyPs, SU.finite(opts.fdrAlpha) ?? GATE_FDR_ALPHA);
+    const alpha = SU.clamp(SU.finite(opts.fdrAlpha) ?? GATE_FDR_ALPHA, 0, 1);
+    const leagueCount = new Set(allRows.map(r => String(r.league || "").toUpperCase()).filter(Boolean)).size;
+    const trials = Math.max(1, familyPs.length, leagueCount);
+    const gateFor = (metrics, idx) => {
+      const fdr = { alpha, pValue: metrics.roi.pValue, qValue: adjusted[idx] ? adjusted[idx].qValue : null, familySize: familyPs.length };
+      const dsr = calculateDeflatedSharpe(metrics._roiReturns, trials);
+      const gates = classifyThreeGates({
+        settled: metrics.settled, sharpClv: metrics.sharpClv, logLoss: metrics.logLoss, roi: metrics.roi,
+        fdr, dsr, minClvBets: opts.minClvBets, minLogLossBets: opts.minLogLossBets, minRoiBets: opts.minRoiBets,
+        fdrAlpha: alpha, dsrThreshold: opts.dsrThreshold
+      });
+      return { metrics, fdr, dsr, gates };
+    };
+    const overall = gateFor(overallMetrics, 0);
+    const slices = sliceEvals.map((s, i) => {
+      const g = gateFor(s.metrics, i + 1);
+      return {
+        id: s.def.id, kind: s.def.kind, label: s.def.label,
+        n: s.metrics.settled,
+        sharpClv: s.metrics.sharpClv, logLoss: s.metrics.logLoss, roi: s.metrics.roi,
+        fdr: g.fdr, dsr: g.dsr, gates: g.gates
+      };
+    });
+    return { overall, slices };
   }
 
   function freezeParams(input = {}) {
@@ -372,6 +640,16 @@
       settled.push({ record: r, game, outcome });
     }
     const brierDiffs = [], llDiffs = [], clvValues = [];
+    const gateRows = [];
+    const slipPct = SU.finite(opts.slippagePct) ?? GATE_SLIPPAGE_PCT;
+    const slipFrac = SU.clamp(slipPct, 0, 100) / 100;
+    const pinnacleCloses = opts.pinnacleCloses || null;
+    const pinCloseFor = (record) => {
+      if (!pinnacleCloses) return null;
+      const key = String(record.eventId);
+      if (typeof pinnacleCloses.get === "function") return pinnacleCloses.get(key) || null;
+      return pinnacleCloses[key] || null;
+    };
     let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
     let n = 0;
     let wins = 0, losses = 0, pricedBets = 0, flatProfitUnits = 0;
@@ -394,8 +672,16 @@
       const side = String(r.side || "HOME").toUpperCase();
       const quote = r.quote && typeof r.quote === "object" ? r.quote : null;
       const takenOdds = SU.finite(side === "AWAY" ? quote?.awayOdds : quote?.homeOdds);
+      const pinClose = pinCloseFor(r);
+      const pinCloseProb = sharpCloseProb(pinClose, side);
+      const takenP = takenOdds !== null && SU.validAmericanOdds(takenOdds) ? SU.impliedProb(takenOdds) : null;
+      const freshExecutable = r.quoteTimeVerified === true && takenP !== null;
+      let roiReturn = null;
       if (takenOdds !== null && SU.validAmericanOdds(takenOdds)) {
         pricedBets += 1;
+        const decRaw = SU.decimalFromAmerican(takenOdds) ?? 1;
+        const dec = Math.max(1.01, decRaw * (1 - slipFrac));
+        roiReturn = y === 1 ? dec - 1 : -1;
         if (y === 1) {
           wins += 1;
           flatProfitUnits += (SU.decimalFromAmerican(takenOdds) ?? 1) - 1;
@@ -406,9 +692,18 @@
         // CLV compares the taken implied probability with the closing implied
         // probability. Missing closing fields stay null and are excluded.
         const closeOdds = closingOddsForSide(s.game, side);
-        const takenP = SU.impliedProb(takenOdds), closeP = SU.impliedProb(closeOdds);
+        const closeP = SU.impliedProb(closeOdds);
         if (takenP !== null && closeP !== null) clvValues.push((closeP - takenP) * 100);
       } else if (y === 1) wins += 1; else losses += 1;
+      const mpGate = SU.clampProb(r.modelProbability);
+      gateRows.push({
+        sport: String(r.sport || "").toLowerCase(), league: String(r.league || "").toUpperCase(),
+        market: r.market || MARKET, track: "model", freshExecutable,
+        sharpClvPct: freshExecutable && pinCloseProb !== null && takenP !== null ? (pinCloseProb - takenP) * 100 - slipPct : null,
+        sharpLogLossDiff: pinCloseProb !== null ? SU.logLoss(y, pinCloseProb) - SU.logLoss(y, mpGate) : null,
+        sharpBrierDiff: pinCloseProb !== null ? SU.brier(y, pinCloseProb) - SU.brier(y, mpGate) : null,
+        roiReturn
+      });
       n++;
     }
     const homeWins = [...homeWinByEvent.values()].reduce((sum, v) => sum + v, 0);
@@ -425,6 +720,8 @@
       clv: { n: clvCi.n, low: clvCi.low, high: clvCi.high, mean: clvCi.mean },
       minGames
     });
+    const gatesOut = evaluateGatesForRows(gateRows, opts);
+    const og = gatesOut.overall;
     return {
       logged: records.length,
       settled: n,
@@ -471,6 +768,29 @@
         label: `${n}/${minGames} paired games`
       },
       evidence,
+      sharpClv: {
+        n: og.metrics.sharpClv.n,
+        meanPct: og.metrics.sharpClv.meanPct,
+        ciLow: og.metrics.sharpClv.ciLow,
+        ciHigh: og.metrics.sharpClv.ciHigh,
+        slippagePct: slipPct,
+        freshExecutableOnly: true
+      },
+      pinnacleLogLoss: og.metrics.logLoss,
+      pinnacleBrier: og.metrics.brier,
+      roiAfterSlippage: {
+        n: og.metrics.roi.n,
+        meanPct: og.metrics.roi.meanPct,
+        ciLow: og.metrics.roi.ciLow,
+        ciHigh: og.metrics.roi.ciHigh,
+        pValue: og.metrics.roi.pValue,
+        fdr: og.fdr,
+        dsr: og.dsr,
+        slippagePct: slipPct
+      },
+      gates: og.gates,
+      stakePolicy: og.gates.stakePolicy,
+      slices: gatesOut.slices,
       powerGate: SU.powerGate({ n, sd: brierSd, targetEffect: SU.finite(opts.targetBrierEffect) ?? 0.005, minN: 30 }),
       verification: verifyLog(log)
     };
@@ -596,8 +916,10 @@
 
   return Object.freeze({
     SCHEMA, STORAGE_KEY, MARKET, EVIDENCE_MIN_GAMES,
+    GATE_CLV_MIN_BETS, GATE_LOG_LOSS_MIN_BETS, GATE_ROI_MIN_BETS, GATE_SLIPPAGE_PCT, GATE_FDR_ALPHA, GATE_DSR_THRESHOLD,
     freezeParams, hashParams, createLog, createFreeze, appendPrediction, appendCandidates,
-    verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog, classifyEvidence, closingOddsForSide,
+    verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog, classifyEvidence, classifyThreeGates, closingOddsForSide,
+    sharpCloseProb, bhAdjust, calculateDeflatedSharpe, evaluateGatesForRows,
     candidatesFromEvaluated, outcomeForRecord, refreshChain
   });
 });

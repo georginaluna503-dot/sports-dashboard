@@ -22,9 +22,10 @@ test("sync panel lists every data source and database and marks missing Pinnacle
     receivedAt: Date.now() - 5000,
     events: [{ eventKey: "pinnacle:1", props: [] }]
   };
+  const d1Finished = Date.now() - 3600000;
   state.syncHealth = {
     checkedAt: Date.now(),
-    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "sqlite", durable: true, sharpFeedSource: "fly", generatedAt: new Date().toISOString(), lastRun: { ok: true, sharpCount: 2 }, sbrProxy: { configured: true } },
+    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "sqlite", durable: true, sharpFeedSource: "fly", generatedAt: new Date().toISOString(), lastRun: { ok: true, sharpCount: 2 }, d1: { storage: "d1", durable: true, ok: true, lastRun: { ok: true, finishedAt: d1Finished, sharpCount: 11 } }, sbrProxy: { configured: true } },
     fly: { ok: true, storage: "sqlite", lastRun: { ok: true, finishedAt: Date.now() - 3000, sharpCount: 2 } },
     dataverse: { ok: true, storage: "sqlite", lastRun: { ok: true, finishedAt: Date.now() - 4000, gameCount: 22, leaguesOk: 3 } },
     sbrResult: null
@@ -48,6 +49,9 @@ test("sync panel lists every data source and database and marks missing Pinnacle
   assert.match(body, /0 Pinnacle player props/);
   assert.match(body, /Passphrase required/);
   assert.match(body, /storage sqlite/);
+  assert.ok(body.includes("storage d1"), "the D1 row must show D1 storage, not the Fly mirror storage");
+  assert.match(body, /Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?last run ok/, "the D1 row must show its own last run");
+  assert.ok(body.includes(new Date(d1Finished).toLocaleTimeString("en-US", { hour12: false })), "the D1 row must show the D1 last-run time, not health-check time");
   assert.match(summary, /Pinnacle player props: 0 \(missing\)/);
   assert.match(summary, /Sources:/);
   assert.match(summary, /Databases:/);
@@ -78,7 +82,8 @@ test("Check Sync Health fetches worker, Fly mirror and Sportsdataverse health an
           ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "sqlite", durable: true,
           sharpFeedSource: "fly", generatedAt: new Date().toISOString(),
           lastRun: { id: 7, ok: true, sharpCount: 3 }, sbrProxy: { configured: true },
-          sharpMirror: { active: true, generatedAt: new Date().toISOString(), lastRun: { id: 7, ok: true, sharpCount: 3 } }
+          d1: { storage: "d1", durable: true, ok: true, lastRun: { id: 1318, ok: true, finishedAt: Date.now() - 5000, sharpCount: 11 } },
+          sharpMirror: { active: true, storage: "sqlite", generatedAt: new Date().toISOString(), lastRun: { id: 7, ok: true, sharpCount: 3 } }
         });
       }
       if (u === "https://sportsdata-sharp-fallback.fly.dev/v1/health") {
@@ -100,11 +105,62 @@ test("Check Sync Health fetches worker, Fly mirror and Sportsdataverse health an
   assert.ok(calls.some(u => u.includes("sportsdata-sharp-fallback.fly.dev/v1/health")));
   assert.ok(calls.some(u => u.includes("sportsdataverse-py-fallback.fly.dev/v1/health")));
   assert.equal(state.syncHealth.worker.storage, "sqlite");
+  assert.equal(state.syncHealth.worker.d1.storage, "d1");
   assert.equal(state.syncHealth.fly.storage, "sqlite");
   assert.equal(state.syncHealth.dataverse.lastRun.gameCount, 22);
   const body = getEl("syncStatusPanelBody").innerHTML;
   assert.match(body, /sportsdata-sharp-feed v1\.2\.0/);
   assert.match(body, /22 games · 3 leagues ok/);
+  assert.ok(body.includes("storage d1"), "the D1 row must not show the Fly mirror's sqlite storage");
+  assert.match(body, /Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?last run ok/);
+});
+
+test("Pinnacle sync row shows the server fresh count once and keeps sharp CLV progress", async () => {
+  const harness = loadAppUi();
+  await waitReady(harness);
+  const { sandbox, getEl } = harness;
+  const state = sandbox.window.__QUANT_STATE__;
+  const now = Date.now();
+  state.lastUpdated = now - 60000;
+  state.scores = [{ id: "g1" }];
+  state.props = [];
+  state.sharpFeed = {
+    source: "https://sportsdata-sharp-fallback.fly.dev",
+    receivedAt: now - 5000,
+    freshCount: 7,
+    transitionCount: 41926,
+    matched: 108,
+    events: [{ eventKey: "pinnacle:1", props: [], latest: { capturedAt: now - 1000, sourceQuoteAt: now - 900000 } }],
+    clv: { sharp: { n: 0, targetGames: 7500, open: 42 } }
+  };
+  state.providerSync.sharpFeed = { status: "ok", detail: "108 matched · 1 fresh · Pinnacle · sharp CLV 0/7500" };
+  state.syncHealth = { checkedAt: now, worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", lastRun: { ok: true }, d1: { storage: "d1", durable: true, ok: true, lastRun: null } }, fly: { ok: true, storage: "sqlite", lastRun: { ok: true, finishedAt: now - 1000 } }, dataverse: null, sbrResult: null };
+  sandbox.window.AppRenderers.renderDataSourcesTab();
+  const body = getEl("syncStatusPanelBody").innerHTML;
+  const row = body.match(/Pinnacle Sharp Feed \(Fly mirror\)<\/td>[\s\S]*?<\/tr>/);
+  assert.ok(row, "Pinnacle sync row must render");
+  assert.match(row[0], /1 events · 7 fresh · 41926 logged transitions · 108 matched/);
+  assert.match(row[0], /sharp CLV 0\/7500 \(42 open\)/);
+  assert.equal(/1 fresh/.test(row[0]), false, "the old provider sync detail must not add a second fresh count");
+});
+
+test("D1 row shows no last sync when D1 has no recorded run", async () => {
+  const harness = loadAppUi();
+  await waitReady(harness);
+  const { sandbox, getEl } = harness;
+  const state = sandbox.window.__QUANT_STATE__;
+  state.syncHealth = {
+    checkedAt: Date.now(),
+    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "sqlite", durable: true, sharpFeedSource: "fly", generatedAt: new Date().toISOString(), lastRun: { ok: true }, d1: { storage: "d1", durable: true, ok: true, lastRun: null } },
+    fly: { ok: true, storage: "sqlite", lastRun: { ok: true, finishedAt: Date.now() - 2000 } },
+    dataverse: null, sbrResult: null
+  };
+  sandbox.window.AppRenderers.renderDataSourcesTab();
+  const body = getEl("syncStatusPanelBody").innerHTML;
+  const d1Row = body.match(/Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?<\/tr>/);
+  assert.ok(d1Row, "D1 row must render");
+  assert.match(d1Row[0], /<td class="px-2 py-2 text-slate-400">—<\/td>/, "D1 row must not show health-check time when D1 has no run");
+  assert.match(d1Row[0], /last run none/);
 });
 
 test("Sync SBR Now opens a passphrase prompt, syncs with the typed passphrase and stores it encrypted", async () => {

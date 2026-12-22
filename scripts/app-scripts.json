@@ -41,6 +41,7 @@
   "backtest-harness.js",
   "research-audit.js",
   "forward-test.js",
+  "forward-gates-ui.js",
   "renderer-core.js",
   "market-display.js",
   "app-renderers-markets.js",

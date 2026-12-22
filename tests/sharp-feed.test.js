@@ -108,6 +108,28 @@ test("fetchSharpFeed sends an explicit limit query when requested", async () => 
   assert.equal(seenUrl, "https://w.example/v1/sharp-feed?limit=500", "limit must clamp to the Worker cap");
 });
 
+test("fetchSharpFeed falls back to the Cloudflare Worker when the Fly primary fails", async () => {
+  const S = loadSharpFeed();
+  const calls = [];
+  const res = await S.fetchSharpFeed({
+    url: "https://sportsdata-sharp-fallback.fly.dev",
+    fallbackUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
+    limit: 5,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (/fly\.dev/.test(url)) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ events: [feedEvent()] }) };
+    }
+  });
+  assert.deepEqual(calls, [
+    "https://sportsdata-sharp-fallback.fly.dev/v1/sharp-feed?limit=5",
+    "https://sportsdata-sharp-feed.georginaluna503.workers.dev/v1/sharp-feed?limit=5"
+  ]);
+  assert.equal(res.viaCloudflareFallback, true);
+  assert.equal(res.events.length, 1);
+  assert.match(res.primaryError, /HTTP 503/);
+});
+
 test("normalizeSharpEvent and team matching handle aliases", () => {
   const S = loadSharpFeed();
   const ev = S.normalizeSharpEvent(feedEvent({ sport: "Basketball" }));
@@ -273,7 +295,8 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
       sharpFeed: {
         fetchSharpFeed: async () => ({
           events: [feedEvent()], generatedAt: "2026-12-18T12:00:00.000Z",
-          fallback: true, fallbackSource: "https://sharp-fallback.example"
+          fallback: true, fallbackSource: "https://sharp-fallback.example",
+          freshCount: 3, transitionCount: 4, snapshotCount: 5
         }),
         applySharpBenchmarkToGames: (games, _feed, opts) => loadSharpFeed().applySharpBenchmarkToGames(games, { events: [feedEvent()] }, opts)
       },
@@ -283,13 +306,16 @@ test("mergeSharpFeed applies a fetched feed and falls back on failure", async ()
     await ok.tools.enrichGamesOddsOnly([g]);
     assert.equal(ok.entries.sharpFeed.status, "ok");
     assert.match(ok.entries.sharpFeed.detail, /1 matched/);
-    assert.match(ok.entries.sharpFeed.detail, /1 fresh/);
+    assert.match(ok.entries.sharpFeed.detail, /3 fresh/, "provider detail must show the server fresh count, not the applied row count");
     assert.ok(g.allOdds.some(b => b.providerName === "Pinnacle" && b.sourceQuoteAt === nowMs - 30000));
     assert.ok(ok.logs.some(l => /Sharp feed: 1 matched/.test(l.msg)));
     assert.equal(cachedFeed.events.length, 1, "sharp feed events must be kept for the odds table");
     assert.equal(cachedFeed.provider, "Pinnacle");
     assert.equal(cachedFeed.fallback, true);
     assert.equal(cachedFeed.source, "https://sharp-fallback.example");
+    assert.equal(cachedFeed.freshCount, 3, "server fresh count must be kept so the provider row cannot show two different fresh counts");
+    assert.equal(cachedFeed.transitionCount, 4);
+    assert.equal(cachedFeed.matched, 1);
 
     const broken = oddsSyncTools({
       sharpFeed: { fetchSharpFeed: async () => { throw new Error("blocked"); }, applySharpBenchmarkToGames: () => ({ matched: 0, applied: 0 }) }
@@ -428,6 +454,18 @@ test("canonical league labels and CLV payload freshness follow upstream quote ti
   const payload = S.buildClvSignalPayload({ events: [stale, missing, fresh] }, [g], [{ id: "g-1", pickSide: "HOME" }], { nowMs: now, source: "test" });
   assert.equal(payload.length, 1, "stale or missing upstream quote time must not create a CLV signal");
   assert.equal(payload[0].eventKey, "pinnacle:79");
+  const lifecycle = S.buildClvSignalPayload({ events: [stale, missing, fresh] }, [g], [{ id: "g-1", pickSide: "HOME" }], { nowMs: now, source: "test", requireFreshQuote: false });
+  assert.equal(lifecycle.length, 3, "server CLV lifecycle can record every matched pregame event because the server validates the taken line and kickoff");
+});
+
+test("matcher rejects loose cross-league team hits but keeps exact team pairs", () => {
+  const S = loadSharpFeed();
+  const looseGame = game({ league: "NBA", homeFull: "Celtics", home: "Celtics", awayFull: "Lakers", away: "Lakers" });
+  const crossLeague = feedEvent({ league: "NHL", sport: "basketball" });
+  assert.equal(S.matchSharpEventToGame(S.normalizeSharpEvent(crossLeague), looseGame), false, "loose substring team matches must agree on league");
+  const exact = game({ league: "Unknown League" });
+  const event = feedEvent({ league: "NBA" });
+  assert.equal(S.matchSharpEventToGame(S.normalizeSharpEvent(event), exact), true, "exact full team names stay matched when a league label differs");
 });
 
 test("buildPinnaclePropRows maps event props to matched games and labels Pinnacle Odds", () => {
@@ -453,4 +491,33 @@ test("buildPinnaclePropRows maps event props to matched games and labels Pinnacl
   assert.equal(points.quoteTs, ev.sourceQuoteAt, "Pinnacle prop quote time must use the upstream quote timestamp, not worker capture time");
   assert.match(points.dataSourceLabel, /Fly mirror/);
   assert.ok(S.findSharpEventForGame(feed, g));
+});
+
+test("CLV payload includes a spread signal when opening and latest spread prices exist", () => {
+  const S = loadSharpFeed();
+  const now = Date.UTC(2026, 11, 18, 12, 0);
+  const g = game({ startTimestamp: now + 3600000 });
+  const ev = feedEvent({
+    startMs: now + 3600000, capturedAt: now - 1000, sourceQuoteAt: now - 30000,
+    opening: { capturedAt: now - 3600000, homeMl: -180, awayMl: 155, spread: -4, spreadOdds: -110, awaySpreadOdds: -110, total: 225 },
+    latest: { capturedAt: now - 1000, sourceQuoteAt: now - 30000, homeMl: -205, awayMl: 175, spread: -4.5, spreadOdds: -112, awaySpreadOdds: -108, total: 226.5 }
+  });
+  const payload = S.buildClvSignalPayload({ events: [ev] }, [g], [{ id: "g-1", pickSide: "HOME" }], { nowMs: now, source: "test" });
+  assert.equal(payload.length, 2);
+  assert.equal(payload.filter(p => p.market === "moneyline").length, 1);
+  assert.equal(payload.filter(p => p.market === "spread").length, 1);
+  const spread = payload.find(p => p.market === "spread");
+  assert.equal(spread.side, "home");
+  assert.equal(spread.source, "test");
+});
+
+test("postClvSignals keeps Fly CLV totals when the Worker reports a degraded D1 fallback", async () => {
+  const S = loadSharpFeed();
+  let onClvCalls = 0;
+  const res = await S.postClvSignals("https://w.example", [{ eventKey: "pinnacle:77", market: "moneyline", side: "home", source: "test" }], {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ flyUnavailable: true, clv: { sharp: { n: 1 } } }) }),
+    onClv: () => { onClvCalls++; }
+  });
+  assert.equal(res, null);
+  assert.equal(onClvCalls, 0, "degraded D1 summary must not overwrite Fly CLV totals");
 });

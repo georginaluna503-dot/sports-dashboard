@@ -166,11 +166,11 @@
       setStatus("syncing", "Fetching...");
       try {
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
-        const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500 });
+        const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500, fallbackUrl: /fly\.dev/i.test(url) ? "https://sportsdata-sharp-feed.georginaluna503.workers.dev" : "" });
         const stats = sharpFeed.applySharpBenchmarkToGames(targetGames, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
         // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.
         if (cacheStore && typeof cacheStore.setSharpFeed === "function") {
-          cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle"), clv: feed?.clv || null });
+          cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle"), clv: feed?.clv || null, freshCount: Number.isFinite(Number(feed?.freshCount)) ? Number(feed.freshCount) : null, transitionCount: Number.isFinite(Number(feed?.transitionCount)) ? Number(feed.transitionCount) : null, snapshotCount: Number.isFinite(Number(feed?.snapshotCount)) ? Number(feed.snapshotCount) : null, matched: Number(stats?.matched) || 0, applied: Number(stats?.applied) || 0 });
         }
         const matched = Number(stats?.matched) || 0;
         const applied = Number(stats?.applied) || 0;
@@ -181,7 +181,7 @@
         if (typeof evaluateAllMatchups === "function") {
           try { picks = evaluateAllMatchups(targetGames) || []; } catch (_) { picks = []; }
         }
-        const signalPayload = typeof sharpFeed.buildClvSignalPayload === "function" ? sharpFeed.buildClvSignalPayload(feed.events, targetGames, picks, { nowMs: Date.now(), source: "app-model" }) : [];
+        const signalPayload = typeof sharpFeed.buildClvSignalPayload === "function" ? sharpFeed.buildClvSignalPayload(feed.events, targetGames, picks, { nowMs: Date.now(), source: "app-model", requireFreshQuote: false }) : [];
         if (signalPayload.length && typeof sharpFeed.postClvSignals === "function") void sharpFeed.postClvSignals(url, signalPayload, { fetchImpl: typeof fetch === "function" ? fetch : null, onClv: (clv) => { const st = typeof getState === "function" ? getState() : null; if (st && st.sharpFeed) st.sharpFeed.clv = clv; } });
         const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, targetGames, picks) : [];
         if (quantWorker && typeof quantWorker.sharpClv === "function") {
@@ -195,7 +195,7 @@
         const serverClv = feed?.clv?.sharp && typeof feed.clv.sharp === "object" ? feed.clv.sharp : null;
         const clvProgress = serverClv ? `${Number(serverClv.n) || 0}/${Number(serverClv.targetGames) || 7500}` : (clvSample ? `${Number(clvSample.n) || 0}/${Number(clvSample.targetGames) || 7500}` : "");
         const clvText = clvProgress ? ` · sharp CLV ${clvProgress}` : "";
-        setStatus(matched > 0 ? "ok" : "warn", (matched > 0 ? `${matched} matched · ${applied} fresh · ${provider}` : "0 matched · browser fallback") + clvText);
+        setStatus(matched > 0 ? "ok" : "warn", (matched > 0 ? `${matched} matched · ${Number.isFinite(Number(feed?.freshCount)) ? Math.max(0, Number(feed.freshCount)) : applied} fresh · ${provider}` : "0 matched · browser fallback") + clvText);
         if (typeof logTerminal === "function") {
           logTerminal(matched > 0 ? "RES" : "WARN", `Sharp feed: ${matched} matched, ${applied} fresh executable rows (${provider}).${clvProgress ? ` Sharp CLV sample ${clvProgress}.` : ""}`, matched > 0 ? undefined : "warn");
         }

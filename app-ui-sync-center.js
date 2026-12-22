@@ -71,14 +71,15 @@
       ]);
       const mirror = worker && worker.sharpMirror && typeof worker.sharpMirror === "object" ? worker.sharpMirror : null;
       const fly = flyDirect || (mirror ? {
-        ok: mirror.ok !== false, service: mirror.service, generatedAt: mirror.generatedAt,
-        lastRun: mirror.lastRun || null, storage: worker.storage || "", viaWorker: true
+        ok: mirror.active !== false && mirror.ok !== false, service: mirror.service, generatedAt: mirror.generatedAt,
+        lastRun: mirror.lastRun || null, storage: mirror.storage || "sqlite", viaWorker: true
       } : null);
       const flyLastRunOk = Boolean(fly && fly.ok !== false && (!fly.lastRun || fly.lastRun.ok !== false));
       const sharpEvents = Array.isArray(state.sharpFeed?.events) ? state.sharpFeed.events : [];
       const feedFresh = Number(state.sharpFeed?.freshCount);
+      const feedTransitions = Number(state.sharpFeed?.transitionCount);
       const sharpHealth = (typeof globalThis !== "undefined" && globalThis.StatsUtils && typeof globalThis.StatsUtils.computeSharpHealth === "function")
-        ? globalThis.StatsUtils.computeSharpHealth({ fly, worker, events: sharpEvents, freshCount: Number.isFinite(feedFresh) ? feedFresh : undefined, feedStatus: state.providerSync?.sharpFeed?.status || "", nowMs: Date.now() })
+        ? globalThis.StatsUtils.computeSharpHealth({ fly, worker, events: sharpEvents, freshCount: Number.isFinite(feedFresh) ? feedFresh : undefined, transitionCount: Number.isFinite(feedTransitions) ? feedTransitions : undefined, feedStatus: state.providerSync?.sharpFeed?.status || "", nowMs: Date.now() })
         : { status: (flyLastRunOk && sharpEvents.length) ? "ok" : "warn", code: (flyLastRunOk && sharpEvents.length) ? "OK" : "WARN", freshCount: sharpEvents.length, eventCount: sharpEvents.length, transitions: 0, reasons: sharpEvents.length ? [] : ["0 fresh quotes"] };
       state.syncHealth = { ...prev, checkedAt: Date.now(), worker, fly, dataverse: dv, errors, sharp: sharpHealth };
       const sharpOk = sharpHealth.status === "ok";

@@ -35,6 +35,12 @@
     const body = document.getElementById("pinnacleMoneylineBody");
     const count = document.getElementById("pinnacleMoneylineCount");
     if (!card || !body) return;
+    if (state.hidePinnacleOdds === true) {
+      card.classList.add("hidden");
+      body.innerHTML = "";
+      if (count) count.textContent = "0 lines";
+      return;
+    }
     const filtered = events.filter((ev) => {
       if (state.sportCat && state.sportCat !== "all" && String(ev.sport || "").toLowerCase() !== String(state.sportCat).toLowerCase()) return false;
       if (state.leagueFilter && state.leagueFilter !== "ALL" && sharpLabel(ev) !== String(state.leagueFilter).toUpperCase()) return false;
@@ -131,10 +137,22 @@
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     const renderToken = ++_marketsRenderToken;
+    const stripPinnacleMeta = (meta) => {
+      if (!meta || typeof meta !== "object") return meta;
+      const out = { ...meta };
+      for (const [oddsKey, bookKey] of [["bestExecutableHomeMl", "bestHomeBook"], ["bestExecutableAwayMl", "bestAwayBook"], ["bestExecutableDrawMl", "bestDrawBook"]]) {
+        if (/pinnacle/i.test(String(out[bookKey] || ""))) { out[oddsKey] = null; out[bookKey] = null; }
+      }
+      for (const key of ["bestHomeBook", "bestAwayBook", "bestDrawBook", "label", "shortLabel", "bookName"]) {
+        if (/pinnacle/i.test(String(out[key] || ""))) out[key] = key === "shortLabel" ? "Consensus" : "Consensus";
+      }
+      return out;
+    };
     const sharpApi = getSharpApi();
     const sharpEvents = (state.sharpFeed && Array.isArray(state.sharpFeed.events)) ? state.sharpFeed.events.map((ev) => sharpApi && sharpApi.normalizeSharpEvent ? sharpApi.normalizeSharpEvent(ev) : ev).filter(Boolean) : [];
+    const hidePinnacle = state.hidePinnacleOdds === true;
     const pinByRowId = new Map(rows.map((m) => {
-      if (!sharpApi || typeof sharpApi.matchSharpEventToGame !== "function") return [m.id, null];
+      if (hidePinnacle || !sharpApi || typeof sharpApi.matchSharpEventToGame !== "function") return [m.id, null];
       return [m.id, sharpEvents.find((ev) => sharpApi.matchSharpEventToGame(ev, m)) || null];
     }));
     renderPinnacleMoneylinePanel(state, sharpEvents);
@@ -223,8 +241,20 @@
         ? Number(m.consensusMeta.dispersionBps)
         : Math.round((Number(m.consensusMeta?.marketDispersionSd) || 0) * 10000);
       const consensusDispersionBps = Math.max(0, Math.round(consensusBpsRaw));
-      const bookSummaryHtml = buildBookSummaryHtml(m);
-      const pin = pinnacleMl(pinByRowId.get(m.id));
+      const bookSource = hidePinnacle && Array.isArray(m.allOdds)
+        ? {
+          ...m,
+          allOdds: m.allOdds.filter(b => !/^pinnacle(\s+odds)?$/i.test(String(b?.providerName || b?.book || "").trim())),
+          consensusMeta: stripPinnacleMeta(m.consensusMeta),
+          oddsConsensus: stripPinnacleMeta(m.oddsConsensus)
+        }
+        : m;
+      const bookSummaryHtml = buildBookSummaryHtml(bookSource);
+      const displayBookName = hidePinnacle && /pinnacle/i.test(String(m.bookName || ""))
+        ? (bookSource.allOdds?.[0]?.providerName || "Book")
+        : (m.bookName || "ESPN BET");
+      const displayBookCount = hidePinnacle && Array.isArray(bookSource.allOdds) ? bookSource.allOdds.length : (m.allOdds?.length || 1);
+      const pin = hidePinnacle ? null : pinnacleMl(pinByRowId.get(m.id));
       const pinHtml = pin ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-pinnacle-ml="1"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300 ring-1 ring-amber-500/30">Pinnacle Odds</span><span class="text-slate-300">${escapeHtml(m.away)} ML <strong class="text-sky-300">${pin.awayMl !== null ? fmtOdds(pin.awayMl) : "—"}</strong></span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} ML <strong class="text-sky-300">${pin.homeMl !== null ? fmtOdds(pin.homeMl) : "—"}</strong></span>${pin.drawMl !== null ? `<span class="text-slate-500">·</span><span class="text-amber-300">Draw <strong>${fmtOdds(pin.drawMl)}</strong></span>` : ""}</div>` : "";
       return `
         <tr data-game-id="${escapeHtml(m.id)}" class="market-row cursor-pointer hover:bg-slate-800/40 transition">
@@ -233,7 +263,7 @@
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
             </div>
-            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(m.bookName || "ESPN BET")}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${(m.allOdds?.length || 1)} Books</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (m.consensusMeta.shortLabel || "Single book")}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(displayBookName)}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${displayBookCount} Books</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (m.consensusMeta.shortLabel || "Single book")}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
             ${bookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-book-summary="1">${bookSummaryHtml}</div>` : ""}
             ${pinHtml}
             ${m.weakEv || m.steamDetected ? `<div class="mt-0.5 flex flex-wrap gap-1">${m.weakEv ? `<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(m.evQualityLabel || "WEAK LINE")}</span>` : ""}${m.steamDetected ? `<span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/30" title="Rapid synthetic-consensus move detected in the last 30 minutes">STEAM ${escapeHtml(String(m.steamDirection || "").replace("_STEAM", ""))}</span>` : ""}</div>` : ""}

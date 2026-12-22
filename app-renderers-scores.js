@@ -538,6 +538,7 @@
     // Render flat ESPN API Odds Table
     const oddsRows = [];
     const provNames = new Set();
+    const hidePinnacle = state.hidePinnacleOdds === true;
     const displayedSharpEventKeys = new Set();
     const oddsBookLabel = (name) => /^pinnacle$/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
     const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
@@ -553,6 +554,7 @@
       ];
       for (const b of books) {
         const bookLabel = oddsBookLabel(b.providerName);
+        if (hidePinnacle && (bookLabel === "Pinnacle Odds" || /^pinnacle(\s+odds)?$/i.test(String(b.providerName || "").trim()))) continue;
         provNames.add(bookLabel);
         const isSharpFeedBook = Boolean(b && (b.sharp === true || b.sharpSource === "sportsdata-worker"));
         if (isSharpFeedBook && g.sharpBenchmark && g.sharpBenchmark.eventKey) {
@@ -585,6 +587,7 @@
     const nowMs = Date.now();
     for (const ev of sharpEvents) {
       if (!ev || typeof ev !== "object") continue;
+      if (hidePinnacle && /pinnacle/i.test(String(ev.provider || "Pinnacle"))) continue;
       const eventKey = String(ev.eventKey || "");
       if (eventKey && displayedSharpEventKeys.has(eventKey)) continue;
       const sport = String(ev.sport || "").toLowerCase();
@@ -620,10 +623,10 @@
       });
     }
     const provSel = document.getElementById("filterOddsProvider");
-    const curProv = provSel.value;
+    const curProv = provSel.value || "ALL";
     const sortedProvs = Array.from(provNames).sort();
     provSel.innerHTML = `<option value="ALL">All Providers</option>` + sortedProvs.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
-    if (sortedProvs.includes(curProv)) provSel.value = curProv;
+    provSel.value = sortedProvs.includes(curProv) ? curProv : "ALL";
 
     const leagueSel = document.getElementById("filterOddsLeague");
     let chosenLeague = "ALL";

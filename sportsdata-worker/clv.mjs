@@ -72,6 +72,77 @@ export function sideProbability(line, market, side) {
   return null;
 }
 
+function normalCdf(z) {
+  // Abramowitz and Stegun 7.1.26 erf approximation.
+  const x = Number(z);
+  if (!Number.isFinite(x)) return x > 0 ? 1 : 0;
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+  return 0.5 * (1 + sign * y);
+}
+
+function normalInv(p) {
+  const prob = Math.min(0.9995, Math.max(0.0005, Number(p)));
+  if (!(prob > 0)) return 0;
+  if (prob < 0.5) return -normalInv(1 - prob);
+  let lo = 0, hi = 5;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (normalCdf(mid) < prob) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+function sideSpread(line, side) {
+  if (!line) return null;
+  const home = Number(line.spread);
+  if (!Number.isFinite(home)) return null;
+  if (side === "home") return home;
+  if (side === "away") return -home;
+  return null;
+}
+
+function spreadSigma(closeLine, sport) {
+  const sp = String(sport || "").toLowerCase();
+  let def = 11.5;
+  if (/football/.test(sp)) def = 13.5;
+  else if (/baseball/.test(sp)) def = 4.0;
+  else if (/hockey/.test(sp)) def = 3.0;
+  else if (/soccer/.test(sp)) def = 2.6;
+  else if (/basketball/.test(sp)) def = 11.5;
+  else if (/tennis/.test(sp)) def = 3.5;
+  const spread = Number(closeLine?.spread);
+  if (!Number.isFinite(spread) || Math.abs(spread) < 0.5) return def;
+  const homeWin = sideProbability(closeLine, "moneyline", "home");
+  const awayWin = sideProbability(closeLine, "moneyline", "away");
+  const favWin = spread < 0 ? homeWin : awayWin;
+  if (favWin !== null && favWin > 0.51 && favWin < 0.98) {
+    const z = normalInv(favWin);
+    const est = Math.abs(spread) / z;
+    if (Number.isFinite(est) && est >= 1 && est <= 40) return est;
+  }
+  return def;
+}
+
+/**
+ * Closing cover probability for a spread taken at takenSpread. The close price
+ * sets the baseline side probability at the closing handicap; the change from
+ * the taken handicap to the closing handicap moves that probability by the
+ * normal margin distribution (sigma from the close spread and moneyline).
+ */
+function spreadCloseProb(closeLine, side, takenSpread, sport) {
+  const base = sideProbability(closeLine, "spread", side);
+  if (base === null) return null;
+  const closeSpread = sideSpread(closeLine, side);
+  const taken = Number(takenSpread);
+  if (closeSpread === null || !Number.isFinite(taken) || Math.abs(taken - closeSpread) < 1e-9) return base;
+  const sigma = spreadSigma(closeLine, sport);
+  const z = normalInv(base);
+  return Math.min(0.999, Math.max(0.001, normalCdf(z + (taken - closeSpread) / sigma)));
+}
+
 function lineForMarket(event, which, market) {
   if (!event) return null;
   const line = event[which] || (which === "latest" ? event.latest : null);
@@ -120,8 +191,16 @@ export async function recordClvSignal(store, raw, nowMs = Date.now()) {
     const openProb = eventSideProb(event, "opening", market, side);
     const takenProb = eventSideProb(event, "latest", market, side);
     if (openProb === null || takenProb === null) return { recorded: false, reason: `side ${side} is not priced for ${market}` };
+    const rawTakenLine = Number(raw.takenLine ?? raw.takenSpread ?? raw.handicap);
+    const takenLine = market === "spread"
+      ? (Number.isFinite(rawTakenLine)
+        ? (side === "home" ? rawTakenLine : -rawTakenLine)
+        : sideSpread(event.latest, side))
+      : null;
     const closedAt = event.closing ? Number(event.closing.capturedAt) || null : null;
-    const closeProb = event.closing ? eventSideProb(event, "closing", market, side) : null;
+    const closeProb = event.closing
+      ? (market === "spread" ? spreadCloseProb(event.closing, side, takenLine, event.sport) : eventSideProb(event, "closing", market, side))
+      : null;
     const takenAt = Number.isFinite(Number(raw.takenAt)) && Number(raw.takenAt) > 0 ? Number(raw.takenAt) : nowMs;
     const sig = {
       kind, provider, eventKey, market, side,
@@ -130,6 +209,7 @@ export async function recordClvSignal(store, raw, nowMs = Date.now()) {
       openProb: round2(openProb * 10000) / 10000,
       takenAt: Math.min(takenAt, nowMs),
       takenProb: round2(takenProb * 10000) / 10000,
+      takenLine: takenLine === null ? null : round2(takenLine),
       closedAt, closeProb: closeProb === null ? null : round2(closeProb * 10000) / 10000,
       clvPct: closeProb === null ? null : round2((closeProb - takenProb) * 100),
       source, updatedAt: nowMs
@@ -181,7 +261,9 @@ export async function closeOpenClvSignals(store, nowMs = Date.now()) {
     const closeTs = Number(event.closing.capturedAt) || 0;
     if (!(closeTs > 0) || closeTs > event.startMs) continue;
     for (const sig of list) {
-      const closeProb = eventSideProb(event, "closing", sig.market, sig.side);
+      const closeProb = sig.market === "spread"
+        ? spreadCloseProb(event.closing, sig.side, sig.takenLine, event.sport)
+        : eventSideProb(event, "closing", sig.market, sig.side);
       if (closeProb === null) continue;
       const saved = await store.saveClvSignal({
         ...sig, closedAt: closeTs, closeProb: round2(closeProb * 10000) / 10000,

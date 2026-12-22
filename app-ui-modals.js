@@ -76,9 +76,9 @@
     setActiveOddsModalGameId(gameId);
     document.getElementById("oddsModalTitle").textContent = `${g.away} @ ${g.home} — Sportsbook Odds`;
     document.getElementById("oddsModalSub").textContent = `${g.league} · ${fmtGameDateTime(g.startTimestamp, g.date, g.status)} · Core API v2`;
-    const rawBooks = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [
-      { providerName: "Scoreboard Embedded", awayMl: g.awayMl, homeMl: g.homeMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder }
-    ];
+    const embeddedBook = { providerName: "Scoreboard Embedded", awayMl: g.awayMl, homeMl: g.homeMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder };
+    const rawBooksAll = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [embeddedBook];
+    const rawBooks = state.hidePinnacleOdds === true ? rawBooksAll.filter(b => !/^pinnacle(\s+odds)?$/i.test(String(b?.providerName || "").trim())) : rawBooksAll;
     const om = state.tableSort.oddsModal, omDir = om.dir === "asc" ? 1 : -1;
     const books = [...rawBooks].sort((a, b) => {
       if (om.col === "awayMl") return cmpNullableOdds(a.awayMl, b.awayMl, omDir);

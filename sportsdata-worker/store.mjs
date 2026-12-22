@@ -370,17 +370,20 @@ export function createMemoryStore(seed = {}) {
       let count = 0;
       for (const raw of Array.isArray(eventRows) ? eventRows : []) {
         if (!raw || !raw.eventKey) continue;
+        const incoming = (Array.isArray(raw.props) ? raw.props : []).filter(p => p && p.player && p.market);
+        // An empty or failed props fetch must not erase the last good prop lines.
+        if (!incoming.length) continue;
         const provider = String(raw.provider || "Pinnacle");
         const eventKey = String(raw.eventKey);
         for (let i = sharpProps.length - 1; i >= 0; i--) {
           if (String(sharpProps[i].provider) === provider && String(sharpProps[i].eventKey) === eventKey) sharpProps.splice(i, 1);
         }
-        for (const p of Array.isArray(raw.props) ? raw.props : []) {
-          if (!p || !p.player || !p.market) continue;
+        for (const p of incoming) {
           sharpProps.push({
             provider, eventKey, sport: String(raw.sport || "other"), league: String(raw.league || ""),
             away: String(raw.away || ""), home: String(raw.home || ""), startMs: raw.startMs ?? null,
             capturedAt: Number(p.capturedAt ?? raw.capturedAt) || 0,
+            sourceQuoteAt: p.sourceQuoteAt ?? raw.sourceQuoteAt ?? null,
             player: String(p.player), market: String(p.market), line: p.line ?? null,
             overOdds: p.overOdds ?? null, underOdds: p.underOdds ?? null
           });
@@ -637,25 +640,27 @@ export function createD1Store(db) {
       let count = 0;
       for (const raw of Array.isArray(eventRows) ? eventRows : []) {
         if (!raw || !raw.eventKey) continue;
+        const incoming = (Array.isArray(raw.props) ? raw.props : []).filter(p => p && p.player && p.market);
+        // An empty or failed props fetch must not erase the last good prop lines.
+        if (!incoming.length) continue;
         const provider = String(raw.provider || "Pinnacle");
         const eventKey = String(raw.eventKey);
         const statements = [
           db.prepare("DELETE FROM sharp_props WHERE provider = ? AND event_key = ?").bind(provider, eventKey)
         ];
         const insert = db.prepare(`INSERT INTO sharp_props
-          (provider, event_key, sport, league, away, home, start_ms, captured_at, player, market, line, over_odds, under_odds)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (provider, event_key, sport, league, away, home, start_ms, captured_at, source_quote_at, player, market, line, over_odds, under_odds)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(provider, event_key, player, market, line) DO UPDATE SET
           sport = excluded.sport, league = excluded.league, away = excluded.away, home = excluded.home,
-          start_ms = excluded.start_ms, captured_at = excluded.captured_at,
+          start_ms = excluded.start_ms, captured_at = excluded.captured_at, source_quote_at = excluded.source_quote_at,
           over_odds = excluded.over_odds, under_odds = excluded.under_odds`);
-        for (const p of Array.isArray(raw.props) ? raw.props : []) {
-          if (!p || !p.player || !p.market) continue;
+        for (const p of incoming) {
           statements.push(insert.bind(
             provider, eventKey, String(raw.sport || "other"), String(raw.league || ""),
             String(raw.away || ""), String(raw.home || ""), raw.startMs ?? null,
-            Number(p.capturedAt ?? raw.capturedAt) || 0, String(p.player), String(p.market),
-            p.line ?? null, p.overOdds ?? null, p.underOdds ?? null
+            Number(p.capturedAt ?? raw.capturedAt) || 0, p.sourceQuoteAt ?? raw.sourceQuoteAt ?? null,
+            String(p.player), String(p.market), p.line ?? null, p.overOdds ?? null, p.underOdds ?? null
           ));
           count++;
         }
@@ -669,12 +674,13 @@ export function createD1Store(db) {
       const args = [Number(filter.sinceMs) || 0];
       if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
       if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
-      const sql = `SELECT provider, event_key, sport, league, away, home, start_ms, captured_at, player, market, line, over_odds, under_odds
+      const sql = `SELECT provider, event_key, sport, league, away, home, start_ms, captured_at, source_quote_at, player, market, line, over_odds, under_odds
         FROM sharp_props WHERE ${where.join(" AND ")} ORDER BY id ASC LIMIT 10000`;
       const res = await db.prepare(sql).bind(...args).all();
       return (Array.isArray(res?.results) ? res.results : []).map(r => ({
         provider: r.provider, eventKey: r.event_key, sport: r.sport, league: r.league,
         away: r.away, home: r.home, startMs: r.start_ms ?? null, capturedAt: Number(r.captured_at) || 0,
+        sourceQuoteAt: r.source_quote_at ?? null,
         player: r.player, market: r.market, line: r.line ?? null,
         overOdds: r.over_odds ?? null, underOdds: r.under_odds ?? null
       }));
@@ -703,12 +709,12 @@ export function createD1Store(db) {
       if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
       if (filter.openOnly === true) where.push("closed_at IS NULL");
       const res = await db.prepare(`SELECT kind, provider, event_key, market, side, event_start_ms, opened_at, open_prob,
-        taken_at, taken_prob, closed_at, close_prob, clv_pct, source, updated_at FROM clv_signals WHERE ${where.join(" AND ")} ORDER BY id ASC LIMIT 10000`)
+        taken_at, taken_prob, taken_line, closed_at, close_prob, clv_pct, source, updated_at FROM clv_signals WHERE ${where.join(" AND ")} ORDER BY id ASC LIMIT 10000`)
         .bind(...args).all();
       return (Array.isArray(res?.results) ? res.results : []).map(r => ({
         kind: r.kind, provider: r.provider, eventKey: r.event_key, market: r.market, side: r.side,
         eventStartMs: r.event_start_ms ?? null, openedAt: r.opened_at ?? null, openProb: r.open_prob ?? null,
-        takenAt: Number(r.taken_at) || 0, takenProb: r.taken_prob ?? null,
+        takenAt: Number(r.taken_at) || 0, takenProb: r.taken_prob ?? null, takenLine: r.taken_line ?? null,
         closedAt: r.closed_at ?? null, closeProb: r.close_prob ?? null, clvPct: r.clv_pct ?? null,
         source: r.source || "", updatedAt: Number(r.updated_at) || 0
       }));
@@ -730,10 +736,11 @@ export function createD1Store(db) {
         return 0;
       }
       await db.prepare(`INSERT INTO clv_signals
-        (kind, provider, event_key, market, side, event_start_ms, opened_at, open_prob, taken_at, taken_prob, closed_at, close_prob, clv_pct, source, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        (kind, provider, event_key, market, side, event_start_ms, opened_at, open_prob, taken_at, taken_prob, taken_line, closed_at, close_prob, clv_pct, source, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(kind, provider, String(sig.eventKey), market, side, sig.eventStartMs ?? null, sig.openedAt ?? null, sig.openProb ?? null,
-          Number(sig.takenAt) || 0, sig.takenProb ?? null, sig.closedAt ?? null, sig.closeProb ?? null, sig.clvPct ?? null,
+          Number(sig.takenAt) || 0, sig.takenProb ?? null, sig.takenLine ?? null,
+          sig.closedAt ?? null, sig.closeProb ?? null, sig.clvPct ?? null,
           String(sig.source || ""), Number(sig.updatedAt) || Number(sig.takenAt) || Date.now()).run();
       return 1;
     },
@@ -766,6 +773,7 @@ export function createFailoverStore(primary, secondary) {
   if (!secondary) return primary;
   const methods = [
     "saveSharpSnapshots", "saveOddsSnapshots", "getSharpSnapshots", "getOddsSnapshots",
+    "saveSharpProps", "getSharpProps",
     "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune",
     "saveClvSignal", "getClvSignals"
   ];

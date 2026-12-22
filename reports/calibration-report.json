@@ -264,6 +264,177 @@
       "passed": false,
       "label": "UNDERPOWERED",
       "text": "UNDERPOWERED (n=500/7437 for 0.50pp at 80% power)"
+    },
+    "calibration": {
+      "bins": 5,
+      "modelOnly": {
+        "n": 500,
+        "bins": [
+          {
+            "bin": "0-20%",
+            "low": 0,
+            "high": 0.2,
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
+          },
+          {
+            "bin": "20-40%",
+            "low": 0.2,
+            "high": 0.4,
+            "n": 44,
+            "predicted": 0.366,
+            "observed": 0.3636,
+            "ciLow": 0.2378,
+            "ciHigh": 0.5113
+          },
+          {
+            "bin": "40-60%",
+            "low": 0.4,
+            "high": 0.6,
+            "n": 301,
+            "predicted": 0.5132,
+            "observed": 0.5548,
+            "ciLow": 0.4983,
+            "ciHigh": 0.6099
+          },
+          {
+            "bin": "60-80%",
+            "low": 0.6,
+            "high": 0.8,
+            "n": 150,
+            "predicted": 0.6709,
+            "observed": 0.6867,
+            "ciLow": 0.6086,
+            "ciHigh": 0.7555
+          },
+          {
+            "bin": "80-100%",
+            "low": 0.8,
+            "high": 1,
+            "n": 5,
+            "predicted": 0.8088,
+            "observed": 1,
+            "ciLow": 0.5655,
+            "ciHigh": 1
+          }
+        ],
+        "ece": 0.0319
+      },
+      "marketInformed": {
+        "n": 500,
+        "bins": [
+          {
+            "bin": "0-20%",
+            "low": 0,
+            "high": 0.2,
+            "n": 15,
+            "predicted": 0.1223,
+            "observed": 0.0667,
+            "ciLow": 0.0119,
+            "ciHigh": 0.2982
+          },
+          {
+            "bin": "20-40%",
+            "low": 0.2,
+            "high": 0.4,
+            "n": 77,
+            "predicted": 0.3247,
+            "observed": 0.2597,
+            "ciLow": 0.1749,
+            "ciHigh": 0.3674
+          },
+          {
+            "bin": "40-60%",
+            "low": 0.4,
+            "high": 0.6,
+            "n": 191,
+            "predicted": 0.5115,
+            "observed": 0.5079,
+            "ciLow": 0.4375,
+            "ciHigh": 0.5779
+          },
+          {
+            "bin": "60-80%",
+            "low": 0.6,
+            "high": 0.8,
+            "n": 139,
+            "predicted": 0.6877,
+            "observed": 0.705,
+            "ciLow": 0.6245,
+            "ciHigh": 0.7745
+          },
+          {
+            "bin": "80-100%",
+            "low": 0.8,
+            "high": 1,
+            "n": 78,
+            "predicted": 0.9057,
+            "observed": 0.9615,
+            "ciLow": 0.8929,
+            "ciHigh": 0.9868
+          }
+        ],
+        "ece": 0.0266
+      },
+      "marketOnly": {
+        "n": 500,
+        "bins": [
+          {
+            "bin": "0-20%",
+            "low": 0,
+            "high": 0.2,
+            "n": 25,
+            "predicted": 0.1134,
+            "observed": 0.12,
+            "ciLow": 0.0417,
+            "ciHigh": 0.2996
+          },
+          {
+            "bin": "20-40%",
+            "low": 0.2,
+            "high": 0.4,
+            "n": 82,
+            "predicted": 0.3156,
+            "observed": 0.2927,
+            "ciLow": 0.2053,
+            "ciHigh": 0.3987
+          },
+          {
+            "bin": "40-60%",
+            "low": 0.4,
+            "high": 0.6,
+            "n": 163,
+            "predicted": 0.5076,
+            "observed": 0.5215,
+            "ciLow": 0.4452,
+            "ciHigh": 0.5968
+          },
+          {
+            "bin": "60-80%",
+            "low": 0.6,
+            "high": 0.8,
+            "n": 129,
+            "predicted": 0.6855,
+            "observed": 0.6589,
+            "ciLow": 0.5736,
+            "ciHigh": 0.7351
+          },
+          {
+            "bin": "80-100%",
+            "low": 0.8,
+            "high": 1,
+            "n": 101,
+            "predicted": 0.9133,
+            "observed": 0.9307,
+            "ciLow": 0.8638,
+            "ciHigh": 0.966
+          }
+        ],
+        "ece": 0.019
+      }
     }
   },
   "leagueWeightFit": {

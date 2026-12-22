@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { createSqliteD1 } from "./fly_sqlite.mjs";
 import {
-  buildOddsFeedFromSharpRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
+  attachPropsToSharpEvents, buildOddsFeedFromSharpRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
@@ -36,7 +36,9 @@ const MIGRATIONS = [
   "0005_sharp_props.sql",
   "0006_source_quote_at.sql",
   "0007_clv_positions.sql",
-  "0008_away_spread_odds.sql"
+  "0008_away_spread_odds.sql",
+  "0009_sharp_props_source_quote_at.sql",
+  "0010_clv_lines.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -130,17 +132,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     const events = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit });
     if (typeof store.getSharpProps === "function" && events.length) {
       const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
-      const byEvent = new Map();
-      for (const p of propRows) {
-        const key = `${String(p.provider || "Pinnacle").toLowerCase()}|${String(p.eventKey)}`;
-        if (!byEvent.has(key)) byEvent.set(key, []);
-        const list = byEvent.get(key);
-        if (list.length < 400) list.push({ player: p.player, market: p.market, line: p.line, overOdds: p.overOdds, underOdds: p.underOdds, capturedAt: p.capturedAt });
-      }
-      for (const ev of events) {
-        const key = `${String(ev.provider || "Pinnacle").toLowerCase()}|${String(ev.eventKey)}`;
-        ev.props = byEvent.get(key) || [];
-      }
+      attachPropsToSharpEvents(events, propRows);
     }
     const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
     const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);

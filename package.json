@@ -17,7 +17,9 @@
     "bundle:check": "node scripts/build-app-bundle.js --check",
     "seed:espn": "node scripts/fetch-espn-archive-seed.js",
     "report:generate": "node scripts/generate-calibration-report.js",
-    "report:check": "node scripts/check-calibration-report.js"
+    "report:check": "node scripts/check-calibration-report.js",
+    "performance:build": "node scripts/build-performance-page.js",
+    "performance:check": "node scripts/build-performance-page.js --check"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

@@ -461,6 +461,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             <span id="autoRefreshLabel">Auto: Off</span>
           </button>
 
+          <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200" title="Hide Pinnacle Odds cards, table rows, chips and player props from all views">
+            <input id="chkHidePinnacleOdds" type="checkbox" class="h-3.5 w-3.5 accent-amber-400">
+            <span>Hide Pinnacle</span>
+          </label>
+
           <button id="btnToggleTerminal" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#6DD58C]/40 bg-[#6DD58C]/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25">
                           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
               <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
@@ -475,6 +480,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             <span id="mobileViewLabel">Mobile View</span>
           </button>
 
+          <a href="./performance.html" class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3.5 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20">Performance</a>
           <button id="btnOpenHelp" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPanel" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white">Help</button>
 
           <select id="selectLanguage" aria-label="Dashboard language" class="rounded-full border border-[#44474E] bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-200 focus:border-[#A8C7FA] focus:outline-none">
@@ -748,7 +754,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
                 <p class="text-xs text-slate-400">Model win probabilities (Away / Home / Draw where applicable), most probable spread cover, and projected scores.</p>
-                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes plus an optional Cloudflare sharp feed (Pinnacle via sportsdata-worker). Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK.</p>
+                <p class="mt-1 text-[10px] text-amber-300/90">Data limits: public ESPN book quotes plus an optional Cloudflare sharp feed (Pinnacle via sportsdata-worker). Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK. Fallback: if Pinnacle fails, the browser retries the Cloudflare Worker URL when the primary is Fly, then uses browser polling and ESPN quotes. If SBR fails or has no token, SBR is skipped without touching ESPN rows. A failed feed never invents prices or deletes stored props.</p>
                 <div id="portfolioRiskStrip" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 tabular-nums">
                   <span>Open exposure <strong id="portfolioOpenExposure" class="text-amber-300">0.00%</strong></span>
                   <span>Residual cap <strong id="portfolioResidualCap" class="text-sky-300">25.00%</strong></span>
@@ -772,7 +778,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="kelly" class="mkt-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Kelly % <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="marketsTableBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="marketsTableBody" class="divide-y divide-slate-800/70"><tr><td colspan="8" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading matchup models...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -901,7 +907,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="ev" class="prop-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">EV % <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="propsTableBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="propsTableBody" class="divide-y divide-slate-800/70"><tr><td colspan="9" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading player props...</td></tr></tbody>
               </table>
             </div>
             <div id="propsPaginationBar" class="flex flex-wrap items-center justify-between gap-2 border-t border-[#2F3139] bg-slate-950/40 px-4 py-2.5 text-xs text-slate-400">
@@ -946,7 +952,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="source" class="odds-sort-th cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">API Source <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="espnOddsTableBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="espnOddsTableBody" class="divide-y divide-slate-800/70"><tr><td colspan="8" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading odds lines...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -972,7 +978,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="noVigProb" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">No-Vig Fair Prob % <span class="sort-ind">▼</span></th>
                   </tr>
                 </thead>
-                <tbody id="futuresTableBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="futuresTableBody" class="divide-y divide-slate-800/70"><tr><td colspan="6" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading futures markets...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1375,7 +1381,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="edge" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">Edge / SRS Diff <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="betBetterPredBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="betBetterPredBody" class="divide-y divide-slate-800/70"><tr><td colspan="7" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading BetBetter matchups...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1446,7 +1452,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="ev" class="cursor-pointer select-none px-4 py-3 text-right hover:text-white" tabindex="0">EV % / Kelly <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="betBetterPropsBody" class="divide-y divide-slate-800/70"></tbody>
+                <tbody id="betBetterPropsBody" class="divide-y divide-slate-800/70"><tr><td colspan="8" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading BetBetter props...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1471,7 +1477,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="pf" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white" tabindex="0">PF / PA <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="betBetterSrsBody" class="divide-y divide-slate-800/60"></tbody>
+                <tbody id="betBetterSrsBody" class="divide-y divide-slate-800/60"><tr><td colspan="5" class="px-4 py-6 text-center text-slate-400" data-loading-state="true">Loading SRS power rankings...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1580,7 +1586,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" class="px-3 py-2.5 text-right">Fair Odds</th>
                   </tr>
                 </thead>
-                <tbody id="golfLeaderboardBody" class="divide-y divide-slate-800/60"></tbody>
+                <tbody id="golfLeaderboardBody" class="divide-y divide-slate-800/60"><tr><td colspan="15" class="px-4 py-8 text-center text-slate-400" data-loading-state="true">Loading golf leaderboards...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1806,7 +1812,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                     <th scope="col" data-sort-col="status" class="cursor-pointer select-none px-4 py-2.5 text-right hover:text-white" tabindex="0">Status <span class="sort-ind"></span></th>
                   </tr>
                 </thead>
-                <tbody id="dataSourcesEndpointBody" class="divide-y divide-slate-800/60"></tbody>
+                <tbody id="dataSourcesEndpointBody" class="divide-y divide-slate-800/60"><tr><td colspan="4" class="px-4 py-6 text-center text-slate-400" data-loading-state="true">Loading data source status...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -2008,7 +2014,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           <li><strong>Kelly stake:</strong> a suggested paper stake size from edge and risk. The risk gate can reduce or block it.</li>
         </ul></section>
         <section><h4 class="font-bold text-white">Risk gate and overrides</h4><p class="mt-1">The ledger blocks entries with missing model data, invalid odds, stale or unverified provider time, reached gross exposure, or a 20% drawdown halt. Single-bet 3%, same-game 5%, league 10%, and book 15% caps are advisory: tick <strong>Allow risk override</strong> in the Ledger after review to record the reason. Hard blocks cannot be overridden.</p></section>
-        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Cloudflare sharp Worker (<code>sportsdata-sharp-feed</code>) collects Pinnacle sharp benchmarks every minute and can proxy SBR multi-book prices when SBR is enabled with its token. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) and the Fly fallback (<code>sportsdataverse-py-fallback</code>) store compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p></section>
+        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Cloudflare sharp Worker (<code>sportsdata-sharp-feed</code>) collects Pinnacle sharp benchmarks every minute and can proxy SBR multi-book prices when SBR is enabled with its token. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) and the Fly fallback (<code>sportsdataverse-py-fallback</code>) store compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p><p class="mt-1"><strong>Fallback when SBR or Pinnacle fails:</strong> SBR is skipped and existing ESPN rows stay. If the Pinnacle sharp feed fails, the browser retries the Cloudflare Worker fallback when the primary is Fly, then uses browser polling and public ESPN quotes. Stored props stay. Labels remain synthetic consensus or single book, and failed feeds never invent prices or edge.</p></section>
       </div>
     </div>
   </div>
@@ -2029,11 +2035,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=5a32f2a90cce"></script>
+<script defer src="./app.bundle.js?v=98050cbc14e1"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=5a32f2a90cce").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=98050cbc14e1").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

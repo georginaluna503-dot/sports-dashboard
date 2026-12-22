@@ -21,7 +21,7 @@ function cleanRef(raw) {
 function collectRuntimeRefs(root = ROOT) {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  const refs = new Set(["index.html", "manifest.webmanifest", "sw.js", "reports/calibration-report.json"]);
+  const refs = new Set(["index.html", "performance.html", "manifest.webmanifest", "sw.js", "reports/calibration-report.json"]);
   for (const m of html.matchAll(/<(?:script|link|img)\b[^>]*\b(?:src|href)="([^"]+)"/g)) {
     const ref = cleanRef(m[1]);
     if (ref) refs.add(ref);

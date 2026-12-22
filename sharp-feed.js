@@ -203,14 +203,26 @@
     return null;
   }
 
+  function leagueKeysCompatible(event, game) {
+    const evKey = canonicalLeagueKey(event.league, event.sport);
+    const gameKey = canonicalLeagueKey(game.league || game.espnLeague || "", event.sport);
+    if (!evKey || !gameKey) return true;
+    return evKey === gameKey || evKey.includes(gameKey) || gameKey.includes(evKey);
+  }
   function matchSharpEventToGame(event, game) {
     if (!event || !game) return false;
     if (normalizeSport(game.sport || game.sportCat || "") !== event.sport) return false;
     const homeCandidates = [game.homeFull, game.home, game.homeTeam, game.homeName].filter(Boolean);
     const awayCandidates = [game.awayFull, game.away, game.awayTeam, game.awayName].filter(Boolean);
     if (!homeCandidates.length || !awayCandidates.length) return false;
-    if (!homeCandidates.some(n => teamNamesMatch(event.home, n))) return false;
-    if (!awayCandidates.some(n => teamNamesMatch(event.away, n))) return false;
+    const homeHit = homeCandidates.some(n => teamNamesMatch(event.home, n));
+    const awayHit = awayCandidates.some(n => teamNamesMatch(event.away, n));
+    if (!homeHit || !awayHit) return false;
+    const exactHome = homeCandidates.some(n => canonicalTeamKey(event.home) === canonicalTeamKey(n));
+    const exactAway = awayCandidates.some(n => canonicalTeamKey(event.away) === canonicalTeamKey(n));
+    // A loose substring team match must not cross leagues; exact team pairs
+    // stay usable when a league label is missing or has a different alias.
+    if (!(exactHome && exactAway) && !leagueKeysCompatible(event, game)) return false;
     const gs = gameStartMs(game);
     if (event.startMs !== null && gs !== null && Math.abs(event.startMs - gs) > START_TOLERANCE_MS) return false;
     return true;
@@ -408,16 +420,29 @@
     for (const raw of rawEvents) {
       const ev = normalizeSharpEvent(raw);
       if (!ev || !ev.opening || !ev.startMs || ev.startMs <= nowMs) continue;
-      const quoteAt = finiteNum(ev.sourceQuoteAt ?? ev.latest?.sourceQuoteAt);
-      if (quoteAt === null || quoteAt <= 0 || nowMs - quoteAt > DEFAULT_SHARP_QUOTE_MAX_AGE_MS) continue;
+      const requireFresh = options.requireFreshQuote !== false;
+      const quoteAt = finiteNum(ev.latest?.sourceQuoteAt ?? ev.sourceQuoteAt);
+      if (requireFresh && (quoteAt === null || quoteAt <= 0 || nowMs - quoteAt > DEFAULT_SHARP_QUOTE_MAX_AGE_MS)) continue;
       const game = list.find(g => g && matchSharpEventToGame(ev, g));
       if (!game) continue;
       const side = sideById.get(String(game.id)) || chosenSideOfGame(game);
       if (!side) continue;
+      const source = String(options.source || "app-model");
       const key = `${ev.eventKey}|moneyline|${side}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ kind: "sharp", eventKey: ev.eventKey, market: "moneyline", side, source: String(options.source || "app-model"), takenAt: nowMs });
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ kind: "sharp", eventKey: ev.eventKey, market: "moneyline", side, source, takenAt: nowMs });
+      }
+      const op = ev.opening, la = ev.latest;
+      const spreadReady = (side === "home" || side === "away") && op && la
+        && finiteNum(op.spread) !== null && finiteNum(la.spread) !== null
+        && finiteNum(op.spreadOdds) !== null && finiteNum(op.awaySpreadOdds) !== null
+        && finiteNum(la.spreadOdds) !== null && finiteNum(la.awaySpreadOdds) !== null;
+      const spreadKey = `${ev.eventKey}|spread|${side}`;
+      if (spreadReady && !seen.has(spreadKey)) {
+        seen.add(spreadKey);
+        out.push({ kind: "sharp", eventKey: ev.eventKey, market: "spread", side, source, takenAt: nowMs });
+      }
     }
     return out;
   }
@@ -432,7 +457,8 @@
       .then(() => fetchImpl(`${root}/v1/clv/signals`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ signals: payload }) }))
       .then(r => (r && r.ok ? r.json() : null))
       .then(res => {
-        const clv = res && res.clv ? res.clv : null;
+        // A D1 fallback summary must not overwrite the Fly CLV totals in the UI.
+        const clv = res && res.clv && !res.flyUnavailable ? res.clv : null;
         if (clv && typeof options.onClv === "function") { try { options.onClv(clv); } catch (_) {} }
         return clv;
       })
@@ -454,36 +480,47 @@
   async function fetchSharpFeed(options = {}) {
     const url = buildSharpFeedUrl(options.url || options.baseUrl);
     if (!url) throw new Error("Sharp feed URL is empty");
-    if (/^https?:\/\//i.test(url)) {
-      const parsed = new URL(url);
+    const fallbackUrl = options.fallbackUrl ? buildSharpFeedUrl(options.fallbackUrl) : "";
+    for (const candidate of [url, fallbackUrl].filter(Boolean)) {
+      if (!/^https?:\/\//i.test(candidate)) continue;
+      const parsed = new URL(candidate);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("Sharp feed URL must use http or https");
     }
     const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
     if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
-    let requestUrl = url;
     const limitRaw = finiteNum(options.limit);
-    if (limitRaw !== null) {
-      const limit = Math.max(1, Math.min(500, Math.round(limitRaw)));
-      requestUrl += `${requestUrl.includes("?") ? "&" : "?"}limit=${limit}`;
-    }
     const timeoutMs = Math.max(1000, Math.min(15000, finiteNum(options.timeoutMs) ?? 6000));
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const requestOnce = async (baseUrl) => {
+      let requestUrl = baseUrl;
+      if (limitRaw !== null) {
+        const limit = Math.max(1, Math.min(500, Math.round(limitRaw)));
+        requestUrl += `${requestUrl.includes("?") ? "&" : "?"}limit=${limit}`;
+      }
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        const init = { method: "GET", headers: { accept: "application/json" }, cache: "no-store" };
+        if (ctrl) init.signal = ctrl.signal;
+        const res = await fetchImpl(requestUrl, init);
+        if (!res || !res.ok) throw new Error(`Sharp feed HTTP ${res ? res.status : "error"}`);
+        let json;
+        try { json = await res.json(); } catch (_) { throw new Error("Sharp feed returned non-JSON"); }
+        if (Array.isArray(json)) return { events: json, fetchedAt: Date.now() };
+        if (!json || !Array.isArray(json.events)) throw new Error("Sharp feed returned an invalid payload");
+        return { ...json, fetchedAt: Date.now() };
+      } catch (err) {
+        if (err && err.name === "AbortError") throw new Error(`Sharp feed timeout after ${timeoutMs}ms`);
+        throw err;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
     try {
-      const init = { method: "GET", headers: { accept: "application/json" }, cache: "no-store" };
-      if (ctrl) init.signal = ctrl.signal;
-      const res = await fetchImpl(requestUrl, init);
-      if (!res || !res.ok) throw new Error(`Sharp feed HTTP ${res ? res.status : "error"}`);
-      let json;
-      try { json = await res.json(); } catch (_) { throw new Error("Sharp feed returned non-JSON"); }
-      if (Array.isArray(json)) return { events: json, fetchedAt: Date.now() };
-      if (!json || !Array.isArray(json.events)) throw new Error("Sharp feed returned an invalid payload");
-      return { ...json, fetchedAt: Date.now() };
-    } catch (err) {
-      if (err && err.name === "AbortError") throw new Error(`Sharp feed timeout after ${timeoutMs}ms`);
-      throw err;
-    } finally {
-      if (timer) clearTimeout(timer);
+      return await requestOnce(url);
+    } catch (primaryErr) {
+      if (!fallbackUrl || fallbackUrl === url) throw primaryErr;
+      const feed = await requestOnce(fallbackUrl);
+      return { ...feed, viaCloudflareFallback: true, primaryError: String(primaryErr?.message || primaryErr) };
     }
   }
 

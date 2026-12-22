@@ -115,6 +115,8 @@
         onDone: () => { if (typeof setTimeout === "function") setTimeout(() => renderAll(), 0); }
       });
       evaluatedMarkets = progressive && Array.isArray(progressive.rows) ? progressive.rows : [];
+      const prevRows = Array.isArray(state._lastEvaluatedMarkets) ? state._lastEvaluatedMarkets : [];
+      if ((!evaluatedMarkets.length && prevRows.length) && progressive && progressive.pending) evaluatedMarkets = prevRows;
       state.marketsEvaluating = Boolean(progressive && progressive.pending);
     } else {
       evaluatedMarkets = evaluateAllMatchups();
@@ -179,14 +181,12 @@
 
     const bookSelAll = document.getElementById("filterPropBook");
     if (bookSelAll) {
-      const existingOpts = new Set(Array.from(bookSelAll.options).map(o => o.value));
+      const hidePin = Boolean(state.hidePinnacleOdds);
+      if (hidePin && /pinnacle/i.test(String(state.filters.propBook || ""))) { state.filters.propBook = "ALL"; bookSelAll.value = "ALL"; }
+      const existingOpts = new Set(Array.from(bookSelAll.options || []).map(o => o.value));
       for (const p of state.props) {
-        if (p?.sportsbook && !existingOpts.has(p.sportsbook)) {
-          const opt = document.createElement("option");
-          opt.value = p.sportsbook; opt.textContent = p.sportsbook;
-          bookSelAll.appendChild(opt);
-          existingOpts.add(p.sportsbook);
-        }
+        if ((hidePin && /pinnacle/i.test(String(p?.sportsbook || ""))) || !p?.sportsbook || existingOpts.has(p.sportsbook)) continue;
+        const opt = document.createElement("option"); opt.value = p.sportsbook; opt.textContent = p.sportsbook; bookSelAll.appendChild(opt); existingOpts.add(p.sportsbook);
       }
     }
     const activeScoreIdx = buildScoreLookupIndex(state.scores);
@@ -194,6 +194,7 @@
       if (isPropGameConcluded(p, activeScoreIdx)) return false;
       if (state.sportCat !== "all" && p.sport !== state.sportCat) return false;
       if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
+      if (state.hidePinnacleOdds && /pinnacle/i.test(String(p.sportsbook || ""))) return false;
       if (state.filters.propBook !== "ALL" && (p.sportsbook || "ESPN BET") !== state.filters.propBook) return false;
       return true;
     });
