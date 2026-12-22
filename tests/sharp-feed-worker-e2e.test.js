@@ -38,6 +38,7 @@ function validPinnacleFetch({ startTime, homeMl, awayMl }) {
         { key: "s;0;ou;225.5", type: "total", period: 0, prices: [{ designation: "over", price: -108, points: 225.5 }, { designation: "under", price: -112, points: 225.5 }] }
       ]);
     }
+    if (u.includes("/matchups/77/related")) return jsonResponse([]);
     return jsonResponse({ error: "unexpected url" }, 404);
   };
 }
