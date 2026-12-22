@@ -570,8 +570,11 @@
     const pythOrLog5 = sportCat === "baseball" ? log5WinProb(pH, pA) : pythProbHome;
     let sportModelProbHome;
     if (sportCat === "hockey") {
-      // NHL 3-on-3 OT + shootout edge tilted by Elo differential and slight home-ice last-change edge
-      const otWinHome = clampProb(0.515 + 0.32 * (eloProbHome - 0.5));
+      // NHL 3-on-3 OT + shootout edge tilted by Elo differential and slight home-ice last-change edge.
+      // Use the per-sport registry value so the analytic grid and Monte Carlo share one prior.
+      const otEdgeCfg = Number(spModelCfg.otHomeEdge);
+      const otHomeEdge = Number.isFinite(otEdgeCfg) ? clamp(otEdgeCfg, 0.5, 0.6) : 0.515;
+      const otWinHome = clampProb(otHomeEdge + 0.32 * (eloProbHome - 0.5));
       const regOtProb = grid.pWinHome + otWinHome * grid.pDraw;
       sportModelProbHome = clampProb(0.65 * regOtProb + 0.35 * pythOrLog5);
     } else {
@@ -647,7 +650,9 @@
     eloH, eloA, g2H, g2A, hfaElo, baseSigma, pH, pA, totalMarketWeight = 0.76
   }) {
     // Pace-adjusted Net Efficiency + basket-simulation + ZenGM + Pythagorean Log5
-    const b2bPts = (restH <= 30 ? -1.8 : 0) - (restA <= 30 ? -1.8 : 0);
+    const b2bCfg = Number(SPORT_MODELS.basketball?.b2bMarginPts);
+    const b2bMarginPts = Number.isFinite(b2bCfg) ? b2bCfg : -1.8;
+    const b2bPts = (restH <= 30 ? b2bMarginPts : 0) - (restA <= 30 ? b2bMarginPts : 0);
     const netEffMargin = ((featH.atk - featH.def) - (featA.atk - featA.def)) * base.avg * 0.5 + (isNeutral ? 0 : base.homeAdv) + b2bPts;
     const effSimMargin = 0.65 * expectedMargin + 0.35 * netEffMargin;
     const paceFactor = clamp(0.25 * (featH.atk + featH.def + featA.atk + featA.def), 0.90, 1.10);

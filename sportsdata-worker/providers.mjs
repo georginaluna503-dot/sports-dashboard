@@ -290,9 +290,13 @@ const PINNACLE_PROP_UNITS = Object.freeze({
   pointsassists: "Points + Assists", reboundsassists: "Rebounds + Assists",
   threepointersmade: "Total 3-Pointers Made", threes: "Total 3-Pointers Made",
   steals: "Total Steals", blocks: "Total Blocks", turnovers: "Total Turnovers",
-  shotsongoal: "Total Shots on Goal", saves: "Total Saves",
+  shotsongoal: "Total Shots on Goal", shots: "Total Shots", saves: "Total Saves", goals: "Total Goals",
+  hits: "Total Hits", homeruns: "Home Runs", totalbases: "Total Bases", strikeouts: "Strikeouts",
+  stolenbases: "Stolen Bases", rbi: "RBIs",
   passingyards: "Passing Yards", rushingyards: "Rushing Yards", receivingyards: "Receiving Yards",
-  receptions: "Receptions"
+  passingtouchdowns: "Passing Touchdowns", rushingtouchdowns: "Rushing Touchdowns",
+  receivingtouchdowns: "Receiving Touchdowns", receptions: "Receptions", interceptions: "Interceptions",
+  sacks: "Sacks", tackles: "Tackles"
 });
 
 function propUnitsKey(raw) {
@@ -307,11 +311,27 @@ function pinnaclePropMarket(units, description, category = "") {
   if (/points?\s*\+\s*rebounds?\s*\+\s*assists?|pra\b/.test(desc)) return "Points + Rebounds + Assists";
   if (/3[- ]?point|three/.test(desc)) return "Total 3-Pointers Made";
   if (/shots? on goal/.test(desc)) return "Total Shots on Goal";
+  if (/shots? on target/.test(desc)) return "Total Shots";
+  if (/goals?\s*(?:\+|and)\s*assists?/.test(desc)) return "Goals + Assists";
   if (/\bsaves?\b/.test(desc)) return "Total Saves";
+  if (/passing touchdowns?/.test(desc)) return "Passing Touchdowns";
+  if (/rushing touchdowns?/.test(desc)) return "Rushing Touchdowns";
+  if (/receiving touchdowns?/.test(desc)) return "Receiving Touchdowns";
   if (/passing yards/.test(desc)) return "Passing Yards";
   if (/rushing yards/.test(desc)) return "Rushing Yards";
   if (/receiving yards/.test(desc)) return "Receiving Yards";
   if (/\breceptions?\b/.test(desc)) return "Receptions";
+  if (/home runs?/.test(desc)) return "Home Runs";
+  if (/total bases?/.test(desc)) return "Total Bases";
+  if (/strikeouts?/.test(desc)) return "Strikeouts";
+  if (/stolen bases?/.test(desc)) return "Stolen Bases";
+  if (/runs batted in|\brbi\b/.test(desc)) return "RBIs";
+  if (/\binterceptions?\b/.test(desc)) return "Interceptions";
+  if (/\bsacks?\b/.test(desc)) return "Sacks";
+  if (/\btackles?\b/.test(desc)) return "Tackles";
+  if (/\bhits?\b/.test(desc)) return "Total Hits";
+  if (/\bgoals?\b/.test(desc)) return "Total Goals";
+  if (/\bshots?\b/.test(desc)) return "Total Shots";
   for (const key of ["points", "assists", "rebounds", "steals", "blocks", "turnovers"]) {
     if (new RegExp(`\\b${key}\\b`).test(desc)) return PINNACLE_PROP_UNITS[key];
   }
@@ -328,7 +348,7 @@ function pinnaclePropPlayer(entry) {
     const parts = desc.split(/\s+-\s+|\s*:\s*/);
     if (parts.length > 1) desc = parts[parts.length - 1].trim();
   }
-  const suffix = desc.match(/^(.+?)\s+(?:total\s+)?(?:points?\s*\+\s*rebounds?\s*\+\s*assists?|points?|assists?|rebounds?|steals?|blocks?|turnovers?|3[- ]?pointers?(?:\s+made)?|shots? on goal|saves?|passing yards|rushing yards|receiving yards|receptions?)\s*$/i);
+  const suffix = desc.match(/^(.+?)\s+(?:total\s+)?(?:points?\s*\+\s*rebounds?\s*\+\s*assists?|points?|assists?|rebounds?|steals?|blocks?|turnovers?|3[- ]?pointers?(?:\s+made)?|shots? on goal|shots? on target|shots?|saves?|goals?|hits?|home runs?|total bases?|strikeouts?|stolen bases?|rbi|runs batted in|passing touchdowns?|rushing touchdowns?|receiving touchdowns?|passing yards|rushing yards|receiving yards|receptions?|interceptions?|sacks?|tackles?)\s*$/i);
   if (suffix && !/^(total|over|under)$/i.test(suffix[1].trim())) desc = suffix[1].trim();
   return desc;
 }

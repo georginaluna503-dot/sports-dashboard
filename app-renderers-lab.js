@@ -56,8 +56,10 @@
     const fmtN = (n) => Number(n || 0).toLocaleString("en-US");
     const workerUrl = String(state.dataSettings?.sbrProxyUrl || "").trim();
     const sbrEnabled = Boolean(state.dataSettings?.enableSbr);
-    const workerStatus = !sbrEnabled ? "idle" : (!workerUrl ? "warn" : (usage.remaining > 0 ? "ok" : "warn"));
-    const workerDetail = `${fmtN(usage.remaining)} remaining`;
+    const sbrHasToken = Boolean(String(state.dataSettings?.sbrProxyToken || "").trim());
+    const sbrProxyConfigured = state.syncHealth?.worker?.sbrProxy?.configured;
+    const workerStatus = !sbrEnabled ? "idle" : (!workerUrl || !sbrHasToken || sbrProxyConfigured === false ? "warn" : (usage.remaining > 0 ? "ok" : "warn"));
+    const workerDetail = `${fmtN(usage.remaining)} remaining${sbrEnabled && !sbrHasToken ? " · passphrase required" : ""}`;
     const workerSub = liveUsage
       ? `${fmtN(usage.used)} / ${fmtN(usage.limit)} browser-tracked worker calls today${usage.day ? ` (UTC ${usage.day})` : ""}`
       : (ps.sbrWorker?.detail || "Daily worker request budget");
@@ -119,7 +121,7 @@
       ["ESPN Core v2", "sports.core.api.espn.com/v2/.../odds, propBets, providers, futures", "Multi-book moneylines, spreads, totals, prop odds & futures", ps.espnCore?.detail || "Idle"],
       ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", ps.espnStats?.detail || "Idle"],
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
-      ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
+      ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining${sbrEnabled && !sbrHasToken ? " · passphrase required" : ""} (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
       ["Cloudflare Sharp Feed", sharpUrl || "sportsdata-worker (cron + /v1/sharp-feed)", "Pinnacle sharp benchmark for CLV; browser polling remains fallback", ps.sharpFeed?.detail || (sharpUrl ? "Idle" : "Browser fallback")],
       ["Sportsdataverse Python Worker", dvUrl ? `${dvUrl.replace(/\/+$/, "")}/v1/modeling-data` : "sportsdataverse-py (cron + /v1/modeling-data, /v1/edge, /v1/clear)", "ESPN retail open/close D1 snapshots for retail CLV and missing-odds edge fallback", dvDetail],
       ["Cloudflare Props Worker", propsUrl ? `${propsUrl.replace(/\/+$/, "")}/v1/props/evaluate` : "Local browser prop math (fallback)", "Chunked prop evaluation on the shared quant-engine; local math is the fallback", propsDetail],
@@ -135,6 +137,69 @@
         <td class="px-3 py-2.5 text-slate-300">${escapeHtml(r[2])}</td>
         <td class="px-4 py-2.5 text-right text-slate-300 tabular-nums">${escapeHtml(r[3])}</td>
       </tr>`).join("");
+
+    const syncBody = document.getElementById("syncStatusPanelBody");
+    const syncSummary = document.getElementById("syncStatusSummary");
+    if (syncBody || syncSummary) {
+      const sh = state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {};
+      const workerH = sh.worker && typeof sh.worker === "object" ? sh.worker : null;
+      const flyH = sh.fly && typeof sh.fly === "object" ? sh.fly : null;
+      const dvH = sh.dataverse && typeof sh.dataverse === "object" ? sh.dataverse : null;
+      const sharpEvents = Array.isArray(state.sharpFeed?.events) ? state.sharpFeed.events : [];
+      const pinnacleProps = sharpEvents.reduce((n, e) => n + (Array.isArray(e?.props) ? e.props.length : 0), 0);
+      const atText = (ms) => {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return "—";
+        const age = Math.max(0, Math.round((Date.now() - n) / 60000));
+        return `${new Date(n).toLocaleTimeString("en-US", { hour12: false })} (${age < 1 ? "<1m" : `${age}m`} ago)`;
+      };
+      const stateText = (s) => s === "ok" ? "Synced" : s === "warn" ? "Needs attention" : s === "syncing" ? "Syncing" : "Idle";
+      const sbrResult = sh.sbrResult && typeof sh.sbrResult === "object" ? sh.sbrResult : null;
+      let sbrStatus = "idle", sbrDetail = "Disabled · click Sync SBR and enter the passphrase", sbrLast = "—";
+      if (sbrEnabled) {
+        if (workerH?.sbrProxy?.configured === false) { sbrStatus = "warn"; sbrDetail = "Worker SBR proxy is not configured"; }
+        else if (!sbrHasToken) { sbrStatus = "warn"; sbrDetail = "Passphrase required · click Sync SBR"; }
+        else if (sbrResult && sbrResult.ok === false) { sbrStatus = "warn"; sbrDetail = `Last sync failed${sbrResult.error ? `: ${sbrResult.error}` : ""}`; sbrLast = atText(sh.sbrSyncedAt); }
+        else if (sbrResult) { sbrStatus = (sbrResult.matched > 0 || sbrResult.updated > 0) ? "ok" : "warn"; sbrDetail = `${Number(sbrResult.matched) || 0} matched · ${Number(sbrResult.updated) || 0} updated · ${Number(sbrResult.requests) || 0} calls`; sbrLast = atText(sh.sbrSyncedAt); }
+        else { sbrStatus = ps.sbrWorker?.status === "ok" ? "ok" : (ps.sbrWorker?.status || "idle"); sbrDetail = ps.sbrWorker?.detail || "Waiting for first sync"; }
+      }
+      const sharpBase = ps.sharpFeed?.status || (sharpEvents.length ? "ok" : "idle");
+      const sharpPanelStatus = sharpEnabled && sharpBase === "ok" && sharpEvents.length > 0 && pinnacleProps === 0 ? "warn" : sharpBase;
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : (pinnacleProps > 0
+        ? `${sharpEvents.length} events · ${pinnacleProps} Pinnacle player props · ${ps.sharpFeed?.detail || "synced"}`
+        : `${sharpEvents.length} events · 0 Pinnacle player props (missing: Pinnacle related feed exposes Game Props only) · ${ps.sharpFeed?.detail || "synced"}`);
+      const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
+      const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
+      const sourceRows = [
+        { kind: "Source", name: "ESPN Site API v2", status: ps.espnSite?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnSite?.detail || "Idle"} · ${state.scores.length} games` },
+        { kind: "Source", name: "ESPN Core API v2", status: ps.espnCore?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnCore?.detail || "Idle"} · ${state.providers.length} sportsbooks · ${state.futures.length} futures` },
+        { kind: "Source", name: "ESPN Common API v3", status: ps.espnStats?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnStats?.detail || "Idle"} · ${ratingStore.playerStats.size} player profiles` },
+        { kind: "Source", name: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.betbetter?.detail || "Idle"} · ${bbCount} props` },
+        { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: sbrLast, detail: sbrDetail },
+        { kind: "Source", name: "Pinnacle Sharp Feed (Fly mirror)", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail },
+        { kind: "Source", name: "Cloudflare Sharp Worker", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? (Date.parse(workerH.generatedAt || "") || workerH.lastRun?.finishedAt) : 0), detail: workerH ? `${workerH.service || "sportsdata-sharp-feed"} v${workerH.version || "?"} · source ${workerH.sharpFeedSource || "—"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}` : "Health not checked · click Check Sync Health" },
+        { kind: "Source", name: "Sportsdataverse Python Worker", status: !dvEnabled ? "idle" : (ps.sportsdataverse?.status || "idle"), last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · last run ${dvH.lastRun?.ok ? "ok" : "warn"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : `${dvDetail}${dvUrl ? " · health not checked" : ""}` },
+        { kind: "Source", name: "Cloudflare Props Worker", status: propsStatus, last: atText(state.lastUpdated), detail: propsDetail },
+        { kind: "Source", name: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", last: "—", detail: `${ppCount} props imported` }
+      ];
+      const databaseRows = [
+        { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${Number(state.lastIdbBytes) || 0} bytes · ${state.scores.length} games · ${state.props.length} props` },
+        { kind: "Database", name: "Browser localStorage", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${(state.betLedger || []).length} ledger picks · settings and token envelopes` },
+        { kind: "Database", name: "Fly SQLite (sharp mirror)", status: flyH ? (flyH.ok && (!flyH.lastRun || flyH.lastRun.ok) ? "ok" : "warn") : "idle", last: atText(flyH ? (flyH.lastRun?.finishedAt || Date.parse(flyH.generatedAt || "")) : 0), detail: flyH ? `storage ${flyH.storage || "sqlite"} · last run ${flyH.lastRun?.ok ? "ok" : "warn"} · ${Number(flyH.lastRun?.sharpCount) || 0} new quotes${flyH.viaWorker ? " · via Worker" : ""}` : "Health not checked" },
+        { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? Date.parse(workerH.generatedAt || "") : 0), detail: workerH ? `storage ${workerH.storage || "—"} · durable ${workerH.durable ? "yes" : "no"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}` : "Health not checked" },
+        { kind: "Database", name: "Sportsdataverse D1/SQLite", status: dvH ? (dvH.ok && (!dvH.lastRun || dvH.lastRun.ok) ? "ok" : "warn") : "idle", last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : "Health not checked" },
+        { kind: "Database", name: "Local CLV & odds archive", status: snapshotCount + archiveCount > 0 ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${snapshotCount} pregame snapshots · ${archiveCount} archived odds records` }
+      ];
+      const allRows = [...sourceRows, ...databaseRows];
+      const count = (kind, st) => allRows.filter(r => r.kind === kind && r.status === st).length;
+      if (syncSummary) {
+        syncSummary.innerHTML = `<span class="text-emerald-300">Sources: ${count("Source", "ok")} synced${count("Source", "warn") ? `, ${count("Source", "warn")} need attention` : ""}${count("Source", "idle") ? `, ${count("Source", "idle")} idle` : ""}</span> · <span class="text-emerald-300">Databases: ${count("Database", "ok")} synced${count("Database", "warn") ? `, ${count("Database", "warn")} need attention` : ""}${count("Database", "idle") ? `, ${count("Database", "idle")} idle` : ""}</span> · <span class="${pinnacleProps > 0 ? "text-emerald-300" : "text-amber-300"}">Pinnacle player props: ${pinnacleProps}${pinnacleProps === 0 ? " (missing)" : ""}</span> · health checked ${sh.checkedAt ? atText(sh.checkedAt) : "not yet"}`;
+      }
+      if (syncBody) {
+        const renderRows = (title, list) => `<div class="mb-3"><div class="mb-1 text-[10px] font-bold uppercase tracking-wider text-sky-400">${title}</div><table class="w-full text-left text-[11px] tabular-nums"><thead class="border-b border-[#2F3139] text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1.5">Resource</th><th class="px-2 py-1.5">Status</th><th class="px-2 py-1.5">Last sync</th><th class="px-2 py-1.5">Detail</th></tr></thead><tbody>${list.map(r => `<tr class="border-b border-slate-800/50"><td class="px-2 py-2 font-semibold text-white">${escapeHtml(r.name)}</td><td class="px-2 py-2"><span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${r.status === "ok" ? "bg-emerald-500/15 text-emerald-300" : r.status === "warn" ? "bg-amber-500/15 text-amber-300" : "bg-slate-800 text-slate-300"}">${escapeHtml(stateText(r.status))}</span></td><td class="px-2 py-2 text-slate-400">${escapeHtml(r.last)}</td><td class="px-2 py-2 text-slate-300">${escapeHtml(r.detail)}</td></tr>`).join("")}</tbody></table></div>`;
+        syncBody.innerHTML = renderRows("Data sources", sourceRows) + renderRows("Databases & local stores", databaseRows);
+      }
+    }
   }
 
   function getBacktestRecomputeState() {

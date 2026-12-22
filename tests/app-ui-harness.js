@@ -227,7 +227,7 @@ function loadAppUi(options = {}) {
     "app-ui-render.js", "app-ui-actions.js", "app-ui-refresh-store.js", "app-ui-scoreboard-sync.js",
     "app-ui-odds-sync.js", "app-ui-sync-feeds.js", "app-ui-hydrate.js",
     "app-ui-auto-refresh.js", "app-ui-refresh.js",
-    "app-ui-settings.js", "app-ui-modals.js",
+    "app-ui-settings.js", "app-ui-sync-center.js", "app-ui-modals.js",
     "app-ui-events-core.js", "app-ui-events-controls.js", "app-ui-events-io.js",
     "app-ui-events-data.js", "app-ui-intel.js", "app-ui-research.js", "app-ui.js", "app-ui-backup.js", "app-ui-mobile.js"
   ];

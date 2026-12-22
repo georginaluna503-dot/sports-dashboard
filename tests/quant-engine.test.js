@@ -73,6 +73,29 @@ describe("QuantEngine Regression Suite", () => {
     assert.equal(QE.SPORT_MODELS.baseball.family, "negbin_pythagorean_log5");
   });
 
+  it("uses per-sport hockey overtime and baseball dispersion registry values in Monte Carlo", () => {
+    const { sandbox } = loadQuantEngine();
+    const SIM = sandbox.SimModels;
+    assert.ok(SIM && typeof SIM.runGameMonteCarloSimulator === "function");
+    const baseOpts = {
+      awayName: "Away", homeName: "Home", sportCat: "hockey", leagueCode: "NHL",
+      projTotal: 6, expectedMargin: 0, baseSigma: 1.85, lamH: 3, lamA: 3, rho: 0,
+      mktTotal: 6, trials: 2000, seedKey: "hockey-ot-config"
+    };
+    const lowOt = SIM.runGameMonteCarloSimulator(baseOpts, { SPORT_MODELS: { hockey: { otHomeEdge: 0.515, otDecisionProb: 0.6 } } });
+    const highOt = SIM.runGameMonteCarloSimulator(baseOpts, { SPORT_MODELS: { hockey: { otHomeEdge: 0.58, otDecisionProb: 0.6 } } });
+    assert.ok(highOt.mcWinProbHome > lowOt.mcWinProbHome, "hockey OT home edge must raise the home win probability");
+    const bbOpts = {
+      awayName: "Away", homeName: "Home", sportCat: "baseball", leagueCode: "MLB",
+      projTotal: 9, expectedMargin: 0, baseSigma: 2.95, lamH: 4.5, lamA: 4.5, rho: null,
+      mktTotal: 8.5, trials: 2000, seedKey: "baseball-dispersion"
+    };
+    const lowDisp = SIM.runGameMonteCarloSimulator(bbOpts, { SPORT_MODELS: { baseball: { overdispersionAlpha: 0 } } });
+    const highDisp = SIM.runGameMonteCarloSimulator(bbOpts, { SPORT_MODELS: { baseball: { overdispersionAlpha: 0.6 } } });
+    assert.notEqual(highDisp.mcOverProb, lowDisp.mcOverProb, "baseball dispersion registry value must affect the run distribution");
+    assert.ok(Number.isFinite(highDisp.mcHome) && highDisp.mcHome > 0);
+  });
+
   it("de-vigs 2-way and 3-way soccer markets accurately via noVigMultiWay", () => {
     const { QE } = loadQuantEngine();
     const [pA, pH] = QE.noVigMultiWay([-110, -110]);

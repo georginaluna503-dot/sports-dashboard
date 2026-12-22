@@ -70,6 +70,7 @@
   "app-ui-auto-refresh.js",
   "app-ui-refresh.js",
   "app-ui-settings.js",
+  "app-ui-sync-center.js",
   "app-ui-modals.js",
   "app-ui-events-core.js",
   "app-ui-events-controls.js",

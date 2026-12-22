@@ -86,9 +86,7 @@
   const propModal = document.getElementById("propModal");
   const ppModal = document.getElementById("ppModal");
 
-  /* ───────────────────────────────────────────────────────────────
-   * 1. RENDER, ACTION, SETTINGS & MODAL TOOLS
-   * ─────────────────────────────────────────────────────────────── */
+  /* ── 1. RENDER, ACTION, SETTINGS & MODAL TOOLS ── */
   const renderTools = window.AppUiRender.createRenderTools(wire({
     ALL_ESPN_LEAGUES, CAL, SPORT_CONFIG, buildScoreLookupIndex, cmpNullableNum, cmpNullableOdds,
     escapeHtml, evaluateAllMatchups, evaluateAllMatchupsProgressive, getGameTimeMs, isGameLive, isGamePlayingSoon,
@@ -104,6 +102,11 @@
 
   const { findPropByIdAnyStore, syncDataSettingsForm } =
     window.AppUiSettings.createSettingsTools(wire({ state }));
+  const syncCenter = window.AppUiSyncCenter.createSyncCenter(wire({
+    state, sbrOdds: window.SbrOdds, aggregateMultiBookProviders, isGameConcluded,
+    runWithRequestSlot: EHO.runWithRequestSlot, renderAll, renderDataSourcesTab,
+    renderProviderSyncBadge, logTerminal
+  }));
 
   const modalTools = window.AppUiModals.createModalTools(wire({
     applyDashboardLanguage, buildTeamAndPropFeatureStore, cmpNullableNum, cmpNullableOdds,
@@ -179,9 +182,7 @@
     resetLiveCountdown, getLiveRefreshIntervalSec
   } = liveTools;
 
-  /* ───────────────────────────────────────────────────────────────
-   * 2. ENGINE HOSTS
-   * ─────────────────────────────────────────────────────────────── */
+  /* ── 2. ENGINE HOSTS ── */
   QE.configure({
     getState: () => state,
     log: (tag, msg, level) => logTerminal(tag, msg, level),
@@ -247,9 +248,7 @@
     renderAll
   });
 
-  /* ───────────────────────────────────────────────────────────────
-   * 3. EVENT BINDINGS
-   * ─────────────────────────────────────────────────────────────── */
+  /* ── 3. EVENT BINDINGS ── */
   const eventsCore = window.AppUiEventsCore.createCoreBindings(wire({
     applyDashboardLanguage, autoRefreshStore, debounce, getLiveCountdownSec, getLiveRefreshIntervalSec,
     openOddsModalForGameId, openPropModalById, refreshLiveScoresFromEspn, renderAll,
@@ -285,6 +284,7 @@
     setActiveOddsModalGameId, state, syncDataSettingsForm
   }));
   eventsData.bindEvents();
+  syncCenter.bindSyncCenter();
 
   if (typeof window !== "undefined") {
     window.__QUANT_STATE__ = state;

@@ -191,6 +191,30 @@ describe("Calibration module", () => {
     assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10) > 10, true);
     empty.sigmaBySport.basketball = { sigma: 12 };
     assert.equal(C.getCalibratedMarginSigma(empty, "basketball", 10), 10);
+
+    // A valid per-sport record must not be discarded when the pooled global
+    // record is missing or failed its gate.
+    const sportOnly = C.createDefaultCalibration();
+    sportOnly.bySport = {
+      basketball: C.createProbCalRecord({
+        sampleCount: 30, temp: 1.4, bias: 0.2, holdoutCount: 12,
+        evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE,
+        sampleGate: { passed: true }
+      })
+    };
+    const bbOnly = C.getActiveCalibrationParams(sportOnly, "basketball");
+    assert.equal(bbOnly.applied, true);
+    assert.equal(bbOnly.sport, "basketball");
+    assert.equal(bbOnly.temp, 1.2667);
+    assert.equal(bbOnly.bias, 0.1333);
+    assert.equal(bbOnly.count, 30);
+    assert.equal(bbOnly.holdoutCount, 12);
+    const expectedBb = 1 / (1 + Math.exp(-(bbOnly.temp * Math.log(0.6 / 0.4) + bbOnly.bias)));
+    assert.ok(Math.abs(C.calibrateProbability(sportOnly, 0.6, "basketball") - expectedBb) < 1e-12);
+    const hockeyNone = C.getActiveCalibrationParams(sportOnly, "hockey");
+    assert.equal(hockeyNone.applied, false);
+    assert.equal(hockeyNone.temp, 1);
+    assert.equal(hockeyNone.bias, 0);
   });
 
   it("normalizes 3-way probabilities into the bounded simplex", () => {

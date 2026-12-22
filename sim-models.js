@@ -583,11 +583,13 @@
       const dcMaxW = dcActive ? Math.max(1, 1 - lH * lA * rhoNum, 1 - rhoNum, 1 + lA * rhoNum, 1 + lH * rhoNum) : 1;
       const fhFallbackSd = sportCat === "soccer" ? 1.3 : (sportCat === "hockey" ? 2.2 : 3.2);
       const fhSd = Math.max(1.0, (Number.isFinite(Number(baseSigma)) && Number(baseSigma) > 0 ? Number(baseSigma) : fhFallbackSd) * 0.5);
+      const baseballAlphaRaw = Number(deps.SPORT_MODELS?.baseball?.overdispersionAlpha);
+      const baseballAlpha = Number.isFinite(baseballAlphaRaw) && baseballAlphaRaw >= 0 ? baseballAlphaRaw : 0.14;
       const runTrial = (zFh) => {
         let h = 0, a = 0;
         for (let tries = 0; tries < 40; tries++) {
-          h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + 0.14 * lH)) : samplePoisson(rng, lH);
-          a = sportCat === "baseball" ? sampleNegBin(rng, lA, lA * (1 + 0.14 * lA)) : samplePoisson(rng, lA);
+          h = sportCat === "baseball" ? sampleNegBin(rng, lH, lH * (1 + baseballAlpha * lH)) : samplePoisson(rng, lH);
+          a = sportCat === "baseball" ? sampleNegBin(rng, lA, lA * (1 + baseballAlpha * lA)) : samplePoisson(rng, lA);
           if (!dcActive || rng() <= dcLowScoreWeight(h, a, lH, lA, rhoNum) / dcMaxW) break;
         }
         const regH = h, regA = a;

@@ -286,10 +286,13 @@
     const p = clampProb(rawProb);
     const propCal = ratingStore?.calibration?.propCal;
     const activeRec = (rec) => Boolean(rec && rec.sampleGate && rec.sampleGate.passed === true && /out-of-sample/.test(String(rec.evaluationScope || "")));
-    if (!propCal || (propCal.sampleCount || 0) < 30 || !activeRec(propCal)) return p;
     const sk = String(sportCat || "").toLowerCase();
     const spCal = ratingStore?.calibration?.propBySport?.[sk];
-    const active = (spCal && spCal.sampleCount >= 20 && activeRec(spCal)) ? spCal : propCal;
+    // Sport-specific out-of-sample records apply without requiring the pooled
+    // global prop record, matching the matchup calibration fallback rules.
+    let active = (spCal && spCal.sampleCount >= 20 && activeRec(spCal)) ? spCal : null;
+    if (!active && propCal && (propCal.sampleCount || 0) >= 30 && activeRec(propCal)) active = propCal;
+    if (!active) return p;
     return clampProb(1 / (1 + Math.exp(-(active.temp * safeLogit(p) + active.bias))));
   }
 

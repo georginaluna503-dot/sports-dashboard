@@ -1028,6 +1028,7 @@ describe("App UI listeners (DOM stub)", () => {
       createAutoRefreshTools: "app-ui-auto-refresh.js",
       createRefreshTools: "app-ui-refresh.js",
       createSettingsTools: "app-ui-settings.js",
+      createSyncCenter: "app-ui-sync-center.js",
       createModalTools: "app-ui-modals.js",
       createCoreBindings: "app-ui-events-core.js",
       createControlBindings: "app-ui-events-controls.js",

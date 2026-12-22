@@ -1843,6 +1843,25 @@ test("parsePinnacleProps reads player props from related special matchups", asyn
   assert.equal(guard.line, 18.5);
 });
 
+test("parsePinnacleProps recognizes baseball, football and hockey player prop descriptions", async () => {
+  const P = await import("../sportsdata-worker/providers.mjs");
+  const related = [
+    { id: 701, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Home Runs by Batter One" } },
+    { id: 702, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Strikeouts by Pitcher One" } },
+    { id: 703, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Goals by Skater One" } },
+    { id: 704, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Sacks by Defender One" } },
+    { id: 705, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Shots by Player One" } }
+  ];
+  const markets = related.map(r => ({
+    matchupId: r.id, type: "total", period: 0,
+    prices: [{ participantId: 1, points: 1.5, price: -110 }, { participantId: 2, points: 1.5, price: -110 }]
+  }));
+  const props = P.parsePinnacleProps(related, markets, matchupFixture(), NOW);
+  assert.deepEqual(props.map(p => `${p.player}|${p.market}`).sort(), [
+    "Batter One|Home Runs", "Defender One|Sacks", "Pitcher One|Strikeouts", "Player One|Total Shots", "Skater One|Total Goals"
+  ]);
+});
+
 test("Fly sharp feed attaches stored Pinnacle player props to events", async () => {
   const { handleFlyRequest } = await import("../sportsdata-worker/fly_server.mjs");
   const rows = [{

@@ -673,7 +673,12 @@
     const simPosteriorSd = Number.isFinite(Number(sim.posteriorSd)) ? clamp(Number(sim.posteriorSd), 0.02, 0.20) : 0.035;
     const calParams = _CAL && typeof _CAL.getActiveCalibrationParams === "function" ? _CAL.getActiveCalibrationParams(ratingStore?.calibration, g.sport) : null;
     const calSportKey = String(g.sport || "").toLowerCase();
-    const calRec = ratingStore?.calibration?.bySport?.[calSportKey] || ratingStore?.calibration?.probCal || null;
+    const calSportRec = ratingStore?.calibration?.bySport?.[calSportKey] || null;
+    const calGlobalRec = ratingStore?.calibration?.probCal || null;
+    const calIsActive = (rec) => Boolean(rec && (typeof _CAL?.isCalibrationRecordActive === "function" ? _CAL.isCalibrationRecordActive(rec) : true));
+    const calRec = calParams && calParams.applied
+      ? (calParams.sport && calParams.sport !== "global" ? calSportRec : calGlobalRec)
+      : (calIsActive(calSportRec) ? calSportRec : (calIsActive(calGlobalRec) ? calGlobalRec : null));
     const calErrRaw = Number(calRec?.eceCal ?? calRec?.calibrationError);
     const calErr = Number.isFinite(calErrRaw) && calErrRaw >= 0 ? calErrRaw : 0.05;
     const calSampleSize = Number(calParams?.holdoutCount || calParams?.count || 0);

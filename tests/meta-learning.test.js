@@ -221,4 +221,26 @@ describe("Out-of-sample meta-learning", () => {
     assert.equal(unc.sampleSize, 32);
     assert.equal(unc.calibrationError, 0.04);
   });
+
+  it("applies sport-specific prop calibration without an active global prop record", () => {
+    const store = { calibration: {
+      propCal: { sampleCount: 12, temp: 1.0, bias: 0, evaluationScope: "in-sample-not-held-out", sampleGate: { passed: false } },
+      propBySport: {
+        basketball: {
+          sampleCount: 44, holdoutCount: 16, temp: 1.5, bias: 0.2, eceCal: 0.03,
+          evaluationScope: "out-of-sample-per-player-chronological-holdout", sampleGate: { passed: true }
+        }
+      }
+    } };
+    const expected = 1 / (1 + Math.exp(-(1.5 * Math.log(0.6 / 0.4) + 0.2)));
+    assert.ok(Math.abs(PC.calibratePropProbability(0.6, "basketball", store) - expected) < 1e-12);
+    assert.equal(PC.calibratePropProbability(0.6, "hockey", store), 0.6, "other sports must stay neutral when only the global record is inactive");
+    const unc = PC.getPropCalibrationUncertainty(store, "basketball");
+    assert.equal(unc.applied, true);
+    assert.equal(unc.sport, "basketball");
+    assert.equal(unc.sampleSize, 16);
+    // Sport record fails its gate -> inactive global is still not applied.
+    store.calibration.propBySport.basketball.sampleGate.passed = false;
+    assert.equal(PC.calibratePropProbability(0.6, "basketball", store), 0.6);
+  });
 });
