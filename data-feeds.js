@@ -1443,9 +1443,7 @@
         try {
           const parsed = JSON.parse(raw);
           if (!parsed || typeof parsed !== "object" || parsed.format !== SECRET_V2_FORMAT) {
-            const oldErr = new Error("old token format");
-            oldErr.code = "OLD_SECRET_FORMAT";
-            throw oldErr;
+            throw Object.assign(new Error("old token format"), { code: "OLD_SECRET_FORMAT" });
           }
           const plain = String(await decryptStoredSecret(parsed, field) || "").trim();
           state.dataSettings[field] = plain;
