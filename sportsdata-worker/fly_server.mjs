@@ -31,7 +31,8 @@ const MIGRATIONS = [
   "0001_init.sql",
   "0002_collector_run_warnings.sql",
   "0003_cleanup_pre_fix_minor_pinnacle_rows.sql",
-  "0004_quote_state.sql"
+  "0004_quote_state.sql",
+  "0005_sharp_props.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -102,6 +103,20 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     const provider = String(url.searchParams.get("provider") || "").trim();
     const rows = await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs });
     const events = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit });
+    if (typeof store.getSharpProps === "function" && events.length) {
+      const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
+      const byEvent = new Map();
+      for (const p of propRows) {
+        const key = `${String(p.provider || "Pinnacle").toLowerCase()}|${String(p.eventKey)}`;
+        if (!byEvent.has(key)) byEvent.set(key, []);
+        const list = byEvent.get(key);
+        if (list.length < 400) list.push({ player: p.player, market: p.market, line: p.line, overOdds: p.overOdds, underOdds: p.underOdds, capturedAt: p.capturedAt });
+      }
+      for (const ev of events) {
+        const key = `${String(ev.provider || "Pinnacle").toLowerCase()}|${String(ev.eventKey)}`;
+        ev.props = byEvent.get(key) || [];
+      }
+    }
     return {
       status: 200,
       body: {
@@ -170,10 +185,18 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     });
     errors.push(...(result.errors || []));
     warnings.push(...(result.warnings || []));
+    let savedProps = 0;
     try {
       saved = await store.saveSharpSnapshots(result.rows || []);
     } catch (err) {
       errors.push(`store sharp save: ${err?.message || err}`);
+    }
+    if (typeof store.saveSharpProps === "function") {
+      try {
+        savedProps = await store.saveSharpProps(result.rows || []);
+      } catch (err) {
+        errors.push(`store sharp props save: ${err?.message || err}`);
+      }
     }
   } catch (err) {
     errors.push(`collector: ${err?.message || err}`);
@@ -206,6 +229,7 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
   return {
     ok: run.ok,
     sharpCount: saved,
+    sharpPropCount: savedProps,
     errors: errors.slice(0, 12),
     warnings: warnings.slice(0, 12)
   };

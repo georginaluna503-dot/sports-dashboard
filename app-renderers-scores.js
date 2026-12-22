@@ -655,7 +655,7 @@
     } else {
       oddsTbody.innerHTML = filteredOddsRows.map(r => `
         <tr data-game-id="${escapeHtml(r.gameId || "")}" class="odds-row cursor-pointer hover:bg-slate-800/40 transition tabular-nums">
-          <td class="px-4 py-2.5">
+          <td class="px-4 py-2.5" data-label="Matchup">
             <div class="flex items-center gap-1.5">
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(r.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(r.matchup)}</span>
@@ -663,13 +663,13 @@
             </div>
             <div class="mt-0.5 text-[11px] text-slate-400">${escapeHtml(r.gameDateTime)}</div>
           </td>
-          <td class="px-3 py-2.5 font-medium text-slate-200">${escapeHtml(r.bookLabel || r.providerName)}${r.sharpFeed ? ` <span class="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Pinnacle sharp odds from the sportsdata-sharp-feed Worker">SHARP FEED</span>` : ""}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-sky-300">${escapeHtml(r.away)} ${fmtOdds(r.awayMl)}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-sky-300">${escapeHtml(r.home)} ${fmtOdds(r.homeMl)}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-indigo-300">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.home)} ${fmtSpread(r.spread)} (${fmtOdds(r.homeSpreadOdds)})` : "—"}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-indigo-300">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.away)} ${fmtSpread(-r.spread)} (${fmtOdds(r.awaySpreadOdds)})` : "—"}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-emerald-300">${r.overUnder !== null && r.overUnder !== undefined && r.overUnder !== "" ? escapeHtml(String(r.overUnder)) : "—"}</td>
-          <td class="px-4 py-2.5 text-right text-[11px] text-slate-400">${escapeHtml(r.apiSource)}</td>
+          <td class="px-3 py-2.5 font-medium text-slate-200" data-label="Sportsbook">${escapeHtml(r.bookLabel || r.providerName)}${r.sharpFeed ? ` <span class="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Pinnacle sharp odds from the sportsdata-sharp-feed Worker">SHARP FEED</span>` : ""}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-sky-300" data-label="Away ML">${escapeHtml(r.away)} ${fmtOdds(r.awayMl)}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-sky-300" data-label="Home ML">${escapeHtml(r.home)} ${fmtOdds(r.homeMl)}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-indigo-300" data-label="Home Spread">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.home)} ${fmtSpread(r.spread)} (${fmtOdds(r.homeSpreadOdds)})` : "—"}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-indigo-300" data-label="Away Spread">${r.spread !== null && r.spread !== undefined ? `${escapeHtml(r.away)} ${fmtSpread(-r.spread)} (${fmtOdds(r.awaySpreadOdds)})` : "—"}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-emerald-300" data-label="Total O/U">${r.overUnder !== null && r.overUnder !== undefined && r.overUnder !== "" ? escapeHtml(String(r.overUnder)) : "—"}</td>
+          <td class="px-4 py-2.5 text-right text-[11px] text-slate-400" data-label="API Source">${escapeHtml(r.apiSource)}</td>
         </tr>
       `).join("");
     }

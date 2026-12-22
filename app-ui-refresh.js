@@ -16,7 +16,6 @@
   }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
-
   function createRefreshTools(ctx) {
     const {
       autoGradeBetLedger,
@@ -51,8 +50,7 @@
       state
     } = ctx;
     let isRefreshing = false;
-    const getIsRefreshing = () => isRefreshing;
-    const setIsRefreshing = (v) => { isRefreshing = v; };
+    const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
     const persistRefreshCache = () => { if (typeof saveDataCache !== "function") return; try { saveDataCache(); } catch (_) {} };
     const prewarmDixonColesModels = () => {
@@ -61,7 +59,6 @@
       if (hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function") return hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores());
       return null;
     };
-
     const fmtMs = (ms) => `${Math.max(0, Math.round(Number(ms) || 0))} ms`;
     const propsLabel = (source, requests) => (source === "worker" ? `Worker${requests ? `, ${requests} req` : ""}` : "local fallback");
     const publishPropsEval = (result) => {
@@ -73,13 +70,20 @@
       }
       return { source, requests };
     };
-
     async function evaluatePropsForRefresh() {
       if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync();
       evaluateAllProps();
       return null;
     }
-
+    const mergeSharpProps = () => {
+      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed);
+      const feed = state && state.sharpFeed;
+      if (!sf || typeof sf.buildPinnaclePropRows !== "function" || !feed) return;
+      const current = propsStore.getProps();
+      const sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores());
+      const kept = current.filter(p => p && p.sportsbook !== "Pinnacle Odds");
+      if (sharpRows.length || kept.length !== current.length) propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
+    };
     function mergeRefreshedProps(currentProps, freshProps, sportCat) {
       const fresh = Array.isArray(freshProps) ? freshProps : [];
       const freshGameIds = new Set(fresh.map(p => String(p && (p.gameId || p.eventId) || "")).filter(Boolean));
@@ -93,7 +97,6 @@
       });
       return dedupePropsList([...fresh, ...preserved]);
     }
-
     async function refreshFromEspn() {
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
@@ -114,10 +117,8 @@
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
         const tBoards = nowMs();
         setSyncStatus("syncing", "Syncing ESPN: odds & props...", `Stage 2/6 · Scoreboards ${fmtMs(tBoards - tStart)} · ${scoresStore.getScores().length} games · fetching odds & props`);
-
         const gamesToEnrich = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
         if (typeof resetRequestLimiterStats === "function") resetRequestLimiterStats();
-
         setTerminalProgress(45, `Fetching core odds, props & supplemental feeds (${dsConc} parallel requests)...`, true);
         const tStagesStart = nowMs();
         const feedBackgroundGate = new Promise(resolve => { releaseFeedBackground = () => { resolve(); }; });
@@ -161,6 +162,7 @@
         }
         renderProviderSyncBadge();
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
+        mergeSharpProps();
         const tTrackedStart = nowMs();
         setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Updating tracked player stats");
         if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 8, false, { skipPostSync: true });
@@ -201,7 +203,6 @@
         if (typeof logTerminal === "function") {
           logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
         }
-
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
       } catch (err) {
@@ -242,6 +243,7 @@
         setTerminalProgress(55, "Pulling multi-sportsbook lines (Core v2 /odds)...", true);
         const upcoming = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
         const updatedBooks = await oddsSyncTools.enrichGamesOddsOnly(upcoming);
+        mergeSharpProps();
         scoresStore.setLastUpdated(Date.now());
         if (liveHits > 0) {
           scoresStore.setDataSource(`Live ESPN (${liveHits} feeds)`);
@@ -285,7 +287,6 @@
     function initDashboardData(forceRefresh = false) {
       return hydrateTools.initDashboardData(forceRefresh, refreshFromEspn);
     }
-
     return Object.freeze({
       refreshFromEspn,
       refreshOddsOnly,
@@ -294,6 +295,5 @@
       mergeRefreshedProps
     });
   }
-
   return Object.freeze({ createRefreshTools });
 });

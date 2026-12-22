@@ -314,7 +314,8 @@
     const sourceRaw = String(p.sportsbook || p.source || "ESPN BET");
     const dataSourceLabel = sourceRaw === "BetBetter"
       ? (p.importedBb ? "BetBetter (imported JSON)" : "BetBetter (public feed)")
-      : (sourceRaw === "PrizePicks" ? (p.importedPp ? "PrizePicks (imported JSON)" : "PrizePicks (public/import feed)") : `${sourceRaw} (public feed)`);
+      : (sourceRaw === "PrizePicks" ? (p.importedPp ? "PrizePicks (imported JSON)" : "PrizePicks (public/import feed)")
+        : (/^pinnacle/i.test(sourceRaw) ? "Pinnacle sharp feed (Fly mirror)" : `${sourceRaw} (public feed)`));
     const weakSingleBook = propBookCount < 2;
     const weakStaleQuote = quoteAgeExactMin === null || quoteAgeExactMin > 2 || quoteAgeExactMin < 0;
     const evQuality = isOut ? "OUT" : (weakSingleBook ? "WEAK_SINGLE_BOOK" : (weakStaleQuote ? "WEAK_STALE_QUOTE" : "OK"));

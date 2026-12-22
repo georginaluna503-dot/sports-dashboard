@@ -100,6 +100,26 @@
     };
   }
 
+  function normalizeSharpProps(rawProps) {
+    const list = Array.isArray(rawProps) ? rawProps : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
+      const player = String(raw.player || "").trim();
+      const market = String(raw.market || "").trim();
+      const line = finiteNum(raw.line);
+      const overOdds = oddsNum(raw.overOdds);
+      const underOdds = oddsNum(raw.underOdds);
+      if (!player || !market || line === null || overOdds === null || underOdds === null) continue;
+      const key = `${player.toLowerCase()}|${market.toLowerCase()}|${line}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ player, market, line, overOdds, underOdds, capturedAt: finiteNum(raw.capturedAt) });
+    }
+    return out;
+  }
+
   function normalizeSharpEvent(raw) {
     if (!raw || typeof raw !== "object") return null;
     const home = String(raw.home || raw.homeTeam || raw.homeName || "").trim();
@@ -120,6 +140,7 @@
       sport, league: String(raw.league || ""),
       away, home, startMs, capturedAt,
       latest, opening, closing,
+      props: normalizeSharpProps(raw.props),
       homeClvPct: finiteNum(raw.homeClvPct),
       awayClvPct: finiteNum(raw.awayClvPct),
       spreadMove: finiteNum(raw.spreadMove),
@@ -365,9 +386,73 @@
     }
   }
 
+  function sharpLeagueLabel(ev) {
+    const lg = String(ev?.league || "").trim();
+    const sport = normalizeSport(ev?.sport || "");
+    if (/premier league/i.test(lg)) return "EPL";
+    if (/la liga/i.test(lg)) return "LA LIGA";
+    if (/^ncaa$/i.test(lg)) return sport === "football" ? "NCAAF" : (sport === "basketball" ? "NCAAB" : lg.toUpperCase());
+    return lg ? lg.toUpperCase() : (sport ? sport.toUpperCase() : "—");
+  }
+
+  function normalizedEvents(feed) {
+    const rawEvents = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.events) ? feed.events : []);
+    return rawEvents.map(raw => (raw && raw.eventKey && raw.latest ? raw : normalizeSharpEvent(raw))).filter(Boolean);
+  }
+
+  function findSharpEventForGame(feed, game) {
+    if (!game) return null;
+    for (const ev of normalizedEvents(feed)) {
+      if (matchSharpEventToGame(ev, game)) return ev;
+    }
+    return null;
+  }
+
+  // Turn Pinnacle player props returned inside sharp feed events into Player
+  // Props rows. Rows share the matched game id and matchup with ESPN props so
+  // the props engine groups them for line shopping and book counts.
+  function buildPinnaclePropRows(feed, games, options = {}) {
+    const list = Array.isArray(games) ? games : [];
+    const events = normalizedEvents(feed);
+    const feedState = feed && !Array.isArray(feed) && typeof feed === "object" ? feed : null;
+    const sourceLabel = (feedState?.fallback || /fly/i.test(String(feedState?.source || "")))
+      ? "Pinnacle sharp feed (Fly mirror)" : "Pinnacle sharp feed";
+    const maxRows = Math.max(1, Math.min(5000, Number(options.limit) || 2500));
+    const rows = [];
+    const seen = new Set();
+    for (const ev of events) {
+      if (!Array.isArray(ev.props) || !ev.props.length) continue;
+      const game = list.find(g => g && matchSharpEventToGame(ev, g)) || null;
+      const league = game?.league ? String(game.league) : sharpLeagueLabel(ev);
+      const matchup = game ? `${game.away || ev.away} @ ${game.home || ev.home}` : `${ev.away} @ ${ev.home}`;
+      const startMs = ev.startMs ?? (game && gameStartMs(game)) ?? null;
+      for (const prop of ev.props) {
+        const key = `${game?.id || ev.eventKey}|${prop.player.toLowerCase()}|${prop.market.toLowerCase()}|${prop.line}|pinnacle`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const idPart = `${ev.eventKey}:${prop.player}:${prop.market}:${prop.line}`.toLowerCase().replace(/[^a-z0-9:_-]+/g, "_");
+        rows.push({
+          id: `pinnacle:${idPart}`, player: prop.player, team: "", sport: ev.sport, league,
+          market: prop.market, line: prop.line, lineDisplay: String(prop.line),
+          overOdds: prop.overOdds, underOdds: prop.underOdds,
+          sportsbook: "Pinnacle Odds", source: "Pinnacle", book: "Pinnacle Odds",
+          dataSourceLabel: sourceLabel, quoteTs: prop.capturedAt || ev.capturedAt || ev.latest?.capturedAt || null,
+          propBookCount: 1, hasBookOdds: true, sharpFeed: true, importedBb: false, importedPp: false,
+          gameId: game?.id || "", matchup,
+          startTimestamp: startMs || null,
+          dateIso: startMs ? new Date(startMs).toISOString() : "",
+          gameDateTime: game?.date || (startMs ? new Date(startMs).toISOString().slice(0, 16).replace("T", " ") : "")
+        });
+        if (rows.length >= maxRows) return rows;
+      }
+    }
+    return rows;
+  }
+
   return Object.freeze({
     DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, fetchSharpFeed, applySharpBenchmarkToGames,
     buildSharpClvRows, chosenSideOfGame,
-    normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport
+    normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport,
+    findSharpEventForGame, buildPinnaclePropRows, sharpLeagueLabel
   });
 });

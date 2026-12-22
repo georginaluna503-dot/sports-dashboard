@@ -414,3 +414,28 @@ test("applySharpBenchmarkToGames uses feed awaySpreadOdds and keeps drawMl", () 
   assert.equal(g.sharpBenchmark.latest.drawMl, 260);
   assert.equal(g.sharpBenchmark.latest.awaySpreadOdds, -105);
 });
+
+test("buildPinnaclePropRows maps event props to matched games and labels Pinnacle Odds", () => {
+  const S = loadSharpFeed();
+  const g = game();
+  const ev = feedEvent({
+    away: "Los Angeles Lakers", home: "Boston Celtics",
+    props: [
+      { player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt: 123 },
+      { player: "Test Guard", market: "Points + Rebounds + Assists", line: 41.5, overOdds: 110, underOdds: -130, capturedAt: 123 }
+    ]
+  });
+  const feed = { events: [ev], fallback: true, source: "https://sportsdata-sharp-fallback.fly.dev" };
+  const rows = S.buildPinnaclePropRows(feed, [g]);
+  assert.equal(rows.length, 2);
+  const points = rows.find(r => r.player === "Test Player");
+  assert.equal(points.sportsbook, "Pinnacle Odds");
+  assert.equal(points.gameId, "g-1");
+  assert.equal(points.matchup, "LAL @ BOS");
+  assert.equal(points.market, "Total Points");
+  assert.equal(points.overOdds, -115);
+  assert.equal(points.underOdds, -105);
+  assert.equal(points.quoteTs, 123);
+  assert.match(points.dataSourceLabel, /Fly mirror/);
+  assert.ok(S.findSharpEventForGame(feed, g));
+});

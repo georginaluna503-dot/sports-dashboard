@@ -108,7 +108,7 @@
   });
 
   const SHARP_BOOK_RANK = Object.freeze({
-    pinnacle: 1, novig: 2, prophetx: 3, draftkings: 4, fanduel: 5,
+    pinnacle: 1, "pinnacle odds": 1, novig: 2, prophetx: 3, draftkings: 4, fanduel: 5,
     betmgm: 6, caesars: 7, bovada: 8, "espn bet": 9
   });
 

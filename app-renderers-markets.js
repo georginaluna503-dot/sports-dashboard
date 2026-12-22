@@ -14,6 +14,61 @@
   const { getState, getQE, escapeHtml, hasNum, numOrNull, pctText, mlProbView, spreadView, setText, fmtOdds, fmtSpread, getAllEspnLeagues, getSportConfig, infoBtnGame, infoBtnProp, formatPlayRecBadge, getPortfolioRiskSummary, formatPortfolioRiskSummary } = core;
   const getMarketDisplay = () => marketDisplay || (typeof window !== "undefined" && window.MarketDisplay) || (typeof globalThis !== "undefined" && globalThis.MarketDisplay) || null;
   let _marketsRenderToken = 0;
+  const getSharpApi = () => (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed) || null;
+  const sharpLabel = (ev) => {
+    const lg = String(ev?.league || "").trim();
+    const sp = String(ev?.sport || "").toLowerCase();
+    if (/premier league/i.test(lg)) return "EPL";
+    if (/la liga/i.test(lg)) return "LA LIGA";
+    if (/^ncaa$/i.test(lg)) return sp === "football" ? "NCAAF" : (sp === "basketball" ? "NCAAB" : lg.toUpperCase());
+    return lg ? lg.toUpperCase() : "—";
+  };
+  const pinnacleMl = (ev) => {
+    const l = ev && ev.latest && typeof ev.latest === "object" ? ev.latest : ev;
+    if (!l) return null;
+    const awayMl = numOrNull(l.awayMl), homeMl = numOrNull(l.homeMl), drawMl = numOrNull(l.drawMl);
+    if (awayMl === null && homeMl === null && drawMl === null) return null;
+    return { awayMl, homeMl, drawMl, spread: l.spread ?? l.homeSpread ?? null, total: l.total ?? l.overUnder ?? null };
+  };
+  const renderPinnacleMoneylinePanel = (state, events) => {
+    const card = document.getElementById("pinnacleMoneylineCard");
+    const body = document.getElementById("pinnacleMoneylineBody");
+    const count = document.getElementById("pinnacleMoneylineCount");
+    if (!card || !body) return;
+    const filtered = events.filter((ev) => {
+      if (state.sportCat && state.sportCat !== "all" && String(ev.sport || "").toLowerCase() !== String(state.sportCat).toLowerCase()) return false;
+      if (state.leagueFilter && state.leagueFilter !== "ALL" && sharpLabel(ev) !== String(state.leagueFilter).toUpperCase()) return false;
+      return pinnacleMl(ev) !== null;
+    }).sort((a, b) => {
+      const an = Number(a.startMs) || Number.MAX_SAFE_INTEGER, bn = Number(b.startMs) || Number.MAX_SAFE_INTEGER;
+      return an - bn;
+    }).slice(0, 30);
+    card.classList.toggle("hidden", !filtered.length);
+    if (count) count.textContent = `${filtered.length} lines`;
+    if (!filtered.length) { body.innerHTML = ""; return; }
+    const when = (ms) => {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n <= 0) return "Date TBD";
+      try { return new Date(n).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (_) { return ""; }
+    };
+    body.innerHTML = filtered.map((ev) => {
+      const ml = pinnacleMl(ev);
+      const pick = (side) => side !== null && side !== undefined ? `<strong class="text-sky-300">${fmtOdds(side)}</strong>` : "—";
+      return `<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 sm:px-4" data-pinnacle-event="${escapeHtml(ev.eventKey)}">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(sharpLabel(ev))}</span>
+          <span class="truncate font-semibold text-white">${escapeHtml(ev.away || "")} @ ${escapeHtml(ev.home || "")}</span>
+          <span class="text-[10px] text-slate-400 tabular-nums">${escapeHtml(when(ev.startMs))}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums">
+          <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-500/30">Pinnacle Odds</span>
+          <span class="text-slate-300">${escapeHtml(ev.away || "Away")} ML ${pick(ml.awayMl)}</span>
+          <span class="text-slate-300">${escapeHtml(ev.home || "Home")} ML ${pick(ml.homeMl)}</span>
+          ${ml.drawMl !== null ? `<span class="text-slate-300">Draw ${pick(ml.drawMl)}</span>` : ""}
+        </div>
+      </div>`;
+    }).join("");
+  };
 
   function buildBookSummaryHtml(m) {
     const md = getMarketDisplay();
@@ -76,6 +131,13 @@
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     const renderToken = ++_marketsRenderToken;
+    const sharpApi = getSharpApi();
+    const sharpEvents = (state.sharpFeed && Array.isArray(state.sharpFeed.events)) ? state.sharpFeed.events.map((ev) => sharpApi && sharpApi.normalizeSharpEvent ? sharpApi.normalizeSharpEvent(ev) : ev).filter(Boolean) : [];
+    const pinByRowId = new Map(rows.map((m) => {
+      if (!sharpApi || typeof sharpApi.matchSharpEventToGame !== "function") return [m.id, null];
+      return [m.id, sharpEvents.find((ev) => sharpApi.matchSharpEventToGame(ev, m)) || null];
+    }));
+    renderPinnacleMoneylinePanel(state, sharpEvents);
     renderPortfolioRiskStrip();
     document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
     const tbody = document.getElementById("marketsTableBody");
@@ -102,6 +164,7 @@
           prob,
           marketProb: homeFav ? ml.mktHome : ml.mktAway,
           odds: homeFav ? m.effHomeMl : m.effAwayMl,
+          pinOdds: (() => { const ml = pinnacleMl(pinByRowId.get(m.id)); return ml ? (homeFav ? ml.homeMl : ml.awayMl) : null; })(),
           drawProb: (m.sport === "soccer" && Number.isFinite(m.mlDrawProb)) ? m.mlDrawProb : null
         };
       }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
@@ -112,7 +175,7 @@
             <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(x.league)}</span>
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)} ${x.odds ? `<span class="text-sky-300">(${fmtOdds(x.odds)})</span>` : ""}</div>
-              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""} · Model ${pctText(x.prob)} · Mkt ${pctText(x.marketProb)}</div>
+              <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}${Number.isFinite(x.drawProb) ? ` · Draw ${(x.drawProb * 100).toFixed(1)}%` : ""} · Model ${pctText(x.prob)} · Mkt ${pctText(x.marketProb)}${x.pinOdds !== null && x.pinOdds !== undefined ? ` · <span class="font-semibold text-amber-300">Pinnacle Odds ${fmtOdds(x.pinOdds)}</span>` : ""}</div>
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${pctText(x.prob)}</span>${infoBtnGame(x.id)}</div>
@@ -161,18 +224,21 @@
         : Math.round((Number(m.consensusMeta?.marketDispersionSd) || 0) * 10000);
       const consensusDispersionBps = Math.max(0, Math.round(consensusBpsRaw));
       const bookSummaryHtml = buildBookSummaryHtml(m);
+      const pin = pinnacleMl(pinByRowId.get(m.id));
+      const pinHtml = pin ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-pinnacle-ml="1"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300 ring-1 ring-amber-500/30">Pinnacle Odds</span><span class="text-slate-300">${escapeHtml(m.away)} ML <strong class="text-sky-300">${pin.awayMl !== null ? fmtOdds(pin.awayMl) : "—"}</strong></span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} ML <strong class="text-sky-300">${pin.homeMl !== null ? fmtOdds(pin.homeMl) : "—"}</strong></span>${pin.drawMl !== null ? `<span class="text-slate-500">·</span><span class="text-amber-300">Draw <strong>${fmtOdds(pin.drawMl)}</strong></span>` : ""}</div>` : "";
       return `
         <tr data-game-id="${escapeHtml(m.id)}" class="market-row cursor-pointer hover:bg-slate-800/40 transition">
-          <td class="px-4 py-3">
+          <td class="px-4 py-3" data-label="Matchup">
             <div class="flex items-center gap-2">
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
             </div>
             <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(m.bookName || "ESPN BET")}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${(m.allOdds?.length || 1)} Books</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (m.consensusMeta.shortLabel || "Single book")}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
             ${bookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-book-summary="1">${bookSummaryHtml}</div>` : ""}
+            ${pinHtml}
             ${m.weakEv || m.steamDetected ? `<div class="mt-0.5 flex flex-wrap gap-1">${m.weakEv ? `<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(m.evQualityLabel || "WEAK LINE")}</span>` : ""}${m.steamDetected ? `<span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/30" title="Rapid synthetic-consensus move detected in the last 30 minutes">STEAM ${escapeHtml(String(m.steamDirection || "").replace("_STEAM", ""))}</span>` : ""}</div>` : ""}
           </td>
-          <td class="px-3 py-3 tabular-nums">
+          <td class="px-3 py-3 tabular-nums" data-label="Win & Draw">
             ${(() => {
               const ml = mlProbView(m);
               if (ml.home === null && ml.away === null) {
@@ -191,7 +257,7 @@
               `;
             })()}
           </td>
-          <td class="px-3 py-3 text-right tabular-nums text-[11px]">
+          <td class="px-3 py-3 text-right tabular-nums text-[11px]" data-label="ML Model / Mkt">
             ${(() => {
               const ml = mlProbView(m);
               const awayStrong = ml.away !== null && (ml.home === null || ml.away > ml.home);
@@ -203,7 +269,7 @@
               `;
             })()}
           </td>
-          <td class="px-3 py-3 tabular-nums text-[11px]">
+          <td class="px-3 py-3 tabular-nums text-[11px]" data-label="Spread">
             ${(() => {
               const sp = spreadView(m);
               if (sp.line === null) return '<span class="text-slate-500">—</span>';
@@ -216,7 +282,7 @@
                 <div class="${homeStrong ? "font-semibold text-indigo-300" : "text-slate-400"}">${escapeHtml(m.home)} ${fmtSpread(sp.line)} <span class="text-slate-300">Model ${pctText(sp.modelHome)}</span> <span class="text-slate-500">· Mkt ${pctText(sp.marketHome)}</span></div>`;
             })()}
           </td>
-          <td class="px-3 py-3 tabular-nums">
+          <td class="px-3 py-3 tabular-nums" data-label="Most Probable Spread">
             ${(() => {
               const sp = spreadView(m);
               if (sp.line === null) return '<span class="text-xs text-slate-500">No Spread</span>';
@@ -235,7 +301,7 @@
               `;
             })()}
           </td>
-          <td class="px-3 py-3 tabular-nums">
+          <td class="px-3 py-3 tabular-nums" data-label="Totals">
             ${(() => {
               if (!/^(basketball|football|baseball|hockey|soccer)$/.test(m.sport)) return '<span class="text-xs text-slate-500">—</span>';
               const totalVal = m.sim?.mktTotal ?? "—";
@@ -249,8 +315,8 @@
                 <div class="text-[10px] ${awayBadgeCls}">${escapeHtml(m.away)} ${m.awayOuSide ?? "—"} ${m.impliedAwayTot ?? "—"} (${pctText(m.awayOuProb, 0)}) · <span class="${homeBadgeCls}">${escapeHtml(m.home)} ${m.homeOuSide ?? "—"} ${m.impliedHomeTot ?? "—"} (${pctText(m.homeOuProb, 0)})</span></div>`;
             })()}
           </td>
-          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums">${!hasNum(m.bestEdgePct) || m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${Number(m.bestEdgePct).toFixed(1)}% <span class="text-[10px] text-slate-400">(${hasNum(m.bestEv) ? `${m.bestEv >= 0 ? "+" : ""}${Number(m.bestEv).toFixed(1)}% EV` : "—"})</span>${m.weakEv ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(m.evQualityLabel || "")}">WEAK EV</span>` : ""}`}</td>
-          <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-game-id="${escapeHtml(m.id)}" class="btn-explain-market mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this pick? Factor attribution">Why</button></td>
+          <td class="px-3 py-3 text-right font-semibold ${edgeCls} tabular-nums" data-label="Edge / EV">${!hasNum(m.bestEdgePct) || m.bestEdgePct <= -90 ? '<span class="text-slate-500">No Odds</span>' : `${m.bestEdgePct >= 0 ? "+" : ""}${Number(m.bestEdgePct).toFixed(1)}% <span class="text-[10px] text-slate-400">(${hasNum(m.bestEv) ? `${m.bestEv >= 0 ? "+" : ""}${Number(m.bestEv).toFixed(1)}% EV` : "—"})</span>${m.weakEv ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(m.evQualityLabel || "")}">WEAK EV</span>` : ""}`}</td>
+          <td class="px-4 py-3 text-right font-semibold text-amber-400 tabular-nums" data-label="Kelly %"><div>${(Number.isFinite(Number(m.bestKelly)) ? Number(m.bestKelly) : 0).toFixed(2)}%</div><button type="button" data-log-market-id="${escapeHtml(m.id)}" class="btn-log-market mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-game-id="${escapeHtml(m.id)}" class="btn-explain-market mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this pick? Factor attribution">Why</button></td>
         </tr>
       `;
     };
@@ -326,8 +392,9 @@
     const scrollWrap = document.getElementById("propsVirtualScrollWrap");
     const ROW_H = 74;
     const OVERSCAN = 10;
+    const mobileCards = (() => { try { return typeof window !== "undefined" && Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 767; } catch (_) { return false; } })();
     let startIdx = 0, endIdx = Math.min(rows.length, 60), topSpacerH = 0, bottomSpacerH = 0;
-    if (scrollWrap && scrollWrap.clientHeight > 0) {
+    if (scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) {
       const maxScroll = Math.max(0, rows.length * ROW_H - scrollWrap.clientHeight);
       if ((scrollWrap.scrollTop || 0) > maxScroll) scrollWrap.scrollTop = 0;
       const sTop = Math.max(0, scrollWrap.scrollTop || 0);
@@ -349,7 +416,7 @@
     }
     const pageRows = rows.slice(startIdx, endIdx);
     const propLookup = [...(Array.isArray(state.props) ? state.props : []), ...rows];
-    if (pageInfo) pageInfo.textContent = (scrollWrap && scrollWrap.clientHeight > 0) ? `Virtualized (${pageRows.length} DOM rows)` : `Page ${state.propsPage} / ${Math.max(1, Math.ceil(rows.length / state.propsPageSize))}`;
+    if (pageInfo) pageInfo.textContent = (scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) ? `Virtualized (${pageRows.length} DOM rows)` : `Page ${state.propsPage} / ${Math.max(1, Math.ceil(rows.length / state.propsPageSize))}`;
     if (showingText) showingText.textContent = `Showing ${(startIdx + 1).toLocaleString()}–${endIdx.toLocaleString()} of ${rows.length.toLocaleString()}`;
 
     const topSpacer = topSpacerH > 0 ? `<tr aria-hidden="true" style="height:${topSpacerH}px"><td colspan="9"></td></tr>` : "";
@@ -386,32 +453,32 @@
 
       return `
         <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
-          <td class="px-4 py-3">
+          <td class="px-4 py-3" data-label="Player / Game">
             <div class="flex items-center gap-2">
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">${escapeHtml(p.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(p.player)}</span>${infoBtnProp(p.id)}${p.injuryBadge ? ` <span class="ml-1 rounded px-1 py-0.5 text-[9px] font-bold ${p.injuryBadge.cls}" title="${escapeHtml(p.injuryBadge.title)}">${p.injuryBadge.label}</span>` : ""}${p.lineupBadge ? ` <span class="ml-1 rounded px-1 py-0.5 text-[9px] font-semibold ${p.lineupBadge.cls}">${p.lineupBadge.label}</span>` : ""}
             </div>
             <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(p.matchup)} | ${escapeHtml(p.gameDateTime)}</div>
           </td>
-          <td class="px-3 py-3">${statusBtn}</td>
-          <td class="px-3 py-3 tabular-nums">
+          <td class="px-3 py-3" data-label="ESPN Status">${statusBtn}</td>
+          <td class="px-3 py-3 tabular-nums" data-label="Stats">
             ${p.gamesPlayed > 0 || p.recentVals?.length ? `
               <div class="text-[11px] font-semibold text-slate-200">Avg ${hasAvg ? Number(p.seasonAvg).toFixed(1) : "—"} <span class="text-slate-400 font-normal">| sd ${escapeHtml(sdLabel)} | ${p.gamesPlayed ?? 0} GP</span></div>
               <div class="mt-0.5 flex flex-wrap gap-1">${(p.recentVals || []).slice(-5).map(v => { const vn = Number(v); const cls = !hasLineNum || !Number.isFinite(vn) ? "bg-slate-800 text-slate-300" : (vn > lineNum ? "bg-emerald-500/20 text-emerald-300" : (vn < lineNum ? "bg-rose-500/20 text-rose-300" : "bg-slate-800 text-slate-300")); return `<span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(String(v))}</span>`; }).join("")}</div>
             ` : `<span class="text-[11px] text-slate-500">Click Sync ESPN</span>`}
           </td>
-          <td class="px-3 py-3">
+          <td class="px-3 py-3" data-label="Market &amp; Line">
             <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
             <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${escapeHtml(lineLabel)}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
             <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? ` · quote ${p.quoteAgeMin}m old` : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
             ${propBookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-prop-books="1">${propBookSummaryHtml}</div>` : ""}
             ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
           </td>
-          <td class="px-3 py-3 text-right tabular-nums">
+          <td class="px-3 py-3 text-right tabular-nums" data-label="Projection">
             <div class="font-bold text-white">${hasProjNum ? projNum.toFixed(2) : "—"}</div>
             <div class="text-[11px] ${hasLineDiff ? (diff >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-500"}">${hasLineDiff ? `${diffStr} vs line | ` : ""}${escapeHtml(hasModelData ? (p.dist || "—") : "—")}</div>
           </td>
-          <td class="px-3 py-3 tabular-nums">
+          <td class="px-3 py-3 tabular-nums" data-label="Win Probability">
             <div class="flex items-center justify-between gap-2">
               <span class="font-bold text-white">${hasChosenProb ? `${probPct}%` : "—"} ${escapeHtml(p.sideLean || "—")}</span>
               <span class="text-[10px] font-semibold text-sky-300">${escapeHtml(p.confidenceLabel || "—")}</span>
@@ -421,12 +488,12 @@
             </div>
             <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver)} · U ${fmtBlend(p.blendedUnder)}</div>
           </td>
-          <td class="px-3 py-3 text-right tabular-nums">
+          <td class="px-3 py-3 text-right tabular-nums" data-label="Hit Rate">
             <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
-          <td class="px-3 py-3 text-center">${sigBadge}</td>
-          <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
+          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}</td>
+          <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums" data-label="EV %"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
         </tr>
       `;
     }).join("") + bottomSpacer;

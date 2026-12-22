@@ -264,6 +264,7 @@ function compactFeedRows(rows, isMatch, limit, nowMs = Date.now()) {
 export function createMemoryStore(seed = {}) {
   const sharp = Array.isArray(seed.sharp) ? seed.sharp.slice() : [];
   const odds = Array.isArray(seed.odds) ? seed.odds.slice() : [];
+  const sharpProps = Array.isArray(seed.sharpProps) ? seed.sharpProps.map(r => ({ ...r })) : [];
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
   const sharpKeys = new Set(sharp.map(r => `${r.provider}|${r.eventKey}|${r.capturedAt}`));
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
@@ -357,6 +358,38 @@ export function createMemoryStore(seed = {}) {
       }
       return added;
     },
+    async saveSharpProps(eventRows) {
+      let count = 0;
+      for (const raw of Array.isArray(eventRows) ? eventRows : []) {
+        if (!raw || !raw.eventKey) continue;
+        const provider = String(raw.provider || "Pinnacle");
+        const eventKey = String(raw.eventKey);
+        for (let i = sharpProps.length - 1; i >= 0; i--) {
+          if (String(sharpProps[i].provider) === provider && String(sharpProps[i].eventKey) === eventKey) sharpProps.splice(i, 1);
+        }
+        for (const p of Array.isArray(raw.props) ? raw.props : []) {
+          if (!p || !p.player || !p.market) continue;
+          sharpProps.push({
+            provider, eventKey, sport: String(raw.sport || "other"), league: String(raw.league || ""),
+            away: String(raw.away || ""), home: String(raw.home || ""), startMs: raw.startMs ?? null,
+            capturedAt: Number(p.capturedAt ?? raw.capturedAt) || 0,
+            player: String(p.player), market: String(p.market), line: p.line ?? null,
+            overOdds: p.overOdds ?? null, underOdds: p.underOdds ?? null
+          });
+          count++;
+        }
+      }
+      return count;
+    },
+    async getSharpProps(filter = {}) {
+      const sinceMs = Number(filter.sinceMs) || 0;
+      const eventKey = filter.eventKey ? String(filter.eventKey) : "";
+      const provider = filter.provider ? String(filter.provider).toLowerCase() : "";
+      return sharpProps.filter(r => Number(r.capturedAt) >= sinceMs &&
+        (!eventKey || String(r.eventKey) === eventKey) &&
+        (!provider || String(r.provider).toLowerCase() === provider))
+        .map(r => ({ ...r }));
+    },
     async getSharpSnapshots(filter = {}) {
       const limit = Math.max(1, Math.min(10000, Number(filter.limit) || 5000));
       return matchingSharp(filter).slice(-limit).map(r => ({ ...r }));
@@ -408,6 +441,9 @@ export function createMemoryStore(seed = {}) {
           odds.splice(i, 1);
           removed++;
         }
+      }
+      for (let i = sharpProps.length - 1; i >= 0; i--) {
+        if (Number(sharpProps[i].capturedAt) < cutoff) { sharpProps.splice(i, 1); removed++; }
       }
       sharpState.clear();
       for (const row of sharp) sharpState.set(quoteStateKey("sharp", row), quoteSignature("sharp", row));
@@ -565,6 +601,52 @@ export function createD1Store(db) {
       const res = await db.prepare(sql).bind(...args).all();
       return Array.isArray(res?.results) ? res.results.map(mapCompactOdds).filter(Boolean) : [];
     },
+    async saveSharpProps(eventRows) {
+      let count = 0;
+      for (const raw of Array.isArray(eventRows) ? eventRows : []) {
+        if (!raw || !raw.eventKey) continue;
+        const provider = String(raw.provider || "Pinnacle");
+        const eventKey = String(raw.eventKey);
+        const statements = [
+          db.prepare("DELETE FROM sharp_props WHERE provider = ? AND event_key = ?").bind(provider, eventKey)
+        ];
+        const insert = db.prepare(`INSERT INTO sharp_props
+          (provider, event_key, sport, league, away, home, start_ms, captured_at, player, market, line, over_odds, under_odds)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(provider, event_key, player, market, line) DO UPDATE SET
+          sport = excluded.sport, league = excluded.league, away = excluded.away, home = excluded.home,
+          start_ms = excluded.start_ms, captured_at = excluded.captured_at,
+          over_odds = excluded.over_odds, under_odds = excluded.under_odds`);
+        for (const p of Array.isArray(raw.props) ? raw.props : []) {
+          if (!p || !p.player || !p.market) continue;
+          statements.push(insert.bind(
+            provider, eventKey, String(raw.sport || "other"), String(raw.league || ""),
+            String(raw.away || ""), String(raw.home || ""), raw.startMs ?? null,
+            Number(p.capturedAt ?? raw.capturedAt) || 0, String(p.player), String(p.market),
+            p.line ?? null, p.overOdds ?? null, p.underOdds ?? null
+          ));
+          count++;
+        }
+        if (typeof db.batch === "function") await db.batch(statements);
+        else for (const stmt of statements) await stmt.run();
+      }
+      return count;
+    },
+    async getSharpProps(filter = {}) {
+      const where = ["captured_at >= ?"];
+      const args = [Number(filter.sinceMs) || 0];
+      if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
+      if (filter.provider) { where.push("lower(provider) = ?"); args.push(String(filter.provider).toLowerCase()); }
+      const sql = `SELECT provider, event_key, sport, league, away, home, start_ms, captured_at, player, market, line, over_odds, under_odds
+        FROM sharp_props WHERE ${where.join(" AND ")} ORDER BY id ASC LIMIT 10000`;
+      const res = await db.prepare(sql).bind(...args).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({
+        provider: r.provider, eventKey: r.event_key, sport: r.sport, league: r.league,
+        away: r.away, home: r.home, startMs: r.start_ms ?? null, capturedAt: Number(r.captured_at) || 0,
+        player: r.player, market: r.market, line: r.line ?? null,
+        overOdds: r.over_odds ?? null, underOdds: r.under_odds ?? null
+      }));
+    },
     async recordRun(run) {
       const res = await db.prepare(
         "INSERT INTO collector_runs (started_at, finished_at, odds_count, sharp_count, errors, warnings, ok) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -588,13 +670,14 @@ export function createD1Store(db) {
         "DELETE FROM sharp_snapshots WHERE captured_at < ?",
         "DELETE FROM odds_snapshots WHERE captured_at < ?",
         "DELETE FROM quote_state WHERE updated_at < ?",
-        "DELETE FROM collector_runs WHERE started_at < ?"
+        "DELETE FROM collector_runs WHERE started_at < ?",
+        "DELETE FROM sharp_props WHERE captured_at < ?"
       ]) {
         try {
           const res = await db.prepare(sql).bind(cutoff).run();
           removed += Number(res?.meta?.changes ?? 0);
         } catch (err) {
-          if (/quote_state/.test(sql)) continue;
+          if (/quote_state|sharp_props/.test(sql)) continue;
           throw err;
         }
       }

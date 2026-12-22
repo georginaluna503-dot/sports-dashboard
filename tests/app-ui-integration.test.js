@@ -250,6 +250,43 @@ describe("App UI integration (DOM stub)", () => {
     assert.match(getEl("espnOddsCountBadge").textContent, /^1 lines$/);
   });
 
+  it("adds Pinnacle Odds prices to the Moneylines and Player Props tabs", async () => {
+    const { sandbox, getEl } = loadAppUi();
+    await settle(30);
+    const state = sandbox.window.__QUANT_STATE__;
+    const startMs = Date.now() + 3600000;
+    const capturedAt = Date.now() - 15000;
+    const game = gameFixture({ id: "g-pin-1", startTimestamp: startMs });
+    const event = {
+      eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+      away: "Los Angeles Lakers", home: "Boston Celtics", startMs, capturedAt, homeMl: -170, awayMl: 150,
+      spread: -3.5, spreadOdds: -110, total: 221.5, started: false,
+      latest: { capturedAt, homeMl: -170, awayMl: 150, spread: -3.5, spreadOdds: -110, total: 221.5 },
+      props: [{ player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt }]
+    };
+    state.scores = [game];
+    state.sharpFeed = { source: "https://sportsdata-sharp-fallback.fly.dev", fallback: true, provider: "Pinnacle", events: [event] };
+    state.sportCat = "all";
+    state.leagueFilter = "ALL";
+    state.settings.minEdge = -100;
+    state.activeTab = "markets";
+    sandbox.window.renderAll();
+    const marketsHtml = getEl("marketsTableBody").innerHTML;
+    assert.ok(marketsHtml.includes("Pinnacle Odds"), "market rows must show the Pinnacle Odds chip");
+    assert.ok(marketsHtml.includes("LAL ML") && marketsHtml.includes("BOS ML"), "moneyline rows must show Pinnacle away and home prices");
+    assert.ok(getEl("pinnacleMoneylineBody").innerHTML.includes("Pinnacle Odds"), "Pinnacle moneylines panel must render");
+    assert.ok(getEl("pinnacleMoneylineBody").innerHTML.includes("Los Angeles Lakers @ Boston Celtics"));
+
+    state.props = sandbox.window.SharpFeed.buildPinnaclePropRows(state.sharpFeed, state.scores);
+    state.activeTab = "props";
+    sandbox.window.renderAll();
+    assert.ok(state.props.some(p => p.sportsbook === "Pinnacle Odds"), "Pinnacle prop rows must carry the Pinnacle Odds book label");
+    const propsHtml = getEl("propsTableBody").innerHTML;
+    assert.ok(propsHtml.includes("Test Player"), "Pinnacle prop row must render");
+    assert.ok(propsHtml.includes("Pinnacle Odds"), "Pinnacle prop row must show the Pinnacle Odds book label");
+    assert.ok(propsHtml.includes("Pinnacle sharp feed (Fly mirror)"), "Pinnacle prop row must show its source");
+  });
+
   it("renders every dashboard tab without throwing", async () => {
     const { sandbox } = loadAppUi();
     await settle(30);

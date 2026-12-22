@@ -35,7 +35,16 @@ function marketsFixture() {
     { key: "s;0;ou;225.5", type: "total", period: 0, prices: [{ designation: "over", price: -108, points: 225.5 }, { designation: "under", price: -112, points: 225.5 }] },
     { key: "s;0;alt;s;-2.5", type: "spread", isAlternate: true, prices: [{ designation: "home", price: -150, points: -2.5 }, { designation: "away", price: 130, points: 2.5 }] },
     { key: "s;1;m", type: "moneyline", period: 1, prices: [{ designation: "home", price: -105 }, { designation: "away", price: -105 }] },
-    { key: "s;0;tt;110.5", type: "team-total", period: 0, prices: [{ designation: "over", price: -110, points: 110.5 }] }
+    { key: "s;0;tt;110.5", type: "team-total", period: 0, prices: [{ designation: "over", price: -110, points: 110.5 }] },
+    { key: "s;0;ou;24.5", type: "total", period: 0, matchupId: 501, prices: [{ participantId: 1, price: -115, points: 24.5 }, { participantId: 2, price: -105, points: 24.5 }] },
+    { key: "s;0;ou;41.5", type: "total", period: 0, matchupId: 502, prices: [{ participantId: 1, price: 110, points: 41.5 }, { participantId: 2, price: -130, points: 41.5 }] }
+  ];
+}
+
+function relatedPropsFixture() {
+  return [
+    { id: 501, type: "special", units: "Points", special: { description: "Total Points by Test Player" } },
+    { id: 502, type: "special", units: "PointsReboundsAssist", special: { description: "Test Guard (PRA)" } }
   ];
 }
 
@@ -79,6 +88,7 @@ function makeCollectFetch(calls) {
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
     if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture()]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
+    if (u.includes("/matchups/77/related")) return jsonResponse(relatedPropsFixture());
     return jsonResponse({ error: "unexpected url" }, 404);
   };
 }
@@ -154,6 +164,9 @@ test("collectPinnacleSharp skips derivative leagues and puts major leagues first
     }
     if (u.includes("/matchups/101/markets/related/straight") || u.includes("/matchups/103/markets/related/straight")) {
       return jsonResponse(marketsFixture());
+    }
+    if (u.includes("/matchups/101/related") || u.includes("/matchups/103/related")) {
+      return jsonResponse([]);
     }
     return jsonResponse({ error: "unexpected" }, 404);
   };
@@ -514,11 +527,11 @@ test("collectOnce runs ESPN and Pinnacle collectors with provider headers", asyn
   assert.equal(res.ok, true);
   assert.equal(res.oddsCount, 1);
   assert.equal(res.sharpCount, 1);
-  assert.equal(res.requests, 4);
+  assert.equal(res.requests, 5);
   assert.deepEqual(res.errors, []);
   assert.deepEqual(res.warnings, []);
   const pinCalls = calls.filter(c => c.url.includes("pinnacle.test"));
-  assert.equal(pinCalls.length, 3);
+  assert.equal(pinCalls.length, 4);
   for (const c of pinCalls) {
     assert.equal(c.headers["x-api-key"], "CmX2KcMrXuFmNg6YFbmTxE0y9CIrOi0R");
     assert.equal(c.headers.origin, "https://www.pinnacle.com");
@@ -598,6 +611,7 @@ test("ESPN 403 blocks are non-fatal and keep Pinnacle rows", async () => {
     if (u.includes("/sports") && !u.includes("/matchups")) return jsonResponse([{ id: 4, name: "Basketball" }]);
     if (u.endsWith("/sports/4/matchups/highlighted")) return jsonResponse([matchupFixture()]);
     if (u.includes("/matchups/77/markets/related/straight")) return jsonResponse(marketsFixture());
+    if (u.includes("/matchups/77/related")) return jsonResponse(relatedPropsFixture());
     return jsonResponse({ error: "unexpected url" }, 404);
   };
   const env = {
@@ -683,6 +697,7 @@ function richCollectFetch(calls) {
       return jsonResponse([1, 2, 3, 4].map(i => matchupFixture({ id: sid * 100 + i })));
     }
     if (/\/matchups\/\d+\/markets\/related\/straight$/.test(u)) return jsonResponse(marketsFixture());
+    if (/\/matchups\/\d+\/related$/.test(u)) return jsonResponse(relatedPropsFixture());
     return jsonResponse({ error: "unexpected url" }, 404);
   };
 }
@@ -700,9 +715,9 @@ test("one collectOnce run stays within MAX_FETCH_REQUESTS", async () => {
   assert.ok(calls.length <= 9, `expected <= 9 fetches, got ${calls.length}`);
   assert.equal(res.requests, calls.length);
   assert.equal(calls.filter(u => u.includes("espn.test")).length, 3);
-  assert.equal(calls.filter(u => u.includes("pinnacle.test")).length, 6);
+  assert.equal(calls.filter(u => u.includes("pinnacle.test")).length, 5);
   assert.equal(res.oddsCount, 3);
-  assert.equal(res.sharpCount, 1);
+  assert.equal(res.sharpCount, 0);
   assert.equal(res.ok, true);
   assert.equal(res.warnings.length, 0);
 
@@ -713,7 +728,7 @@ test("one collectOnce run stays within MAX_FETCH_REQUESTS", async () => {
   );
   assert.equal(pinCalls.length, 20);
   assert.equal(pinRes.requests, 20);
-  assert.equal(pinRes.sharpCount, 14);
+  assert.equal(pinRes.sharpCount, 7);
   assert.equal(pinRes.ok, true);
 
   const c4 = [];
@@ -724,9 +739,9 @@ test("one collectOnce run stays within MAX_FETCH_REQUESTS", async () => {
   assert.ok(c4.length <= 4);
   assert.equal(res4.requests, c4.length);
   assert.equal(c4.filter(u => u.includes("espn.test")).length, 1);
-  assert.equal(c4.filter(u => u.includes("pinnacle.test")).length, 3);
+  assert.equal(c4.filter(u => u.includes("pinnacle.test")).length, 2);
   assert.equal(res4.oddsCount, 1);
-  assert.equal(res4.sharpCount, 1);
+  assert.equal(res4.sharpCount, 0);
 });
 
 test("ESPN league rotation covers all configured leagues across runs", async () => {
@@ -1789,4 +1804,84 @@ test("Fly mirror odds feed serves Pinnacle sharp snapshots", async () => {
   assert.equal(ev.total, 6);
   assert.equal(ev.latest.spreadOdds, -267);
   assert.equal(ev.latest.underOdds, -110);
+});
+
+test("parsePinnacleProps reads player props from related special matchups", async () => {
+  const P = await importWorker("providers.mjs");
+  const props = P.parsePinnacleProps(relatedPropsFixture(), marketsFixture(), matchupFixture(), NOW);
+  assert.equal(props.length, 2);
+  const points = props.find(p => p.player === "Test Player");
+  assert.equal(points.market, "Total Points");
+  assert.equal(points.line, 24.5);
+  assert.equal(points.overOdds, -115);
+  assert.equal(points.underOdds, -105);
+  const pra = props.find(p => p.player === "Test Guard");
+  assert.equal(pra.market, "Points + Rebounds + Assists");
+  assert.equal(pra.line, 41.5);
+  assert.equal(pra.overOdds, 110);
+  assert.equal(pra.underOdds, -130);
+
+  // Live Pinnacle related entries use category "Game Props" for team markets
+  // and may use units "Regular" for player markets described in words.
+  const related = [
+    { id: 601, type: "special", units: "Points", special: { category: "Game Props", description: "Total Points by Home Team" } },
+    { id: 602, type: "special", units: "Regular", special: { category: "Player Props", description: "Total Shots on Goal by Test Skater" } },
+    { id: 603, type: "special", units: "Regular", special: { category: "Player Props", description: "Test Guard Total Points" } }
+  ];
+  const markets = [
+    { matchupId: 601, type: "total", period: 0, prices: [{ participantId: 1, points: 2.5, price: -110 }, { participantId: 2, points: 2.5, price: -110 }] },
+    { matchupId: 602, type: "total", period: 0, prices: [{ participantId: 1, points: 2.5, price: 120 }, { participantId: 2, points: 2.5, price: -145 }] },
+    { matchupId: 603, type: "total", period: 0, prices: [{ participantId: 1, points: 18.5, price: -115 }, { participantId: 2, points: 18.5, price: -105 }] }
+  ];
+  const live = P.parsePinnacleProps(related, markets, matchupFixture(), NOW);
+  assert.equal(live.length, 2, "Game Props team markets must be skipped");
+  const skater = live.find(p => p.player === "Test Skater");
+  assert.equal(skater.market, "Total Shots on Goal");
+  assert.equal(skater.overOdds, 120);
+  const guard = live.find(p => p.player === "Test Guard");
+  assert.equal(guard.market, "Total Points");
+  assert.equal(guard.line, 18.5);
+});
+
+test("Fly sharp feed attaches stored Pinnacle player props to events", async () => {
+  const { handleFlyRequest } = await import("../sportsdata-worker/fly_server.mjs");
+  const rows = [{
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Los Angeles Lakers", home: "Boston Celtics", startMs: NOW + 3600000, capturedAt: NOW - 5000,
+    source: "sportsdata-mcp Pinnacle Arcadia", homeMl: -195, awayMl: 165,
+    isFirst: 1, isLast: 1, isClose: 0, totalCount: 1
+  }];
+  const store = {
+    async getSharpFeedRows() { return rows; },
+    async getSharpProps() { return [{ provider: "Pinnacle", eventKey: "pinnacle:77", player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt: NOW - 5000 }]; }
+  };
+  const out = await handleFlyRequest("GET", new URL("https://fly.test/v1/sharp-feed?limit=5"), {}, store, NOW);
+  assert.equal(out.status, 200);
+  assert.equal(out.body.events.length, 1);
+  assert.equal(out.body.events[0].props.length, 1);
+  assert.equal(out.body.events[0].props[0].player, "Test Player");
+  assert.equal(out.body.events[0].props[0].market, "Total Points");
+  assert.equal(out.body.events[0].props[0].overOdds, -115);
+});
+
+test("memory store replaces sharp props per event and serves them by window", async () => {
+  const S = await importWorker("store.mjs");
+  const store = S.createMemoryStore();
+  const saved = await store.saveSharpProps([{
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Lakers", home: "Celtics", startMs: NOW + 3600000, capturedAt: NOW,
+    props: [{ player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt: NOW }]
+  }]);
+  assert.equal(saved, 1);
+  const got = await store.getSharpProps({ sinceMs: NOW - 1000, eventKey: "pinnacle:77", provider: "Pinnacle" });
+  assert.equal(got.length, 1);
+  assert.equal(got[0].player, "Test Player");
+  await store.saveSharpProps([{
+    eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Lakers", home: "Celtics", startMs: NOW + 3600000, capturedAt: NOW + 1000,
+    props: [{ player: "New Player", market: "Total Assists", line: 6.5, overOdds: -110, underOdds: -110, capturedAt: NOW + 1000 }]
+  }]);
+  const replaced = await store.getSharpProps({ sinceMs: 0, eventKey: "pinnacle:77" });
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0].player, "New Player");
 });

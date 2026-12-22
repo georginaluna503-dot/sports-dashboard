@@ -284,6 +284,117 @@ function marketKind(market) {
  * @param {number} capturedAt
  * @param {{ sport?: string }} [options]
  */
+const PINNACLE_PROP_UNITS = Object.freeze({
+  points: "Total Points", assists: "Total Assists", rebounds: "Total Rebounds",
+  pointsreboundsassist: "Points + Rebounds + Assists", pointsrebounds: "Points + Rebounds",
+  pointsassists: "Points + Assists", reboundsassists: "Rebounds + Assists",
+  threepointersmade: "Total 3-Pointers Made", threes: "Total 3-Pointers Made",
+  steals: "Total Steals", blocks: "Total Blocks", turnovers: "Total Turnovers",
+  shotsongoal: "Total Shots on Goal", saves: "Total Saves",
+  passingyards: "Passing Yards", rushingyards: "Rushing Yards", receivingyards: "Receiving Yards",
+  receptions: "Receptions"
+});
+
+function propUnitsKey(raw) {
+  return String(raw || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function pinnaclePropMarket(units, description, category = "") {
+  if (/game props?|team props?|exact score|futures?|correct score/i.test(String(category || ""))) return null;
+  const direct = PINNACLE_PROP_UNITS[propUnitsKey(units)];
+  if (direct) return direct;
+  const desc = String(description || "").toLowerCase();
+  if (/points?\s*\+\s*rebounds?\s*\+\s*assists?|pra\b/.test(desc)) return "Points + Rebounds + Assists";
+  if (/3[- ]?point|three/.test(desc)) return "Total 3-Pointers Made";
+  if (/shots? on goal/.test(desc)) return "Total Shots on Goal";
+  if (/\bsaves?\b/.test(desc)) return "Total Saves";
+  if (/passing yards/.test(desc)) return "Passing Yards";
+  if (/rushing yards/.test(desc)) return "Rushing Yards";
+  if (/receiving yards/.test(desc)) return "Receiving Yards";
+  if (/\breceptions?\b/.test(desc)) return "Receptions";
+  for (const key of ["points", "assists", "rebounds", "steals", "blocks", "turnovers"]) {
+    if (new RegExp(`\\b${key}\\b`).test(desc)) return PINNACLE_PROP_UNITS[key];
+  }
+  return null;
+}
+
+function pinnaclePropPlayer(entry) {
+  let desc = String(entry?.special?.description || entry?.special?.name || entry?.description || entry?.name || "").trim();
+  if (!desc) return "";
+  const by = desc.match(/\bby\s+(.+)$/i);
+  if (by) desc = by[1];
+  desc = desc.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(total|over|under)\b/i.test(desc)) {
+    const parts = desc.split(/\s+-\s+|\s*:\s*/);
+    if (parts.length > 1) desc = parts[parts.length - 1].trim();
+  }
+  const suffix = desc.match(/^(.+?)\s+(?:total\s+)?(?:points?\s*\+\s*rebounds?\s*\+\s*assists?|points?|assists?|rebounds?|steals?|blocks?|turnovers?|3[- ]?pointers?(?:\s+made)?|shots? on goal|saves?|passing yards|rushing yards|receiving yards|receptions?)\s*$/i);
+  if (suffix && !/^(total|over|under)$/i.test(suffix[1].trim())) desc = suffix[1].trim();
+  return desc;
+}
+
+/**
+ * Parse Pinnacle player prop markets. Pinnacle exposes each prop as a related
+ * special child matchup; the parent markets/related/straight response carries
+ * the total prices keyed by that child matchup id.
+ * @param {any[]} related
+ * @param {any[]} markets
+ * @param {any} matchup
+ * @param {number} capturedAt
+ */
+export function parsePinnacleProps(related, markets, matchup, capturedAt) {
+  if (!Array.isArray(related) || !Array.isArray(markets) || !matchup) return [];
+  const specials = related.filter(r => r && r.id !== undefined && r.id !== null && (String(r.type || "").toLowerCase() === "special" || r.special));
+  const props = [];
+  const seen = new Set();
+  for (const sp of specials) {
+    const desc = String(sp?.special?.description || sp?.description || sp?.name || "");
+    const market = pinnaclePropMarket(sp?.units || sp?.special?.units, desc, sp?.special?.category);
+    if (!market) continue;
+    const player = pinnaclePropPlayer(sp);
+    if (!player) continue;
+    const childId = Number(sp.id);
+    for (const mk of markets) {
+      if (!mk || typeof mk !== "object") continue;
+      if (Number(mk.matchupId) !== childId) continue;
+      if (Number(mk.period ?? 0) !== 0) continue;
+      const type = String(mk.type || "").toLowerCase();
+      if (!/total|over.?under/.test(type) || /team|money|spread|handicap/.test(type)) continue;
+      if (/closed|cancel|suspend/i.test(String(mk.status || ""))) continue;
+      const prices = Array.isArray(mk.prices) ? mk.prices : [];
+      const parsed = prices.map((pr) => ({
+        odds: parseAmericanPrice(pr?.price),
+        points: parseLine(pr?.points),
+        design: String(pr?.designation || pr?.side || pr?.name || "").toLowerCase(),
+        pid: Number(pr?.participantId) || 0
+      })).filter(pr => pr.odds !== null && pr.points !== null);
+      if (!parsed.length) continue;
+      let line = null, overOdds = null, underOdds = null;
+      for (const pr of parsed) {
+        if (/over|^o$/.test(pr.design)) { overOdds = pr.odds; line = pr.points; }
+        else if (/under|^u$/.test(pr.design)) { underOdds = pr.odds; if (line === null) line = pr.points; }
+      }
+      if (overOdds === null || underOdds === null) {
+        // Pinnacle totals carry participant ids, not over/under labels. The
+        // lower id is the over side, matching the public web client order.
+        const byPid = parsed.slice().sort((a, b) => a.pid - b.pid);
+        if (byPid.length >= 2) {
+          if (overOdds === null) overOdds = byPid[0].odds;
+          if (underOdds === null) underOdds = byPid[byPid.length - 1].odds;
+          if (line === null) line = byPid[0].points;
+        }
+      }
+      if (overOdds === null || underOdds === null || line === null) continue;
+      const key = `${player.toLowerCase()}|${market}|${line}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      props.push({ player, market, line, overOdds, underOdds, capturedAt });
+      if (props.length >= 400) return props;
+    }
+  }
+  return props;
+}
+
 export function parsePinnacleMarkets(markets, matchup, capturedAt, options = {}) {
   if (!Array.isArray(markets) || !matchup) return null;
   const home = findParticipant(matchup, "home");
@@ -579,14 +690,30 @@ export async function collectPinnacleSharp({ env = {}, fetchImpl, nowMs, maxRequ
       return 2;
     };
     candidates.sort((a, b) => leaguePriority(a) - leaguePriority(b) || Date.parse(String(a.startTime || "")) - Date.parse(String(b.startTime || "")));
+    const includeProps = String(env.PINNACLE_PROPS ?? "1") !== "0";
+    const perMatchupRequests = includeProps ? 2 : 1;
     const marketBudget = Math.max(0, budget - requests);
-    const selected = candidates.slice(0, Math.min(maxMatchups, marketBudget));
+    const selected = candidates.slice(0, Math.min(maxMatchups, Math.floor(marketBudget / perMatchupRequests)));
     await mapLimit(selected, 3, async (matchup) => {
-      requests++;
+      requests += perMatchupRequests;
       try {
-        const markets = await fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`, { headers, timeoutMs });
+        const marketsUrl = `${base}/matchups/${encodeURIComponent(matchup.id)}/markets/related/straight`;
+        const marketsPromise = fetchJson(fetchImpl, marketsUrl, { headers, timeoutMs });
+        const relatedPromise = includeProps
+          ? fetchJson(fetchImpl, `${base}/matchups/${encodeURIComponent(matchup.id)}/related`, { headers, timeoutMs }).catch((err) => {
+            if (errors.length < 8) errors.push(`Pinnacle related ${matchup.id}: ${err?.message || err}`);
+            return [];
+          })
+          : Promise.resolve([]);
+        const [markets, related] = await Promise.all([marketsPromise, relatedPromise]);
         const row = parsePinnacleMarkets(markets, matchup, nowMs, { sport: matchup._sportName });
-        if (row) rows.push(row);
+        if (row) {
+          if (includeProps) {
+            const props = parsePinnacleProps(related, markets, matchup, nowMs);
+            if (props.length) row.props = props;
+          }
+          rows.push(row);
+        }
       } catch (err) {
         if (errors.length < 8) errors.push(`Pinnacle markets ${matchup.id}: ${err?.message || err}`);
       }

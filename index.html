@@ -375,6 +375,50 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   #leaguePills > *{flex:0 0 auto;white-space:nowrap}
 }
 </style>
+<style id="mobile-cards-patch">
+@media (max-width: 767px) {
+  #providerSyncBadge, #syncDetailText, #cacheStatusText, #btnClearCache { display: none !important; }
+  #statusBanner { padding-top: .4rem; }
+  #statusBanner > div { padding: .4rem .6rem; }
+  #appMainShell { padding-top: .65rem !important; padding-bottom: .65rem !important; }
+  #mainContentCol { gap: 1rem !important; }
+  #mainContentCol > section:first-child { gap: .5rem; }
+  #mainContentCol > section:first-child > div { padding: .55rem .65rem; border-radius: .75rem; }
+  #mainContentCol > section:first-child .text-2xl { font-size: 1.15rem; }
+  #mainContentCol > section:first-child .text-xs { font-size: 10px; }
+  table.mobile-cards { display: block; width: 100%; }
+  table.mobile-cards thead { display: none; }
+  table.mobile-cards tbody { display: block; }
+  table.mobile-cards tbody tr.market-row,
+  table.mobile-cards tbody tr.prop-row,
+  table.mobile-cards tbody tr.odds-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35rem .75rem;
+    padding: .7rem .75rem; border-bottom: 1px solid rgba(47, 49, 57, .8);
+  }
+  table.mobile-cards tbody tr.market-row > td,
+  table.mobile-cards tbody tr.prop-row > td,
+  table.mobile-cards tbody tr.odds-row > td {
+    display: block; width: auto; padding: .1rem 0 !important; text-align: left !important;
+    white-space: normal !important; overflow-wrap: anywhere; font-size: 12px !important;
+  }
+  table.mobile-cards tbody tr.market-row > td:first-child,
+  table.mobile-cards tbody tr.prop-row > td:first-child,
+  table.mobile-cards tbody tr.odds-row > td:first-child { grid-column: 1 / -1; }
+  table.mobile-cards tbody tr.odds-row > td:nth-child(2),
+  table.mobile-cards tbody tr.odds-row > td:last-child { grid-column: 1 / -1; }
+  table.mobile-cards tbody tr.prop-row > td[data-label="Market & Line"],
+  table.mobile-cards tbody tr.prop-row > td:last-child { grid-column: 1 / -1; }
+  table.mobile-cards tbody td[data-label]::before {
+    content: attr(data-label) " · "; color: #8a98ae; font-weight: 600; font-size: 10px;
+    text-transform: uppercase; letter-spacing: .03em;
+  }
+  table.mobile-cards tbody tr.market-row > td:first-child::before,
+  table.mobile-cards tbody tr.prop-row > td:first-child::before,
+  table.mobile-cards tbody tr.odds-row > td:first-child::before { content: ""; }
+  table.mobile-cards tbody tr[aria-hidden="true"] { display: none !important; }
+  #propsVirtualScrollWrap { max-height: 70vh; }
+}
+</style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
   <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
@@ -648,6 +692,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                   <option value="Caesars">Caesars</option>
                   <option value="DraftKings">DraftKings</option>
                   <option value="FanDuel">FanDuel</option>
+                  <option value="Pinnacle">Pinnacle Odds</option>
                 </select>
               </div>
             </div>
@@ -677,6 +722,17 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
             </div>
           </div>
 
+          <div id="pinnacleMoneylineCard" class="hidden overflow-hidden rounded-2xl border border-amber-500/25 bg-[#1E1F25]">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
+              <div>
+                <h2 class="text-sm font-semibold text-white">Pinnacle Odds Moneylines</h2>
+                <p class="text-xs text-slate-400">Pinnacle sharp moneyline prices from the sharp feed (Fly mirror), including games with no ESPN model row.</p>
+              </div>
+              <span id="pinnacleMoneylineCount" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-amber-300 tabular-nums">0 lines</span>
+            </div>
+            <div id="pinnacleMoneylineBody" class="divide-y divide-slate-800/70 text-xs"></div>
+          </div>
+
           <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
             <div class="flex items-center justify-between border-b border-[#2F3139] px-4 py-3">
               <div>
@@ -693,7 +749,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               <span id="marketCountBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums">0 games</span>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs">
+              <table class="w-full text-left text-xs mobile-cards">
                 <thead id="marketsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
                     <th scope="col" data-sort-col="matchup" class="mkt-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Matchup / Date &amp; Time <span class="sort-ind"></span></th>
@@ -790,6 +846,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
                   <option value="FanDuel">FanDuel</option>
                   <option value="PrizePicks">PrizePicks (Imported)</option>
                   <option value="BetBetter">BetBetter</option>
+                  <option value="Pinnacle Odds">Pinnacle Odds</option>
                 </select>
               </div>
               <div class="flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
@@ -820,7 +877,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               </div>
             </div>
             <div id="propsVirtualScrollWrap" class="overflow-auto max-h-[680px]">
-              <table class="w-full text-left text-xs">
+              <table class="w-full text-left text-xs mobile-cards">
                 <thead id="propsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
                     <th scope="col" data-sort-col="player" class="prop-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Player / Game Date &amp; Time <span class="sort-ind"></span></th>
@@ -866,7 +923,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
               </div>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs">
+              <table class="w-full text-left text-xs mobile-cards">
                 <thead id="oddsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
                   <tr>
                     <th scope="col" data-sort-col="matchup" class="odds-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">League / Matchup <span class="sort-ind"></span></th>
@@ -1929,11 +1986,11 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=a48813a9b5c3"></script>
+<script defer src="./app.bundle.js?v=f529f81cbf50"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=a48813a9b5c3").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=f529f81cbf50").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
