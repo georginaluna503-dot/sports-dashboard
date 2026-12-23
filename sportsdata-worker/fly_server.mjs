@@ -20,6 +20,9 @@ import {
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
+import { collectSbrData, resolveSbrConfig } from "./sbr-client.mjs";
+import { handleSbrProxy } from "./sbr-proxy.mjs";
+import { createSbrStore } from "./sbr-store.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +41,8 @@ const MIGRATIONS = [
   "0007_clv_positions.sql",
   "0008_away_spread_odds.sql",
   "0009_sharp_props_source_quote_at.sql",
-  "0010_clv_lines.sql"
+  "0010_clv_lines.sql",
+  "0011_sbr.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -70,8 +74,14 @@ function parseSince(raw, fallback) {
   return Number.isFinite(ms) ? ms : fallback;
 }
 
-function healthPayload(env, store, nowMs) {
-  return store.getLatestRun().then((lastRun) => ({
+async function healthPayload(env, store, nowMs, sbrStore = null) {
+  const lastRun = await store.getLatestRun();
+  let sbrStatus = null;
+  if (sbrStore && typeof sbrStore.getSbrStatus === "function") {
+    try { sbrStatus = await sbrStore.getSbrStatus(); } catch (_) { sbrStatus = null; }
+  }
+  const sbrConfig = resolveSbrConfig(env || {});
+  return {
     ok: lastRun ? lastRun.ok !== false : true,
     service: FLY_SERVICE_NAME,
     version: FLY_SERVICE_VERSION,
@@ -86,16 +96,42 @@ function healthPayload(env, store, nowMs) {
         source: "sportsdata-mcp Pinnacle Arcadia port",
         baseUrl: env?.PINNACLE_BASE_URL || "https://guest.api.arcadia.pinnacle.com/0.1"
       },
-      espn: { enabled: false }
+      espn: { enabled: false },
+      sbr: {
+        enabled: sbrConfig.enabled,
+        includeProps: sbrConfig.includeProps,
+        endpoint: sbrConfig.endpoint,
+        leagues: sbrConfig.leagues.map(l => l.key),
+        ...(sbrStatus || {})
+      }
     },
-    endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals"]
-  }));
+    sbr: {
+      enabled: sbrConfig.enabled,
+      includeProps: sbrConfig.includeProps,
+      endpoint: sbrConfig.endpoint,
+      ...(sbrStatus || {})
+    },
+    endpoints: [
+      "/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
+      "POST /v1/clv/signals", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect"
+    ]
+  };
 }
 
-export async function handleFlyRequest(method, url, env, store, nowMs = Date.now(), body = null) {
+export async function handleFlyRequest(method, url, env, store, nowMs = Date.now(), body = null, options = {}) {
   const path = String(url.pathname || "/").replace(/\/+$/, "") || "/";
   const verb = String(method || "GET").toUpperCase();
+  const sbrStore = options && options.sbrStore ? options.sbrStore : null;
   if (verb === "OPTIONS") return { status: 204, body: null };
+  if (verb === "POST" && path === "/v1/sbr/collect") {
+    const expected = String(env?.COLLECTOR_TOKEN || "").trim();
+    if (!expected) return { status: 503, body: { error: "COLLECTOR_TOKEN is not configured" } };
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const supplied = String(options?.collectorToken || "");
+    if (supplied !== expected) return { status: 401, body: { error: "Unauthorized" } };
+    const result = await collectSbrOnce(env, sbrStore, nowMs, options?.fetchImpl || fetch);
+    return { status: 200, body: result };
+  }
   if (verb === "POST" && (path === "/v1/clv/signals" || path === "/v1/clv/signal")) {
     const rawList = Array.isArray(body?.signals) ? body.signals : (body && typeof body === "object" ? [body] : []);
     if (!rawList.length) return { status: 400, body: { error: "signals array is required" } };
@@ -120,7 +156,54 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
   }
 
   if (path === "/" || path === "/v1/health") {
-    return { status: 200, body: await healthPayload(env, store, nowMs) };
+    return { status: 200, body: await healthPayload(env, store, nowMs, sbrStore) };
+  }
+
+  if (path === "/v1/sbr/pipeline" || path === "/v1/sbr/status") {
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const pipeline = await sbrStore.getSbrPipeline({ nowMs });
+    if (path === "/v1/sbr/status") return { status: 200, body: { schema: "sports-sbr-status-v1", generatedAt: new Date(nowMs).toISOString(), ...pipeline } };
+    return { status: 200, body: pipeline };
+  }
+
+  if (path === "/v1/sbr/odds") {
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const league = String(url.searchParams.get("league") || "").trim();
+    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+    const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 100);
+    const result = await sbrStore.getSbrOdds({ league, sport, eventKey, limit });
+    return { status: 200, body: { ...result, generatedAt: new Date(nowMs).toISOString() } };
+  }
+
+  if (path === "/v1/sbr/props") {
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const league = String(url.searchParams.get("league") || "").trim();
+    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+    const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+    const player = String(url.searchParams.get("player") || "").trim();
+    const limit = clampInt(url.searchParams.get("limit"), 1, 1000, 200);
+    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - 2 * 86400000);
+    const result = await sbrStore.getSbrProps({ league, sport, eventKey, player, limit, sinceMs });
+    return { status: 200, body: { ...result, generatedAt: new Date(nowMs).toISOString() } };
+  }
+
+  if (path === "/v1/sbr/calibration") {
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const league = String(url.searchParams.get("league") || "").trim();
+    const limit = clampInt(url.searchParams.get("limit"), 1, 2000, 500);
+    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - 2 * 86400000);
+    const result = await sbrStore.getSbrCalibration({ league, sinceMs, limit, nowMs });
+    return { status: 200, body: result };
+  }
+
+  if (path === "/v1/sbr/models") {
+    if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
+    const league = String(url.searchParams.get("league") || "").trim();
+    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 100);
+    const result = await sbrStore.getSbrModels({ league, sport, limit, nowMs });
+    return { status: 200, body: result };
   }
 
   if (path === "/v1/sharp-feed") {
@@ -199,7 +282,46 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
   return { status: 404, body: { error: "Not found" } };
 }
 
-export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl = fetch) {
+export async function collectSbrOnce(env, sbrStore, nowMs = Date.now(), fetchImpl = fetch) {
+  const startedAt = nowMs;
+  try {
+    const result = await collectSbrData({ env, fetchImpl, nowMs });
+    if (result.skipped) {
+      return { ok: false, skipped: result.skipped, events: 0, lines: 0, props: 0, requests: 0, errors: [], warnings: [] };
+    }
+    const run = {
+      startedAt,
+      finishedAt: Math.max(nowMs, Date.now()),
+      ok: result.ok,
+      events: result.stats.events,
+      lines: result.stats.lines,
+      props: result.stats.props,
+      requests: result.stats.requests,
+      errors: (result.stats.errors || []).join("; ").slice(0, 2000),
+      warnings: (result.stats.warnings || []).join("; ").slice(0, 2000)
+    };
+    let saved = { savedEvents: 0, savedLines: 0, savedProps: 0 };
+    try { saved = await sbrStore.saveSbrSnapshot(result, { nowMs, run }); } catch (err) { result.stats.errors = [...(result.stats.errors || []), `store sbr save: ${err?.message || err}`]; }
+    return {
+      ok: result.ok,
+      events: result.stats.events,
+      lines: result.stats.lines,
+      props: result.stats.props,
+      requests: result.stats.requests,
+      saved,
+      errors: result.stats.errors || [],
+      warnings: result.stats.warnings || []
+    };
+  } catch (err) {
+    const error = String(err?.message || err);
+    try {
+      await sbrStore.saveSbrSnapshot({ events: [], lines: [], props: [] }, { nowMs, run: { startedAt, finishedAt: Date.now(), ok: false, errors: `sbr: ${error}` } });
+    } catch (_) { /* best effort run log */ }
+    return { ok: false, events: 0, lines: 0, props: 0, requests: 0, errors: [`sbr: ${error}`], warnings: [] };
+  }
+}
+
+export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl = fetch, sbrStore = null) {
   const errors = [];
   const warnings = [];
   let saved = 0;
@@ -238,11 +360,25 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
 
   const retentionDays = clampInt(env?.RETENTION_DAYS, 1, 90, DEFAULT_RETENTION_DAYS);
   const pruneEveryMin = clampInt(env?.PRUNE_INTERVAL_MINUTES, 1, 1440, 60);
+  let sbrSummary = null;
+  if (sbrStore && String(env?.SBR_ENABLED ?? "0").trim() === "1") {
+    try {
+      sbrSummary = await collectSbrOnce(env, sbrStore, nowMs, fetchImpl);
+      for (const e of sbrSummary.errors || []) errors.push(`sbr: ${e}`);
+      for (const w of sbrSummary.warnings || []) warnings.push(`sbr: ${w}`);
+    } catch (err) {
+      errors.push(`sbr collector: ${err?.message || err}`);
+    }
+  }
+
   if (Math.floor(nowMs / 60000) % pruneEveryMin === 0) {
     try {
       await store.prune(nowMs - retentionDays * 86400000);
     } catch (err) {
       errors.push(`store prune: ${err?.message || err}`);
+    }
+    if (sbrStore && typeof sbrStore.prune === "function") {
+      try { await sbrStore.prune(nowMs - retentionDays * 86400000); } catch (err) { warnings.push(`sbr prune: ${err?.message || err}`); }
     }
   }
 
@@ -264,18 +400,24 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     ok: run.ok,
     sharpCount: saved,
     sharpPropCount: savedProps,
+    sbrCount: sbrSummary ? Number(sbrSummary.events) || 0 : 0,
+    sbrPropCount: sbrSummary ? Number(sbrSummary.props) || 0 : 0,
+    sbrLineCount: sbrSummary ? Number(sbrSummary.lines) || 0 : 0,
     clvClosed,
+    sbr: sbrSummary,
     errors: errors.slice(0, 12),
     warnings: warnings.slice(0, 12)
   };
 }
 
-export function createSharpFlyServer({ env = process.env, store, nowMs = () => Date.now() } = {}) {
+export function createSharpFlyServer({ env = process.env, store, sbrStore = null, nowMs = () => Date.now() } = {}) {
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
       const method = String(req.method || "GET").toUpperCase();
+      const path = url.pathname.replace(/\/+$/, "") || "/";
       let body = null;
+      let rawText = "";
       if (method === "POST") {
         const chunks = [];
         let size = 0;
@@ -285,10 +427,31 @@ export function createSharpFlyServer({ env = process.env, store, nowMs = () => D
           if (size > 512 * 1024) { res.writeHead(413, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Request body too large" })); return; }
           chunks.push(buf);
         }
-        const text = Buffer.concat(chunks).toString("utf8").trim();
-        if (text) { try { body = JSON.parse(text); } catch (_) { res.writeHead(400, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Invalid JSON body" })); return; } }
+        rawText = Buffer.concat(chunks).toString("utf8");
       }
-      const out = await handleFlyRequest(method, url, env, store, nowMs(), body);
+      if (path === "/sbr" || path === "/sbr-proxy" || (path === "/" && method === "POST")) {
+        const request = new Request(url, {
+          method,
+          headers: req.headers,
+          body: method === "POST" ? rawText : undefined
+        });
+        const response = await handleSbrProxy(request, fetch, { env });
+        const headers = { ...CORS_HEADERS };
+        response.headers.forEach((value, key) => { headers[key] = value; });
+        if (headers["access-control-allow-origin"] === "*") delete headers["access-control-allow-origin"];
+        const text = await response.text();
+        res.writeHead(response.status, headers);
+        res.end(text);
+        return;
+      }
+      if (method === "POST" && rawText.trim()) {
+        try { body = JSON.parse(rawText); } catch (_) { res.writeHead(400, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Invalid JSON body" })); return; }
+      }
+      const out = await handleFlyRequest(method, url, env, store, nowMs(), body, {
+        sbrStore,
+        collectorToken: req.headers["x-collector-token"],
+        fetchImpl: fetch
+      });
       const headers = { ...CORS_HEADERS, "cache-control": "no-store" };
       if (out.body === null) {
         res.writeHead(out.status, headers);
@@ -306,7 +469,7 @@ export function createSharpFlyServer({ env = process.env, store, nowMs = () => D
   });
 }
 
-export function startCollector(env, store, log = console.log) {
+export function startCollector(env, store, log = console.log, sbrStore = null) {
   if (String(env?.COLLECT_ENABLED ?? "1") === "0") return () => {};
   const seconds = clampInt(env?.COLLECT_INTERVAL_SECONDS, 10, 3600, 60);
   let running = false;
@@ -314,7 +477,7 @@ export function startCollector(env, store, log = console.log) {
     if (running) return;
     running = true;
     try {
-      const summary = await collectSharpOnce(env, store, Date.now());
+      const summary = await collectSharpOnce(env, store, Date.now(), fetch, sbrStore);
       log("sportsdata-sharp-fallback collect: " + JSON.stringify(summary).slice(0, 1000));
     } catch (err) {
       console.error("sportsdata-sharp-fallback collect failed:", err);
@@ -335,13 +498,14 @@ async function main() {
   const db = createSqliteD1(sqlitePath);
   applyMigrations(db);
   const store = createD1Store(db);
+  const sbrStore = createSbrStore(db);
   const env = { ...process.env, ESPN_COLLECTION_ENABLED: "false" };
   const port = Number(process.env.PORT || 8080);
-  const server = createSharpFlyServer({ env, store });
+  const server = createSharpFlyServer({ env, store, sbrStore });
   server.listen(port, "0.0.0.0", () => {
     console.log(`sportsdata-sharp-fallback listening on 0.0.0.0:${port} with SQLite at ${sqlitePath}`);
   });
-  startCollector(env, store);
+  startCollector(env, store, console.log, sbrStore);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
