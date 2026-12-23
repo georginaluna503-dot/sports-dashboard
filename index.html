@@ -2035,11 +2035,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=92db8ebef1b8"></script>
+<script defer src="./app.bundle.js?v=b61bc918355e"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=92db8ebef1b8").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=b61bc918355e").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

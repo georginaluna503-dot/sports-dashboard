@@ -17,31 +17,11 @@
 
   function createOddsSyncTools(ctx) {
     const {
-      SPORT_CONFIG,
-      fetchEspnEventOdds,
-      fetchEspnGameSummaryWithFallback,
-      fetchEspnPropBets,
-      fetchJsonWithTimeout,
-      isGameConcluded,
-      isGameLive,
-      logTerminal,
-      mapWithConcurrency,
-      parseEspnBoxScoreJson,
-      parseEspnSummaryInjuriesAndLineups,
-      parseEspnTeamBoxStatsJson,
-      settingsStore,
-      aggregateMultiBookProviders,
-      recordSummaryMetrics,
-      runWithRequestSlot,
-      providersStore,
-      cacheStore,
-      renderProviderSyncBadge,
-      sbrOdds,
-      sharpFeed,
-      sportsDataverse,
-      quantWorker,
-      onSharpClvSample,
-      onDataverseClvSample,
+      SPORT_CONFIG, fetchEspnEventOdds, fetchEspnGameSummaryWithFallback, fetchEspnPropBets, fetchJsonWithTimeout,
+      isGameConcluded, isGameLive, logTerminal, mapWithConcurrency, parseEspnBoxScoreJson,
+      parseEspnSummaryInjuriesAndLineups, parseEspnTeamBoxStatsJson, settingsStore, aggregateMultiBookProviders,
+      recordSummaryMetrics, runWithRequestSlot, providersStore, cacheStore, renderProviderSyncBadge,
+      sbrOdds, sharpFeed, sportsDataverse, quantWorker, onSharpClvSample, onDataverseClvSample,
       evaluateAllMatchups, oddsArchive, getState
     } = ctx;
     const MAX_ENRICH_GAMES = 48;
@@ -188,8 +168,17 @@
           const prev = st.sharpFeed.clv && typeof st.sharpFeed.clv === "object" ? st.sharpFeed.clv : null;
           const nextSharp = clv.sharp && typeof clv.sharp === "object" ? clv.sharp : null;
           const prevSharp = prev && prev.sharp && typeof prev.sharp === "object" ? prev.sharp : null;
-          if (nextSharp && prevSharp && (Number(prevSharp.n) || 0) > (Number(nextSharp.n) || 0)) return;
-          st.sharpFeed.clv = prev ? { ...prev, ...clv } : clv;
+          const keepPrev = nextSharp && prevSharp && (Number(prevSharp.n) || 0) > (Number(nextSharp.n) || 0);
+          if (!keepPrev) st.sharpFeed.clv = prev ? { ...prev, ...clv } : clv;
+          const bestSharp = keepPrev ? prevSharp : (nextSharp || prevSharp);
+          if (bestSharp) {
+            const progress = `${Number(bestSharp.n) || 0}/${Number(bestSharp.targetGames) || 7500}`;
+            const entry = st.providerSync && st.providerSync.sharpFeed;
+            if (entry && typeof entry.detail === "string" && /sharp CLV \d+\/\d+/.test(entry.detail)) {
+              entry.detail = entry.detail.replace(/sharp CLV \d+\/\d+/, `sharp CLV ${progress}`);
+            }
+            try { if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge(); } catch (_) {}
+          }
         } });
         const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, targetGames, picks) : [];
         if (quantWorker && typeof quantWorker.sharpClv === "function") {
@@ -201,7 +190,8 @@
           }
         }
         const serverClv = feed?.clv?.sharp && typeof feed.clv.sharp === "object" ? feed.clv.sharp : null;
-        const clvProgress = serverClv ? `${Number(serverClv.n) || 0}/${Number(serverClv.targetGames) || 7500}` : (clvSample ? `${Number(clvSample.n) || 0}/${Number(clvSample.targetGames) || 7500}` : "");
+        const bestClv = (serverClv && (!clvSample || (Number(serverClv.n) || 0) >= (Number(clvSample.n) || 0))) ? serverClv : (clvSample || serverClv);
+        const clvProgress = bestClv ? `${Number(bestClv.n) || 0}/${Number(bestClv.targetGames) || 7500}` : "";
         const clvText = clvProgress ? ` · sharp CLV ${clvProgress}` : "";
         setStatus(matched > 0 ? "ok" : "warn", (matched > 0 ? `${matched} matched · ${Number.isFinite(Number(feed?.freshCount)) ? Math.max(0, Number(feed.freshCount)) : applied} fresh · ${provider}` : "0 matched · browser fallback") + clvText);
         if (typeof logTerminal === "function") {

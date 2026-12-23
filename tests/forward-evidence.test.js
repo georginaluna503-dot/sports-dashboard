@@ -374,6 +374,26 @@ test("capture posts forward picks to server CLV lifecycle and renders ordered ga
   assert.match(html, /CHAIN VALID/);
 });
 
+test("calibration T/b changes keep the frozen params hash valid and preserve settled records", () => {
+  const now = 1800000000000;
+  const base = FT.freezeParams({ bbWeight: 0.25, minEdge: 2, kellyMult: 0.25, engineFingerprint: "c".repeat(64), calibrationTemp: 1.05, calibrationBias: 0.02 });
+  const log = FT.createLog({ params: base, now });
+  assert.equal(FT.hashParams(base), FT.hashParams({ ...base, calibrationTemp: 1.4, calibrationBias: -0.1 }), "live T/b values must not change paramsHash");
+  const added = FT.appendCandidates(log, [{
+    eventId: "settled-game", sport: "basketball", league: "NBA", matchup: "LAL @ BOS", side: "HOME",
+    modelProbability: 0.6, marketProbability: 0.55, kickoffAt: now + 3600000, predictionAt: now,
+    quoteBook: "ESPN BET", homeOdds: -140, awayOdds: 120, sourceQuoteAt: now - 1000
+  }], { now, params: base });
+  assert.equal(added.added, 1);
+  assert.equal(FT.verifyLog(log).valid, true);
+  const ev = FT.evaluateLog(log, [{ id: "settled-game", completed: true, homeScore: 110, awayScore: 100, endTimestamp: now + 7200000 }]);
+  assert.equal(ev.settled, 1);
+  // Simulate a previous build that hashed live T/b values. The log must still verify.
+  const legacy = FT.createLog({ params: { ...base, calibrationTemp: 1.12 }, now });
+  legacy.paramsHash = FT.hashParamsLegacy(legacy.paramsFrozen);
+  assert.equal(FT.verifyLog(legacy).paramsMatch, true, "legacy T/b hash log must still verify");
+});
+
 test("fingerprint-only change keeps the existing forward log and its params hash", async () => {
   const app = loadAppUi();
   assert.equal(await waitReady(app), true);

@@ -406,8 +406,26 @@
     return params;
   }
 
-  function hashParams(params) {
+  // Freeze hash covers strategy config + engine code hash only. Live T/b
+  // calibration values change as games settle, so hashing them would make
+  // the frozen log fail verification and lose its settled count.
+  function freezeHashParams(params) {
+    const p = params && typeof params === "object" ? { ...params } : {};
+    delete p.calibrationTemp;
+    delete p.calibrationBias;
+    delete p.calibrationBySport;
+    return p;
+  }
+  function hashParamsLegacy(params) {
     return RA.computeHashChain([params && typeof params === "object" ? params : {}]).links[0].recordHash;
+  }
+  function hashParams(params) {
+    return hashParamsLegacy(freezeHashParams(params));
+  }
+  function hashesEquivalent(a, b, params) {
+    if (!a || !b || a === b) return true;
+    return (a === hashParams(params) && b === hashParamsLegacy(params)) ||
+      (b === hashParams(params) && a === hashParamsLegacy(params));
   }
 
   function refreshChain(log) {
@@ -520,7 +538,7 @@
     if (!log || log.schema !== SCHEMA || !Array.isArray(log.records)) return { added: false, reason: "invalid-log" };
     const f = freeze && freeze.ok === true && freeze.record ? freeze.record : freeze;
     if (!f || typeof f !== "object") return { added: false, reason: "invalid-freeze" };
-    if (f.paramsHash && log.paramsHash && f.paramsHash !== log.paramsHash && opts.allowParamsMismatch !== true) {
+    if (f.paramsHash && log.paramsHash && !hashesEquivalent(f.paramsHash, log.paramsHash, log.paramsFrozen || f.params) && opts.allowParamsMismatch !== true) {
       return { added: false, reason: "frozen-params-mismatch" };
     }
     if (f.predictionAt >= f.kickoffAt) return { added: false, reason: "not-pregame" };
@@ -534,6 +552,7 @@
     if (log.records.some(r => `${r.eventId}|${r.market}` === key)) return { added: false, reason: "duplicate-game-decision" };
     const record = {
       ...f,
+      paramsHash: log.paramsHash || f.paramsHash,
       params: { ...(f.params || {}) },
       quote: f.quote ? { ...f.quote } : null,
       inputs: Array.isArray(f.inputs) ? f.inputs.map(x => ({ ...x })) : []
@@ -568,7 +587,7 @@
     const records = Array.isArray(log.records) ? log.records : [];
     if (!Array.isArray(log.records)) errors.push("records-missing");
     const expectedParamsHash = hashParams(log.paramsFrozen || {});
-    const paramsMatch = log.paramsHash === expectedParamsHash;
+    const paramsMatch = log.paramsHash === expectedParamsHash || log.paramsHash === hashParamsLegacy(log.paramsFrozen || {});
     if (!paramsMatch) errors.push("frozen-params-hash-mismatch");
     const expected = RA.computeHashChain(records);
     const chain = log.hashChain;
@@ -588,7 +607,7 @@
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
       if (!r || !(r.predictionAt < r.kickoffAt)) { pregameValid = false; errors.push(`record-${i}-not-pregame`); }
-      if (r && r.paramsHash && log.paramsHash && r.paramsHash !== log.paramsHash) { pregameValid = false; errors.push(`record-${i}-params-mismatch`); }
+      if (r && r.paramsHash && log.paramsHash && !hashesEquivalent(r.paramsHash, log.paramsHash, log.paramsFrozen || {})) { pregameValid = false; errors.push(`record-${i}-params-mismatch`); }
     }
     return {
       valid: errors.length === 0, errors: [...new Set(errors)],
@@ -917,7 +936,7 @@
   return Object.freeze({
     SCHEMA, STORAGE_KEY, MARKET, EVIDENCE_MIN_GAMES,
     GATE_CLV_MIN_BETS, GATE_LOG_LOSS_MIN_BETS, GATE_ROI_MIN_BETS, GATE_SLIPPAGE_PCT, GATE_FDR_ALPHA, GATE_DSR_THRESHOLD,
-    freezeParams, hashParams, createLog, createFreeze, appendPrediction, appendCandidates,
+    freezeParams, hashParams, hashParamsLegacy, createLog, createFreeze, appendPrediction, appendCandidates,
     verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog, classifyEvidence, classifyThreeGates, closingOddsForSide,
     sharpCloseProb, bhAdjust, calculateDeflatedSharpe, evaluateGatesForRows,
     candidatesFromEvaluated, outcomeForRecord, refreshChain

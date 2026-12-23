@@ -158,6 +158,9 @@
       const latest = ev.latest && typeof ev.latest === "object" ? ev.latest : ev;
       const quoteTs = Number(latest.sourceQuoteAt ?? ev.sourceQuoteAt ?? 0);
       if (quoteTs > 0 && sharpNow - quoteTs > 24 * 3600 * 1000) return false;
+      // Old cached feed rows may have no start time. Drop them when the capture is stale too.
+      const capturedTs = Number(latest.capturedAt ?? ev.capturedAt ?? 0);
+      if (!(Number.isFinite(startMs) && startMs > 0) && !(quoteTs > 0) && capturedTs > 0 && sharpNow - capturedTs > 24 * 3600 * 1000) return false;
       return true;
     }) : [];
     const hidePinnacle = state.hidePinnacleOdds === true;

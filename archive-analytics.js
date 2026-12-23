@@ -726,6 +726,7 @@
 
   return Object.freeze({
     normKey,
+    isAttributedBook,
     implied,
     standardNoVig,
     powerNoVig,

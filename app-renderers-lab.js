@@ -76,13 +76,15 @@
     const sharpEnabled = state.dataSettings?.enableSharpFeed !== false;
     const sharpCount = (state.scores || []).filter(g => g && g.sharpBenchmark).length;
     const sharpStatus = !sharpEnabled ? "idle" : (sharpUrl ? (ps.sharpFeed?.status || "idle") : "idle");
-    const sharpDetail = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
     const sharpSample = state.sharpClvSample && typeof state.sharpClvSample === "object" ? state.sharpClvSample : null;
     const serverSharpClv = state.sharpFeed?.clv?.sharp && typeof state.sharpFeed.clv.sharp === "object" ? state.sharpFeed.clv.sharp : null;
     const serverPlayerClv = state.sharpFeed?.clv?.playerProps && typeof state.sharpFeed.clv.playerProps === "object" ? state.sharpFeed.clv.playerProps : null;
-    const sharpTarget = (serverSharpClv && Number(serverSharpClv.targetGames) > 0) ? Number(serverSharpClv.targetGames) : (sharpSample && Number(sharpSample.targetGames) > 0 ? Number(sharpSample.targetGames) : 7500);
-    const sharpClvOpen = serverSharpClv ? Math.max(0, Number(serverSharpClv.open) || 0) : 0;
-    const sharpClvProgress = `${serverSharpClv ? Number(serverSharpClv.n) || 0 : (sharpSample ? Number(sharpSample.n) || 0 : 0)}/${sharpTarget}${sharpClvOpen ? ` (${sharpClvOpen} open)` : ""}`;
+    const sharpClvSource = (serverSharpClv && (!sharpSample || (Number(serverSharpClv.n) || 0) >= (Number(sharpSample.n) || 0))) ? serverSharpClv : (sharpSample || serverSharpClv);
+    const sharpTarget = (sharpClvSource && Number(sharpClvSource.targetGames) > 0) ? Number(sharpClvSource.targetGames) : 7500;
+    const sharpClvOpen = sharpClvSource === serverSharpClv && serverSharpClv ? Math.max(0, Number(serverSharpClv.open) || 0) : 0;
+    const sharpClvProgress = `${sharpClvSource ? Number(sharpClvSource.n) || 0 : 0}/${sharpTarget}${sharpClvOpen ? ` (${sharpClvOpen} open)` : ""}`;
+    const sharpDetailRaw = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
+    const sharpDetail = /sharp CLV \d+\/\d+/.test(sharpDetailRaw) ? sharpDetailRaw.replace(/sharp CLV \d+\/\d+/, `sharp CLV ${sharpClvProgress}`) : sharpDetailRaw;
     const playerClvText = serverPlayerClv ? ` · player props consensus CLV ${Number(serverPlayerClv.n) || 0}/${Number(serverPlayerClv.targetGames) || 7500}` : "";
     const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
@@ -502,14 +504,14 @@
           return { awayClvPct: Number(((cnA - onA) * 100).toFixed(2)), homeClvPct: Number(((cnH - onH) * 100).toFixed(2)) };
         })() : {});
         const sMove = (s.openSpread !== null && s.openSpread !== undefined && s.closeSpread !== null && s.closeSpread !== undefined && Number.isFinite(Number(s.openSpread)) && Number.isFinite(Number(s.closeSpread)))
-          ? Number((Number(s.closeSpread) - Number(s.openSpread)).toFixed(1)) : null;
+          ? Math.round((Number(s.closeSpread) - Number(s.openSpread)) * 100) / 100 : null;
         const sh = s.sharp && typeof s.sharp === "object" ? s.sharp : null;
         const shClv = sh ? sharpClvOf(sh) : {};
         const sharp = sh ? {
           oA: sh.openAwayMl ?? null, oH: sh.openHomeMl ?? null, oD: sh.openDrawMl ?? null,
           cA: sh.closeAwayMl ?? null, cH: sh.closeHomeMl ?? null, cD: sh.closeDrawMl ?? null,
           oSp: sh.openSpread ?? null, cSp: sh.closeSpread ?? null,
-          sMove: (hasVal(sh.openSpread) && hasVal(sh.closeSpread)) ? Number((Number(sh.closeSpread) - Number(sh.openSpread)).toFixed(1)) : null,
+          sMove: (hasVal(sh.openSpread) && hasVal(sh.closeSpread)) ? Math.round((Number(sh.closeSpread) - Number(sh.openSpread)) * 100) / 100 : null,
           homeClvPct: shClv.homeClvPct ?? null, awayClvPct: shClv.awayClvPct ?? null, drawClvPct: shClv.drawClvPct ?? null,
           frozen: Boolean(hasVal(sh.closeHomeMl) || hasVal(sh.closeAwayMl) || hasVal(sh.closeDrawMl))
         } : null;

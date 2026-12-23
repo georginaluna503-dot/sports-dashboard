@@ -18,36 +18,12 @@
   "use strict";
   function createRefreshTools(ctx) {
     const {
-      autoGradeBetLedger,
-      buildTeamAndPropFeatureStore,
-      dedupeFuturesList,
-      dedupePropsList,
-      dedupeProvidersList,
-      evaluateAllProps,
-      evaluateAllPropsAsync,
-      feedsSyncTools,
-      getClientClvSummary,
-      getRequestLimiterStats,
-      hydrateSummaryMetrics,
-      hydrateTools,
-      logTerminal,
-      oddsSyncTools,
-      propsStore,
-      providersStore,
-      recordClientOddsSnapshots,
-      refreshAllTrackedPlayers,
-      renderAll,
-      renderProviderSyncBadge,
-      resetRequestLimiterStats,
-      runEspnCalibration,
-      saveDataCache,
-      scoreboardSyncTools,
-      scoresStore,
-      seedRatingsFromGames,
-      setSyncStatus,
-      setTerminalProgress,
-      settingsStore,
-      state
+      autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList, dedupeProvidersList,
+      evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats,
+      hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore,
+      providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge,
+      resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore,
+      seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
     } = ctx;
     let isRefreshing = false;
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };

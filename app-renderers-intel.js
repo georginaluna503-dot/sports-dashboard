@@ -58,7 +58,8 @@
       } catch (_) {}
     }
     const minEvents = leadership?.thresholds?.minEvents ?? 8;
-    const books = Array.isArray(leadership?.books) ? leadership.books : [];
+    const attributed = (name) => typeof AA.isAttributedBook === "function" ? AA.isAttributedBook(name) : !/^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—)$/i.test(String(name ?? "").trim());
+    const books = (Array.isArray(leadership?.books) ? leadership.books : []).filter(b => attributed(b && b.book));
     const leaderBody = table(
       ["Book", "Quotes / Events", "Lead %", "Follow %", "Close Agree %", "Weight", "Tier"],
       books.slice(0, 16).map(b => [
@@ -84,7 +85,7 @@
     const devigRows = [];
     if (profile) {
       if (profile.global) devigRows.push({ group: "GLOBAL", label: "All archived quotes", ...profile.global });
-      for (const [k, e] of Object.entries(profile.books || {})) devigRows.push({ group: "BOOK", label: e.label || k, ...e });
+      for (const [k, e] of Object.entries(profile.books || {})) { if (!attributed(e.label || k)) continue; devigRows.push({ group: "BOOK", label: e.label || k, ...e }); }
       const leagueRows = Object.entries(profile.leagues || {}).map(([k, e]) => { const parts = String(k).split("|"); return { group: "LEAGUE", label: String(e.label || parts.slice(1).join(" · ") || k), sport: parts[0] || "", ...e }; });
       const leagueCounts = new Map();
       for (const r of leagueRows) leagueCounts.set(r.label, (leagueCounts.get(r.label) || 0) + 1);
