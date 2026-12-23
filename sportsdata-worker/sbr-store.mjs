@@ -262,7 +262,7 @@ export function createSbrStore(db) {
       const currentLine = median(group.map(r => r.line));
       const openingLine = median(group.map(r => r.opening_line));
       const prices = group.map(r => Number(r.price)).filter(Number.isFinite);
-      const bestPrice = prices.length ? (first.market === "moneyline" ? Math.max(...prices.map(p => p > 0 ? p : -100000 + p)) : Math.max(...prices)) : null;
+      const bestPrice = prices.length ? Math.max(...prices) : null;
       records.push({
         eventKey: first.event_key,
         league: ev.league || first.league || "",
