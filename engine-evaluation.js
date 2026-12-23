@@ -57,6 +57,14 @@
       return res && res.source !== "fallback" && Array.isArray(res.probs) ? res : null;
     } catch (_) { return null; }
   }
+  const UNATTRIBUTED_BOOK_RE = /^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—|book)$/i;
+  function isAttributedBookName(name) {
+    const s = String(name ?? "").trim();
+    return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
+  }
+  function bookLabelOf(bk) {
+    return String(bk?.providerName || bk?.book || bk?.bookName || bk?.provider || bk?.name || "").trim();
+  }
   function leadershipWeightsForBooks(books) {
     if (!AA || typeof AA.getActiveLeadership !== "function") return null;
     let lead = null;
@@ -65,9 +73,11 @@
     const map = {};
     for (const bk of (Array.isArray(books) ? books : [])) {
       if (!bk) continue;
+      const label = bookLabelOf(bk);
+      if (!isAttributedBookName(label)) continue;
       const id = String(bk.providerId ?? bk.bookId ?? bk.providerName ?? bk.book ?? "").trim();
       if (!id) continue;
-      map[id] = AA.bookWeightFor(bk.providerName || bk.book || bk.bookName || id, lead);
+      map[id] = AA.bookWeightFor(label || id, lead);
     }
     return map;
   }
@@ -295,7 +305,7 @@
     const allBooks = Array.isArray(g.allOdds) ? g.allOdds : [];
     const oddsConsensus = line.oddsConsensus || resolveGameOddsConsensus(g, allBooks);
     const mlQuotes = allBooks
-      .filter(bk => bk && Number.isFinite(Number(bk.homeMl)) && Math.abs(Number(bk.homeMl)) >= 100 &&
+      .filter(bk => bk && isAttributedBookName(bookLabelOf(bk)) && Number.isFinite(Number(bk.homeMl)) && Math.abs(Number(bk.homeMl)) >= 100 &&
         Number.isFinite(Number(bk.awayMl)) && Math.abs(Number(bk.awayMl)) >= 100)
       .map(bk => {
         const q = {
@@ -512,11 +522,27 @@
     const contextSignals = contextSignalsForGame(g, { restH: sim.restH, restA: sim.restA, ratingStore });
     // Soccer 3-way draw probability integration (Dixon-Coles + marb0r0/app1 + footballd3 + MC + 3-way Shin market)
     const isSoccer = g.sport === "soccer";
+    const leagueKey = String(g.league || "").toUpperCase();
+    const baseModelWeight = clamp(Number(state.settings?.bbWeight) || 0, 0, 1);
+    let gameModelWeight = baseModelWeight;
+    try {
+      const fit = state.backtestResults && state.backtestResults.leagueWeightFit;
+      const rec = fit && fit.byLeague ? fit.byLeague[leagueKey] : null;
+      if (rec && rec.reliable && Number(rec.holdoutSamples) >= 30) {
+        const modelLl = Number(rec.modelOnlyHoldoutLogLoss);
+        const marketLl = Number(rec.marketOnlyHoldoutLogLoss);
+        if (Number.isFinite(modelLl) && Number.isFinite(marketLl) && modelLl > marketLl) {
+          const recW = Number(rec.recommendedWeight);
+          const capW = Number.isFinite(recW) ? clamp(recW, 0.05, 0.15) : 0.10;
+          gameModelWeight = Math.min(baseModelWeight, capW);
+        }
+      }
+    } catch (_) {}
     const modelDrawProb = isSoccer
       ? clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb))
       : 0;
     let mlDrawProb = isSoccer
-      ? (soccer3Way ? blendLogitProbability(soccer3Way.pD3, modelDrawProb, state.settings.bbWeight) : modelDrawProb)
+      ? (soccer3Way ? blendLogitProbability(soccer3Way.pD3, modelDrawProb, gameModelWeight) : modelDrawProb)
       : 0;
     // A two-way soccer price is conditional on no draw. Convert it with the
     // model draw estimate before blending it with the points-share model.
@@ -527,7 +553,7 @@
     // sim.probHome already contains a market blend, so using it here
     // over-weighted the market and did not match the evaluated formula.
     const pureModelProb = Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : sim.probHome;
-    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, pureModelProb, state.settings.bbWeight) : sim.probHome;
+    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, pureModelProb, gameModelWeight) : sim.probHome;
     const mlAwayShare = hasMlMarket ? clampProb(1 - mlHomeShare) : sim.probAway;
     let mlHomeProb = mlHomeShare, mlAwayProb = mlAwayShare;
     if (isSoccer) {
@@ -596,7 +622,7 @@
     let spreadConsensus = null;
     if (hasSpreadLine && allBooks.length > 1) {
       const spreadQuotes = allBooks
-        .filter(bk => bk && bk.spread !== null && bk.spread !== undefined && Number.isFinite(Number(bk.spread)) && Math.abs(Number(bk.spread) - Number(effHomeSpread)) < 1e-6
+        .filter(bk => bk && isAttributedBookName(bookLabelOf(bk)) && bk.spread !== null && bk.spread !== undefined && Number.isFinite(Number(bk.spread)) && Math.abs(Number(bk.spread) - Number(effHomeSpread)) < 1e-6
           && Number.isFinite(Number(bk.homeSpreadOdds)) && Math.abs(Number(bk.homeSpreadOdds)) >= 100 && Number.isFinite(Number(bk.awaySpreadOdds)) && Math.abs(Number(bk.awaySpreadOdds)) >= 100)
         .map(bk => ({
           book: bk.providerName || bk.book || "Book",
@@ -636,7 +662,7 @@
     const spMarketAwayCov = hasSpreadLine && Number.isFinite(nvSpAway) ? clampProb(nvSpAway) : null;
     const spBothAvailable = spModelHomeCov !== null && spMarketHomeCov !== null;
     const spHomeCov = spBothAvailable
-      ? blendLogitProbability(spMarketHomeCov, spModelHomeCov, state.settings.bbWeight)
+      ? blendLogitProbability(spMarketHomeCov, spModelHomeCov, gameModelWeight)
       : (spModelHomeCov !== null ? spModelHomeCov : spMarketHomeCov);
     const spAwayCov = spBothAvailable
       ? clampProb(1 - spHomeCov)

@@ -1153,6 +1153,12 @@
     return { pHome, pAway: 1 - pHome, overround: sum - 1 };
   }
 
+  const UNATTRIBUTED_BOOK_RE = /^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—|book)$/i;
+  function isAttributedBookName(name) {
+    const s = String(name ?? "").trim();
+    return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
+  }
+
   function aggregateMultiBookProviders(providersArray) {
     if (!Array.isArray(providersArray) || providersArray.length === 0) return null;
     const pickOdds = (...vals) => {
@@ -1168,7 +1174,8 @@
       const item = providersArray[i];
       if (!item || typeof item !== "object") continue;
       const provName = (item.provider && item.provider.name) ? String(item.provider.name)
-        : (item.providerName || item.book || item.name || (item.provider && item.provider.id ? `book_${item.provider.id}` : `book_${i}`));
+        : (item.providerName || item.book || item.bookName || item.name || (item.provider && item.provider.id ? `book_${item.provider.id}` : ""));
+      if (!isAttributedBookName(provName)) continue;
       const homeMl = pickOdds(item.homeTeamOdds?.moneyLine, item.homeTeamOdds?.current?.moneyLine?.american, item.homeMl, item.homeOdds, item.moneylineHome);
       const awayMl = pickOdds(item.awayTeamOdds?.moneyLine, item.awayTeamOdds?.current?.moneyLine?.american, item.awayMl, item.awayOdds, item.moneylineAway);
       const drawMl = pickOdds(item.drawMl, item.drawOdds?.moneyLine, item.drawOdds?.current?.moneyLine?.american, item.moneyline?.draw?.close?.odds, item.moneyline?.draw?.open?.odds);
@@ -2207,7 +2214,7 @@
     const evaluatedGames = [];
     const separateRows = [];
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
-    const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [];
+    const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [], wfPairedModelPreds = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
     const sitStats = {
       weather: { bets: 0, wins: 0, profit: 0 },
@@ -2302,7 +2309,7 @@
         leagueAcc.pairedGames++;
         leagueAcc.brierDiffs.push(gameMarketBrier - gameModelBrier);
         pairedBrierDiffs.push(gameMarketBrier - gameModelBrier);
-        wfMarketPreds.push(clampProb(nvHome)); wfMarketOutcomes.push(actualH);
+        wfMarketPreds.push(clampProb(nvHome)); wfMarketOutcomes.push(actualH); wfPairedModelPreds.push(blendedH);
         mktBrierCount++;
         const nvH = clampProb(nvHome);
         mktLogLossSum += -(actualH * Math.log(nvH) + (1 - actualH) * Math.log(1 - nvH));
@@ -2566,6 +2573,11 @@
     const soccerBacktest = BR && typeof BR.runSoccerThreeWayBacktest === "function" ? BR.runSoccerThreeWayBacktest(completed, {}) : null;
     return {
       totalGames,
+      brierDecomposition: (BR && typeof BR.murphyDecomposition === "function") ? {
+        model: BR.murphyDecomposition(wfModelPreds, wfOutcomes, { bins: 10 }),
+        market: BR.murphyDecomposition(wfMarketPreds, wfMarketOutcomes, { bins: 10 }),
+        modelPaired: BR.murphyDecomposition(wfPairedModelPreds, wfMarketOutcomes, { bins: 10 })
+      } : null,
       pairedGames: evaluatedGames.filter(ev => ev && ev.marketHomeProb !== null).length,
       unpairedGames: evaluatedGames.filter(ev => ev && ev.marketHomeProb === null).length,
       bets,

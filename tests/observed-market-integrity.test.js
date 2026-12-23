@@ -47,6 +47,19 @@ test("observed consensus conserves probability and reports provenance", () => {
   assert.equal(result.sourceQuoteAt, now - 1000);
 });
 
+test("excludes null and Unspecified Book quotes from observed consensus", () => {
+  const result = MI.observedConsensus([
+    q("Pinnacle", [-110, -110]),
+    q("DraftKings", [-108, -112]),
+    q("Unspecified Book", [-105, -105]),
+    { ...q("", [-105, -105]), book: null, providerName: null }
+  ], { now });
+  assert.ok(result, "two attributed books still form consensus");
+  assert.deepEqual(result.bookIds, ["Pinnacle", "DraftKings"]);
+  assert.equal(result.bookCount, 2);
+  assert.ok(result.rejectedBookIds.includes("Unspecified Book"));
+});
+
 test("soccer requires a complete three-outcome tuple per book", () => {
   assert.equal(MI.observedConsensus([
     q("a", [150, -180]), q("b", [155, -185])

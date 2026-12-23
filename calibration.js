@@ -311,9 +311,23 @@
     return 0;
   }
 
+  // Heavier regularization for extreme standalone probabilities while the
+  // holdout sample is still thin (fewer than 100 games).
+  function regularizeExtremeProbability(prob, sampleN = 0, opts = {}) {
+    const x = clampProbability(prob);
+    const minHoldout = Math.max(1, finiteCalibrationNumber(opts.minHoldout, 100));
+    const n = Math.max(0, finiteCalibrationNumber(sampleN, 0));
+    if (n >= minHoldout) return x;
+    if (!(x > 0.70 || x < 0.30)) return x;
+    const strength = 0.35 * (1 - n / minHoldout);
+    return clampProbability(0.5 + (x - 0.5) * (1 - strength));
+  }
+
   function calibrateProbability(calibration, rawProb, sportCat = null) {
     const p = clampProbability(rawProb), cal = getActiveCalibrationParams(calibration, sportCat);
-    return clampProbability(1 / (1 + Math.exp(-(cal.temp * logitProbability(p) + cal.bias))));
+    const fitted = clampProbability(1 / (1 + Math.exp(-(cal.temp * logitProbability(p) + cal.bias))));
+    const sampleN = cal.holdoutCount !== undefined ? cal.holdoutCount : (cal.count || 0);
+    return regularizeExtremeProbability(fitted, sampleN, { minHoldout: 100 });
   }
 
   function getCalibratedMarginSigma(calibration, sportCat, staticSigma) {
@@ -1109,6 +1123,7 @@
     getActiveEnsembleWeights,
     getMarketShrinkWeight,
     calibrateProbability,
+    regularizeExtremeProbability,
     getCalibratedMarginSigma,
     computeCalibrationGateDiagnostics,
     shrinkMatchupTowardMarket,

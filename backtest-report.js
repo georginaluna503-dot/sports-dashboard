@@ -96,6 +96,11 @@
     const modelOnly = summarizePredictions(modelOnlyPreds, outcomes);
     const marketOnly = summarizePredictions(marketPreds, outcomes);
     const marketInformed = summarizePredictions(informedPreds, outcomes);
+    const decomposition = {
+      modelOnly: murphyDecomposition(modelOnlyPreds, outcomes, { bins: 10 }),
+      marketInformed: murphyDecomposition(informedPreds, outcomes, { bins: 10 }),
+      marketOnly: murphyDecomposition(marketPreds, outcomes, { bins: 10 })
+    };
     const calibration = {
       bins: 5,
       modelOnly: reliabilityCurve(modelOnlyPreds, outcomes, { bins: 5 }),
@@ -110,6 +115,7 @@
       n: clean.length,
       pairedN: paired.length,
       blendWeight: weight,
+      decomposition,
       modelOnly: { ...modelOnly, inputs: "no-market-input" },
       marketInformed: { ...marketInformed, inputs: `model blended with closing no-vig at weight ${weight}` },
       marketOnly: { ...marketOnly, inputs: "closing no-vig market baseline" },
@@ -346,6 +352,43 @@
     return { n, bins: outBins, ece: round(ece, 4) };
   }
 
+  function murphyDecomposition(preds, outcomes, opts = {}) {
+    const p = (Array.isArray(preds) ? preds : []).map(SU.finite);
+    const y = (Array.isArray(outcomes) ? outcomes : []).map(SU.finite);
+    const bins = Math.max(5, Math.min(20, Math.floor(SU.finite(opts.bins) ?? 10)));
+    const pairs = [];
+    for (let i = 0; i < Math.min(p.length, y.length); i++) {
+      if (p[i] !== null && p[i] > 0 && p[i] < 1 && (y[i] === 0 || y[i] === 1)) pairs.push([SU.clampProb(p[i]), y[i]]);
+    }
+    const n = pairs.length;
+    if (!n) return { n: 0, bins, brier: null, reliability: null, resolution: null, uncertainty: null, check: null, identityGap: null };
+    const brier = pairs.reduce((s, [pr, o]) => s + SU.brier(o, pr), 0) / n;
+    const oBar = pairs.reduce((s, [, o]) => s + o, 0) / n;
+    const uncertainty = oBar * (1 - oBar);
+    const acc = Array.from({ length: bins }, (_, idx) => ({ idx, n: 0, pSum: 0, oSum: 0 }));
+    for (const [pr, o] of pairs) {
+      const idx = Math.min(bins - 1, Math.max(0, Math.floor(pr * bins)));
+      const b = acc[idx];
+      b.n++; b.pSum += pr; b.oSum += o;
+    }
+    let reliability = 0, resolution = 0;
+    for (const b of acc) {
+      if (!b.n) continue;
+      const pMean = b.pSum / b.n, oMean = b.oSum / b.n;
+      reliability += (b.n / n) * Math.pow(pMean - oMean, 2);
+      resolution += (b.n / n) * Math.pow(oMean - oBar, 2);
+    }
+    const check = reliability - resolution + uncertainty;
+    return {
+      n, bins,
+      brier: round(brier, 6), reliability: round(reliability, 6), resolution: round(resolution, 6),
+      uncertainty: round(uncertainty, 6), check: round(check, 6),
+      identityGap: round(brier - check, 6),
+      baseRate: round(oBar, 6),
+      note: "Murphy decomposition on fixed bins. identityGap is within-bin outcome variance."
+    };
+  }
+
   function perLeagueReliability(rows, opts = {}) {
     const minGames = Math.max(1, Math.floor(SU.finite(opts.minGames) ?? 30));
     const bins = Math.max(2, Math.floor(SU.finite(opts.bins) ?? 5));
@@ -386,6 +429,6 @@
   return Object.freeze({
     DEFAULT_MODEL_WEIGHT, DEFAULT_MIN_EDGE_PCT, BLEND_GRID,
     normalizePrediction, summarizePredictions, pairAgainstMarket, evaluateSeparateBacktests,
-    fitLeagueBlendWeights, runSoccerThreeWayBacktest, reliabilityCurve, perLeagueReliability
+    fitLeagueBlendWeights, runSoccerThreeWayBacktest, reliabilityCurve, murphyDecomposition, perLeagueReliability
   });
 });

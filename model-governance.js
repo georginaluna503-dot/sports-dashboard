@@ -238,13 +238,31 @@
 
   function fitPlattByGroup(rows, residualModel, opts = {}) {
     const minGroup = Math.max(12, Math.floor(finite(opts.plattMinGroup) ?? 40));
+    // A league needs 100 holdout rows before its own T/b is trusted. Before
+    // that, shrink league T/b strongly toward its sport (or global) fit.
+    const fullLeagueN = Math.max(minGroup, Math.floor(finite(opts.plattFullLeagueN) ?? 100));
     const data = [];
     for (const r of rows) {
       const z = residualBaseLogit(r, residualModel);
       if (z !== null) data.push({ z, y: r.homeWon, league: r.league, sport: r.sport });
     }
     const fitSubset = (list) => fitPlattData(list.map(d => ({ z: d.z, y: d.y })), opts);
-    const by = (keyFn) => {
+    const global = fitSubset(data);
+    const shrink = (child, parent, alpha) => {
+      if (!child || !child.fitted) return child;
+      const base = parent && parent.fitted ? parent : { temp: 1, bias: 0 };
+      const a = clampNum(Number.isFinite(alpha) ? alpha : 0, 0, 1);
+      return {
+        ...child,
+        temp: Number((base.temp + a * (child.temp - base.temp)).toFixed(4)),
+        bias: Number((base.bias + a * (child.bias - base.bias)).toFixed(4)),
+        rawTemp: child.temp,
+        rawBias: child.bias,
+        shrinkAlpha: Number(a.toFixed(3)),
+        parent: parent && parent.fitted ? (parent === global ? "global" : "sport") : "prior"
+      };
+    };
+    const groupsFor = (keyFn) => {
       const groups = new Map();
       for (const d of data) {
         const key = keyFn(d);
@@ -252,17 +270,29 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(d);
       }
-      const out = {};
-      for (const [key, list] of groups) {
-        if (list.length >= minGroup) out[key] = fitSubset(list);
-      }
-      return out;
+      return groups;
     };
+    const sports = {};
+    for (const [key, list] of groupsFor(d => d.sport)) {
+      if (list.length < minGroup) continue;
+      const own = fitSubset(list);
+      const alpha = list.length / (list.length + fullLeagueN);
+      sports[key] = shrink(own, global, alpha);
+    }
+    const leagues = {};
+    for (const [key, list] of groupsFor(d => d.league)) {
+      if (list.length < minGroup) continue;
+      const own = fitSubset(list);
+      const parent = sports[list[0]?.sport] || global;
+      const alpha = Math.pow(clampNum(list.length / fullLeagueN, 0, 1), 2);
+      leagues[key] = shrink(own, parent, alpha);
+    }
     return {
-      global: fitSubset(data),
-      leagues: by(d => d.league),
-      sports: by(d => d.sport),
+      global,
+      leagues,
+      sports,
       minGroup,
+      fullLeagueN,
       fitSamples: data.length
     };
   }

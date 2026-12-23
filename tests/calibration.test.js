@@ -217,6 +217,14 @@ describe("Calibration module", () => {
     assert.equal(hockeyNone.bias, 0);
   });
 
+  it("shrinks extreme standalone probabilities while the holdout sample is under 100", () => {
+    assert.equal(C.regularizeExtremeProbability(0.6, 0), 0.6, "mid probabilities stay unchanged");
+    assert.ok(C.regularizeExtremeProbability(0.8, 0) < 0.8, "extreme probabilities shrink with no holdout");
+    assert.ok(C.regularizeExtremeProbability(0.8, 40) > C.regularizeExtremeProbability(0.8, 0), "more holdout means less shrinkage");
+    assert.equal(C.regularizeExtremeProbability(0.8, 100), 0.8, "no extreme shrinkage at 100+ holdout games");
+    assert.ok(C.regularizeExtremeProbability(0.2, 0) > 0.2);
+  });
+
   it("normalizes 3-way probabilities into the bounded simplex", () => {
     for (const raw of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.9999, 0.00005, 0.00005], [0, 0, 0]]) {
       const out = C.normalizeBoundedThreeWay(...raw);

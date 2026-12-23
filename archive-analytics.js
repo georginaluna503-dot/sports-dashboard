@@ -33,6 +33,12 @@
   function normKey(v) {
     return String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   }
+  // Unattributed quotes must never earn a book weight (e.g. "Unspecified Book").
+  const UNATTRIBUTED_BOOK_RE = /^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—)$/i;
+  function isAttributedBook(name) {
+    const s = String(name ?? "").trim();
+    return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
+  }
   const implied = _SU.validImpliedProb;
   function standardNoVig(oddsArr) {
     if (!Array.isArray(oddsArr) || oddsArr.length < 2) return null;
@@ -97,8 +103,10 @@
       const homeMl = validOdds(bk.homeMl ?? bk.homeOdds ?? bk.moneylineHome);
       const awayMl = validOdds(bk.awayMl ?? bk.awayOdds ?? bk.moneylineAway);
       const drawMl = validOdds(bk.drawMl ?? bk.drawOdds);
-      const name = String(bk.book || bk.providerName || bk.bookName || bk.provider || bk.name || bk.bookId || "book");
+      const rawName = bk.book || bk.providerName || bk.bookName || bk.provider || bk.name || bk.bookId || "";
+      const name = String(rawName || "book");
       if (homeMl === null || awayMl === null) continue;
+      const attributed = isAttributedBook(rawName);
       const pH = implied(homeMl), pA = implied(awayMl), pD = drawMl !== null ? implied(drawMl) : null;
       const twoWaySum = pH + pA;
       const recSoccer = /soccer/i.test(String(rec.sport || rec.espnSport || ""));
@@ -106,9 +114,9 @@
       // quote and sum to at least 0.99. Never mix a draw from another book.
       if (drawMl !== null && pD !== null) {
         const threeSum = pH + pA + pD;
-        if (threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
+        if (threeSum > 1.0001 && threeSum <= 1.45) out.push({ book: name, attributed, homeMl, awayMl, drawMl, overround: threeSum - 1, probs: [pH, pD, pA] });
       } else if (!recSoccer && twoWaySum > 1.0001 && twoWaySum <= 1.35) {
-        out.push({ book: name, homeMl, awayMl, drawMl: null, overround: twoWaySum - 1, probs: [pH, pA] });
+        out.push({ book: name, attributed, homeMl, awayMl, drawMl: null, overround: twoWaySum - 1, probs: [pH, pA] });
       }
     }
     return out;
@@ -301,7 +309,7 @@
       const eventId = String(rec.eventId ?? rec.gameId ?? rec.id ?? `${rec.matchup || ""}|${rec.startTimestamp ?? ""}`);
       if (!events.has(eventId)) events.set(eventId, { snapshots: [], closes: [] });
       const ev = events.get(eventId);
-      const books = extractBookQuotes(rec);
+      const books = extractBookQuotes(rec).filter(q => q && q.attributed !== false && isAttributedBook(q.book));
       const ts = finite(rec.capturedAtMs ?? rec.observedAt ?? rec.sourceQuoteAt);
       for (const q of books) {
         const st = statFor(q.book);
@@ -317,7 +325,8 @@
       const closeEntries = [];
       let bookList = Array.isArray(rec.books) ? rec.books : [];
       for (const bk of bookList) {
-        const name = String(bk?.book || bk?.providerName || bk?.bookName || bk?.name || rec.source || "Primary");
+        const name = String(bk?.book || bk?.providerName || bk?.bookName || bk?.name || rec.source || "");
+        if (!isAttributedBook(name)) continue;
         const openH = validOdds(bk.openHomeMl), openA = validOdds(bk.openAwayMl);
         const closeH = validOdds(bk.closeHomeMl), closeA = validOdds(bk.closeAwayMl);
         if (openH === null || openA === null || closeH === null || closeA === null) continue;
@@ -330,7 +339,7 @@
         const closeH = validOdds(rec.close.homeMl), closeA = validOdds(rec.close.awayMl);
         if (openH !== null && openA !== null && closeH !== null && closeA !== null) {
           const p0 = fairHome(openH, openA), p1 = fairHome(closeH, closeA);
-          if (p0 !== null && p1 !== null) closeEntries.push({ key: normKey(rec.source || "Primary"), book: rec.source || "Primary", delta: p1 - p0 });
+          if (p0 !== null && p1 !== null && isAttributedBook(rec.source)) closeEntries.push({ key: normKey(rec.source), book: rec.source, delta: p1 - p0 });
         }
       }
       if (closeEntries.length) {

@@ -129,6 +129,12 @@ describe("Separate backtests, league fitting, soccer RPS and reliability", () =>
     assert.ok(res.informedVsMarket.logLossImprovement && res.informedVsMarket.logLossImprovement.n === 80);
     assert.equal(res.blendWeight, 0.25);
     assert.ok(res.powerGate && res.powerGate.text);
+    assert.ok(res.decomposition && res.decomposition.modelOnly && res.decomposition.marketOnly);
+    assert.equal(res.decomposition.modelOnly.n, 80);
+    assert.ok(Number.isFinite(res.decomposition.modelOnly.reliability));
+    assert.ok(Number.isFinite(res.decomposition.modelOnly.resolution));
+    assert.ok(Number.isFinite(res.decomposition.modelOnly.uncertainty));
+    assert.ok(Number.isFinite(res.decomposition.modelOnly.check));
   });
 
   it("fits per-league weights on train log loss and scores the fixed weight once on untouched holdout", () => {
@@ -515,12 +521,13 @@ describe("Dashboard research UI and forward log capture", () => {
       startTimestamp: now + 7200000, statusState: "pre", completed: false,
       mlHomeProb: 0.58, nvHome: 0.52, effHomeMl: -130, effAwayMl: 110, sourceQuoteAt: now - 1000, bookName: "ESPN BET"
     });
-    assert.equal(sandbox.AppUiResearch.capture(now), 2, "changed parameters must auto-archive the old log and refresh candidates into a fresh one");
+    assert.equal(sandbox.AppUiResearch.capture(now), 1, "changed parameters must keep the frozen log and append the new pick");
     assert.equal(state.forwardLog.records.length, 2);
+    assert.ok(state.forwardLog.records.some(r => r.eventId === "fwd-ui-1"), "settled-game candidate must stay in the frozen log");
     assert.ok(state.forwardLog.records.some(r => r.eventId === "fwd-ui-2"));
-    assert.notEqual(state.forwardLog.paramsHash, oldParamsHash, "fresh log must be tied to the current build/params");
+    assert.equal(state.forwardLog.paramsHash, oldParamsHash, "frozen build/params hash must not change mid-run");
     const archivedRaw = app.storage.getItem(`sa_forward_predictions_v1_archive_${now}`);
-    assert.ok(archivedRaw && archivedRaw.includes("fwd-ui-1") && !archivedRaw.includes("fwd-ui-2"), "the paused log must be archived before starting the fresh log");
+    assert.ok(!archivedRaw, "a build/parameter change must not auto-archive the frozen log");
   });
 
   it("renders bankroll Monte Carlo in the Ledger risk view", async () => {

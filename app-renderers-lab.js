@@ -338,6 +338,12 @@
       const notes = [...(bt.sampleWarnings || []), ...(bt.warnings || [])];
       if (backtestPending) notes.push("Backtest update queued for the latest scores.");
       if (hasBt && !bt.sharpClvAvailable) notes.push("CLV uses the ESPN closing price proxy, not a sharp-book close.");
+      const bd = bt.brierDecomposition;
+      if (bd && bd.modelPaired && bd.marketPaired && Number(bd.modelPaired.n) > 0) {
+        const f4 = (v) => (v === null || v === undefined ? "—" : Number(v).toFixed(4));
+        const mp = bd.modelPaired, mk = bd.marketPaired;
+        notes.push(`Murphy Brier decomposition (paired n=${mp.n}): model reliability ${f4(mp.reliability)} − resolution ${f4(mp.resolution)} + uncertainty ${f4(mp.uncertainty)} = ${f4(mp.check)}; market reliability ${f4(mk.reliability)} − resolution ${f4(mk.resolution)} + uncertainty ${f4(mk.uncertainty)} = ${f4(mk.check)}.`);
+      }
       btWarnEl.textContent = notes.join(" ");
     }
     setTxt("btWinRate", bt.bets ? `${bt.winRatePct}%` : "—");

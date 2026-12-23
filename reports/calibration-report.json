@@ -50,42 +50,80 @@
     "remainingGames": 0,
     "sampleGatePassed": true,
     "brierImprovementMean": -0.001195,
-    "brierImprovementCiLow": -0.00399,
-    "brierImprovementCiHigh": 0.0016,
-    "clvN": 236,
-    "clvCiLow": -0.0052,
-    "clvCiHigh": 0.013,
+    "brierImprovementCiLow": -0.00392,
+    "brierImprovementCiHigh": 0.001531,
+    "clvN": 247,
+    "clvCiLow": -0.0037,
+    "clvCiHigh": 0.0136,
     "ciExcludesZero": false,
     "positiveEdge": false,
     "clvPositive": false,
     "reasons": [
-      "paired Brier improvement 95% CI [-0.0040, 0.0016] includes zero",
-      "CLV 95% CI [-0.0052, 0.0130] is not above zero"
+      "paired Brier improvement 95% CI [-0.0039, 0.0015] includes zero",
+      "CLV 95% CI [-0.0037, 0.0136] is not above zero"
     ]
   },
   "clvEvidence": {
-    "n": 236,
-    "mean": 0.003897598038074932,
-    "ciLow": -0.0052,
-    "ciHigh": 0.013,
+    "n": 247,
+    "mean": 0.004919837257869606,
+    "ciLow": -0.0037,
+    "ciHigh": 0.0136,
     "source": "ESPN closing odds proxy (not sharp-book CLV)"
   },
   "separateBacktests": {
     "n": 500,
     "pairedN": 500,
     "blendWeight": 0.25,
+    "decomposition": {
+      "modelOnly": {
+        "n": 500,
+        "bins": 10,
+        "brier": 0.231204,
+        "reliability": 0.003208,
+        "resolution": 0.014065,
+        "uncertainty": 0.243276,
+        "check": 0.23242,
+        "identityGap": -0.001215,
+        "baseRate": 0.582,
+        "note": "Murphy decomposition on fixed bins. identityGap is within-bin outcome variance."
+      },
+      "marketInformed": {
+        "n": 500,
+        "bins": 10,
+        "brier": 0.18847,
+        "reliability": 0.002088,
+        "resolution": 0.055056,
+        "uncertainty": 0.243276,
+        "check": 0.190308,
+        "identityGap": -0.001837,
+        "baseRate": 0.582,
+        "note": "Murphy decomposition on fixed bins. identityGap is within-bin outcome variance."
+      },
+      "marketOnly": {
+        "n": 500,
+        "bins": 10,
+        "brier": 0.187276,
+        "reliability": 0.000615,
+        "resolution": 0.055044,
+        "uncertainty": 0.243276,
+        "check": 0.188847,
+        "identityGap": -0.001571,
+        "baseRate": 0.582,
+        "note": "Murphy decomposition on fixed bins. identityGap is within-bin outcome variance."
+      }
+    },
     "modelOnly": {
       "n": 500,
-      "brier": 0.229708,
-      "logLoss": 0.651104,
-      "ece": 0.0319,
+      "brier": 0.231204,
+      "logLoss": 0.654769,
+      "ece": 0.0398,
       "inputs": "no-market-input"
     },
     "marketInformed": {
       "n": 500,
-      "brier": 0.188471,
-      "logLoss": 0.549036,
-      "ece": 0.0266,
+      "brier": 0.18847,
+      "logLoss": 0.549272,
+      "ece": 0.0273,
       "inputs": "model blended with closing no-vig at weight 0.25"
     },
     "marketOnly": {
@@ -99,29 +137,29 @@
       "n": 500,
       "brierImprovement": {
         "n": 500,
-        "mean": -0.042432,
-        "se": 0.006883,
-        "low": -0.055919,
-        "high": -0.028945,
+        "mean": -0.043929,
+        "se": 0.006807,
+        "low": -0.057266,
+        "high": -0.030592,
         "ci95": [
-          -0.055919,
-          -0.028945
+          -0.057266,
+          -0.030592
         ],
-        "tStat": -6.1646,
+        "tStat": -6.4537,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovement": {
         "n": 500,
-        "mean": -0.107637,
-        "se": 0.016133,
-        "low": -0.139249,
-        "high": -0.076025,
+        "mean": -0.111302,
+        "se": 0.016029,
+        "low": -0.142709,
+        "high": -0.079895,
         "ci95": [
-          -0.139249,
-          -0.076025
+          -0.142709,
+          -0.079895
         ],
-        "tStat": -6.6717,
+        "tStat": -6.9439,
         "pValue": 0,
         "method": "paired-t"
       },
@@ -133,29 +171,29 @@
       "brierImprovement": {
         "n": 500,
         "mean": -0.001195,
-        "se": 0.001426,
-        "low": -0.00399,
-        "high": 0.0016,
+        "se": 0.001391,
+        "low": -0.00392,
+        "high": 0.001531,
         "ci95": [
-          -0.00399,
-          0.0016
+          -0.00392,
+          0.001531
         ],
-        "tStat": -0.8378,
-        "pValue": 0.40237,
+        "tStat": -0.8591,
+        "pValue": 0.39055,
         "method": "paired-t"
       },
       "logLossImprovement": {
         "n": 500,
-        "mean": -0.005569,
-        "se": 0.003699,
-        "low": -0.012817,
-        "high": 0.001679,
+        "mean": -0.005805,
+        "se": 0.003648,
+        "low": -0.012954,
+        "high": 0.001343,
         "ci95": [
-          -0.012817,
-          0.001679
+          -0.012954,
+          0.001343
         ],
-        "tStat": -1.5055,
-        "pValue": 0.13248,
+        "tStat": -1.5913,
+        "pValue": 0.11177,
         "method": "paired-t"
       },
       "brierEvidencePositive": false,
@@ -165,29 +203,29 @@
       "n": 500,
       "brierImprovement": {
         "n": 500,
-        "mean": 0.041237,
-        "se": 0.005568,
-        "low": 0.030327,
-        "high": 0.052148,
+        "mean": 0.042734,
+        "se": 0.005529,
+        "low": 0.031901,
+        "high": 0.053567,
         "ci95": [
-          0.030327,
-          0.052148
+          0.031901,
+          0.053567
         ],
-        "tStat": 7.4058,
+        "tStat": 7.7293,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovement": {
         "n": 500,
-        "mean": 0.102068,
-        "se": 0.012684,
-        "low": 0.077215,
-        "high": 0.126921,
+        "mean": 0.105496,
+        "se": 0.012645,
+        "low": 0.08072,
+        "high": 0.130272,
         "ci95": [
-          0.077215,
-          0.126921
+          0.08072,
+          0.130272
         ],
-        "tStat": 8.047,
+        "tStat": 8.3432,
         "pValue": 0,
         "method": "paired-t"
       },
@@ -197,73 +235,73 @@
     "headToHead": {
       "brierImprovementModelOnly": {
         "n": 500,
-        "mean": -0.042432,
-        "se": 0.006883,
-        "low": -0.055919,
-        "high": -0.028945,
+        "mean": -0.043929,
+        "se": 0.006807,
+        "low": -0.057266,
+        "high": -0.030592,
         "ci95": [
-          -0.055919,
-          -0.028945
+          -0.057266,
+          -0.030592
         ],
-        "tStat": -6.1646,
+        "tStat": -6.4537,
         "pValue": 0,
         "method": "paired-t"
       },
       "brierImprovementMarketInformed": {
         "n": 500,
         "mean": -0.001195,
-        "se": 0.001426,
-        "low": -0.00399,
-        "high": 0.0016,
+        "se": 0.001391,
+        "low": -0.00392,
+        "high": 0.001531,
         "ci95": [
-          -0.00399,
-          0.0016
+          -0.00392,
+          0.001531
         ],
-        "tStat": -0.8378,
-        "pValue": 0.40237,
+        "tStat": -0.8591,
+        "pValue": 0.39055,
         "method": "paired-t"
       },
       "logLossImprovementModelOnly": {
         "n": 500,
-        "mean": -0.107637,
-        "se": 0.016133,
-        "low": -0.139249,
-        "high": -0.076025,
+        "mean": -0.111302,
+        "se": 0.016029,
+        "low": -0.142709,
+        "high": -0.079895,
         "ci95": [
-          -0.139249,
-          -0.076025
+          -0.142709,
+          -0.079895
         ],
-        "tStat": -6.6717,
+        "tStat": -6.9439,
         "pValue": 0,
         "method": "paired-t"
       },
       "logLossImprovementMarketInformed": {
         "n": 500,
-        "mean": -0.005569,
-        "se": 0.003699,
-        "low": -0.012817,
-        "high": 0.001679,
+        "mean": -0.005805,
+        "se": 0.003648,
+        "low": -0.012954,
+        "high": 0.001343,
         "ci95": [
-          -0.012817,
-          0.001679
+          -0.012954,
+          0.001343
         ],
-        "tStat": -1.5055,
-        "pValue": 0.13248,
+        "tStat": -1.5913,
+        "pValue": 0.11177,
         "method": "paired-t"
       },
       "headline": "Brier and CLV are less noisy than ROI"
     },
     "powerGate": {
       "n": 500,
-      "sd": 0.15390855889131053,
+      "sd": 0.1522091472284107,
       "targetEffect": 0.005,
       "alpha": 0.05,
       "power": 0.8,
-      "requiredN": 7437,
-      "mde": 0.019282,
+      "requiredN": 7273,
+      "mde": 0.019069,
       "passed": false,
       "label": "UNDERPOWERED",
-      "text": "UNDERPOWERED (n=500/7437 for 0.50pp at 80% power)"
+      "text": "UNDERPOWERED (n=500/7273 for 0.50pp at 80% power)"
     },
     "calibration": {
       "bins": 5,
@@ -285,7 +323,7 @@
             "low": 0.2,
             "high": 0.4,
             "n": 44,
-            "predicted": 0.366,
+            "predicted": 0.3676,
             "observed": 0.3636,
             "ciLow": 0.2378,
             "ciHigh": 0.5113
@@ -304,24 +342,24 @@
             "bin": "60-80%",
             "low": 0.6,
             "high": 0.8,
-            "n": 150,
-            "predicted": 0.6709,
-            "observed": 0.6867,
-            "ciLow": 0.6086,
-            "ciHigh": 0.7555
+            "n": 155,
+            "predicted": 0.6504,
+            "observed": 0.6968,
+            "ciLow": 0.6204,
+            "ciHigh": 0.7637
           },
           {
             "bin": "80-100%",
             "low": 0.8,
             "high": 1,
-            "n": 5,
-            "predicted": 0.8088,
-            "observed": 1,
-            "ciLow": 0.5655,
-            "ciHigh": 1
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
           }
         ],
-        "ece": 0.0319
+        "ece": 0.0398
       },
       "marketInformed": {
         "n": 500,
@@ -341,7 +379,7 @@
             "low": 0.2,
             "high": 0.4,
             "n": 77,
-            "predicted": 0.3247,
+            "predicted": 0.325,
             "observed": 0.2597,
             "ciLow": 0.1749,
             "ciHigh": 0.3674
@@ -351,7 +389,7 @@
             "low": 0.4,
             "high": 0.6,
             "n": 191,
-            "predicted": 0.5115,
+            "predicted": 0.5106,
             "observed": 0.5079,
             "ciLow": 0.4375,
             "ciHigh": 0.5779
@@ -361,7 +399,7 @@
             "low": 0.6,
             "high": 0.8,
             "n": 139,
-            "predicted": 0.6877,
+            "predicted": 0.6851,
             "observed": 0.705,
             "ciLow": 0.6245,
             "ciHigh": 0.7745
@@ -371,13 +409,13 @@
             "low": 0.8,
             "high": 1,
             "n": 78,
-            "predicted": 0.9057,
+            "predicted": 0.9036,
             "observed": 0.9615,
             "ciLow": 0.8929,
             "ciHigh": 0.9868
           }
         ],
-        "ece": 0.0266
+        "ece": 0.0273
       },
       "marketOnly": {
         "n": 500,
@@ -495,33 +533,33 @@
         "recommendedWeight": 0,
         "gridTrainLosses": {
           "0": 0.466139,
-          "0.1": 0.466797,
-          "0.2": 0.469582,
-          "0.25": 0.471885,
-          "0.3": 0.474867,
-          "0.4": 0.483112,
-          "0.5": 0.49487,
-          "0.6": 0.510801
+          "0.1": 0.467158,
+          "0.2": 0.470281,
+          "0.25": 0.472749,
+          "0.3": 0.475894,
+          "0.4": 0.484472,
+          "0.5": 0.496593,
+          "0.6": 0.51295
         },
         "gridHoldoutLosses": {
           "0": 0.46034,
-          "0.1": 0.451777,
-          "0.2": 0.444934,
-          "0.25": 0.442222,
-          "0.3": 0.44002,
-          "0.4": 0.437271,
-          "0.5": 0.436962,
-          "0.6": 0.439401
+          "0.1": 0.454943,
+          "0.2": 0.451378,
+          "0.25": 0.450363,
+          "0.3": 0.44991,
+          "0.4": 0.450854,
+          "0.5": 0.454586,
+          "0.6": 0.461547
         },
         "gridLosses": {
           "0": 0.46034,
-          "0.1": 0.451777,
-          "0.2": 0.444934,
-          "0.25": 0.442222,
-          "0.3": 0.44002,
-          "0.4": 0.437271,
-          "0.5": 0.436962,
-          "0.6": 0.439401
+          "0.1": 0.454943,
+          "0.2": 0.451378,
+          "0.25": 0.450363,
+          "0.3": 0.44991,
+          "0.4": 0.450854,
+          "0.5": 0.454586,
+          "0.6": 0.461547
         },
         "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
       },
@@ -544,33 +582,33 @@
         "recommendedWeight": 0,
         "gridTrainLosses": {
           "0": 0.607575,
-          "0.1": 0.611607,
-          "0.2": 0.616271,
-          "0.25": 0.618845,
-          "0.3": 0.621582,
-          "0.4": 0.627554,
-          "0.5": 0.634196,
-          "0.6": 0.641517
+          "0.1": 0.61139,
+          "0.2": 0.615792,
+          "0.25": 0.618218,
+          "0.3": 0.620797,
+          "0.4": 0.626418,
+          "0.5": 0.632667,
+          "0.6": 0.639554
         },
         "gridHoldoutLosses": {
           "0": 0.686341,
-          "0.1": 0.684814,
-          "0.2": 0.683694,
-          "0.25": 0.683288,
-          "0.3": 0.682984,
-          "0.4": 0.682684,
-          "0.5": 0.682793,
-          "0.6": 0.68331
+          "0.1": 0.683178,
+          "0.2": 0.680375,
+          "0.25": 0.679109,
+          "0.3": 0.677934,
+          "0.4": 0.675857,
+          "0.5": 0.674145,
+          "0.6": 0.672798
         },
         "gridLosses": {
           "0": 0.686341,
-          "0.1": 0.684814,
-          "0.2": 0.683694,
-          "0.25": 0.683288,
-          "0.3": 0.682984,
-          "0.4": 0.682684,
-          "0.5": 0.682793,
-          "0.6": 0.68331
+          "0.1": 0.683178,
+          "0.2": 0.680375,
+          "0.25": 0.679109,
+          "0.3": 0.677934,
+          "0.4": 0.675857,
+          "0.5": 0.674145,
+          "0.6": 0.672798
         },
         "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
       },
@@ -584,42 +622,42 @@
         "reliable": true,
         "fittedWeight": 0.3,
         "fittedOn": "train-only-log-loss",
-        "trainLogLoss": 0.652552,
+        "trainLogLoss": 0.653301,
         "marketOnlyTrainLogLoss": 0.659695,
-        "holdoutLogLoss": 0.677167,
+        "holdoutLogLoss": 0.674391,
         "marketOnlyHoldoutLogLoss": 0.665944,
         "modelOnlyHoldoutLogLoss": null,
         "improvesOverMarketOnly": false,
         "recommendedWeight": 0,
         "gridTrainLosses": {
           "0": 0.659695,
-          "0.1": 0.656061,
-          "0.2": 0.65366,
-          "0.25": 0.65294,
-          "0.3": 0.652552,
-          "0.4": 0.652796,
-          "0.5": 0.654447,
-          "0.6": 0.657554
+          "0.1": 0.6563,
+          "0.2": 0.654149,
+          "0.25": 0.653558,
+          "0.3": 0.653301,
+          "0.4": 0.653816,
+          "0.5": 0.655748,
+          "0.6": 0.659147
         },
         "gridHoldoutLosses": {
           "0": 0.665944,
-          "0.1": 0.668466,
-          "0.2": 0.672192,
-          "0.25": 0.674521,
-          "0.3": 0.677167,
-          "0.4": 0.683433,
-          "0.5": 0.691028,
-          "0.6": 0.699983
+          "0.1": 0.667586,
+          "0.2": 0.670385,
+          "0.25": 0.672234,
+          "0.3": 0.674391,
+          "0.4": 0.679656,
+          "0.5": 0.686224,
+          "0.6": 0.694139
         },
         "gridLosses": {
           "0": 0.665944,
-          "0.1": 0.668466,
-          "0.2": 0.672192,
-          "0.25": 0.674521,
-          "0.3": 0.677167,
-          "0.4": 0.683433,
-          "0.5": 0.691028,
-          "0.6": 0.699983
+          "0.1": 0.667586,
+          "0.2": 0.670385,
+          "0.25": 0.672234,
+          "0.3": 0.674391,
+          "0.4": 0.679656,
+          "0.5": 0.686224,
+          "0.6": 0.694139
         },
         "note": "Weight chosen on train log loss; holdout scored once with that fixed weight."
       },
@@ -680,7 +718,7 @@
         "league": "NHL",
         "sport": "hockey",
         "n": 145,
-        "ece": 0.0135,
+        "ece": 0.0095,
         "bins": [
           {
             "bin": "0-20%",
@@ -697,7 +735,7 @@
             "low": 0.2,
             "high": 0.4,
             "n": 24,
-            "predicted": 0.3679,
+            "predicted": 0.3709,
             "observed": 0.3333,
             "ciLow": 0.1797,
             "ciHigh": 0.5329
@@ -717,7 +755,7 @@
             "low": 0.6,
             "high": 0.8,
             "n": 43,
-            "predicted": 0.669,
+            "predicted": 0.6487,
             "observed": 0.6512,
             "ciLow": 0.5017,
             "ciHigh": 0.7758
@@ -736,15 +774,15 @@
         "reliable": false,
         "powerGate": {
           "n": 145,
-          "sd": 0.4933146597034387,
+          "sd": 0.4898879586250134,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 19100,
-          "mde": 0.114769,
+          "requiredN": 18835,
+          "mde": 0.113971,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=145/19100 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=145/18835 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -754,7 +792,7 @@
         "league": "NBA",
         "sport": "basketball",
         "n": 117,
-        "ece": 0.0715,
+        "ece": 0.0673,
         "bins": [
           {
             "bin": "0-20%",
@@ -791,7 +829,7 @@
             "low": 0.6,
             "high": 0.8,
             "n": 36,
-            "predicted": 0.6626,
+            "predicted": 0.6488,
             "observed": 0.5556,
             "ciLow": 0.3958,
             "ciHigh": 0.7046
@@ -810,15 +848,15 @@
         "reliable": false,
         "powerGate": {
           "n": 117,
-          "sd": 0.5055245638850386,
+          "sd": 0.5051529343773279,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 20057,
-          "mde": 0.130928,
+          "requiredN": 20027,
+          "mde": 0.130832,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=117/20057 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=117/20027 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -828,7 +866,7 @@
         "league": "NCAAB",
         "sport": "basketball",
         "n": 97,
-        "ece": 0.081,
+        "ece": 0.097,
         "bins": [
           {
             "bin": "0-20%",
@@ -864,35 +902,35 @@
             "bin": "60-80%",
             "low": 0.6,
             "high": 0.8,
-            "n": 31,
-            "predicted": 0.678,
-            "observed": 0.7742,
-            "ciLow": 0.6019,
-            "ciHigh": 0.886
+            "n": 36,
+            "predicted": 0.6532,
+            "observed": 0.8056,
+            "ciLow": 0.6497,
+            "ciHigh": 0.9025
           },
           {
             "bin": "80-100%",
             "low": 0.8,
             "high": 1,
-            "n": 5,
-            "predicted": 0.8088,
-            "observed": 1,
-            "ciLow": 0.5655,
-            "ciHigh": 1
+            "n": 0,
+            "predicted": null,
+            "observed": null,
+            "ciLow": null,
+            "ciHigh": null
           }
         ],
         "reliable": false,
         "powerGate": {
           "n": 97,
-          "sd": 0.44706547816041564,
+          "sd": 0.4552965437143298,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 15686,
-          "mde": 0.127165,
+          "requiredN": 16269,
+          "mde": 0.129506,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=97/15686 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=97/16269 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -902,7 +940,7 @@
         "league": "NCAAW",
         "sport": "basketball",
         "n": 63,
-        "ece": 0.1062,
+        "ece": 0.1214,
         "bins": [
           {
             "bin": "0-20%",
@@ -939,7 +977,7 @@
             "low": 0.6,
             "high": 0.8,
             "n": 30,
-            "predicted": 0.6855,
+            "predicted": 0.6536,
             "observed": 0.8667,
             "ciLow": 0.7032,
             "ciHigh": 0.9469
@@ -958,15 +996,15 @@
         "reliable": false,
         "powerGate": {
           "n": 63,
-          "sd": 0.4286503921166339,
+          "sd": 0.4389031475390784,
           "targetEffect": 0.01,
           "alpha": 0.05,
           "power": 0.8,
-          "requiredN": 14421,
-          "mde": 0.151292,
+          "requiredN": 15119,
+          "mde": 0.154911,
           "passed": false,
           "label": "UNDERPOWERED",
-          "text": "UNDERPOWERED (n=63/14421 for 1.00pp at 80% power)"
+          "text": "UNDERPOWERED (n=63/15119 for 1.00pp at 80% power)"
         },
         "sampleOk": true,
         "targetBrierEffect": 0.01,
@@ -1238,19 +1276,19 @@
   },
   "bankrollMonteCarlo": {
     "method": "bankroll-monte-carlo",
-    "bets": 236,
+    "bets": 247,
     "trials": 5000,
     "startingBankroll": 100,
     "seed": 20261216,
-    "medianEndingBankroll": 131.56,
-    "p5EndingBankroll": 49.5,
-    "p95EndingBankroll": 415.74,
-    "medianReturnPct": 31.56,
-    "p5ReturnPct": -50.5,
-    "p95ReturnPct": 315.74,
-    "medianMaxDrawdownPct": 40.6,
-    "p95MaxDrawdownPct": 64.32,
-    "maxSimulatedDrawdownPct": 81.17,
+    "medianEndingBankroll": 130.96,
+    "p5EndingBankroll": 46.24,
+    "p95EndingBankroll": 435.74,
+    "medianReturnPct": 30.96,
+    "p5ReturnPct": -53.76,
+    "p95ReturnPct": 335.74,
+    "medianMaxDrawdownPct": 43.1,
+    "p95MaxDrawdownPct": 66.99,
+    "maxSimulatedDrawdownPct": 83.95,
     "ruinProbability": 0,
     "available": true
   },
@@ -1258,28 +1296,28 @@
     "minGames": 200,
     "minBets": 100,
     "games": 500,
-    "bets": 236,
+    "bets": 247,
     "powerGate": {
-      "n": 236,
-      "sd": 1.4967375817795128,
+      "n": 247,
+      "sd": 1.4733885123044421,
       "targetEffect": 0.02,
       "alpha": 0.05,
       "power": 0.8,
-      "requiredN": 43954,
-      "mde": 0.272943,
+      "requiredN": 42594,
+      "mde": 0.262634,
       "passed": false,
       "label": "UNDERPOWERED",
-      "text": "UNDERPOWERED (n=236/43954 for 2.00pp at 80% power)"
+      "text": "UNDERPOWERED (n=247/42594 for 2.00pp at 80% power)"
     },
     "passed": false,
     "gateBasis": "statistical-power-2pct-ROI-80pct"
   },
   "baseline": {
-    "modelInformedBrier": 0.188471,
-    "modelInformedLogLoss": 0.549036,
-    "modelInformedEce": 0.0266,
-    "modelOnlyBrier": 0.229708,
-    "modelOnlyLogLoss": 0.651104,
+    "modelInformedBrier": 0.18847,
+    "modelInformedLogLoss": 0.549272,
+    "modelInformedEce": 0.0273,
+    "modelOnlyBrier": 0.231204,
+    "modelOnlyLogLoss": 0.654769,
     "marketOnlyBrier": 0.187276,
     "marketOnlyLogLoss": 0.543467,
     "soccerMeanRps": 0.227426,

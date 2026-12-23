@@ -127,6 +127,25 @@ describe("Intelligence modules — uncertainty & archive analytics", () => {
     assert.ok(seedLead.books.every(bk => bk.weight === 1 && bk.tier === "UNRATED"));
   });
 
+  it("excludes null and Unspecified Book quotes from book leadership scoring", () => {
+    const base = 1797000000000;
+    const t = (min) => base + min * 60000;
+    const recs = [
+      snapRecord("U1", t(0), [quote("Unspecified Book", -150, 130), quote("Pinnacle", -150, 130)]),
+      snapRecord("U1", t(1), [quote("Unspecified Book", -175, 145), quote("Pinnacle", -150, 130)]),
+      snapRecord("U1", t(2), [quote("Unspecified Book", -175, 145), quote("Pinnacle", -165, 138)]),
+      snapRecord("U1", t(45), [quote("Unspecified Book", -130, 110), quote("Pinnacle", -165, 138)]),
+      snapRecord("U1", t(46), [quote("Unspecified Book", -130, 110), quote("Pinnacle", -140, 120)]),
+      snapRecord("U1", t(90), [quote(null, -180, 150), quote("Pinnacle", -140, 120)]),
+      snapRecord("U1", t(91), [quote(null, -180, 150), quote("Pinnacle", -170, 142)])
+    ];
+    const lead = AA.computeBookLeadership(recs, { minEvents: 2, minQuotes: 2 });
+    assert.equal(Object.keys(lead.byBook).includes("unspecified_book"), false, "Unspecified Book must never enter leadership tables");
+    assert.equal(lead.books.some(b => /unspecified|null|undefined/i.test(String(b.book))), false);
+    assert.ok(lead.byBook.pinnacle, "attributed books still score");
+    assert.equal(lead.weights.unspecified_book, undefined, "unattributed quotes get no leadership weight");
+  });
+
   it("detects cross-market conflicts and keeps heuristic cues non-fatal", () => {
     const game = {
       id: "conf-1", sport: "basketball", league: "NBA",

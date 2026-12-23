@@ -399,7 +399,7 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   table.mobile-cards tbody tr.prop-row > td,
   table.mobile-cards tbody tr.odds-row > td {
     display: block; width: auto; padding: .1rem 0 !important; text-align: left !important;
-    white-space: normal !important; overflow-wrap: anywhere; font-size: 12px !important;
+    white-space: normal !important; overflow-wrap: break-word; word-break: normal; font-size: 12px !important;
   }
   table.mobile-cards tbody tr.market-row > td:first-child,
   table.mobile-cards tbody tr.prop-row > td:first-child,
@@ -421,12 +421,12 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
 </style>
 <style id="layout-overflow-patch">
 .odds-table{min-width:980px}
-table.mobile-cards td{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+table.mobile-cards td{min-width:0;max-width:100%;overflow-wrap:break-word;word-break:normal}
 table.mobile-cards td[data-label]::before{white-space:normal}
 @media (max-width:767px){
   .odds-table{min-width:0;width:100%}
   table.mobile-cards,table.mobile-cards tbody,table.mobile-cards tbody tr,table.mobile-cards tbody td{max-width:100%;min-width:0}
-  table.mobile-cards tbody tr.market-row>td,table.mobile-cards tbody tr.prop-row>td,table.mobile-cards tbody tr.odds-row>td{overflow-wrap:anywhere;word-break:break-word}
+  table.mobile-cards tbody tr.market-row>td,table.mobile-cards tbody tr.prop-row>td,table.mobile-cards tbody tr.odds-row>td{overflow-wrap:break-word;word-break:normal}
 }
 </style>
 </head>
@@ -2035,11 +2035,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=974178e6076e"></script>
+<script defer src="./app.bundle.js?v=92db8ebef1b8"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=974178e6076e").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=92db8ebef1b8").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

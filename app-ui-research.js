@@ -45,6 +45,16 @@
     return out;
   }
 
+  function mergeSharpClv(state, clv) {
+    if (!state || !state.sharpFeed || !clv || typeof clv !== "object") return;
+    const prev = state.sharpFeed.clv && typeof state.sharpFeed.clv === "object" ? state.sharpFeed.clv : null;
+    if (!prev) { state.sharpFeed.clv = clv; return; }
+    const nextSharp = clv.sharp && typeof clv.sharp === "object" ? clv.sharp : null;
+    const prevSharp = prev.sharp && typeof prev.sharp === "object" ? prev.sharp : null;
+    if (nextSharp && prevSharp && (Number(prevSharp.n) || 0) > (Number(nextSharp.n) || 0)) return;
+    state.sharpFeed.clv = { ...prev, ...clv };
+  }
+
   function syncForwardClvSignals(state, log, nowMs) {
     const SF = getSharpFeed();
     const url = (state.dataSettings && state.dataSettings.sharpFeedUrl) || (state.settings && state.settings.sharpFeedUrl);
@@ -67,7 +77,7 @@
     try {
       Promise.resolve(SF.postClvSignals(url, signals, {
         fetchImpl: typeof fetch === "function" ? fetch : null,
-        onClv: (clv) => { if (state.sharpFeed) state.sharpFeed.clv = clv; }
+        onClv: (clv) => { mergeSharpClv(state, clv); }
       })).then((clv) => { if (!clv) keys.forEach(k => _signalsPosted.delete(k)); }).catch(() => { keys.forEach(k => _signalsPosted.delete(k)); });
     } catch (_) { keys.forEach(k => _signalsPosted.delete(k)); }
     return signals.length;
@@ -216,7 +226,8 @@
     const log = state.forwardLog || null;
     const host = el("intelForwardBox");
     const setStatus = (t) => setTxt("intelForwardStatus", t);
-    const footer = `<div class="mt-2 flex flex-wrap gap-2"><button id="btnForwardCaptureInline" type="button" onclick="window.AppUiResearch.capture()" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300">Capture pregame now</button><button type="button" onclick="window.AppUiResearch.exportBundle()" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">Export audit bundle</button></div>`;
+    // Actions live once in the Forward Test section outside this card.
+    const footer = "";
     const growthHint = `<div class="mt-1 text-[10px] text-slate-500">Sample target: ${EVIDENCE_FLOOR} paired games. Run Sync ESPN Archive in Intelligence → Archive to add completed point-in-time games and grow this forward sample.</div>`;
     const noEdge = { status: "NO PROVEN EDGE", proven: false, pairedGames: 0, minGames: EVIDENCE_FLOOR, remainingGames: EVIDENCE_FLOOR, brierImprovementMean: null, brierImprovementCiLow: null, brierImprovementCiHigh: null, clvCiLow: null, clvCiHigh: null, clvPositive: false, reasons: ["no settled forward predictions yet"] };
     const badgeHtml = (evidence) => {
@@ -241,7 +252,7 @@
     const currentParams = FT && FT.hashParams ? currentFreezeParams(state, FT) : null;
     const paramsMismatch = Boolean(currentParams && log.paramsHash && !paramsCompatible(log, currentParams, FT));
     const mismatchNote = paramsMismatch
-      ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. The next capture archives this log and starts a new one tied to the current build. You can also archive it now.</div>'
+      ? '<div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">Frozen parameters or engine code differ from the current build. New picks still append to this frozen log so settled games accumulate. You can archive it and start a new log at any time.</div>'
       : '';
     const archiveAction = paramsMismatch
       ? '<button type="button" id="btnForwardStartNew" onclick="window.AppUiResearch.startNewLog()" class="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">Archive log and start new log</button>'
@@ -344,16 +355,9 @@
     // Tampered or incomplete logs are never auto-repaired or replaced.
     if (log && FTmod.verifyLog && !FTmod.verifyLog(log).valid) { renderForwardBox(); return 0; }
     const currentParams = currentFreezeParams(state, FTmod);
-    // A changed parameter hash or engine fingerprint automatically archives the
-    // old frozen log and starts a fresh one tied to the current build, instead
-    // of pausing captures until a manual archive.
-    if (log && log.paramsHash && FTmod.hashParams && !paramsCompatible(log, currentParams, FTmod)) {
-      const oldCount = Array.isArray(log.records) ? log.records.length : 0;
-      log = archiveAndResetLog(state, FTmod, nowMs, store, log);
-      if (oldCount && deps.logTerminal) {
-        deps.logTerminal("ForwardTest", `Archived ${oldCount}-entry frozen log after build/parameter change; started a fresh log tied to the current build.`, "ok");
-      }
-    }
+    // The frozen build hash is never replaced automatically. Build or parameter
+    // changes keep appending to the existing log with its frozen parameters so
+    // settled games can accumulate toward the sample floor.
     const candidates = FTmod.candidatesFromEvaluated(state._lastEvaluatedMarkets || [], nowMs);
     const marketKey = FTmod.MARKET || "moneyline-two-way";
     // Filter out games already frozen and same-batch duplicate decisions before

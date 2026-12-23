@@ -182,7 +182,15 @@
           try { picks = evaluateAllMatchups(targetGames) || []; } catch (_) { picks = []; }
         }
         const signalPayload = typeof sharpFeed.buildClvSignalPayload === "function" ? sharpFeed.buildClvSignalPayload(feed.events, targetGames, picks, { nowMs: Date.now(), source: "app-model", requireFreshQuote: false }) : [];
-        if (signalPayload.length && typeof sharpFeed.postClvSignals === "function") void sharpFeed.postClvSignals(url, signalPayload, { fetchImpl: typeof fetch === "function" ? fetch : null, onClv: (clv) => { const st = typeof getState === "function" ? getState() : null; if (st && st.sharpFeed) st.sharpFeed.clv = clv; } });
+        if (signalPayload.length && typeof sharpFeed.postClvSignals === "function") void sharpFeed.postClvSignals(url, signalPayload, { fetchImpl: typeof fetch === "function" ? fetch : null, onClv: (clv) => {
+          const st = typeof getState === "function" ? getState() : null;
+          if (!st || !st.sharpFeed || !clv || typeof clv !== "object") return;
+          const prev = st.sharpFeed.clv && typeof st.sharpFeed.clv === "object" ? st.sharpFeed.clv : null;
+          const nextSharp = clv.sharp && typeof clv.sharp === "object" ? clv.sharp : null;
+          const prevSharp = prev && prev.sharp && typeof prev.sharp === "object" ? prev.sharp : null;
+          if (nextSharp && prevSharp && (Number(prevSharp.n) || 0) > (Number(nextSharp.n) || 0)) return;
+          st.sharpFeed.clv = prev ? { ...prev, ...clv } : clv;
+        } });
         const rows = typeof sharpFeed.buildSharpClvRows === "function" ? sharpFeed.buildSharpClvRows(feed.events, targetGames, picks) : [];
         if (quantWorker && typeof quantWorker.sharpClv === "function") {
           try {

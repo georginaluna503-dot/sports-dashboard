@@ -285,6 +285,12 @@
   }
 
 
+  const UNATTRIBUTED_BOOK_RE = /^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—)$/i;
+  function isAttributedBookName(name) {
+    const s = String(name ?? "").trim();
+    return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
+  }
+
   function computeSyntheticPinnacleConsensus(bookQuotes = [], sharpWeights = {}) {
     if (!Array.isArray(bookQuotes) || !bookQuotes.length) return null;
     const normBookKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -297,6 +303,8 @@
     }
     const validBooks = [];
     for (const bq of bookQuotes) {
+      const rawBookLabel = bq?.book || bq?.provider || bq?.providerName || bq?.bookName || "";
+      if (!isAttributedBookName(rawBookLabel)) continue;
       const h = bq?.homeOdds, a = bq?.awayOdds;
       const hasPair = h !== null && h !== undefined && h !== "" && a !== null && a !== undefined && a !== ""
         && Number.isFinite(Number(h)) && Number(h) !== 0 && Number.isFinite(Number(a)) && Number(a) !== 0;

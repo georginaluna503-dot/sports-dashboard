@@ -153,6 +153,12 @@
     return { isCoherent: true, syntheticOverround };
   }
 
+  const UNATTRIBUTED_BOOK_RE = /^(?:unspecified(?:\s+book)?|unknown(?:\s+book)?|unattributed|null|undefined|none|n\/a|na|-|—)$/i;
+  function isAttributedBook(name) {
+    const s = String(name ?? "").trim();
+    return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
+  }
+
   function observedConsensus(quotes, opts = {}) {
     const o = opts && typeof opts === "object" ? opts : {};
     const now = o.now ?? Date.now();
@@ -183,12 +189,13 @@
         continue;
       }
       const bookId = String(q.bookId ?? "").trim();
+      const bookLabel = String(q.book || q.providerName || q.bookName || bookId || "").trim();
       const marketKey = String(q.marketKey ?? "").trim();
       const ts = timestamp(q.sourceQuoteAt);
       const raw = Array.isArray(q.odds) ? q.odds : [];
       const p = raw.map(probability);
 
-      if (!bookId || !marketKey || q.isSynthetic === true ||
+      if (!bookId || !isAttributedBook(bookLabel) || !marketKey || q.isSynthetic === true ||
           ts === null || ts > now || now - ts > maxAgeMs ||
           raw.length !== expectedOutcomes || p.some(x => x === null)) {
         rejected.push(bookId || "unknown");
@@ -250,6 +257,7 @@
       isSynthetic: false,
       verifiedObserved: true,
       rejectedBookIds: rejected,
+      rejectedUnattributedBooks: rejected.filter(id => !isAttributedBook(id)).length,
       label: "Observed multi-book consensus",
       ...(leadershipWeighted ? {
         leadershipWeighted: true,

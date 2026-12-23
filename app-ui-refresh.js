@@ -137,14 +137,17 @@
             feedsDurationMs = nowMs() - stageStart;
           }
         })();
+        setTerminalProgress(60, "Odds & supplemental feeds in progress...", true);
         const [oddsOutcome, feedsOutcome] = await Promise.allSettled([oddsStage, feedsStage]);
         const tStages = nowMs();
+        setTerminalProgress(72, "Merging odds, props & provider feeds...", true);
         if (oddsOutcome.status === "rejected") throw oddsOutcome.reason;
         if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
         const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
         const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
         setSyncStatus("syncing", "Syncing ESPN: summaries & players...", `Stage 3/6 · Odds ${fmtMs(oddsDurationMs)} · feeds ${fmtMs(feedsDurationMs)} · ${liveProps.length} props fetched`);
         if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
+        setTerminalProgress(80, "Updating summaries & player stats...", true);
         const tSummaries = nowMs();
         const coreBooksCount = liveProviders.length || providersStore.getProviders().length;
         const coreOddsGames = scoresStore.getScores().filter(g => Array.isArray(g.allOdds) && g.allOdds.length && /ESPN/i.test(String(g.source || ""))).length;
@@ -168,10 +171,12 @@
         releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         setSyncStatus("syncing", "Evaluating player props...", `Stage 5/6 · ${propsStore.getProps().length} props · Cloudflare Worker path when configured`);
+        setTerminalProgress(90, "Evaluating player props...", true);
         const propsEvalResult = await evaluatePropsForRefresh();
         const { source: evalSource, requests: evalRequests } = publishPropsEval(propsEvalResult);
         const tEval = nowMs();
         setSyncStatus("syncing", "Saving & rendering...", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · saving cache`);
+        setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         scoresStore.setLastUpdated(Date.now());
         seedRatingsFromGames(scoresStore.getScores());
