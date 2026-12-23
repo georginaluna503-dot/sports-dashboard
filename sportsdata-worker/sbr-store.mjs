@@ -12,12 +12,16 @@ const LEAGUE_ALIASES = {
   MLB: ["MLB", "Major League Baseball"],
   NHL: ["NHL", "National Hockey League"]
 };
-function leagueMatches(value, filter) {
+function leagueKey(value) {
   const v = String(value || "").trim().toUpperCase();
-  const f = String(filter || "").trim().toUpperCase();
-  if (!f) return true;
-  if (v === f) return true;
-  return (LEAGUE_ALIASES[f] || [f]).includes(v);
+  for (const [key, aliases] of Object.entries(LEAGUE_ALIASES)) {
+    if (aliases.some(alias => alias.toUpperCase() === v)) return key;
+  }
+  return v;
+}
+function leagueMatches(value, filter) {
+  if (!String(filter || "").trim()) return true;
+  return leagueKey(value) === leagueKey(filter);
 }
 
 function toInt(v) {

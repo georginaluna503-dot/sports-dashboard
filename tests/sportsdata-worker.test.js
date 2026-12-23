@@ -2068,3 +2068,296 @@ test("memory store replaces sharp props per event and serves them by window", as
   assert.equal(preserved.length, 1, "an empty prop fetch must not delete stored props");
   assert.equal(preserved[0].player, "New Player");
 });
+
+test("SBR collection maps league keys and collects player prop odds from mocked responses", async () => {
+  const { collectSbrOnce, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const S = await importWorker("sbr-store.mjs");
+  const db = createSqliteD1(":memory:");
+  applyMigrations(db);
+  const sbrStore = S.createSbrStore(db);
+  const queries = [];
+  const unexpected = [];
+  const gql = (data) => ({ ok: true, status: 200, json: async () => ({ data }) });
+  const tim = String(NOW);
+  const event = {
+    eid: 4807334, dt: NOW + 6 * 3600 * 1000, lid: 5, seid: 89211, des: "Detroit @ Atlanta",
+    league: { nam: "National Basketball Association" },
+    participants: [
+      { partid: 1159, ih: true, source: { nam: "Atlanta" } },
+      { partid: 1164, ih: false, source: { nam: "Detroit" } }
+    ]
+  };
+  const gameOptions = {
+    83: [{ boid: 101, nam: "Atlanta" }, { boid: 102, nam: "Detroit" }],
+    401: [{ boid: 301, nam: "Atlanta -2.5" }, { boid: 302, nam: "Detroit +2.5" }],
+    402: [{ boid: 201, nam: "Over" }, { boid: 202, nam: "Under" }]
+  };
+  const propOptions = {
+    586: [{ boid: 9997326, nam: "John Collins(Over 15.5)" }, { boid: 10012611, nam: "John Collins(Under 15.5)" }],
+    587: [{ boid: 9989841, nam: "John Collins(Over 6.5)" }, { boid: 9989842, nam: "John Collins(Under 6.5)" }]
+  };
+  const fetchImpl = async (url, init = {}) => {
+    const q = JSON.parse(init.body || "{}").query || "";
+    queries.push(q);
+    if (q.includes("sportsbooks(")) {
+      return gql({ sportsbooks: [{ sbid: 19, paid: 8, nam: "SportsBetting" }, { sbid: 23, paid: 9, nam: "Bovada" }] });
+    }
+    if (q.includes("marketTypes(")) {
+      return gql({ marketTypes: [{ mtid: 586, spid: 5, nam: "Player Total Points" }, { mtid: 587, spid: 5, nam: "Player Total Rebounds" }] });
+    }
+    if (q.includes("query { events(")) return gql({ events: [event] });
+    if (q.includes("query { currentLines(")) {
+      const lines = [];
+      for (const [paid, homeMl, awayMl] of [[8, -140, 120], [9, -135, 115]]) {
+        lines.push(
+          { eid: 4807334, mtid: 83, boid: 101, paid, adj: null, ap: homeMl, pri: null, tim },
+          { eid: 4807334, mtid: 83, boid: 102, paid, adj: null, ap: awayMl, pri: null, tim },
+          { eid: 4807334, mtid: 401, boid: 301, paid, adj: -2.5, ap: -110, pri: null, tim },
+          { eid: 4807334, mtid: 401, boid: 302, paid, adj: 2.5, ap: -110, pri: null, tim },
+          { eid: 4807334, mtid: 402, boid: 201, paid, adj: 219, ap: -110, pri: null, tim },
+          { eid: 4807334, mtid: 402, boid: 202, paid, adj: 219, ap: -110, pri: null, tim }
+        );
+      }
+      return gql({ currentLines: lines });
+    }
+    if (q.includes("bettingOptionsByEvent(")) {
+      const m = q.match(/mtid: (\d+)/);
+      const mtid = m ? Number(m[1]) : null;
+      return gql({ bettingOptionsByEvent: propOptions[mtid] || gameOptions[mtid] || [] });
+    }
+    if (q.includes("getPlayersBySeason(")) {
+      return gql({ getPlayersBySeason: [{ pid: 226730, tmid: 1164, player: { pid: 226730, fn: "John", lnam: "Collins" } }] });
+    }
+    if (q.includes("currentLinesByPlayer(")) {
+      return gql({ currentLinesByPlayer: [{
+        fn: "John", lnam: "Collins", pid: 226730,
+        lines: [
+          { mtid: 586, eid: 4807334, boid: 9997326, paid: 8, partid: 15143, adj: 15.5, pri: 1.8696, ap: -115, tim },
+          { mtid: 586, eid: 4807334, boid: 10012611, paid: 8, partid: 15144, adj: 15.5, pri: 1.9524, ap: -105, tim },
+          { mtid: 587, eid: 4807334, boid: 9989841, paid: 8, partid: 15143, adj: 6.5, pri: 1.9091, ap: -110, tim },
+          { mtid: 587, eid: 4807334, boid: 9989842, paid: 8, partid: 15144, adj: 6.5, pri: 1.9091, ap: -110, tim }
+        ]
+      }] });
+    }
+    unexpected.push(q);
+    return gql({});
+  };
+  const env = {
+    SBR_ENABLED: "1", SBR_LEAGUES: "NBA",
+    SBR_ENDPOINT: "https://ms.test.bookmakersreview.com/odds-v2-service",
+    SBR_MAX_PROP_EVENTS: "4", SBR_MAX_PROP_MARKET_TYPES: "6"
+  };
+  const out = await collectSbrOnce(env, sbrStore, NOW, fetchImpl);
+  assert.equal(out.ok, true);
+  assert.equal(out.events, 1);
+  assert.equal(out.lines, 12);
+  assert.equal(out.props, 2);
+  assert.equal(out.requests, 11);
+  assert.deepEqual(out.errors, []);
+  assert.deepEqual(out.warnings, []);
+  assert.deepEqual(unexpected, []);
+  assert.ok(queries.some(q => q.includes("currentLinesByPlayer(")), "prop collection must fetch currentLinesByPlayer");
+
+  const odds = await sbrStore.getSbrOdds({ league: "NBA" });
+  assert.equal(odds.count, 1);
+  assert.equal(odds.events[0].league, "NBA", "the full upstream league name must become the short key");
+  assert.equal(odds.events[0].away, "Detroit");
+  assert.equal(odds.events[0].home, "Atlanta");
+  assert.equal(odds.events[0].books.length, 2);
+  assert.equal(odds.events[0].consensus.moneyline.homeMl, -137.5);
+
+  const props = await sbrStore.getSbrProps({ league: "NBA", sinceMs: NOW - 1 });
+  assert.equal(props.count, 2);
+  const points = props.props.find(p => p.market === "Player Total Points");
+  assert.ok(points);
+  assert.equal(points.player, "John Collins");
+  assert.equal(points.line, 15.5);
+  assert.equal(points.overOdds, -115);
+  assert.equal(points.underOdds, -105);
+  assert.equal(points.sportsbook, "SportsBetting");
+  assert.equal(points.league, "NBA");
+  const rebounds = props.props.find(p => p.market === "Player Total Rebounds");
+  assert.ok(rebounds);
+  assert.equal(rebounds.player, "John Collins");
+  assert.equal(rebounds.line, 6.5);
+  assert.equal(rebounds.overOdds, -110);
+  assert.equal(rebounds.underOdds, -110);
+  db.close();
+});
+
+test("SBR store league filters accept short keys and full league names", async () => {
+  const { applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const S = await importWorker("sbr-store.mjs");
+  const db = createSqliteD1(":memory:");
+  applyMigrations(db);
+  const sbrStore = S.createSbrStore(db);
+  const startMs = NOW + 6 * 3600 * 1000;
+  const event = (eid, league, sport, away, home) => ({
+    eventKey: `sbr:${eid}`, eid, sport, league, away, home, startMs,
+    sourceQuoteAt: NOW - 1000, bookCount: 1, books: [], consensus: {}
+  });
+  const line = (eid, league, sport, away, home, price) => ({
+    eventKey: `sbr:${eid}`, eid, provider: "sbr:8", paid: 8, sport, league, away, home, startMs,
+    market: "moneyline", side: "home", line: 0, price, sourceQuoteAt: NOW - 1000, capturedAt: NOW
+  });
+  const prop = (eid, league, sport, away, home, player, market, mtid, lineValue) => ({
+    eventKey: `sbr:${eid}`, eid, provider: "sbr:8", paid: 8, sportsbook: "SportsBetting",
+    player, market, mtid, line: lineValue, overOdds: -110, underOdds: -110,
+    sport, league, away, home, startMs, sourceQuoteAt: NOW - 1000, capturedAt: NOW
+  });
+  await sbrStore.saveSbrSnapshot({
+    events: [
+      event(1, "NBA", "basketball", "Detroit", "Atlanta"),
+      event(2, "National Football League", "football", "Bears", "Packers")
+    ],
+    lines: [
+      line(1, "NBA", "basketball", "Detroit", "Atlanta", -140),
+      line(2, "National Football League", "football", "Bears", "Packers", -110)
+    ],
+    props: [
+      prop(1, "NBA", "basketball", "Detroit", "Atlanta", "John Collins", "Player Total Points", 586, 15.5),
+      prop(2, "National Football League", "football", "Bears", "Packers", "Josh Allen", "Player Passing Yards", 843, 250.5)
+    ]
+  }, { nowMs: NOW });
+
+  assert.equal((await sbrStore.getSbrOdds({ league: "NBA" })).count, 1);
+  assert.equal((await sbrStore.getSbrOdds({ league: "National Basketball Association" })).count, 1);
+  assert.equal((await sbrStore.getSbrOdds({ league: "NFL" })).count, 1, "a short key must match a stored full league name");
+  assert.equal((await sbrStore.getSbrOdds({ league: "National Football League" })).count, 1);
+  assert.equal((await sbrStore.getSbrOdds({ league: "MLB" })).count, 0);
+
+  assert.equal((await sbrStore.getSbrProps({ league: "National Basketball Association", sinceMs: NOW - 1 })).count, 1);
+  assert.equal((await sbrStore.getSbrProps({ league: "NFL", sinceMs: NOW - 1 })).count, 1);
+  assert.equal((await sbrStore.getSbrProps({ league: "MLB", sinceMs: NOW - 1 })).count, 0);
+
+  assert.equal((await sbrStore.getSbrModels({ league: "National Basketball Association", nowMs: NOW })).count, 1);
+  assert.equal((await sbrStore.getSbrModels({ league: "NFL", nowMs: NOW })).count, 1);
+  assert.equal((await sbrStore.getSbrModels({ league: "MLB", nowMs: NOW })).count, 0);
+
+  assert.equal((await sbrStore.getSbrCalibration({ league: "National Basketball Association", sinceMs: NOW - 1, nowMs: NOW })).count, 1);
+  assert.equal((await sbrStore.getSbrCalibration({ league: "NFL", sinceMs: NOW - 1, nowMs: NOW })).count, 1);
+  assert.equal((await sbrStore.getSbrCalibration({ league: "MLB", sinceMs: NOW - 1, nowMs: NOW })).count, 0);
+  db.close();
+});
+
+test("SBR worker endpoints serve pipeline, odds, props, calibration and models", async () => {
+  const { handleFlyRequest, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const { createSbrStore } = await import("../sportsdata-worker/sbr-store.mjs");
+  const db = createSqliteD1(":memory:");
+  applyMigrations(db);
+  const sbrStore = createSbrStore(db);
+  const startMs = NOW + 6 * 3600 * 1000;
+  const event = {
+    eventKey: "sbr:4807334", eid: 4807334, sport: "basketball", league: "NBA",
+    away: "Detroit", home: "Atlanta", startMs, sourceQuoteAt: NOW - 1000, bookCount: 2,
+    books: [
+      { providerId: "sbr:8", provider: "SBR", providerName: "SportsBetting", sbrPaid: 8, homeMl: -140, awayMl: 120, spread: -2.5, homeSpreadOdds: -110, awaySpreadOdds: -110, overUnder: 219, overOdds: -110, underOdds: -110, sourceQuoteAt: NOW - 1000 },
+      { providerId: "sbr:9", provider: "SBR", providerName: "Bovada", sbrPaid: 9, homeMl: -135, awayMl: 115, spread: -2.5, homeSpreadOdds: -110, awaySpreadOdds: -110, overUnder: 219, overOdds: -110, underOdds: -110, sourceQuoteAt: NOW - 1000 }
+    ],
+    consensus: {
+      moneyline: { homeProb: 0.56, awayProb: 0.44, homeMl: -137.5, awayMl: 117.5 },
+      spread: { line: -2.5, homeSpreadOdds: -110, awaySpreadOdds: -110, homeProb: 0.5, awayProb: 0.5 },
+      total: { line: 219, overOdds: -110, underOdds: -110, overProb: 0.5, underProb: 0.5 }
+    }
+  };
+  const baseLine = {
+    eventKey: "sbr:4807334", eid: 4807334, provider: "sbr:8", paid: 8, sport: "basketball", league: "NBA",
+    away: "Detroit", home: "Atlanta", startMs, sourceQuoteAt: NOW - 1000, capturedAt: NOW
+  };
+  const lines = [
+    { ...baseLine, market: "moneyline", side: "home", line: 0, price: -140 },
+    { ...baseLine, market: "moneyline", side: "away", line: 0, price: 120 },
+    { ...baseLine, market: "spread", side: "home", line: -2.5, price: -110 },
+    { ...baseLine, market: "total", side: "over", line: 219, price: -110 },
+    { ...baseLine, market: "total", side: "under", line: 219, price: -110 }
+  ];
+  const props = [{
+    eventKey: "sbr:4807334", eid: 4807334, provider: "sbr:8", paid: 8, sportsbook: "SportsBetting",
+    player: "John Collins", market: "Player Total Points", mtid: 586, line: 15.5, overOdds: -115, underOdds: -105,
+    sport: "basketball", league: "NBA", away: "Detroit", home: "Atlanta", startMs,
+    sourceQuoteAt: NOW - 1000, capturedAt: NOW
+  }];
+  await sbrStore.saveSbrSnapshot({ events: [event], lines, props }, {
+    nowMs: NOW,
+    run: { startedAt: NOW - 100, finishedAt: NOW, ok: true, events: 1, lines: 5, props: 1, requests: 11, errors: "", warnings: "" }
+  });
+  const get = (path) => handleFlyRequest("GET", new URL("https://fly.test" + path), {}, { store: {} }, NOW, null, { sbrStore });
+
+  let res = await get("/v1/sbr/pipeline");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-pipeline-v1");
+  assert.equal(res.body.events, 1);
+  assert.equal(res.body.lines, 5);
+  assert.equal(res.body.props, 1);
+  assert.equal(res.body.bookRows, 2);
+  assert.equal(res.body.upcomingEvents, 1);
+  assert.deepEqual(res.body.leagues, [{ league: "NBA", events: 1, upcoming: 1 }]);
+  assert.equal(res.body.lastRun.ok, true);
+  assert.equal(res.body.lastRun.requests, 11);
+  assert.deepEqual(res.body.stages.map(s => s.name), ["fetch-events", "fetch-lines", "fetch-props"]);
+  assert.ok(res.body.stages.every(s => s.status === "ok"));
+  res = await get("/v1/sbr/status");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-status-v1");
+  assert.equal(res.body.events, 1);
+
+  res = await get("/v1/sbr/odds?league=NBA");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-odds-v1");
+  assert.equal(res.body.count, 1);
+  assert.equal(res.body.events[0].league, "NBA");
+  assert.equal(res.body.events[0].consensus.moneyline.homeMl, -137.5);
+  assert.equal((await get("/v1/sbr/odds?league=National%20Basketball%20Association")).body.count, 1);
+  assert.equal((await get("/v1/sbr/odds?league=NFL")).body.count, 0);
+  assert.equal((await get("/v1/sbr/odds?sport=basketball&eventKey=sbr:4807334")).body.count, 1);
+
+  res = await get("/v1/sbr/props?league=NBA");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-props-v1");
+  assert.equal(res.body.count, 1);
+  const prop = res.body.props[0];
+  assert.equal(prop.player, "John Collins");
+  assert.equal(prop.market, "Player Total Points");
+  assert.equal(prop.line, 15.5);
+  assert.equal(prop.overOdds, -115);
+  assert.equal(prop.underOdds, -105);
+  assert.equal((await get("/v1/sbr/props?league=National%20Basketball%20Association&player=collins")).body.count, 1);
+  assert.equal((await get("/v1/sbr/props?league=NBA&player=nobody")).body.count, 0);
+
+  res = await get("/v1/sbr/calibration?league=NBA");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-calibration-v1");
+  assert.equal(res.body.count, 5);
+  assert.equal(res.body.summary.records, 5);
+  const homeMl = res.body.records.find(r => r.market === "moneyline" && r.side === "home");
+  const awayMl = res.body.records.find(r => r.market === "moneyline" && r.side === "away");
+  assert.equal(homeMl.bestPrice, -140, "negative moneyline best price must stay a normal American price");
+  assert.equal(awayMl.bestPrice, 120);
+  assert.ok(homeMl.consensusProb > 0.5);
+  assert.equal((await get("/v1/sbr/calibration?league=National%20Basketball%20Association")).body.count, 5);
+  assert.equal((await get("/v1/sbr/calibration?league=NFL")).body.count, 0);
+
+  res = await get("/v1/sbr/models?league=NBA");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-sbr-models-v1");
+  assert.equal(res.body.count, 1);
+  const feature = res.body.features[0];
+  assert.equal(feature.eventKey, "sbr:4807334");
+  assert.equal(feature.league, "NBA");
+  assert.equal(feature.propCount, 1);
+  assert.equal(feature.moneyline.homeMl, -137.5);
+  assert.equal(feature.fresh, true);
+  assert.equal((await get("/v1/sbr/models?league=National%20Basketball%20Association")).body.count, 1);
+  assert.equal((await get("/v1/sbr/models?league=NFL")).body.count, 0);
+
+  res = await handleFlyRequest("GET", new URL("https://fly.test/v1/sbr/odds"), {}, { store: {} }, NOW, null, {});
+  assert.equal(res.status, 503, "SBR endpoints need an SBR store");
+  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/sbr/collect"), {}, { store: {} }, NOW, null, { sbrStore });
+  assert.equal(res.status, 503, "collect route needs COLLECTOR_TOKEN");
+  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/sbr/collect"), { COLLECTOR_TOKEN: "secret" }, { store: {} }, NOW, null, { sbrStore, collectorToken: "wrong" });
+  assert.equal(res.status, 401);
+  db.close();
+});

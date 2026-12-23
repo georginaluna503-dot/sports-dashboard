@@ -162,7 +162,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
   if (path === "/v1/sbr/pipeline" || path === "/v1/sbr/status") {
     if (!sbrStore) return { status: 503, body: { error: "SBR store is unavailable" } };
     const pipeline = await sbrStore.getSbrPipeline({ nowMs });
-    if (path === "/v1/sbr/status") return { status: 200, body: { schema: "sports-sbr-status-v1", generatedAt: new Date(nowMs).toISOString(), ...pipeline } };
+    if (path === "/v1/sbr/status") return { status: 200, body: { ...pipeline, schema: "sports-sbr-status-v1" } };
     return { status: 200, body: pipeline };
   }
 
