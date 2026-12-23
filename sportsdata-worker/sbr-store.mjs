@@ -6,6 +6,20 @@
  * their first-seen opening price, player props, and collection run history.
  * ═══════════════════════════════════════════════════════════════════════ */
 
+const LEAGUE_ALIASES = {
+  NBA: ["NBA", "National Basketball Association"],
+  NFL: ["NFL", "National Football League"],
+  MLB: ["MLB", "Major League Baseball"],
+  NHL: ["NHL", "National Hockey League"]
+};
+function leagueMatches(value, filter) {
+  const v = String(value || "").trim().toUpperCase();
+  const f = String(filter || "").trim().toUpperCase();
+  if (!f) return true;
+  if (v === f) return true;
+  return (LEAGUE_ALIASES[f] || [f]).includes(v);
+}
+
 function toInt(v) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.trunc(n) : null;
@@ -187,7 +201,7 @@ export function createSbrStore(db) {
       const p = parseJson(row.payload);
       if (!p) continue;
       if (eventKey && String(p.eventKey) !== String(eventKey)) continue;
-      if (league && String(p.league || "").toUpperCase() !== String(league).toUpperCase()) continue;
+      if (league && !leagueMatches(p.league, league)) continue;
       if (sport && String(p.sport || "").toLowerCase() !== String(sport).toLowerCase()) continue;
       events.push({ ...p, capturedAt: Number(row.captured_at) || 0 });
       if (events.length >= max) break;
@@ -201,7 +215,7 @@ export function createSbrStore(db) {
     const props = [];
     for (const r of rows) {
       if (eventKey && String(r.event_key) !== String(eventKey)) continue;
-      if (league && String(r.league || "").toUpperCase() !== String(league).toUpperCase()) continue;
+      if (league && !leagueMatches(r.league, league)) continue;
       if (sport && String(r.sport || "").toLowerCase() !== String(sport).toLowerCase()) continue;
       if (player && !String(r.player).toLowerCase().includes(String(player).toLowerCase())) continue;
       props.push({
@@ -230,7 +244,7 @@ export function createSbrStore(db) {
     for (const r of lineRows) {
       const ev = eventByKey.get(String(r.event_key));
       if (!ev) continue;
-      if (league && String(ev.league || "").toUpperCase() !== String(league).toUpperCase()) continue;
+      if (league && !leagueMatches(ev.league, league)) continue;
       const key = `${r.event_key}|${r.market}|${r.side}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(r);
@@ -301,7 +315,7 @@ export function createSbrStore(db) {
     for (const row of rows) {
       const p = parseJson(row.payload);
       if (!p) continue;
-      if (league && String(p.league || "").toUpperCase() !== String(league).toUpperCase()) continue;
+      if (league && !leagueMatches(p.league, league)) continue;
       if (sport && String(p.sport || "").toLowerCase() !== String(sport).toLowerCase()) continue;
       const cons = p.consensus && typeof p.consensus === "object" ? p.consensus : {};
       features.push({

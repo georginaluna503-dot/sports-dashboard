@@ -31,6 +31,14 @@ export const SBR_LEAGUE_DEFS = Object.freeze([
   { key: "NHL", lid: 7, spid: 6, sport: "hockey", marketIds: { moneyline: 125, spread: 411, total: 412 } }
 ]);
 export const SBR_DEFAULT_LEAGUES = Object.freeze(["NBA", "NFL", "MLB", "NHL"]);
+// Common player-prop market type ids per SBR sport id. The catalog query returns
+// hundreds of markets; these ids put the main player props first.
+export const SBR_PROP_PRIORITY = Object.freeze({
+  5: [586, 587, 588, 1613, 1614, 1615, 1616, 1607, 1777, 1772],
+  4: [789, 843, 551, 550, 840, 1537, 1540, 1539],
+  3: [758, 757, 766, 764, 1170, 1788, 760, 759],
+  6: [1694, 1697, 1706, 1696, 1641, 1705, 1695, 1700]
+});
 const UPSTREAM_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
 function toFiniteNumber(v) {
@@ -113,7 +121,9 @@ export function resolveSbrConfig(env = {}) {
     lookbehindHours: num(env?.SBR_LOOKBEHIND_HOURS, 6, 0, 72),
     maxEvents: num(env?.SBR_MAX_EVENTS, 80, 1, 500),
     maxPropMarketTypes: num(env?.SBR_MAX_PROP_MARKET_TYPES, 6, 0, 40),
-    maxRequests: num(env?.SBR_MAX_REQUESTS, 140, 10, 600),
+    maxPropEvents: num(env?.SBR_MAX_PROP_EVENTS, 4, 0, 40),
+    maxPropPlayersPerEvent: num(env?.SBR_MAX_PROP_PLAYERS_PER_EVENT, 10, 1, 60),
+    maxRequests: num(env?.SBR_MAX_REQUESTS, 280, 10, 800),
     concurrency: num(env?.SBR_CONCURRENCY, 6, 1, 16)
   };
 }
@@ -124,13 +134,10 @@ export function buildSportsbooksQuery(siteId = 5, domainId = 1) {
   return `query { sportsbooks(sitid: ${Math.trunc(Number(siteId))}, did: ${Math.trunc(Number(domainId))}, enabled: true) { sbid paid nam } }`;
 }
 
-export function buildMarketTypesQuery(spid, { onlyProps = true, siteId = 5, domainId = 1 } = {}) {
+export function buildMarketTypesQuery(spid, { onlyProps = true } = {}) {
   const spidArg = positiveInts(Array.isArray(spid) ? spid : [spid]);
   const args = [];
   if (spidArg.length) args.push(`spid: ${intList(spidArg)}`);
-  args.push(`sitid: "${String(siteId).replace(/"/g, "")}"`);
-  args.push(`did: "${String(domainId).replace(/"/g, "")}"`);
-  args.push(`enabled: true`);
   if (onlyProps) args.push(`onlyProps: true`);
   return `query { marketTypes(${args.join(", ")}) { mtid ord spid nam des } }`;
 }
@@ -138,13 +145,24 @@ export function buildMarketTypesQuery(spid, { onlyProps = true, siteId = 5, doma
 export function buildEventsQuery(startMs, endMs, leagueIds, limit = 80) {
   const lids = positiveInts(leagueIds);
   const lidArg = lids.length ? `, lid: ${intList(lids)}` : "";
-  return `query { events(dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}${lidArg}, limit: ${Math.trunc(Number(limit) || 80)}) { eid dt lid des league { nam } participants { partid ih source { ... on Team { nam abbr } ... on Player { fn lnam } } } } }`;
+  return `query { events(dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}${lidArg}, limit: ${Math.trunc(Number(limit) || 80)}) { eid dt lid seid des league { nam } participants { partid ih source { ... on Team { nam abbr } ... on Player { fn lnam } } } } }`;
 }
 
 export function buildSimpleEventsQuery(startMs, endMs, leagueIds, limit = 80) {
   const lids = positiveInts(leagueIds);
   const lidArg = lids.length ? `, lid: ${intList(lids)}` : "";
-  return `query { events(dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}${lidArg}, limit: ${Math.trunc(Number(limit) || 80)}) { eid dt lid des league { nam } } }`;
+  return `query { events(dt: {between: [${Math.trunc(Number(startMs))}, ${Math.trunc(Number(endMs))}]}${lidArg}, limit: ${Math.trunc(Number(limit) || 80)}) { eid dt lid seid des league { nam } } }`;
+}
+
+export function buildPlayersBySeasonQuery(search, seid) {
+  const safe = String(search || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').slice(0, 80);
+  return `query { getPlayersBySeason(search: "${safe}", seid: ${Math.trunc(Number(seid))}) { pid tmid player { pid fn lnam } } }`;
+}
+
+export function buildCurrentLinesByPlayerQuery({ mtids, paids, pid, lid, seid, eid }) {
+  const args = [`mtid: ${intList(mtids)}`, `paid: ${intList(paids)}`, `pid: ${Math.trunc(Number(pid))}`, `lid: ${Math.trunc(Number(lid))}`, `seid: ${Math.trunc(Number(seid))}`];
+  if (eid !== undefined && eid !== null) args.push(`eid: ${Math.trunc(Number(eid))}`);
+  return `query { currentLinesByPlayer(${args.join(", ")}) }`;
 }
 
 export function buildBettingOptionsQuery(eid, mtid) {
@@ -317,7 +335,9 @@ export function parseEvent(ev) {
   if (eid === null) return null;
   const startMs = epochMs(ev && ev.dt);
   const lid = toFiniteNumber(ev && ev.lid);
-  const league = String(ev?.league?.nam || ev?.league?.name || "").trim();
+  const league = typeof ev?.league === "string"
+    ? ev.league.trim()
+    : String(ev?.league?.nam || ev?.league?.name || "").trim();
   let home = "", away = "";
   const participants = Array.isArray(ev?.participants) ? ev.participants : [];
   for (const p of participants) {
@@ -338,6 +358,7 @@ export function parseEvent(ev) {
     eid,
     startMs,
     lid,
+    seid: toFiniteNumber(ev && ev.seid),
     sportId: toFiniteNumber(ev && ev.spid),
     league,
     home,
@@ -390,9 +411,15 @@ function propSideFromName(name) {
 
 function propPlayerFromName(name) {
   return String(name || "")
-    .replace(/\b(?:over|under)\b.*$/i, "")
+    .replace(/\(?\s*(?:over|under)\b[^)]*\)?.*$/i, "")
+    .replace(/\([A-Z]{2,4}\)\s*$/i, "")
     .replace(/\s+[+-]?\d+(?:\.\d+)?\s*$/, "")
     .trim();
+}
+
+function propLineFromName(name) {
+  const m = String(name || "").match(/\b(?:over|under)\s*([+-]?\d+(?:\.\d+)?)/i);
+  return m ? Number(m[1]) : null;
 }
 
 /**
@@ -652,7 +679,8 @@ export async function collectSbrData({ env = {}, fetchImpl = fetch, nowMs = Date
     const league = leagueByLid.get(parsed.lid) || leagueByLid.get(toFiniteNumber(raw.lid));
     if (league) {
       parsed.sport = league.sport;
-      parsed.league = parsed.league || league.key;
+      parsed.leagueName = parsed.league || league.name || league.key;
+      parsed.league = league.key;
       parsed.marketIds = league.marketIds;
       parsed.spid = league.spid;
     }
@@ -667,21 +695,31 @@ export async function collectSbrData({ env = {}, fetchImpl = fetch, nowMs = Date
   if (config.includeProps && config.maxPropMarketTypes > 0) {
     const spids = Array.from(new Set(config.leagues.map(l => l.spid)));
     await mapLimit(spids, Math.min(4, config.concurrency), async (spid) => {
-      const res = await sbrRequest(config, buildMarketTypesQuery(spid, { onlyProps: true, siteId: config.siteId, domainId: config.domainId }), { fetchImpl, state });
+      const res = await sbrRequest(config, buildMarketTypesQuery(spid, { onlyProps: true }), { fetchImpl, state });
       if (!res.ok) {
         warnings.push(`marketTypes spid ${spid}: ${res.error}`);
         return;
       }
       const list = Array.isArray(res.data.marketTypes) ? res.data.marketTypes : [];
-      const sorted = list.slice().sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
-      const ids = [];
-      for (const m of sorted) {
+      const listedIds = new Set();
+      for (const m of list) {
         const mtid = toFiniteNumber(m && m.mtid);
         if (mtid === null) continue;
         marketTypeNames[mtid] = String(m.nam || m.des || `Prop ${mtid}`);
-        if (ids.length < config.maxPropMarketTypes) ids.push(mtid);
+        listedIds.add(mtid);
       }
-      propMarketTypeIdsBySpid.set(Number(spid), ids);
+      // Prefer well-known player-prop ids for the sport; fall back to a name filter.
+      let ids = [];
+      for (const id of SBR_PROP_PRIORITY[Number(spid)] || []) {
+        if (listedIds.has(id)) ids.push(id);
+      }
+      if (!ids.length) {
+        ids = list
+          .filter(m => /player|record|touchdown|home run|strikeout|goal|save|shot|rebound|assist|point/i.test(String(m?.nam || m?.des || "")))
+          .map(m => toFiniteNumber(m.mtid))
+          .filter(v => v !== null);
+      }
+      propMarketTypeIdsBySpid.set(Number(spid), Array.from(new Set(ids)).slice(0, config.maxPropMarketTypes));
     });
   }
 
@@ -714,6 +752,7 @@ export async function collectSbrData({ env = {}, fetchImpl = fetch, nowMs = Date
     neededOptions.add(`${eid}|${mtid}`);
   }
   const optionsByKey = {};
+  const normalizedPropsByKey = new Map();
   await mapLimit(Array.from(neededOptions), config.concurrency, async (key) => {
     const [eid, mtid] = key.split("|").map(Number);
     if (state.requests >= config.maxRequests) return;
@@ -728,6 +767,114 @@ export async function collectSbrData({ env = {}, fetchImpl = fetch, nowMs = Date
     optionsByKey[key] = names;
   });
 
+  // Player prop prices. SBR maps prop lines to player ids, so resolve ids from
+  // the option names, then fetch currentLinesByPlayer for the busiest events.
+  if (config.includeProps && allPropIds.length > 0) {
+    const propEvents = selectedEvents.filter(ev => {
+      const league = config.leagues.find(l => l.lid === toFiniteNumber(ev.lid) || l.spid === toFiniteNumber(ev.spid));
+      const spid = league ? league.spid : toFiniteNumber(ev.spid);
+      return Boolean(ev.seid && ev.lid && (propMarketTypeIdsBySpid.get(Number(spid)) || []).length);
+    }).slice(0, config.maxPropEvents);
+    const playerCache = new Map();
+    const playerKey = s => normalizeName(s);
+    for (const ev of propEvents) {
+      if (state.requests >= config.maxRequests) break;
+      const league = config.leagues.find(l => l.lid === toFiniteNumber(ev.lid) || l.spid === toFiniteNumber(ev.spid));
+      const spid = league ? league.spid : toFiniteNumber(ev.spid);
+      const propIds = propMarketTypeIdsBySpid.get(Number(spid)) || [];
+      if (!propIds.length || !ev.seid) continue;
+
+      // Option names give player name, side, and line for each boid.
+      const optionsForEvent = {};
+      for (const mtid of propIds) {
+        if (state.requests >= config.maxRequests) break;
+        const key = `${ev.eid}|${mtid}`;
+        if (!optionsByKey[key]) {
+          const res = await sbrRequest(config, buildBettingOptionsQuery(ev.eid, mtid), { fetchImpl, state });
+          if (res.ok) {
+            const names = {};
+            for (const o of Array.isArray(res.data.bettingOptionsByEvent) ? res.data.bettingOptionsByEvent : []) {
+              const boid = toFiniteNumber(o && o.boid);
+              const nam = String(o?.nam || o?.name || "").trim();
+              if (boid !== null && nam) names[boid] = nam;
+            }
+            optionsByKey[key] = names;
+          }
+        }
+        optionsForEvent[mtid] = optionsByKey[key] || {};
+      }
+
+      const namesByKey = new Map();
+      for (const mtid of propIds) {
+        for (const nam of Object.values(optionsForEvent[mtid] || {})) {
+          const playerName = propPlayerFromName(nam);
+          const k = playerKey(playerName);
+          if (k && !namesByKey.has(k)) namesByKey.set(k, playerName);
+        }
+      }
+      const playerNames = Array.from(namesByKey.values()).slice(0, config.maxPropPlayersPerEvent);
+      const resolved = [];
+      for (const playerName of playerNames) {
+        if (state.requests >= config.maxRequests) break;
+        const cacheKey = `${ev.seid}|${playerKey(playerName)}`;
+        let pid = playerCache.get(cacheKey);
+        if (pid === undefined) {
+          const res = await sbrRequest(config, buildPlayersBySeasonQuery(playerName, ev.seid), { fetchImpl, state });
+          let found = null;
+          if (res.ok) {
+            const list = Array.isArray(res.data.getPlayersBySeason) ? res.data.getPlayersBySeason : [];
+            const hit = list.find(r => playerKey(`${r?.player?.fn || ""} ${r?.player?.lnam || ""}`) === playerKey(playerName)) || list[0];
+            found = hit ? toFiniteNumber(hit.pid) : null;
+          }
+          pid = found;
+          playerCache.set(cacheKey, pid);
+        }
+        if (pid !== null && pid !== undefined) resolved.push({ pid, name: playerName });
+      }
+
+      for (const { pid, name: fallbackName } of resolved) {
+        if (state.requests >= config.maxRequests) break;
+        const res = await sbrRequest(config, buildCurrentLinesByPlayerQuery({
+          mtids: propIds, paids: config.paids, pid, lid: ev.lid, seid: ev.seid, eid: ev.eid
+        }), { fetchImpl, state });
+        if (!res.ok) continue;
+        const entries = Array.isArray(res.data.currentLinesByPlayer) ? res.data.currentLinesByPlayer : [];
+        for (const entry of entries) {
+          const entryName = `${entry?.fn || ""} ${entry?.lnam || ""}`.trim() || fallbackName;
+          for (const ln of Array.isArray(entry?.lines) ? entry.lines : []) {
+            const mtid = toFiniteNumber(ln.mtid);
+            const boid = toFiniteNumber(ln.boid);
+            const paid = toFiniteNumber(ln.paid);
+            if (mtid === null || paid === null) continue;
+            const optName = String((optionsForEvent[mtid] || {})[boid] || "");
+            const playerName = propPlayerFromName(optName) || entryName;
+            const lineValue = toFiniteNumber(ln.adj) ?? propLineFromName(optName);
+            const price = americanPrice(ln);
+            const quoteMs = epochMs(ln.tim);
+            const side = propSideFromName(optName);
+            const marketName = String(marketTypeNames[mtid] || marketTypeNames[String(mtid)] || `Prop ${mtid}`);
+            const key = `${ev.eid}|${paid}|${mtid}|${playerName}|${lineValue}`;
+            const row = normalizedPropsByKey.get(key) || {
+              eventKey: ev.eventKey, eid: ev.eid, sport: String(ev.sport || ""), league: String(ev.league || ev.leagueName || ""),
+              away: ev.away, home: ev.home, startMs: ev.startMs,
+              provider: `sbr:${paid}`, paid, sportsbook: resolveBookName(booksByPaid, paid),
+              player: playerName, market: marketName, mtid, line: lineValue, overOdds: null, underOdds: null,
+              sourceQuoteAt: null, capturedAt: nowMs
+            };
+            if (side === "over" && price !== null) row.overOdds = price;
+            else if (side === "under" && price !== null) row.underOdds = price;
+            else if (price !== null) {
+              if (row.overOdds === null) row.overOdds = price;
+              else if (row.underOdds === null) row.underOdds = price;
+            }
+            if (quoteMs !== null && (row.sourceQuoteAt === null || quoteMs > row.sourceQuoteAt)) row.sourceQuoteAt = quoteMs;
+            normalizedPropsByKey.set(key, row);
+          }
+        }
+      }
+    }
+  }
+
   // Attach league/sport metadata to normalized events.
   const normalized = normalizeSbrData({
     events: selectedEvents,
@@ -738,6 +885,7 @@ export async function collectSbrData({ env = {}, fetchImpl = fetch, nowMs = Date
     propMarketTypeIds: allPropIds,
     nowMs
   });
+  if (normalizedPropsByKey.size) normalized.props.push(...normalizedPropsByKey.values());
   const metaByEid = new Map(selectedEvents.map(ev => [Number(ev.eid), ev]));
   for (const ev of normalized.events) {
     const src = metaByEid.get(Number(ev.eid));
