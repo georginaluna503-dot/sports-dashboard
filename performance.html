@@ -49,15 +49,15 @@
 
   <div class="status">
     <span class="badge">NO PROVEN EDGE</span>
-    <span>500/500 paired games · Brier improvement CI -0.0019 to 0.0013 · CLV CI -0.0031 to 0.0250</span>
-    <div class="muted" style="flex-basis:100%">paired Brier improvement 95% CI [-0.0019, 0.0013] includes zero; CLV 95% CI [-0.0031, 0.0250] is not above zero. No proven edge is claimed until the sample floor and both positive confidence gates pass.</div>
+    <span>500/500 paired games · Brier improvement CI -0.0019 to 0.0013 · CLV CI -0.0039 to 0.0205</span>
+    <div class="muted" style="flex-basis:100%">paired Brier improvement 95% CI [-0.0019, 0.0013] includes zero; CLV 95% CI [-0.0039, 0.0205] is not above zero. No proven edge is claimed until the sample floor and both positive confidence gates pass.</div>
   </div>
 
   <div class="cards">
     <div class="kpi"><div class="label">Sample size</div><div class="value">500/500</div><div class="sub">paired games with closing odds · 834 total completed games</div></div>
     <div class="kpi"><div class="label">Brier vs closing</div><div class="value indigo">0.1876</div><div class="sub">model-informed vs closing line 0.1873 · lower is better</div></div>
     <div class="kpi"><div class="label">Calibration ECE</div><div class="value sky">2.00%</div><div class="sub">market-informed · gap to perfect calibration</div></div>
-    <div class="kpi"><div class="label">Realized CLV</div><div class="value good">+1.10%</div><div class="sub">n=76 bets · 95% CI -0.31% to +2.50%</div></div>
+    <div class="kpi"><div class="label">Realized CLV</div><div class="value good">+0.83%</div><div class="sub">n=34 bets · 95% CI -0.39% to +2.05%</div></div>
   </div>
 
   <div class="split">
@@ -119,8 +119,8 @@
   <section class="card">
     <h2>Realized CLV</h2>
     <div class="cards" style="margin-top:4px">
-      <div class="kpi"><div class="label">Mean CLV</div><div class="value good">+1.10%</div><div class="sub">n=76 bets with open and closing prices</div></div>
-      <div class="kpi"><div class="label">95% interval</div><div class="value sky">-0.31% to +2.50%</div><div class="sub">Includes zero · not proven positive</div></div>
+      <div class="kpi"><div class="label">Mean CLV</div><div class="value good">+0.83%</div><div class="sub">n=34 bets with open and closing prices</div></div>
+      <div class="kpi"><div class="label">95% interval</div><div class="value sky">-0.39% to +2.05%</div><div class="sub">Includes zero · not proven positive</div></div>
       <div class="kpi" style="grid-column: span 2"><div class="label">Source</div><div class="value" style="font-size:14px">ESPN closing odds proxy (not sharp-book CLV)</div><div class="sub">Closing CLV is measured against observed closing prices, not a sharp book.</div></div>
     </div>
   </section>

@@ -35,7 +35,7 @@ function usage() {
     "",
     "Fetches public ESPN scoreboards and Core v2 odds, then rewrites espn-archive-seed.js.",
     "Options:",
-    "  --days <n>             Days of completed games to scan (1-60, default 7)",
+    "  --days <n>             Days of completed games to scan (1-365, default 7)",
     "  --max-odds-games <n>   Cap Core v2 odds lookups per run (default 500)",
     "  --category <cat>       ESPN sport category or \"all\" (default all)",
     "  --out <path>           Output file (default espn-archive-seed.js)",
@@ -81,8 +81,8 @@ function parseArgs(argv) {
       opts.out = path.resolve(process.cwd(), String(val));
     } else throw new Error(`Unknown option: --${key}`);
   }
-  if (!Number.isFinite(opts.days) || opts.days < 1 || opts.days > 60) {
-    throw new Error("--days must be a number between 1 and 60");
+  if (!Number.isFinite(opts.days) || opts.days < 1 || opts.days > 365) {
+    throw new Error("--days must be a number between 1 and 365");
   }
   if (!Number.isFinite(opts.maxOddsGames) || opts.maxOddsGames < 1) {
     throw new Error("--max-odds-games must be a positive number");

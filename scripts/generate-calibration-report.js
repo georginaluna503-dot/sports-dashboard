@@ -47,7 +47,10 @@ function seededGames(seed) {
       openHomeOdds: r.open ? r.open.homeMl : null,
       openAwayOdds: r.open ? r.open.awayMl : null,
       closeHomeOdds: r.close ? r.close.homeMl : null,
-      closeAwayOdds: r.close ? r.close.awayMl : null
+      closeAwayOdds: r.close ? r.close.awayMl : null,
+      spreadNum: r.open && Number.isFinite(Number(r.open.spread)) ? Number(r.open.spread) : (r.primary && Number.isFinite(Number(r.primary.spread)) ? Number(r.primary.spread) : null),
+      openTotal: r.open ? r.open.total : null,
+      margin: Number.isFinite(Number(r.homeScore)) && Number.isFinite(Number(r.awayScore)) ? Number(r.homeScore) - Number(r.awayScore) : null
     };
   }).filter(g => Number.isFinite(g.dateMs) && Number.isFinite(g.homeScore) && Number.isFinite(g.awayScore));
 }

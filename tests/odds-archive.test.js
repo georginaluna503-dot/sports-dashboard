@@ -482,7 +482,7 @@ test("seed refresh script parses options, rewrites blocked ESPN hosts and serial
   assert.deepEqual(script.assertCompleteSnapshot({ errorCount: 0, oddsLookupsSkipped: 0 }), []);
   assert.equal(script.assertCompleteSnapshot({ errorCount: 1 }, true).length, 1);
   assert.throws(() => script.parseArgs(["--days", "0"]), /--days/);
-  assert.throws(() => script.parseArgs(["--days", "61"]), /--days/);
+  assert.throws(() => script.parseArgs(["--days", "366"]), /--days/);
   assert.throws(() => script.parseArgs(["--max-odds-games", "0"]), /--max-odds-games/);
   assert.throws(() => script.parseArgs(["--bogus", "1"]), /Unknown option/);
   const parsed = script.parseArgs(["--days=3", "--max-odds-games", "25", "--category=basketball", "--out", "/tmp/seed.js"]);
