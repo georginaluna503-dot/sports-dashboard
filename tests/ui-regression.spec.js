@@ -16,7 +16,7 @@ test.describe("Dashboard End-to-End Regression", () => {
     await expect(page.locator("#helpPanel")).toBeVisible();
     await expect(page.locator("#helpPanel")).toContainText("How to use this dashboard");
     await expect(page.locator("#helpPanel")).toContainText("Common words");
-    await expect(page.locator("#helpPanel")).not.toContainText("Simple view");
+    await expect(page.locator("#helpPanel")).toContainText("Simple view");
     await page.keyboard.press("Escape");
     await expect(page.locator("#helpPanel")).toBeHidden();
     await expect(page.locator("#btnOpenHelp")).toHaveAttribute("aria-expanded", "false");

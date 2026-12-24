@@ -221,6 +221,38 @@ test("backtest restores the live QuantEngine host and emits governance rows", ()
   assert.doesNotThrow(() => QE.evaluateAllMatchups([liveGame("live-after-bt")]));
 });
 
+test("Pinnacle closes fill missing market rows in the walk-forward backtest", () => {
+  const baseTs = Date.now() - 6 * 86400000;
+  const games = [];
+  for (let i = 0; i < 4; i++) {
+    games.push({
+      id: `pc_${i}`, sport: "basketball", league: "NBA",
+      away: "Los Angeles Lakers", awayFull: "Los Angeles Lakers",
+      home: "Boston Celtics", homeFull: "Boston Celtics",
+      startTimestamp: baseTs + i * 86400000, completed: true, hasRealMl: false,
+      homeScore: 112 + i, awayScore: 104, source: "ESPN"
+    });
+  }
+  const sharpEvents = games.map((g, i) => ({
+    eventKey: `pinnacle:pc_${i}`, provider: "Pinnacle", sport: "basketball", league: "NBA",
+    away: "Los Angeles Lakers", home: "Boston Celtics",
+    startMs: g.startTimestamp,
+    opening: { homeMl: -150, awayMl: 130 },
+    closing: { homeMl: -170 - i * 5, awayMl: 145 + i * 5, capturedAt: g.startTimestamp - 60000 }
+  }));
+  const state = liveState({ scores: games, sharpFeed: { events: sharpEvents } });
+  QE.configure({ getState: () => state });
+  EHO.configure({ getState: () => state, log: () => {} });
+  const bt = EHO.runEspnWalkForwardBacktest(games, -50);
+  assert.equal(bt.evaluatedGames.length, 4);
+  assert.ok(bt.evaluatedGames.every(r => r.marketHomeProb !== null && r.marketHomeProb > 0 && r.marketHomeProb < 1),
+    "Pinnacle close must supply marketHomeProb when ESPN open/close is missing");
+  assert.ok(bt.evaluatedGames.every(r => Number.isFinite(r.sharpHomeProb) && r.sharpHomeProb > 0 && r.sharpHomeProb < 1));
+  const rows = MG.rowsFromBacktest(bt);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every(r => r.sharpHomeProb !== null && r.marketHomeProb !== null));
+});
+
 test("walk-forward backtest uses taken snapshot odds, real CLV, and never mutates live scales", () => {
   const baseTs = Date.now() - 10 * 86400000;
   const games = [], snaps = {};

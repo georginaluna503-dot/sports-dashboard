@@ -366,6 +366,12 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   header.sticky > div > div.mt-2{margin-top:.35rem;padding-top:.35rem}
   #sportPills{padding-bottom:0}
   #appMainShell{padding-top:.65rem !important;padding-bottom:.65rem !important}
+  body.simple-view #statusBanner{display:none !important}
+  body.simple-view header nav[aria-label="Dashboard sections"]{display:none !important}
+  body.simple-view #leagueFilterBar{display:none !important}
+  body.simple-view #headerActions:not(.open){display:none !important}
+  body.simple-view #syncStatusPill{display:none !important}
+  body.simple-view #simplePicksStatus{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 }
 @media (max-width:639px){
   header.sticky{position:relative;z-index:70}
@@ -481,6 +487,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           </button>
 
           <a href="./performance.html" class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3.5 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20">Performance</a>
+          <button id="btnToggleViewMode" type="button" aria-pressed="false" title="Pro view is on. Switch to Simple view." class="inline-flex items-center gap-1.5 rounded-full border border-[#A8C7FA]/50 bg-[#A8C7FA]/15 px-3.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-[#A8C7FA]/25">Switch to Simple</button>
           <button id="btnOpenHelp" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpPanel" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white">Help</button>
 
           <select id="selectLanguage" aria-label="Dashboard language" class="rounded-full border border-[#44474E] bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-200 focus:border-[#A8C7FA] focus:outline-none">
@@ -532,14 +539,14 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           <button type="button" role="tab" aria-selected="false" data-tab="live" id="navTab-live" aria-controls="tab-live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
           <button type="button" role="tab" aria-selected="false" data-tab="markets" id="navTab-markets" aria-controls="tab-markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
           <button type="button" role="tab" aria-selected="false" data-tab="props" id="navTab-props" aria-controls="tab-props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="calendar" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="recap" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="futures" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="lab" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="intel" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="betbetter" data-advanced-tab="true" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="calendar" data-advanced-tab="true" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="recap" data-advanced-tab="true" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="futures" data-advanced-tab="true" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="lab" data-advanced-tab="true" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="intel" data-advanced-tab="true" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
           <button type="button" role="tab" aria-selected="false" data-tab="ledger" id="navTab-ledger" aria-controls="tab-ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Bet Ledger</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="sources" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="sources" data-advanced-tab="true" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
         </nav>
       </div>
 
@@ -561,6 +568,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
         </span>
         <span id="statusMessage" role="status" aria-live="polite" class="text-slate-400">Loading client-side cache &amp; ESPN endpoints...</span>
         <span id="syncDetailText" role="status" aria-live="polite" class="basis-full text-[11px] text-slate-400 tabular-nums">Sync status: waiting for first refresh</span>
+        <span id="retailStatusLine" role="status" aria-live="polite" class="basis-full text-[11px] text-sky-200/90 sm:basis-auto"></span>
       </div>
       <div class="flex items-center gap-3 text-[11px] text-slate-400 tabular-nums">
         <span id="cacheStatusText">Cache: —</span>
@@ -574,8 +582,9 @@ table.mobile-cards td[data-label]::before{white-space:normal}
     <div id="mainFlexRow" class="flex flex-col gap-5 lg:flex-row lg:items-start">
       <!-- Left / Primary Dashboard Column -->
       <main id="mainContentCol" class="min-w-0 flex-1 space-y-5">
+        <section id="simplePicksPanel" class="hidden" aria-label="Simple picks"></section>
         <!-- KPI Strip -->
-        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <section class="grid grid-cols-2 gap-3 xl:grid-cols-4" data-simple-hide="true">
           <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5">
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Games Analyzed</div>
             <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
@@ -680,7 +689,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
 
         <!-- TAB 1: MONEYLINES, SPREADS & TEAM O/U -->
         <section id="tab-markets" role="tabpanel" aria-labelledby="navTab-markets" tabindex="0" class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+          <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
             <div class="flex flex-wrap items-center gap-4">
               <div>
                 <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight — paper cap 25% (<span id="lblModelWeight" class="text-sky-400">25%</span>)</label>
@@ -749,7 +758,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             <div id="pinnacleMoneylineBody" class="divide-y divide-slate-800/70 text-xs"></div>
           </div>
 
-          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
+          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]" data-simple-hide="true">
             <div class="flex items-center justify-between border-b border-[#2F3139] px-4 py-3">
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
@@ -784,7 +793,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           </div>
 
           <!-- Top Probable Plays: Moneylines & Spreads -->
-          <div class="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div class="grid min-w-0 gap-4 lg:grid-cols-2" data-simple-hide="true">
             <div class="min-w-0 overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <div class="mb-3 flex items-center justify-between gap-2">
                 <div class="min-w-0">
@@ -807,7 +816,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             </div>
           </div>
 
-          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+          <div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
             <h3 class="text-sm font-semibold text-white">Matchup Probability Outlook: Win, Draw &amp; Most Probable Spread</h3>
             <p class="mb-3 text-xs text-slate-400">More probable match winner %, draw probability (in applicable sports), and most probable spread cover % per matchup.</p>
             <div class="relative h-72 w-full min-w-0 max-w-full overflow-hidden">
@@ -815,7 +824,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             </div>
           </div>
 
-          <div class="grid gap-4 lg:grid-cols-2">
+          <div class="grid gap-4 lg:grid-cols-2" data-simple-hide="true">
             <div class="min-w-0 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
               <h3 class="text-sm font-semibold text-white">Model vs. No-Vig Market Win Probability</h3>
               <p class="mb-3 text-xs text-slate-400">Comparing ensemble win probabilities against de-vigged ESPN sportsbook consensus.</p>
@@ -835,7 +844,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
 
         <!-- TAB 2: PLAYER PROPS -->
         <section id="tab-props" role="tabpanel" aria-labelledby="navTab-props" tabindex="0" class="hidden space-y-5">
-          <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
+          <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
             <div class="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3">
               <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <input id="searchProps" aria-label="Search player props" type="search" placeholder="Search player, team, league, stat, or book..." class="w-full sm:w-60 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none" />
@@ -880,7 +889,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             </div>
           </div>
 
-          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
+          <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]" data-simple-hide="true">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
               <div>
                 <h2 class="text-sm font-semibold text-white">Player Props Model Projections &amp; Signals</h2>
@@ -1896,7 +1905,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
     <button type="button" data-mobile-tab="live" class="mobile-nav-btn"><span>Live</span></button>
     <button type="button" data-mobile-tab="markets" class="mobile-nav-btn"><span>Markets</span></button>
     <button type="button" data-mobile-tab="props" class="mobile-nav-btn"><span>Props</span></button>
-    <button type="button" data-mobile-tab="intel" class="mobile-nav-btn"><span>Intel</span></button>
+    <button type="button" data-mobile-tab="intel" data-advanced-tab="true" class="mobile-nav-btn"><span>Intel</span></button>
     <button type="button" data-mobile-tab="ledger" class="mobile-nav-btn"><span>Ledger</span></button>
   </nav>
 
@@ -2002,7 +2011,8 @@ table.mobile-cards td[data-label]::before{white-space:normal}
         <button id="btnCloseHelp" type="button" aria-label="Close help" class="rounded-lg px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white">Close</button>
       </div>
       <div class="mt-3 space-y-3 text-xs leading-relaxed text-slate-300">
-        <section><h4 class="font-bold text-white">Start here</h4><p class="mt-1">1. Pick a sport and league at the top. 2. Open a tab such as Moneylines &amp; Spreads or Player Props. 3. Check model probability, edge, odds, book, quote age and risk flags. 4. Press the info button to see the full model. 5. Press + Log only when the risk gate allows it. 6. Refresh loads the sport or league you selected.</p></section>
+        <section><h4 class="font-bold text-white">Start here</h4><p class="mt-1">1. Pick a sport and league at the top. 2. Read a Simple pick card in Simple view, or open a tab such as Moneylines &amp; Spreads or Player Props in Pro view. 3. Check model probability, edge, odds, book, quote age and risk flags. 4. Press the info button to see the full model. 5. Press + Log only when the risk gate allows it. 6. Refresh loads the sport or league you selected.</p></section>
+        <section><h4 class="font-bold text-white">Simple view and Pro view</h4><p class="mt-1">Simple view shows core pick fields only. Switch to Pro to see every column, model internals, charts, backtests, the intelligence archive and data settings. Your choice is saved in this browser.</p><div class="mt-2"><button type="button" data-help-toggle-view="true" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25">Switch Simple / Pro view</button></div></section>
         <section><h4 class="font-bold text-white">Common words</h4><ul class="mt-1 list-disc space-y-1 pl-5">
           <li><strong>Model probability:</strong> the model's chance that the pick wins.</li>
           <li><strong>Edge / EV:</strong> the gap between model probability and the book's no-vig probability, and its expected value. Positive is not a guarantee.</li>
@@ -2035,11 +2045,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=b61bc918355e"></script>
+<script defer src="./app.bundle.js?v=7352febc7a59"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=b61bc918355e").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=7352febc7a59").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

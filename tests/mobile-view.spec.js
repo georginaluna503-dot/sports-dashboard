@@ -62,8 +62,8 @@ test.describe("Phone layout", () => {
     await mockExternalFeeds(page);
     await page.goto("/");
 
-    await expect(page.locator("#btnToggleViewMode")).toHaveCount(0);
-    await expect(page.locator("#simplePicksPanel")).toHaveCount(0);
+    await expect(page.locator("#btnToggleViewMode")).toHaveCount(1);
+    await expect(page.locator("#simplePicksPanel")).toHaveCount(1);
     await expect(page.locator("body")).not.toHaveClass(/simple-view/);
     await expect(page.locator("#mobileTabDock")).toHaveCount(0);
     await expect(page.locator("#mobileBottomNav")).toBeVisible();

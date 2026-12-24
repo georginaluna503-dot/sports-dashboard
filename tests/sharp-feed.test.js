@@ -458,6 +458,17 @@ test("canonical league labels and CLV payload freshness follow upstream quote ti
   assert.equal(lifecycle.length, 3, "server CLV lifecycle can record every matched pregame event because the server validates the taken line and kickoff");
 });
 
+test("matcher normalizes dots, league slugs and club aliases", () => {
+  const S = loadSharpFeed();
+  const now = Date.UTC(2026, 11, 18, 12, 0);
+  const nbaGame = game({ league: "NBA", homeFull: "Los Angeles Lakers", home: "Lakers", awayFull: "Boston Celtics", away: "Celtics", startTimestamp: now + 3600000 });
+  const nbaEv = { eventKey: "pinnacle:abbr", provider: "Pinnacle", sport: "basketball", league: "USA NBA", home: "L.A. Lakers", away: "BOS Celtics", startMs: now + 3600000, latest: { homeMl: -150, awayMl: 130 } };
+  assert.equal(S.matchSharpEventToGame(S.normalizeSharpEvent(nbaEv), nbaGame), true, "dotted city names and league aliases must match");
+  const uclGame = game({ sport: "soccer", league: "uefa.champions", homeFull: "Paris Saint-Germain", awayFull: "Galatasaray", startTimestamp: now + 3600000 });
+  const uclEv = { eventKey: "pinnacle:ucl", provider: "Pinnacle", sport: "soccer", league: "UEFA Champions League", home: "Paris SG", away: "Galatasar", startMs: now + 3600000, latest: { homeMl: -250, awayMl: 600, drawMl: 400 } };
+  assert.equal(S.matchSharpEventToGame(S.normalizeSharpEvent(uclEv), uclGame), true, "club aliases and UEFA slug must match");
+});
+
 test("matcher rejects loose cross-league team hits but keeps exact team pairs", () => {
   const S = loadSharpFeed();
   const looseGame = game({ league: "NBA", homeFull: "Celtics", home: "Celtics", awayFull: "Lakers", away: "Lakers" });

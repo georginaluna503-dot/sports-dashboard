@@ -24,7 +24,9 @@
     utah: "utah", mem: "memphis", mil: "milwaukee", cle: "cleveland",
     bos: "boston", chi: "chicago", dal: "dallas", den: "denver", det: "detroit",
     hou: "houston", ind: "indiana", mia: "miami", min: "minnesota", bkn: "brooklyn",
-    atl: "atlanta", cha: "charlotte", orl: "orlando", tor: "toronto", wsh: "washington"
+    atl: "atlanta", cha: "charlotte", orl: "orlando", tor: "toronto", wsh: "washington",
+    was: "washington", nj: "newjersey", tb: "tampabay", sj: "sanjose", st: "saint",
+    gb: "greenbay", kc: "kansascity", sf: "sanfrancisco"
   };
   // Canonical full-name aliases used by Pinnacle vs ESPN box scores.
   const TEAM_KEY_ALIASES = {
@@ -35,7 +37,12 @@
     mancity: "manchestercity", manutd: "manchesterunited", manchesterutd: "manchesterunited",
     spurs: "tottenhamhotspur", tottenham: "tottenhamhotspur",
     wolves: "wolverhamptonwanderers", wolverhampton: "wolverhamptonwanderers",
-    lasvegasaces: "aces", nyliberty: "liberty", connecticutsun: "sun", indianafever: "fever"
+    lasvegasaces: "aces", nyliberty: "liberty", connecticutsun: "sun", indianafever: "fever",
+    parissg: "parissaintgermain", manunited: "manchesterunited",
+    atleticodemadrid: "atleticomadrid", galatasar: "galatasaray",
+    sportinglisbon: "sportingcp", sporting: "sportingcp",
+    fckobenhavn: "copenhagen", kobenhavn: "copenhagen",
+    bayernmunchen: "bayernmunich"
   };
   // Single canonical league map for Pinnacle raw strings and ESPN labels.
   const LEAGUE_ALIASES = Object.freeze({
@@ -51,7 +58,14 @@
     "usa nhl": "NHL", "nhl": "NHL", "usa mlb": "MLB", "mlb": "MLB",
     "ncaa": "NCAA", "ncaab": "NCAAB", "ncaaf": "NCAAF", "ncaaw": "NCAAW",
     "uefa europa conference league": "UECL", "uecl": "UECL",
-    "uefa europa league": "UEL", "uel": "UEL", "uefa champions league": "UCL", "ucl": "UCL"
+    "uefa europa league": "UEL", "uel": "UEL", "uefa champions league": "UCL", "ucl": "UCL",
+    "uefa champions": "UCL", "uefa europa": "UEL", "uefa conference": "UECL",
+    "eng 1": "EPL", "eng 2": "ENGLAND CHAMPIONSHIP", "england championship": "ENGLAND CHAMPIONSHIP", "championship": "ENGLAND CHAMPIONSHIP",
+    "esp 1": "LA LIGA", "esp 2": "LA LIGA 2", "ita 1": "SERIE A", "ita 2": "SERIE B",
+    "ger 1": "BUNDESLIGA", "ger 2": "2 BUNDESLIGA", "2 bundesliga": "2 BUNDESLIGA", "fra 1": "LIGUE 1", "fra 2": "LIGUE 2",
+    "usa 1": "MLS", "usa mls": "MLS", "mls": "MLS", "mex 1": "LIGA MX", "liga mx": "LIGA MX",
+    "bra 1": "BRAZIL SERIE A", "brazil serie a": "BRAZIL SERIE A", "bra 2": "BRAZIL SERIE B", "brazil serie b": "BRAZIL SERIE B",
+    "arg 1": "ARGENTINA PRIMERA DIVISION", "jpn 1": "J1 LEAGUE", "japan j1": "J1 LEAGUE"
   });
   function canonicalLeagueKey(league, sport) {
     const raw = normText(league);
@@ -79,7 +93,7 @@
     return n !== null && Math.abs(n) >= 100 && Math.abs(n) <= 1_000_000 ? n : null;
   }
   function normText(v) {
-    return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").replace(/[^a-z0-9]+/g, " ").trim();
   }
   function canonicalTeamKey(name) {
     const tokens = normText(name).split(/\s+/).filter(Boolean);
