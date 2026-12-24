@@ -2231,15 +2231,18 @@
         sharpCloseEvents.push(ev);
       }
     }
-    const pinnacleCloseForGame = (g) => {
+          const pinnacleCloseForGame = (g) => {
       if (!SF || !sharpCloseEvents.length || !g) return null;
       const gs = Number(g.startTimestamp) || 0;
+      let best = null; let bestDiff = Infinity;
       for (const ev of sharpCloseEvents) {
         if (!SF.matchSharpEventToGame(ev, g)) continue;
-        if (ev.startMs !== null && ev.startMs !== undefined && gs > 0 && Math.abs(Number(ev.startMs) - gs) > 48 * 3600 * 1000) continue;
-        return ev;
+        const evMs = Number(ev.startMs);
+        const diff = (Number.isFinite(evMs) && gs > 0) ? Math.abs(evMs - gs) : 0;
+        if (diff < bestDiff) { bestDiff = diff; best = ev; }
       }
-      return null;
+      if (best && gs > 0 && Number.isFinite(Number(best.startMs)) && bestDiff > 48 * 3600 * 1000) return null;
+      return best;
     };
 
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();

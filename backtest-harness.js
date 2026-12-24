@@ -472,7 +472,7 @@
       const baseProbHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : 0.5;
 
       if (QE && typeof QE.prepareEngine === "function") {
-        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: false, reset: true, asOfTimestamp: gDateMs });
+        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: true, reset: true, asOfTimestamp: gDateMs });
       } else if (QE && typeof QE.buildTeamAndPropFeatureStore === "function") {
         QE.buildTeamAndPropFeatureStore(priorGames, [], state.standings, { asOfTimestamp: gDateMs });
       }
@@ -510,7 +510,39 @@
       // formula: blend the no-vig market price with the pure model at the
       // configured model weight. sim.probHome already contains a market
       // blend, so reusing it here double-counted the market.
-      const pModel = clamp(SU.blendLogit(baseProbHome, pModelOnly, modelWeight), 0.01, 0.99);
+      let pModelOnlyAdj = pModelOnly;
+      try {
+        const homeTeamName = g.homeTeam || g.home || "";
+        const awayTeamName = g.awayTeam || g.away || "";
+        let homeLast = null, awayLast = null;
+        for (const pg of priorGames) {
+          const ts = Number(pg.startTimestamp || pg.dateMs || 0);
+          if (!Number.isFinite(ts) || ts >= gDateMs) continue;
+          const h = pg.homeTeam || pg.home || "";
+          const a = pg.awayTeam || pg.away || "";
+          if (h === homeTeamName || a === homeTeamName) { if (homeLast === null || ts > homeLast) homeLast = ts; }
+          if (h === awayTeamName || a === awayTeamName) { if (awayLast === null || ts > awayLast) awayLast = ts; }
+        }
+        const restH = homeLast !== null ? (gDateMs - homeLast) / 3600000 : null;
+        const restA = awayLast !== null ? (gDateMs - awayLast) / 3600000 : null;
+        const ctxGame = { home: homeTeamName, away: awayTeamName, sport: g.sport || "basketball", startTimestamp: gDateMs, homeTeam: homeTeamName, awayTeam: awayTeamName };
+        const contextSignals = (MI && typeof MI.contextSignalsForGame === "function")
+          ? MI.contextSignalsForGame(ctxGame, { restH, restA, ratingStore: (QE.ratingStore || {}), scores: priorGames, startMs: gDateMs }) : null;
+        let ctxAdj = 0;
+        if (contextSignals && contextSignals.rest) {
+          const r = contextSignals.rest;
+          const homeFatigue = (r.homeThreeInFour ? 1 : 0) + (r.homeBackToBack ? 1 : 0);
+          const awayFatigue = (r.awayThreeInFour ? 1 : 0) + (r.awayBackToBack ? 1 : 0);
+          ctxAdj += Math.max(-0.12, Math.min(0.12, (awayFatigue - homeFatigue) * 0.05));
+          const edge = Number(r.edgeHours);
+          if (Number.isFinite(edge)) ctxAdj += Math.max(-0.04, Math.min(0.04, (edge / 72) * 0.02));
+          ctxAdj = Math.max(-0.20, Math.min(0.20, ctxAdj));
+        }
+        if (ctxAdj !== 0 && pModelOnly > 0 && pModelOnly < 1) {
+          pModelOnlyAdj = clamp(1 / (1 + Math.exp(-(Math.log(pModelOnly / (1 - pModelOnly)) + ctxAdj))), 0.01, 0.99);
+        }
+      } catch (_) {}
+      const pModel = clamp(QE.marketAnchoredBlend ? QE.marketAnchoredBlend(baseProbHome, pModelOnlyAdj, modelWeight, 0.03) : SU.blendLogit(baseProbHome, pModelOnlyAdj, modelWeight), 0.01, 0.99);
       separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose });
       evaluatedGames.push({
         id: g.id ?? null, sport: g.sport || "", league: String(g.league || "").toUpperCase(),

@@ -46,8 +46,8 @@ test("published performance summary is current and states the honest result", ()
   assert.match(html, /0\.1873/);
   assert.match(html, /-0\.0019 to 0\.0013/);
   assert.match(html, /Realized CLV/);
-  assert.match(html, /\+1\.10%/);
-  assert.match(html, /n=76/);
+  assert.match(html, /\+0\.83%/);
+  assert.match(html, /n=34/);
   assert.match(html, /ESPN closing odds proxy/);
   assert.ok(collectRuntimeRefs(root).includes("performance.html"), "performance.html must be staged for Pages");
   assert.match(indexHtml, /href="\.\/performance\.html"/, "dashboard must link to the performance summary");
