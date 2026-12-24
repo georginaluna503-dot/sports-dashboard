@@ -1499,7 +1499,7 @@
       assignSafeSettings(state.settings, parsed.settings);
       const numOrNull = (v) => (v === null || v === undefined || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v))) ? null : Number(v);
       const rawBb = numOrNull(state.settings.bbWeight);
-      state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 0.25) : 0.25;
+      state.settings.bbWeight = rawBb !== null ? clamp(rawBb, 0, 0.15) : 0.15;
       const rawKelly = numOrNull(state.settings.kellyMult);
       state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
       const rawMinEdge = numOrNull(state.settings.minEdge);

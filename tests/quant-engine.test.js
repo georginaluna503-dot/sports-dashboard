@@ -991,7 +991,13 @@ describe("QuantEngine Regression Suite", () => {
     const [, rawHome] = QE.noVigTwoWay(scheduled.awayMl, scheduled.homeMl);
     assert.ok(Math.abs(row.nvHome - rawHome) < 1e-9, `The raw no-vig home probability changed from ${rawHome} to ${row.nvHome}`);
     const nvHomeShare = QE.clampProb((1 - row.mlDrawProb) * row.nvHome + 0.5 * row.mlDrawProb);
-    const expectedHome = QE.blendLogitProbability(nvHomeShare, sim.modelOnlyProbHome, 0.65) - 0.5 * row.mlDrawProb;
+    const ctxAdj = Number(row.contextModelLogitAdj) || 0;
+    const pureRaw = sim.modelOnlyProbHome;
+    const pureAdjusted = ctxAdj !== 0 && pureRaw > 0 && pureRaw < 1
+      ? QE.clampProb(1 / (1 + Math.exp(-(Math.log(pureRaw / (1 - pureRaw)) + ctxAdj))))
+      : pureRaw;
+    const expectedShare = QE.marketAnchoredBlend(nvHomeShare, pureAdjusted, 0.15, 0.03);
+    const expectedHome = expectedShare - 0.5 * row.mlDrawProb;
     assert.ok(Math.abs(row.mlHomeProb - expectedHome) < 1e-6, `Expected the model-draw home conversion ${expectedHome}, got ${row.mlHomeProb}`);
   });
 
@@ -1033,7 +1039,7 @@ describe("QuantEngine Regression Suite", () => {
     const sim = row.sim;
     const modelDraw = QE.clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb));
     const [, rawDraw] = QE.noVigMultiWay([scheduled.awayMl, scheduled.drawMl, scheduled.homeMl]);
-    const expectedDraw = QE.blendLogitProbability(rawDraw, modelDraw, 0.65);
+    const expectedDraw = QE.marketAnchoredBlend(rawDraw, modelDraw, 0.15, 0.03);
     assert.ok(Math.abs(row.mlDrawProb - expectedDraw) < 1e-9, `Expected the blended draw ${expectedDraw}, got ${row.mlDrawProb}`);
   });
 

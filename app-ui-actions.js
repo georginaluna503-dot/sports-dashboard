@@ -63,7 +63,7 @@
   const SETTINGS_RANGES = {
     cacheTtlMin: [1, 240], autoRefreshSec: [15, 600], espnLookbackDays: [1, 7], espnUpcomingDays: [1, 14],
     maxConcurrency: [2, 12], requestTimeoutMs: [2000, 15000], minEvPct: [0, 20], minWinProbPct: [50, 80],
-    strongHitRatePct: [50, 90], mcTrials: [100, 2000], bbWeight: [0, 0.25], kellyMult: [0, 1], minEdge: [0, 50]
+    strongHitRatePct: [50, 90], mcTrials: [100, 2000], bbWeight: [0, 0.15], kellyMult: [0, 1], minEdge: [0, 50]
   };
 
   function mergeKnownSettings(target, source, blockedKeys = []) {

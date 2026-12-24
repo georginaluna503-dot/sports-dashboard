@@ -186,8 +186,8 @@
       const pg = res.paperGate || {};
       const pgReasons = Array.isArray(pg.reasons) && pg.reasons.length ? pg.reasons.join("; ") : "Out-of-sample log-loss and sharp-CLV 95% CIs are above zero.";
       const paperTxt = pg.eligible
-        ? `<div class="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200"><strong>PAPER GATE ELIGIBLE (manual paper review only):</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.25]).join("–"))}, Kelly paper mode. ${esc(pgReasons)}</div>`
-        : `<div class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"><strong>PAPER MODE LOCKED:</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.25]).join("–"))}, Kelly paper. ${esc(pgReasons)}</div>`;
+        ? `<div class="mb-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200"><strong>PAPER GATE ELIGIBLE (manual paper review only):</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.15]).join("–"))}, Kelly paper mode. ${esc(pgReasons)}</div>`
+        : `<div class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"><strong>PAPER MODE LOCKED:</strong> modelWeight ${esc((pg.modelWeightRange || [0, 0.15]).join("–"))}, Kelly paper. ${esc(pgReasons)}</div>`;
       const segs = Array.isArray(res.segments) ? res.segments.slice(0, 12) : [];
       const segTotal = Array.isArray(res.segments) ? res.segments.length : 0;
       const segRows = segs.map(s => {

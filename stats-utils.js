@@ -112,11 +112,11 @@
     return c >= 0.5 ? Math.round((-100 * c) / (1 - c)) : Math.round((100 * (1 - c)) / c);
   }
 
-  function blendLogit(marketProb, modelProb, weight = 0.25) {
+  function blendLogit(marketProb, modelProb, weight = 0.15) {
     const pM = clampProb(marketProb);
     const pMod = finite(modelProb);
     if (pMod === null) return pM;
-    const w = clamp(finite(weight) ?? 0.25, 0, 1);
+    const w = clamp(finite(weight) ?? 0.15, 0, 1);
     if (w === 0) return pM;
     if (w === 1) return clampProb(pMod);
     return clampProb(1 / (1 + Math.exp(-((1 - w) * logit(pM) + w * logit(pMod)))));

@@ -692,8 +692,8 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
             <div class="flex flex-wrap items-center gap-4">
               <div>
-                <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight — paper cap 25% (<span id="lblModelWeight" class="text-sky-400">25%</span>)</label>
-                <input id="inputModelWeight" type="range" min="0" max="25" value="25" class="mt-1 h-1.5 w-36 cursor-pointer accent-sky-500" />
+                <label for="inputModelWeight" class="block text-[11px] font-medium text-slate-400">Model vs Market Weight — paper cap 15% (<span id="lblModelWeight" class="text-sky-400">15%</span>)</label>
+                <input id="inputModelWeight" type="range" min="0" max="15" value="15" class="mt-1 h-1.5 w-36 cursor-pointer accent-sky-500" />
               </div>
               <div>
                 <label for="inputKellyMult" class="block text-[11px] font-medium text-slate-400">Kelly Multiplier (<span id="lblKellyMult" class="text-sky-400">0.25x</span>)</label>
@@ -2045,11 +2045,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=fa0c89ca7ce8"></script>
+<script defer src="./app.bundle.js?v=013faa0eb197"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=fa0c89ca7ce8").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=013faa0eb197").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

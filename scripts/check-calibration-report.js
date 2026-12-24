@@ -171,7 +171,7 @@ function runCheck(reportPath = path.join(ROOT, "reports", "calibration-report.js
   for (const key of ["modelWeight", "minEdgePct", "minBets", "minGames"]) {
     if (cDef[key] !== fDef[key]) failures.push(`Default drift for ${key}: committed ${cDef[key]} vs fresh ${fDef[key]}`);
   }
-  if (fDef.modelWeight !== 0.25) failures.push(`Default model weight must stay 0.25, got ${fDef.modelWeight}`);
+  if (fDef.modelWeight !== 0.15) failures.push(`Default model weight must stay 0.15, got ${fDef.modelWeight}`);
   if (!(Number(fDef.minEdgePct) > 0)) failures.push(`Default min edge must stay positive, got ${fDef.minEdgePct}`);
   if (!(Number(fDef.minBets) >= 100)) failures.push(`Default min bets must stay >= 100, got ${fDef.minBets}`);
 

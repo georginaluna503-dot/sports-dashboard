@@ -233,7 +233,7 @@ describe("Worker-backed async call sites", () => {
       id: `m_${i}`, sport: "basketball", league: "NBA",
       away: "LAL", awayFull: "Los Angeles Lakers", home: "BOS", homeFull: "Boston Celtics",
       startTimestamp: Date.now() + 3600_000, status: "Scheduled", completed: false,
-      source: "ESPN", hasRealMl: true, homeMl: 150, awayMl: -170, homeSpread: 4.5, overUnder: 224.5,
+      source: "ESPN", hasRealMl: true, homeMl: 105, awayMl: -105, homeSpread: 4.5, overUnder: 224.5,
       sourceQuoteAt: new Date().toISOString(), oddsUpdatedAt: new Date().toISOString()
     }));
     const { QE, state, sandbox } = loadQuantEngine(games);

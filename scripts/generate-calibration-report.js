@@ -137,7 +137,7 @@ function buildReport() {
       note: "CI fails when a fresh run scores worse than the committed baseline by more than these absolute tolerances."
     },
     notes: [
-      "Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight 0.25.",
+      `Model-only backtests never see odds. Market-informed blends the model-only probability with closing no-vig odds at weight ${BR.DEFAULT_MODEL_WEIGHT}.`,
       "Positive paired improvement = market loss minus model loss; 95% CIs are paired t intervals.",
       "Evidence is NO PROVEN EDGE unless at least 500 paired games exist, the paired Brier improvement 95% CI is entirely above zero, and the CLV 95% CI is entirely above zero.",
       "The evaluation protocol is frozen in reports/evidence-preregistration.json. Do not tune a model on evaluation games.",

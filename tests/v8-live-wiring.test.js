@@ -186,7 +186,13 @@ test("live copula uses Ledoit-Wolf shrunk empirical correlation weights", () => 
 });
 
 test("live Kelly paths apply ledger execution feedback haircuts", () => {
-  const game = basketballGame({ id: "g-ledger", espnEventId: "g-ledger" });
+  const game = basketballGame({
+    id: "g-ledger", espnEventId: "g-ledger", homeMl: -140, awayMl: 140,
+    allOdds: [
+      { providerId: "58", providerName: "ESPN BET", homeMl: -140, awayMl: 140, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -105, overUnder: 224.5 },
+      { providerId: "41", providerName: "DraftKings", homeMl: -140, awayMl: 140, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -115, overUnder: 225.5 }
+    ]
+  });
   const fresh = loadEngine();
   const [freshRow] = fresh.QE.evaluateAllMatchups([game]);
   assert.ok(freshRow.bestKelly > 0, `Expected positive fresh Kelly, got ${freshRow.bestKelly}`);
@@ -240,7 +246,13 @@ test("live Kelly paths apply ledger execution feedback haircuts", () => {
 
   // Cached default-list evaluation must invalidate when the ledger changes.
   const cacheEng = loadEngine();
-  cacheEng.state.scores = [basketballGame({ id: "g-cache-ledger", espnEventId: "g-cache-ledger" })];
+  cacheEng.state.scores = [basketballGame({
+    id: "g-cache-ledger", espnEventId: "g-cache-ledger", homeMl: -140, awayMl: 140,
+    allOdds: [
+      { providerId: "58", providerName: "ESPN BET", homeMl: -140, awayMl: 140, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -105, overUnder: 224.5 },
+      { providerId: "41", providerName: "DraftKings", homeMl: -140, awayMl: 140, spread: -4.5, homeSpreadOdds: -105, awaySpreadOdds: -115, overUnder: 225.5 }
+    ]
+  })];
   const cacheFresh = cacheEng.QE.evaluateAllMatchups();
   assert.equal(cacheFresh.length, 1);
   assert.ok(cacheFresh[0].bestKelly > 0);

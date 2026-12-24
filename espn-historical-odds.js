@@ -35,7 +35,7 @@
   }
 
   const {
-    LruMap, clamp, clampProb, safeLogit, normalCdfPrecise, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability,
+    LruMap, clamp, clampProb, safeLogit, normalCdfPrecise, impliedProb, noVigMultiWay, noVigTwoWay, blendLogitProbability, marketAnchoredBlend,
     expectedValue, kellyFraction, decimalFromAmerican, getSportHfa, glicko2Step,
     canonicalTeamKey, normalizeTeamKey, canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue,
     recordPlayerStatSample, buildTeamAndPropFeatureStore,
@@ -48,7 +48,7 @@
     getState: () => ({
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
       pregameSnapshots: {}, sportCat: "all",
-      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
       dataSettings: { maxConcurrency: 12, requestTimeoutMs: 6500, corsProxyUrl: "" }
     }),
     SPORT_CONFIG: {},
@@ -2315,7 +2315,8 @@
       // Pinnacle closes fill the market side when no ESPN open/close exists.
       const marketNvHome = hasValidMl ? nvHome : sharpHomeProb;
       const hasMarket = marketNvHome !== null && marketNvHome !== undefined;
-      const blendedH = hasMarket ? blendLogitProbability(marketNvHome, modelOnlyH, state.settings.bbWeight) : modelOnlyH;
+      const anchoredBlend = typeof marketAnchoredBlend === "function" ? marketAnchoredBlend : blendLogitProbability;
+      const blendedH = hasMarket ? anchoredBlend(marketNvHome, modelOnlyH, state.settings.bbWeight, 0.03) : modelOnlyH;
       const actualH = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
       const leagueLabel = String(g.league || "Unknown").toUpperCase();
@@ -2606,7 +2607,7 @@
         unavailableReason: "BacktestHarness not loaded"
       };
     })();
-    const modelWeightUsed = Number.isFinite(Number(state.settings?.bbWeight)) ? clamp(Number(state.settings.bbWeight), 0, 1) : 0.25;
+    const modelWeightUsed = Number.isFinite(Number(state.settings?.bbWeight)) ? clamp(Number(state.settings.bbWeight), 0, 1) : 0.15;
     const betMean = unitReturns.length ? unitReturns.reduce((s, v) => s + v, 0) / unitReturns.length : 0;
     const betSd = unitReturns.length > 1 ? Math.sqrt(unitReturns.reduce((s, v) => s + (v - betMean) ** 2, 0) / (unitReturns.length - 1)) : null;
     const powerGate = SU && typeof SU.powerGate === "function"

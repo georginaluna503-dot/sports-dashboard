@@ -32,6 +32,17 @@ the dashboard already reads:
 
 ## Models and methods
 
+- Market-anchored blend: the de-vigged sharp/market line is the prior. The
+  default model weight is 0.15 (paper cap 15%), and the model shift is bounded
+  to ±0.03 probability points in live evaluation and walk-forward backtests.
+  Bounded context adjustments add rest (back-to-back and 3-in-4 nights),
+  confirmed lineups and injury counts when the feed provides them. Missing
+  inputs add zero. Glicko-2 rating deviation is inflated early in a season when
+  fewer than six games are on record, so thin data cannot create strong
+  confidence.
+- Calibration shrinkage: sport and league temperature/bias fits shrink toward
+  the global fit (or prior) until they have 100 held-out games. Residual and
+  league Platt fits use the same 100-game full-trust threshold.
 - Elo, Glicko-2, Pythagorean/Log5, LightGBM/XGBoost-style trees, SRS blend.
 - Dixon-Coles goal model for soccer and hockey; negative-binomial for baseball.
 - Dedicated football drive simulator, basketball pace/efficiency simulator,

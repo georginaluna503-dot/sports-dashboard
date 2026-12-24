@@ -251,7 +251,7 @@
 
       const debouncedSliderUpdate = debounce(() => { saveDataCache(); renderAll(); }, 90);
       document.getElementById("inputModelWeight").addEventListener("input", e => {
-        const pct = Math.max(0, Math.min(25, Number(e.target.value) || 0));
+        const pct = Math.max(0, Math.min(15, Number(e.target.value) || 0));
         state.settings.bbWeight = pct / 100;
         try { e.target.value = String(pct); } catch (_) {}
         document.getElementById("lblModelWeight").textContent = `${pct}%`;

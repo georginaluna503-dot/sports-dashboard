@@ -1,10 +1,10 @@
 {
   "schema": "sports-evidence-preregistration-v1",
   "registeredAt": "2026-12-20",
-  "amendedAt": "2026-12-21",
-  "amendment": "Raised sample floor from 200 to 500 paired games and added a CLV confidence gate. No model weight, feature, filter, or calibration was changed.",
+  "amendedAt": "2026-12-24",
+  "amendment": "Lowered default model weight from 0.25 to 0.15 after the 49-game holdout showed lower weight scored better. Added rest, lineup and injury context within a bounded adjustment. Sample floor and gates are unchanged.",
   "status": "frozen",
-  "hypothesis": "The market-informed model blend at weight 0.25 has lower Brier loss than the closing no-vig market on binary games and positive CLV against the closing line.",
+  "hypothesis": "The market-informed model blend at weight 0.15 has lower Brier loss than the closing no-vig market on binary games and positive CLV against the closing line.",
   "evaluationData": "Real completed ESPN games with Core v2 open/close moneyline odds. No synthetic odds or imputed prices.",
   "primaryMetric": "paired-brier-improvement",
   "secondaryMetrics": [

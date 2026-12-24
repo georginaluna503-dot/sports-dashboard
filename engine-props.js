@@ -1060,7 +1060,7 @@
         pregameSnapshots: {},
         betLedger: Array.isArray(state.betLedger) ? state.betLedger : [],
         filters: { sportsbook: (state.filters && state.filters.sportsbook) || "PRIMARY" },
-        settings: { bbWeight: num(settings.bbWeight, 0.25), kellyMult: num(settings.kellyMult, 0.25), minEdge: num(settings.minEdge, 2) },
+        settings: { bbWeight: num(settings.bbWeight, 0.15), kellyMult: num(settings.kellyMult, 0.25), minEdge: num(settings.minEdge, 2) },
         dataSettings: {
           mcTrials: num(ds.mcTrials, undefined),
           copulaTrials: num(ds.copulaTrials, undefined),

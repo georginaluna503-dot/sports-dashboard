@@ -353,7 +353,12 @@
     const streakAdj = clamp(((stH?.streakNum || 0) - (stA?.streakNum || 0)) * 2.2, -12, 12);
     const effAdj = getTeamEfficiencyAdj(sportCat, homeName, awayName);
     const eloProbHome = clampProb(1 / (1 + Math.pow(10, -((eloH + hfaElo + restAdj + splitAdj + l10Adj + streakAdj + effAdj.eloAdj + (Number(rosterScratch.eloDeltaHome) || 0)) - eloA) / 400)));
-    const SCALE = 173.7178, phiA = g2A.rd / SCALE, phiH = g2H.rd / SCALE;
+    // Inflate effective Glicko-2 uncertainty early in a season when the rating
+    // has only a few games behind it, so thin data cannot create strong confidence.
+    const earlyH = Number.isFinite(stH?.games) && stH.games > 0 && stH.games < 6 ? (6 - stH.games) * 20 : 0;
+    const earlyA = Number.isFinite(stA?.games) && stA.games > 0 && stA.games < 6 ? (6 - stA.games) * 20 : 0;
+    const g2RdH = Math.min(350, g2H.rd + earlyH), g2RdA = Math.min(350, g2A.rd + earlyA);
+    const SCALE = 173.7178, phiA = g2RdA / SCALE, phiH = g2RdH / SCALE;
     const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
     const glickoHomeAdj = isNeutral ? 0 : 0.14;
     const glickoProbHome = clampProb(1 / (1 + Math.exp(-gPhi * (((g2rH - g2rA) / SCALE) + glickoHomeAdj + effAdj.logitAdj * 0.5))));
@@ -361,7 +366,7 @@
     const pythProbHome = clampProb((pH - pH * pA) / Math.max(1e-6, pH + pA - 2 * pH * pA));
     const injNetH = (ratingStore.teamInjuries.get(hKey)?.outCount || 0) + 0.5 * (ratingStore.teamInjuries.get(hKey)?.doubtfulCount || 0);
     const injNetA = (ratingStore.teamInjuries.get(aKey)?.outCount || 0) + 0.5 * (ratingStore.teamInjuries.get(aKey)?.doubtfulCount || 0);
-    const treeFeats = [(eloH - eloA) / 400, (g2rH - g2rA) / 400, (g2A.rd - g2H.rd) / 200, featH.atk - featA.atk, pH - pA, featA.def - featH.def, clamp((restH - restA) / 72, -1, 1)];
+    const treeFeats = [(eloH - eloA) / 400, (g2rH - g2rA) / 400, (g2RdA - g2RdH) / 200, featH.atk - featA.atk, pH - pA, featA.def - featH.def, clamp((restH - restA) / 72, -1, 1)];
     const lgbProbHome = blendLogitProbability(predictLightGBM(treeFeats), predictXGBoost(treeFeats), 0.5);
 
     const spforgeAdj = getSpforgeTeamAggAdjustment(sportCat, awayName, homeName);

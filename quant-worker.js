@@ -79,7 +79,7 @@
         pregameSnapshots: {}, betLedger: [],
         standings: Array.isArray(engineState.standings) ? engineState.standings : [],
         leagueStats: engineState.leagueStats && typeof engineState.leagueStats === "object" ? engineState.leagueStats : {},
-        settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+        settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
         dataSettings: {}, filters: { sportsbook: "PRIMARY" }
       };
       qe.configure({ getState: () => hostState });

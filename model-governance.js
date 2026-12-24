@@ -29,15 +29,16 @@
   function nf(v) { const n = finite(v); return n !== null && n > 0 && n < 1 ? n : null; }
   function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
-  // Default blend weights follow the production 25% model / 75% market anchor.
+  // Default blend weights keep the de-vigged market as the prior and allow a
+  // small model adjustment (5-15% model weight).
   const DEFAULT_CANDIDATES = Object.freeze([
-    { id: "market_anchor", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
-    { id: "balanced_shrunk", label: "Balanced Shrunk (25% model, 10% shrink)", blendWeight: 0.25, shrinkToMarket: 0.10, calibration: "none" },
-    { id: "model_balanced", label: "Model Ceiling (25% model)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "none" },
-    { id: "calibrated_25", label: "Calibrated 25% (Platt on train)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "fit" },
+    { id: "market_anchor", label: "Market Anchor (10% model)", blendWeight: 0.10, shrinkToMarket: 0, calibration: "none" },
+    { id: "market_anchor_15", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
+    { id: "balanced_shrunk", label: "Balanced Shrunk (15% model, 10% shrink)", blendWeight: 0.15, shrinkToMarket: 0.10, calibration: "none" },
+    { id: "calibrated_15", label: "Calibrated 15% (Platt on train)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "fit" },
     { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
   ]);
-  const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (25% model)", blendWeight: 0.25, shrinkToMarket: 0, calibration: "none" });
+  const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" });
   const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
   const RESIDUAL_FEATURE_NAMES = Object.freeze([
     "modelLogitDiff", "restEdgeNorm", "b2bDiff", "travelNorm", "lineupDiff", "scratchDiff"
@@ -130,7 +131,7 @@
     if (pM === null && pMod === null) return null;
     if (pM === null) return logit(pMod);
     if (pMod === null) return logit(pM);
-    const w = Math.min(1, Math.max(0, finite(cand.blendWeight) ?? 0.25));
+    const w = Math.min(1, Math.max(0, finite(cand.blendWeight) ?? 0.15));
     const blended = (1 - w) * logit(pM) + w * logit(pMod);
     const shrink = Math.min(0.9, Math.max(0, finite(cand.shrinkToMarket) ?? 0));
     return shrink > 0 ? (1 - shrink) * blended + shrink * logit(pM) : blended;
@@ -426,7 +427,7 @@
     return {
       eligible: reasons.length === 0,
       paperOnly: true,
-      modelWeightRange: [0, 0.25],
+      modelWeightRange: [0, 0.15],
       kellyMode: "paper",
       oosLogLossImprovementCi: ci,
       oosLogLossMeanImprovement: candidate && candidate.paired ? candidate.paired.meanImprovement : null,
@@ -714,7 +715,7 @@
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,
     RESIDUAL_CANDIDATE,
-    DEFAULT_MODEL_WEIGHT: 0.25,
+    DEFAULT_MODEL_WEIGHT: 0.15,
     normalizeRows,
     normalizeRowsDetailed,
     splitChronological,

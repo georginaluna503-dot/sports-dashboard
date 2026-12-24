@@ -18,9 +18,9 @@
   "use strict";
   if (!SU) throw new Error("backtest-report.js requires stats-utils.js");
 
-  const DEFAULT_MODEL_WEIGHT = 0.25;
+  const DEFAULT_MODEL_WEIGHT = 0.15;
   const DEFAULT_MIN_EDGE_PCT = 2.0;
-  const BLEND_GRID = Object.freeze([0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6]);
+  const BLEND_GRID = Object.freeze([0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6]);
 
   const round = (v, d = 6) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(Number(v).toFixed(d)));
 

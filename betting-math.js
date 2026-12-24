@@ -24,6 +24,8 @@
     || (typeof window !== "undefined" && window.KellyOptimizer)
     || (typeof require === "function" ? require("./kelly-optimizer.js") : null);
   const resolvePosteriorSd = _KO.resolvePosteriorSd;
+  const DEFAULT_MODEL_WEIGHT = 0.15;
+  const DEFAULT_MAX_MARKET_SHIFT = 0.03;
 
   /* Betting Math */
   function parseAmericanOdds(raw, fallback = -110) {
@@ -84,14 +86,25 @@
    * @param {any} modProb
    * @param {any} [w]
    */
-  function blendLogitProbability(mktProb, modProb, w = 0.25) {
+  function blendLogitProbability(mktProb, modProb, w = DEFAULT_MODEL_WEIGHT) {
     const hasMkt = hasProbValue(mktProb), hasMod = hasProbValue(modProb);
     if (!hasMkt && !hasMod) return null;
     if (!hasMkt) return clampProb(Number(modProb));
     if (!hasMod) return clampProb(Number(mktProb));
     const pM = clampProb(Number(mktProb)), pMod = clampProb(Number(modProb));
-    const wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : 0.25));
+    const wt = Math.min(1, Math.max(0, Number.isFinite(Number(w)) && w !== null && w !== "" ? Number(w) : DEFAULT_MODEL_WEIGHT));
     return wt === 0 ? pM : (wt === 1 ? pMod : clampProb(1 / (1 + Math.exp(-((1 - wt) * safeLogit(pM) + wt * safeLogit(pMod))))));
+  }
+  // Market-anchored blend: start from the de-vigged market prior and allow only
+  // a small bounded model adjustment (default +/-3 probability points).
+  function marketAnchoredBlend(mktProb, modProb, w = DEFAULT_MODEL_WEIGHT, maxShift = DEFAULT_MAX_MARKET_SHIFT) {
+    const hasMkt = hasProbValue(mktProb), hasMod = hasProbValue(modProb);
+    if (!hasMkt || !hasMod) return blendLogitProbability(mktProb, modProb, w);
+    const pM = clampProb(Number(mktProb));
+    const blended = blendLogitProbability(pM, clampProb(Number(modProb)), w);
+    const capRaw = Number(maxShift);
+    const cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : DEFAULT_MAX_MARKET_SHIFT;
+    return clampProb(pM + Math.max(-cap, Math.min(cap, blended - pM)));
   }
   // Shrink the model probability toward the market in proportion to model uncertainty.
   function shrinkProbabilityTowardMarket(prob, marketProb, posteriorSd = 0.04) {
@@ -406,7 +419,10 @@
     noVigMultiWay,
     noVigTwoWay,
     shinNoVig,
+    DEFAULT_MODEL_WEIGHT,
+    DEFAULT_MAX_MARKET_SHIFT,
     blendLogitProbability,
+    marketAnchoredBlend,
     resolvePosteriorSd,
     shrinkProbabilityTowardMarket,
     toPointsShare,

@@ -198,12 +198,29 @@ describe("League/market shadow evaluation, residual model and live-archive fallb
       assert.equal(s.candidate.id, "residual_prior");
       assert.equal(s.paperGate.paperOnly, true);
       assert.equal(s.paperGate.kellyMode, "paper");
-      assert.deepEqual([...s.paperGate.modelWeightRange], [0, 0.25]);
+      assert.deepEqual([...s.paperGate.modelWeightRange], [0, 0.15]);
     }
     const shadow = MG.runShadowChallenge(rows);
     assert.ok(shadow.candidates.some(c => c.id === "residual_prior"));
     assert.equal(shadow.paperGate.paperOnly, true);
     assert.ok(Array.isArray(shadow.paperGate.reasons));
+  });
+
+  it("flags three games in four nights from the schedule and keeps missing inputs null", () => {
+    const now = Date.parse("2026-12-24T00:00:00Z");
+    const scores = [
+      { completed: true, home: "Celtics", away: "Knicks", startTimestamp: now - 86400000 },
+      { completed: true, home: "Celtics", away: "Heat", startTimestamp: now - 2 * 86400000 }
+    ];
+    const res = MI.contextSignalsForGame({ home: "Celtics", away: "Lakers", sport: "basketball", startTimestamp: now }, { restH: 24, restA: 120, scores });
+    assert.equal(res.rest.homeGamesLast4Days, 2);
+    assert.equal(res.rest.awayGamesLast4Days, 0);
+    assert.equal(res.rest.homeThreeInFour, true);
+    assert.equal(res.rest.awayThreeInFour, false);
+    assert.ok(res.flags.includes("HOME_3IN4"));
+    const missing = MI.contextSignalsForGame({ home: "Celtics", away: "Lakers", sport: "basketball", startTimestamp: now }, {});
+    assert.equal(missing.rest.homeGamesLast4Days, null);
+    assert.equal(missing.rest.homeThreeInFour, false);
   });
 
   it("builds live labeled rows from completed recap/archive games with saved pregame snapshots", () => {

@@ -72,7 +72,7 @@
     getState: () => ({
       scores: [], props: [], betBetterProps: [], betBetterPredictions: [],
       betBetterRankings: [], pregameSnapshots: {},
-      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
       dataSettings: { mcTrials: DEFAULT_MC_TRIALS, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 },
       filters: { sportsbook: "PRIMARY" },
       lastUpdated: 0
@@ -164,8 +164,11 @@
     noVigMultiWay, noVigTwoWay, shinNoVig, toPointsShare,
     expectedValueAsianQuarterLine, computeSyntheticPinnacleConsensus, detectMarketSteamMove
   } = _BET;
-  function blendLogitProbability(mktProb, modProb, w = state.settings.bbWeight) {
+  function blendLogitProbability(mktProb, modProb, w = state.settings?.bbWeight) {
     return _BET.blendLogitProbability(mktProb, modProb, w);
+  }
+  function marketAnchoredBlend(mktProb, modProb, w = state.settings?.bbWeight, maxShift = 0.03) {
+    return _BET.marketAnchoredBlend(mktProb, modProb, w, maxShift);
   }
   function spreadCoverProb(teamSpread, sportCat, expectedMargin = 0, totalPts = null) {
     if (teamSpread === null || teamSpread === undefined || teamSpread === "") return null;
@@ -813,7 +816,7 @@
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
-    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, buildScoreLookupIndex,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, marketAnchoredBlend, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, selectPropDistribution, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
@@ -1147,6 +1150,7 @@
     noVigTwoWay,
     shinNoVig,
     blendLogitProbability,
+    marketAnchoredBlend,
     spreadCoverProb,
     expectedValue,
     expectedValueAsianQuarterLine,

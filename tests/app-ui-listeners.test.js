@@ -296,15 +296,15 @@ describe("App UI listeners (DOM stub)", () => {
     const mw = getEl("inputModelWeight");
     mw.value = "70";
     dispatch(mw, "input", { target: mw });
-    assert.equal(state.settings.bbWeight, 0.25, "model weight is capped at the 25% paper limit");
-    assert.equal(getEl("lblModelWeight").textContent, "25%");
+    assert.equal(state.settings.bbWeight, 0.15, "model weight is capped at the 15% paper limit");
+    assert.equal(getEl("lblModelWeight").textContent, "15%");
     const km = getEl("inputKellyMult");
     km.value = "30";
     dispatch(km, "input", { target: km });
     assert.equal(state.settings.kellyMult, 0.3);
     assert.equal(getEl("lblKellyMult").textContent, "0.30x");
     await settle(130);
-    assert.equal(state.settings.bbWeight, 0.25, "debounced slider render must preserve the capped weight");
+    assert.equal(state.settings.bbWeight, 0.15, "debounced slider render must preserve the capped weight");
     assert.equal(state.settings.kellyMult, 0.3, "debounced slider render must preserve Kelly multiplier");
 
     // Theme, mobile view, and language persistence.

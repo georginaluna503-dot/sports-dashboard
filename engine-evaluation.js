@@ -82,6 +82,29 @@
     return map;
   }
 
+  // Bounded pregame context adjustment from rest, confirmed lineups and injury reports.
+  function contextLogitAdjustment(ctx) {
+    if (!ctx || typeof ctx !== "object") return 0;
+    let adj = 0;
+    const rest = ctx.rest, lineups = ctx.lineups, injuries = ctx.injuries;
+    if (rest) {
+      const homeFatigue = (rest.homeThreeInFour ? 1 : 0) + (rest.homeBackToBack ? 1 : 0);
+      const awayFatigue = (rest.awayThreeInFour ? 1 : 0) + (rest.awayBackToBack ? 1 : 0);
+      adj += Math.max(-0.12, Math.min(0.12, (awayFatigue - homeFatigue) * 0.05));
+      const edge = Number(rest.edgeHours);
+      if (Number.isFinite(edge)) adj += Math.max(-0.04, Math.min(0.04, (edge / 72) * 0.02));
+    }
+    if (lineups && lineups.confirmed) {
+      const edge = Number(lineups.edge) || 0;
+      adj += Math.max(-0.06, Math.min(0.06, edge * 0.015));
+    }
+    if (injuries) {
+      const edge = Number(injuries.edge) || 0;
+      adj += Math.max(-0.12, Math.min(0.12, edge * 0.025));
+    }
+    return Math.max(-0.20, Math.min(0.20, adj));
+  }
+
   function createEvaluation(ctx) {
   const {
     DEFAULT_MC_TRIALS,
@@ -89,6 +112,7 @@
     _SOCCER,
     _cacheContentSignature,
     blendLogitProbability,
+    marketAnchoredBlend,
     canonicalTeamKey,
     clamp,
     clampProb,
@@ -519,11 +543,13 @@
       baseProbIsWinProb: g.sport === "soccer" && !soccer3Way,
       gameObj: { ...g, overUnder: line.overUnder }
     });
-    const contextSignals = contextSignalsForGame(g, { restH: sim.restH, restA: sim.restA, ratingStore });
+    const contextSignals = contextSignalsForGame(g, { restH: sim.restH, restA: sim.restA, ratingStore, scores: state.scores, startMs: g.startTimestamp ?? g.dateMs });
+    const contextAdj = contextLogitAdjustment(contextSignals);
+    const anchoredBlend = typeof marketAnchoredBlend === "function" ? marketAnchoredBlend : blendLogitProbability;
     // Soccer 3-way draw probability integration (Dixon-Coles + marb0r0/app1 + footballd3 + MC + 3-way Shin market)
     const isSoccer = g.sport === "soccer";
     const leagueKey = String(g.league || "").toUpperCase();
-    const baseModelWeight = clamp(Number(state.settings?.bbWeight) || 0, 0, 1);
+    const baseModelWeight = clamp(Number(state.settings?.bbWeight) || 0, 0, 0.15);
     let gameModelWeight = baseModelWeight;
     try {
       const fit = state.backtestResults && state.backtestResults.leagueWeightFit;
@@ -542,7 +568,7 @@
       ? clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb))
       : 0;
     let mlDrawProb = isSoccer
-      ? (soccer3Way ? blendLogitProbability(soccer3Way.pD3, modelDrawProb, gameModelWeight) : modelDrawProb)
+      ? (soccer3Way ? anchoredBlend(soccer3Way.pD3, modelDrawProb, gameModelWeight, 0.03) : modelDrawProb)
       : 0;
     // A two-way soccer price is conditional on no draw. Convert it with the
     // model draw estimate before blending it with the points-share model.
@@ -552,8 +578,11 @@
     // Blend the market with the pure model at the configured model weight.
     // sim.probHome already contains a market blend, so using it here
     // over-weighted the market and did not match the evaluated formula.
-    const pureModelProb = Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : sim.probHome;
-    const mlHomeShare = hasMlMarket ? blendLogitProbability(nvHomeShare, pureModelProb, gameModelWeight) : sim.probHome;
+    const rawPureModelProb = Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : sim.probHome;
+    const pureModelProb = contextAdj !== 0 && rawPureModelProb > 0 && rawPureModelProb < 1
+      ? clampProb(1 / (1 + Math.exp(-(Math.log(rawPureModelProb / (1 - rawPureModelProb)) + contextAdj))))
+      : rawPureModelProb;
+    const mlHomeShare = hasMlMarket ? anchoredBlend(nvHomeShare, pureModelProb, gameModelWeight, 0.03) : sim.probHome;
     const mlAwayShare = hasMlMarket ? clampProb(1 - mlHomeShare) : sim.probAway;
     let mlHomeProb = mlHomeShare, mlAwayProb = mlAwayShare;
     if (isSoccer) {
@@ -662,7 +691,7 @@
     const spMarketAwayCov = hasSpreadLine && Number.isFinite(nvSpAway) ? clampProb(nvSpAway) : null;
     const spBothAvailable = spModelHomeCov !== null && spMarketHomeCov !== null;
     const spHomeCov = spBothAvailable
-      ? blendLogitProbability(spMarketHomeCov, spModelHomeCov, gameModelWeight)
+      ? anchoredBlend(spMarketHomeCov, spModelHomeCov, gameModelWeight, 0.03)
       : (spModelHomeCov !== null ? spModelHomeCov : spMarketHomeCov);
     const spAwayCov = spBothAvailable
       ? clampProb(1 - spHomeCov)
@@ -799,7 +828,7 @@
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
       sim, posteriorSd: simPosteriorSd, posteriorSdInput, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
-      softBookLag: sharpSoftLag, sharpValueGate, contextSignals,
+      softBookLag: sharpSoftLag, sharpValueGate, contextSignals, contextModelLogitAdj: contextAdj,
       effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spModelHomeCov, spModelAwayCov, spMarketHomeCov, spMarketAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,

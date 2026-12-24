@@ -229,31 +229,41 @@
     // A valid out-of-sample sport record must apply even when the pooled
     // global record is unavailable or did not pass its own gate. Blend only
     // toward an active global record; otherwise shrink toward the prior.
+    // Shrink every sport/league fit toward its parent until it has at least
+    // 100 held-out games. Thin fits keep only a small share of their own T/b.
+    const FULL_HOLDOUT = 100;
+    const holdoutShrink = (holdout, sample) => {
+      const h = holdout > 0 ? holdout : sample;
+      const coverage = Math.min(1, Math.max(0, h / FULL_HOLDOUT));
+      return { h, coverage, w: coverage * (h / (h + 15)) };
+    };
+    const gHold = finiteCalibrationNumber(pc?.holdoutCount, 0);
+    const gShrink = holdoutShrink(gHold, nG);
     if (spCal && nS >= 12 && isCalibrationRecordActive(spCal)) {
-      const wS = nS / (nS + 15);
+      const spHold = finiteCalibrationNumber(spCal.holdoutCount, 0);
+      const spShrink = holdoutShrink(spHold, nS);
+      const wS = spShrink.w;
       let baseTemp = priorTemp, baseBias = 0.0;
       if (globalActive) {
-        const wG = nG / (nG + 20);
+        const wG = gShrink.w;
         baseTemp = wG * getCalibrationTemp(pc.temp, priorTemp) + (1 - wG) * priorTemp;
         baseBias = wG * getCalibrationBias(pc.bias, 0.0);
       }
       const spTemp = getCalibrationTemp(spCal.temp, baseTemp);
       const spBias = getCalibrationBias(spCal.bias, baseBias);
-      const spHold = finiteCalibrationNumber(spCal.holdoutCount, 0);
       return {
         applied: true,
         temp: Number((wS * spTemp + (1 - wS) * baseTemp).toFixed(4)),
         bias: Number((wS * spBias + (1 - wS) * baseBias).toFixed(4)),
         count: nS,
-        holdoutCount: spHold > 0 ? spHold : nS,
+        holdoutCount: spShrink.h > 0 ? spShrink.h : nS,
         sport: spKey
       };
     }
     if (!globalActive) return { applied: false, temp: priorTemp, bias: 0.0, count: 0, sport: "global" };
-    const wG = nG / (nG + 20);
+    const wG = gShrink.w;
     const gTempRaw = wG * getCalibrationTemp(pc.temp, priorTemp) + (1 - wG) * priorTemp;
     const gBias = wG * getCalibrationBias(pc.bias, 0.0);
-    const gHold = finiteCalibrationNumber(pc.holdoutCount, 0);
     return { applied: true, temp: Number(gTempRaw.toFixed(4)), bias: Number(gBias.toFixed(4)), count: nG, holdoutCount: gHold > 0 ? gHold : nG, sport: "global" };
   }
 

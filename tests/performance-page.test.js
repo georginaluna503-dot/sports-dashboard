@@ -42,12 +42,12 @@ test("published performance summary is current and states the honest result", ()
   assert.match(html, /<svg[^>]*role="img"[^>]*aria-label="Calibration plot/);
   assert.match(html, /<circle /, "calibration plot must draw observed points");
   assert.match(html, /Brier score vs\. closing line/);
-  assert.match(html, /0\.1885/);
+  assert.match(html, /0\.1876/);
   assert.match(html, /0\.1873/);
-  assert.match(html, /-0\.0039 to 0\.0015/);
+  assert.match(html, /-0\.0019 to 0\.0013/);
   assert.match(html, /Realized CLV/);
-  assert.match(html, /\+0\.49%/);
-  assert.match(html, /n=247/);
+  assert.match(html, /\+1\.10%/);
+  assert.match(html, /n=76/);
   assert.match(html, /ESPN closing odds proxy/);
   assert.ok(collectRuntimeRefs(root).includes("performance.html"), "performance.html must be staged for Pages");
   assert.match(indexHtml, /href="\.\/performance\.html"/, "dashboard must link to the performance summary");

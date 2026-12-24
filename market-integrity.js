@@ -431,6 +431,28 @@
     const homeName = (game && (game.homeFull || game.home || game.homeTeam || game.homeName)) || "";
     const awayName = (game && (game.awayFull || game.away || game.awayTeam || game.awayName)) || "";
     const sport = String((game && game.sport) || "").toLowerCase();
+    const startMs = firstFinite(game && (game.startTimestamp ?? game.dateMs), o.startMs);
+    const gameList = Array.isArray(o.scores) ? o.scores : [];
+    const countRecentGames = (teamName) => {
+      if (startMs === null || startMs <= 0 || !teamName || !gameList.length) return null;
+      let count = 0;
+      for (const g of gameList) {
+        if (!g || !(g.completed === true || /^(post|final|completed)$/i.test(String(g.statusState || g.status || "")))) continue;
+        const gh = g.homeFull || g.home || g.homeTeam || g.homeName;
+        const ga = g.awayFull || g.away || g.awayTeam || g.awayName;
+        if (!teamMatches(gh, teamName) && !teamMatches(ga, teamName)) continue;
+        const ts = firstFinite(g.startTimestamp, g.dateMs);
+        if (ts === null || ts >= startMs - 6 * 3600000) continue;
+        if (startMs - ts <= 96 * 3600000) count++;
+      }
+      return count;
+    };
+    const homeRecent = countRecentGames(homeName);
+    const awayRecent = countRecentGames(awayName);
+    rest.homeGamesLast4Days = homeRecent;
+    rest.awayGamesLast4Days = awayRecent;
+    rest.homeThreeInFour = homeRecent !== null ? homeRecent >= 2 : Boolean(game && game.homeThreeInFour);
+    rest.awayThreeInFour = awayRecent !== null ? awayRecent >= 2 : Boolean(game && game.awayThreeInFour);
     let homeStarters = 0, awayStarters = 0, homeGoalies = 0, awayGoalies = 0, homeQb = 0, awayQb = 0;
     try {
       for (const [pk, entry] of (rs.lineups && typeof rs.lineups.entries === "function" ? rs.lineups.entries() : [])) {
@@ -482,6 +504,8 @@
     const flags = [];
     if (rest.homeBackToBack) flags.push("HOME_B2B");
     if (rest.awayBackToBack) flags.push("AWAY_B2B");
+    if (rest.homeThreeInFour) flags.push("HOME_3IN4");
+    if (rest.awayThreeInFour) flags.push("AWAY_3IN4");
     if (travel.awayTimezoneShift !== null && Math.abs(travel.awayTimezoneShift) >= 2) flags.push("AWAY_TZ_SHIFT");
     if (travel.awayMiles !== null && travel.awayMiles >= 2000) flags.push("AWAY_LONG_TRAVEL");
     if (lineups.confirmed) flags.push("LINEUPS_CONFIRMED");

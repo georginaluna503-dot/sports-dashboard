@@ -99,16 +99,16 @@ describe("Calibration module", () => {
       assert.equal(applied.temp, expectedTemp, `temp ${String(temp)}`);
       assert.equal(applied.bias, expectedBias, `bias ${String(bias)}`);
     };
-    const w = 40 / 60;
+    const w = Math.min(1, 40 / 100) * (40 / 55);
     for (const badTemp of [0, -2, "bad", null, undefined, ""]) {
       check(badTemp, 0, 1, 0);
     }
     const shrunkValidTemp = Number((w * 1.25 + (1 - w) * 1).toFixed(4));
     const shrunkBias = (b) => Number((w * b).toFixed(4));
     check("1.25", "0.1", shrunkValidTemp, shrunkBias(0.1));
-    check(1.4, "bad", 1.2667, 0);
-    check(1.4, undefined, 1.2667, 0);
-    check(1.4, -0.2, 1.2667, shrunkBias(-0.2));
+    check(1.4, "bad", 1.1164, 0);
+    check(1.4, undefined, 1.1164, 0);
+    check(1.4, -0.2, 1.1164, shrunkBias(-0.2));
   });
 
   it("renders the KPI calibration text for fitted and old data", () => {
@@ -155,15 +155,15 @@ describe("Calibration module", () => {
       sampleGate: { passed: true }
     });
     const applied = C.getActiveCalibrationParams(calibration);
-    assert.equal(applied.temp, 1.2667);
-    assert.equal(applied.bias, 0.0667);
+    assert.equal(applied.temp, 1.1164);
+    assert.equal(applied.bias, 0.0291);
     assert.equal(applied.count, 40);
     assert.equal(applied.sport, "global");
 
     calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2, evaluationScope: C.EVALUATION_SCOPES.OUT_OF_SAMPLE, sampleGate: { passed: true } } };
     const soccer = C.getActiveCalibrationParams(calibration, "soccer");
-    assert.equal(soccer.temp, 1.4222);
-    assert.equal(soccer.bias, 0.1556);
+    assert.equal(soccer.temp, 1.1931);
+    assert.equal(soccer.bias, 0.0633);
     assert.equal(soccer.sport, "soccer");
 
     const empty = C.createDefaultCalibration();
@@ -205,8 +205,8 @@ describe("Calibration module", () => {
     const bbOnly = C.getActiveCalibrationParams(sportOnly, "basketball");
     assert.equal(bbOnly.applied, true);
     assert.equal(bbOnly.sport, "basketball");
-    assert.equal(bbOnly.temp, 1.2667);
-    assert.equal(bbOnly.bias, 0.1333);
+    assert.equal(bbOnly.temp, 1.0213);
+    assert.equal(bbOnly.bias, 0.0107);
     assert.equal(bbOnly.count, 30);
     assert.equal(bbOnly.holdoutCount, 12);
     const expectedBb = 1 / (1 + Math.exp(-(bbOnly.temp * Math.log(0.6 / 0.4) + bbOnly.bias)));

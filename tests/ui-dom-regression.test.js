@@ -848,11 +848,11 @@ describe("UI & HTML Regression Suite", () => {
     };
     QE.ratingStore.calibration.bySport = { soccer: { sampleCount: 30, temp: 1.5, bias: 0.2, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true } } };
     const applied = QE.getActiveCalibrationParams();
-    assert.equal(applied.temp, 1.2667);
-    assert.equal(applied.bias, 0.0667);
+    assert.equal(applied.temp, 1.1164);
+    assert.equal(applied.bias, 0.0291);
     AR.renderLab();
     const lab = getEl("labWeightsBox").innerHTML;
-    assert.ok(lab.includes("T=1.267 / b=+0.067"), `Expected applied shrinkage params, got ${lab}`);
+    assert.ok(lab.includes("T=1.116 / b=+0.029"), `Expected applied shrinkage params, got ${lab}`);
     assert.ok(!lab.includes("T=1.400"), "The Lab must not show the raw pre-shrinkage temperature");
     const appliedSoccer = QE.getActiveCalibrationParams("soccer");
     const soccerBias = `${appliedSoccer.bias >= 0 ? "+" : ""}${appliedSoccer.bias.toFixed(2)}`;
@@ -876,7 +876,7 @@ describe("UI & HTML Regression Suite", () => {
     QE.ratingStore.calibration.probCal = { sampleCount: 40, evaluationScope: "out-of-sample-chronological-holdout", sampleGate: { passed: true }, temp: -2, bias: 0.05, sourceLabel: "ESPN" };
     AR.renderLab();
     const badTempLab = getEl("labWeightsBox").innerHTML;
-    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.033"), "Non-positive saved temp must display neutral T=1.000 with applied bias");
+    assert.ok(badTempLab.includes("T=1.000") && badTempLab.includes("b=+0.015"), "Non-positive saved temp must display neutral T=1.000 with applied bias");
   });
 
   it("configures LedgerController with normalizePlayerStatKey and boots without ReferenceError", () => {

@@ -391,8 +391,8 @@ describe("Institutional wiring suite", () => {
     const { QE } = loadEngine();
     const now = Date.now();
     const books = [
-      { providerId: "58", providerName: "ESPN BET", homeMl: -105, awayMl: -105, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110 },
-      { providerName: "DraftKings", homeMl: -220, awayMl: 180, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110 }
+      { providerId: "58", providerName: "ESPN BET", homeMl: 105, awayMl: -105, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110 },
+      { providerName: "DraftKings", homeMl: 105, awayMl: -105, spread: -4.5, homeSpreadOdds: -110, awaySpreadOdds: -110 }
     ];
     QE.resetEngine();
     const fresh = QE.evaluateAllMatchups([game({ id: "g_kelly_live", allOdds: books, oddsUpdatedAt: now })])[0];

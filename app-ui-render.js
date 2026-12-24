@@ -93,7 +93,7 @@
     ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources", "intel"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
 
     const mwEl = document.getElementById("inputModelWeight");
-    if (mwEl) { const wPct = Math.round(Math.max(0, Math.min(0.25, Number(state.settings.bbWeight) || 0)) * 100); mwEl.value = String(wPct); const lblW = document.getElementById("lblModelWeight"); if (lblW) lblW.textContent = `${wPct}%`; }
+    if (mwEl) { const wPct = Math.round(Math.max(0, Math.min(0.15, Number(state.settings.bbWeight) || 0)) * 100); mwEl.value = String(wPct); const lblW = document.getElementById("lblModelWeight"); if (lblW) lblW.textContent = `${wPct}%`; }
     const kmEl = document.getElementById("inputKellyMult");
     if (kmEl) { kmEl.value = String(Math.round(state.settings.kellyMult * 100)); const lblKm = document.getElementById("lblKellyMult"); if (lblKm) lblKm.textContent = `${(Number.isFinite(Number(state.settings?.kellyMult)) ? Number(state.settings.kellyMult) : 0.25).toFixed(2)}x`; }
     const meEl = document.getElementById("selectMinEdge");

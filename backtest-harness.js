@@ -414,10 +414,10 @@
       selectedBook: "pinnacle",
       bankroll: 1000,
       kellyMult: 0.25,
-      settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
       pregameSnapshots: {}
     };
-    const modelWeight = SU ? SU.clamp(SU.finite(opts.modelWeight) ?? 0.25, 0, 1) : 0.25;
+    const modelWeight = SU ? SU.clamp(SU.finite(opts.modelWeight) ?? 0.15, 0, 1) : 0.15;
 
     if (QE && typeof QE.configure === "function") {
       QE.configure({ getState: () => state });
@@ -1187,7 +1187,7 @@
         betLedger: customData.betLedger || [], standings,
         teamHistory: {}, leagueStats: {}, betBetterPredictions: [], betBetterRankings: [],
         filters: { sportsbook: "PRIMARY" },
-        settings: { bbWeight: 0.25, kellyMult: 0.25, minEdge: 2 },
+        settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
         dataSettings: { mcTrials: 250, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60 }
       };
       const priorHost = snapshotHost();

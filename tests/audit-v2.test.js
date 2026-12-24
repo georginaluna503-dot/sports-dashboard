@@ -48,13 +48,15 @@ function loadEngineSandbox(customState = {}) {
 }
 
 describe("Safer defaults and UI patch", () => {
-  it("uses 0.25 model weight and a positive minimum edge across modules and markup", () => {
-    assert.equal(BM.blendLogitProbability(0.5, 0.8), BM.blendLogitProbability(0.5, 0.8, 0.25), "blend default must be 0.25");
+  it("uses 0.15 model weight and a positive minimum edge across modules and markup", () => {
+    assert.equal(BM.blendLogitProbability(0.5, 0.8), BM.blendLogitProbability(0.5, 0.8, 0.15), "blend default must be 0.15");
+    const anchored = BM.marketAnchoredBlend(0.5, 0.95, 0.15, 0.03);
+    assert.ok(anchored <= 0.53 + 1e-12, "model adjustment must stay within the bounded market-anchored shift");
     const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
     assert.ok(html.includes('id="ux-patch"'), "mobile/a11y style patch required");
     assert.ok(html.includes('id="btnHeaderMenu"') && html.includes('id="headerActions"'), "header menu controls required");
-    assert.ok(html.includes('id="lblModelWeight" class="text-sky-400">25%</span>'), "slider label must show 25%");
-    assert.ok(html.includes('value="25" class="mt-1 h-1.5 w-36'), "model weight slider default must be 25");
+    assert.ok(html.includes('id="lblModelWeight" class="text-sky-400">15%</span>'), "slider label must show 15%");
+    assert.ok(html.includes('value="15" class="mt-1 h-1.5 w-36'), "model weight slider default must be 15");
     assert.ok(/<option value="2" selected>/.test(html), "min edge default must be +2%");
     assert.ok(html.includes('role="tablist"') && html.includes('role="tab" aria-selected="false"'), "tab semantics required");
     assert.ok(html.includes('id="statusBanner" role="region"'), "sync status landmark required");
@@ -69,13 +71,13 @@ describe("Safer defaults and UI patch", () => {
     const state = { settings: {}, dataSettings: {} };
     FD.configure({ getState: () => state, getQE: () => ({ clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) }), syncDataSettingsForm: () => {} });
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "bad", minEdge: null } });
-    assert.equal(state.settings.bbWeight, 0.25);
+    assert.equal(state.settings.bbWeight, 0.15);
     assert.equal(state.settings.minEdge, 2);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: 0.4, minEdge: 4 } });
-    assert.equal(state.settings.bbWeight, 0.25, "stored model weight is capped at the 25% paper limit");
+    assert.equal(state.settings.bbWeight, 0.15, "stored model weight is capped at the 15% paper limit");
     assert.equal(state.settings.minEdge, 4);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "", minEdge: "" } });
-    assert.equal(state.settings.bbWeight, 0.25, "empty stored weight falls back to 0.25");
+    assert.equal(state.settings.bbWeight, 0.15, "empty stored weight falls back to 0.15");
     assert.equal(state.settings.minEdge, 2, "empty stored min edge falls back to +2%");
   });
 });
@@ -144,7 +146,7 @@ describe("Separate backtests, league fitting, soccer RPS and reliability", () =>
     }));
     const fit = BR.fitLeagueBlendWeights(rows, {});
     assert.equal(fit.appliedAutomatically, false);
-    assert.equal(fit.defaultWeight, 0.25);
+    assert.equal(fit.defaultWeight, 0.15);
     assert.equal(fit.method, "chronological-70-30-train-fit-holdout-eval");
     assert.equal(fit.minHoldout, 30);
     const lg = fit.byLeague.EPL;
@@ -419,7 +421,7 @@ describe("Committed calibration report", () => {
     const report = JSON.parse(fs.readFileSync(path.join(root, "reports", "calibration-report.json"), "utf8"));
     assert.equal(report.schema, "sports-calibration-report-v1");
     assert.match(report.generatedAt, /^\d{4}-\d{2}-\d{2}$/);
-    assert.equal(report.defaults.modelWeight, 0.25);
+    assert.equal(report.defaults.modelWeight, 0.15);
     assert.ok(report.defaults.minEdgePct > 0);
     assert.ok(report.defaults.minBets >= 100);
     assert.ok(report.dataset.pairedGames >= 100);
