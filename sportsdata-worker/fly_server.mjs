@@ -20,6 +20,7 @@ import {
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
+import { getForwardPicks, recordForwardPicks } from "./forward-picks.mjs";
 import { collectSbrData, resolveSbrConfig } from "./sbr-client.mjs";
 import { handleSbrProxy } from "./sbr-proxy.mjs";
 import { createSbrStore } from "./sbr-store.mjs";
@@ -42,7 +43,8 @@ const MIGRATIONS = [
   "0008_away_spread_odds.sql",
   "0009_sharp_props_source_quote_at.sql",
   "0010_clv_lines.sql",
-  "0011_sbr.sql"
+  "0011_sbr.sql",
+  "0012_forward_predictions.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -113,7 +115,7 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
     },
     endpoints: [
       "/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
-      "POST /v1/clv/signals", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect"
+      "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect"
     ]
   };
 }
@@ -131,6 +133,10 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     if (supplied !== expected) return { status: 401, body: { error: "Unauthorized" } };
     const result = await collectSbrOnce(env, sbrStore, nowMs, options?.fetchImpl || fetch);
     return { status: 200, body: result };
+  }
+  if (verb === "POST" && path === "/v1/forward/picks") {
+    const rawPicks = body && Array.isArray(body.picks) ? body.picks : (body && typeof body === "object" ? [body] : []);
+    return recordForwardPicks(store, rawPicks, nowMs);
   }
   if (verb === "POST" && (path === "/v1/clv/signals" || path === "/v1/clv/signal")) {
     const rawList = Array.isArray(body?.signals) ? body.signals : (body && typeof body === "object" ? [body] : []);
@@ -153,6 +159,13 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
 
   if (path === "/v1/clv/summary") {
     return { status: 200, body: await getClvSummary(store, nowMs) };
+  }
+
+  if (path === "/v1/forward/picks") {
+    const limit = clampInt(url.searchParams.get("limit"), 1, 2000, 500);
+    const sinceMs = url.searchParams.get("since") ? parseSince(url.searchParams.get("since"), 0) : 0;
+    const eventKey = String(url.searchParams.get("eventKey") || url.searchParams.get("eventId") || "").trim();
+    return getForwardPicks(store, { limit, sinceMs, eventKey: eventKey || undefined, nowMs });
   }
 
   if (path === "/" || path === "/v1/health") {

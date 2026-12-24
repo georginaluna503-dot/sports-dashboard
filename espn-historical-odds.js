@@ -2249,6 +2249,7 @@
     const pairedBrierDiffs = [];
     const evaluatedGames = [];
     const separateRows = [];
+    const sharpPairedBrierDiffs = [], sharpPairedLogLossDiffs = [], sharpGameClvValues = [];
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
     const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [], wfPairedModelPreds = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
@@ -2265,7 +2266,11 @@
       bbWeight: state.settings.bbWeight,
       kellyMult: state.settings.kellyMult,
       archiveCount: archiveRecordCount,
-      minEdge
+      minEdge,
+      sharpFeed: (() => {
+        const sf = _host && typeof _host.getState === "function" ? _host.getState() : state;
+        return sf && sf.sharpFeed ? sf.sharpFeed : (options && options.sharpFeed ? options.sharpFeed : null);
+      })()
     });
 
     for (const g of completed) {
@@ -2312,11 +2317,14 @@
         const emp = empiricalDeVig(g, [evalAwayMl, evalHomeMl]);
         if (emp) { nvAway = clampProb(emp.probs[0]); nvHome = clampProb(emp.probs[1]); }
       }
-      // Pinnacle closes fill the market side when no ESPN open/close exists.
-      const marketNvHome = hasValidMl ? nvHome : sharpHomeProb;
+      // Model features use only the pregame open quote. The closing line is a
+      // benchmark, never a feature. Pinnacle closes backfilled from the Fly
+      // sharp feed pair games that have no open/archive quote.
+      const openMarketProb = hasValidMl ? clampProb(nvHome) : null;
+      const marketNvHome = sharpHomeProb !== null ? clampProb(sharpHomeProb) : openMarketProb;
       const hasMarket = marketNvHome !== null && marketNvHome !== undefined;
       const anchoredBlend = typeof marketAnchoredBlend === "function" ? marketAnchoredBlend : blendLogitProbability;
-      const blendedH = hasMarket ? anchoredBlend(marketNvHome, modelOnlyH, state.settings.bbWeight, 0.03) : modelOnlyH;
+      const blendedH = openMarketProb !== null ? anchoredBlend(openMarketProb, modelOnlyH, state.settings.bbWeight, 0.03) : modelOnlyH;
       const actualH = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
       const leagueLabel = String(g.league || "Unknown").toUpperCase();
@@ -2326,6 +2334,8 @@
         id: g.id ?? null, sport, league: leagueLabel, startTimestamp: g.startTimestamp || null,
         homeWon: actualH, modelHomeProb: blendedH,
         marketHomeProb: hasMarket ? clampProb(marketNvHome) : null,
+        openMarketHomeProb: openMarketProb,
+        marketSource: sharpHomeProb !== null ? "pinnacle-close" : (openMarketProb !== null ? "pregame-open" : null),
         sharpHomeProb,
         sharpClvPct
       });
@@ -2342,8 +2352,15 @@
         };
         byLeague.set(leagueKey, leagueAcc);
       }
-      totalGames++;
       const gameModelBrier = Math.pow(blendedH - actualH, 2);
+      if (sharpHomeProb !== null) {
+        const sharpBrier = Math.pow(sharpHomeProb - actualH, 2);
+        const sharpLogLoss = -(actualH * Math.log(sharpHomeProb) + (1 - actualH) * Math.log(1 - sharpHomeProb));
+        sharpPairedBrierDiffs.push(sharpBrier - gameModelBrier);
+        sharpPairedLogLossDiffs.push(sharpLogLoss - -(actualH * Math.log(blendedH) + (1 - actualH) * Math.log(1 - blendedH)));
+      }
+      if (sharpClvPct !== null && Number.isFinite(sharpClvPct)) sharpGameClvValues.push(sharpClvPct);
+      totalGames++;
       brierSum += gameModelBrier;
       leagueAcc.games++;
       leagueAcc.brierSum += gameModelBrier;
@@ -2488,6 +2505,10 @@
     const roiSig = computeTwoSidedTTest(unitReturns);
     const clvSig = computeTwoSidedTTest(clvValues);
     const brierSkillSig = computeTwoSidedTTest(pairedBrierDiffs);
+    const sharpPairedBrierSig = computeTwoSidedTTest(sharpPairedBrierDiffs);
+    const sharpPairedLogLossSig = computeTwoSidedTTest(sharpPairedLogLossDiffs);
+    const sharpGameClvSig = computeTwoSidedTTest(sharpGameClvValues);
+    const meanOrNull = (arr) => arr.length ? Number((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(6)) : null;
     const leagueRows = Array.from(byLeague.values()).map(acc => {
       const roiSigL = computeTwoSidedTTest(acc.unitReturns);
       const clvSigL = computeTwoSidedTTest(acc.clvValues);
@@ -2675,14 +2696,25 @@
       ece: wfEce,
       bssPct: (mktBrierCount >= 3 && mktBrierSum > 0) ? Number(((1 - (pairedModelBrierSum / mktBrierCount) / (mktBrierSum / mktBrierCount)) * 100).toFixed(1)) : null,
       evaluationScope: "walk-forward-chronological",
-      clvSource: "ESPN closing odds proxy (not sharp-book CLV)",
-      sharpClvAvailable: false,
+      clvSource: "Pinnacle close when matched from sharp feed, else ESPN closing odds proxy",
+      sharpPairedGames: sharpPairedBrierDiffs.length,
+      sharpPairedBrierImprovementMean: meanOrNull(sharpPairedBrierDiffs),
+      sharpPairedBrierCi95: sharpPairedBrierSig.ci95,
+      sharpPairedBrierPValue: sharpPairedBrierSig.pValue,
+      sharpPairedLogLossImprovementMean: meanOrNull(sharpPairedLogLossDiffs),
+      sharpPairedLogLossCi95: sharpPairedLogLossSig.ci95,
+      sharpPairedLogLossPValue: sharpPairedLogLossSig.pValue,
+      sharpGameClvMeanPct: sharpGameClvValues.length ? Number((sharpGameClvValues.reduce((s, v) => s + v, 0) / sharpGameClvValues.length).toFixed(4)) : null,
+      sharpGameClvCi95: sharpGameClvSig.ci95,
+      sharpGameClvPValue: sharpGameClvSig.pValue,
+      sharpGameClvN: sharpGameClvValues.length,
+      sharpClvAvailable: sharpPairedBrierDiffs.length > 0 || sharpGameClvValues.length > 0,
       marketBaseline: {
         brier: mktBrierCount > 0 ? Number((mktBrierSum / mktBrierCount).toFixed(4)) : null,
         logLoss: mktBrierCount > 0 ? Number((mktLogLossSum / mktBrierCount).toFixed(4)) : null,
         ece: wfMarketEce,
         games: mktBrierCount,
-        note: "De-vigged ESPN closing odds; no in-sample fit"
+        note: "De-vigged Pinnacle close when matched from the sharp feed, else de-vigged pregame/close market odds; no in-sample fit"
       },
       sampleGate: {
         minGames: 200, minBets: 100, games: totalGames, bets, powerGate,

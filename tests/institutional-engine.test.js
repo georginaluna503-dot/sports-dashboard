@@ -251,6 +251,43 @@ test("Pinnacle closes fill missing market rows in the walk-forward backtest", ()
   const rows = MG.rowsFromBacktest(bt);
   assert.equal(rows.length, 4);
   assert.ok(rows.every(r => r.sharpHomeProb !== null && r.marketHomeProb !== null));
+  assert.equal(bt.sharpPairedGames, 4);
+  assert.ok(Array.isArray(bt.sharpPairedBrierCi95));
+  assert.ok(Array.isArray(bt.sharpPairedLogLossCi95));
+});
+
+test("walk-forward model features never use the closing line as a market anchor", () => {
+  const baseTs = Date.now() - 6 * 86400000;
+  const makeState = (closingHome, closingAway) => {
+    const games = [];
+    for (let i = 0; i < 4; i++) {
+      games.push({
+        id: `leak_${i}`, sport: "basketball", league: "NBA",
+        away: "Los Angeles Lakers", awayFull: "Los Angeles Lakers",
+        home: "Boston Celtics", homeFull: "Boston Celtics",
+        startTimestamp: baseTs + i * 86400000, completed: true, hasRealMl: false,
+        homeScore: 112 + i, awayScore: 104, source: "ESPN"
+      });
+    }
+    const sharpEvents = games.map((g, i) => ({
+      eventKey: `pinnacle:leak_${i}`, provider: "Pinnacle", sport: "basketball", league: "NBA",
+      away: "Los Angeles Lakers", home: "Boston Celtics", startMs: g.startTimestamp,
+      closing: { homeMl: closingHome - i, awayMl: closingAway + i, capturedAt: g.startTimestamp - 60000 }
+    }));
+    return liveState({ scores: games, sharpFeed: { events: sharpEvents } });
+  };
+  const stateA = makeState(-200, 170);
+  QE.configure({ getState: () => stateA });
+  EHO.configure({ getState: () => stateA, log: () => {} });
+  const a = EHO.runEspnWalkForwardBacktest(stateA.scores, -50);
+  const stateB = makeState(170, -200);
+  QE.configure({ getState: () => stateB });
+  EHO.configure({ getState: () => stateB, log: () => {} });
+  const b = EHO.runEspnWalkForwardBacktest(stateB.scores, -50);
+  assert.deepEqual(a.evaluatedGames.map(r => r.modelHomeProb), b.evaluatedGames.map(r => r.modelHomeProb),
+    "model probabilities must stay model-only when no pregame open quote exists, even if the Pinnacle close changes");
+  assert.notDeepEqual(a.evaluatedGames.map(r => r.marketHomeProb), b.evaluatedGames.map(r => r.marketHomeProb));
+  assert.ok(a.evaluatedGames.every(r => r.openMarketHomeProb === null && r.marketSource === "pinnacle-close"));
 });
 
 test("walk-forward backtest uses taken snapshot odds, real CLV, and never mutates live scales", () => {

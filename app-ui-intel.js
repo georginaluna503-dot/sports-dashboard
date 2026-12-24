@@ -351,6 +351,7 @@
             hostState: {
               scores: state.scores || [], props: state.props || [], pregameSnapshots: state.pregameSnapshots || {},
               _archiveRecords: state._archiveRecords || [],
+              sharpFeed: state.sharpFeed || null,
               betLedger: state.betLedger || [], settings: state.settings || {}, dataSettings: state.dataSettings || {},
               filters: state.filters || {}, sportCat: state.sportCat || "all"
             }
@@ -376,7 +377,10 @@
       saveCache();
       render();
       const paired = res && Number.isFinite(Number(res.totalRows)) ? Number(res.totalRows) : (Number(bt.pairedGames) || 0);
-      setStatus("intelModelsStatus", `Backtest complete: ${bt.totalGames || 0} concluded games, ${paired} paired with archived odds, ${bt.bets || 0} bets.`);
+      const sharpPaired = Number.isFinite(Number(bt.sharpPairedGames)) ? Number(bt.sharpPairedGames) : null;
+      const splitTxt = res && Number.isFinite(Number(res.trainRows)) && Number.isFinite(Number(res.holdoutRows))
+        ? ` (${res.trainRows} train / ${res.holdoutRows} holdout)` : "";
+      setStatus("intelModelsStatus", `Backtest complete: ${bt.totalGames || 0} concluded games, ${paired} paired${splitTxt}${sharpPaired !== null ? `, ${sharpPaired} vs Pinnacle close` : ""}, ${bt.bets || 0} bets.`);
       return res;
     } catch (err) {
       setStatus("intelModelsStatus", `Backtest/shadow evaluation failed: ${errMsg(err)}`);

@@ -16,6 +16,8 @@
   let deps = { renderAll: () => {}, logTerminal: () => {}, downloadJsonFile: null, saveDataCache: () => {} };
   let _report = null, _lastCapture = 0;
   const _signalsPosted = new Set();
+  const _forwardPosted = new Set();
+  const FORWARD_LOG_FALLBACK_URL = "https://sportsdata-sharp-fallback.fly.dev";
   const getState = () => (typeof window !== "undefined" && window.__QUANT_STATE__) || {};
   const EVIDENCE_FLOOR = Number.isFinite(Number(FT && FT.EVIDENCE_MIN_GAMES)) ? Number(FT.EVIDENCE_MIN_GAMES) : 500;
   const getSharpFeed = () => (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" ? globalThis.SharpFeed : null);
@@ -53,6 +55,52 @@
     const prevSharp = prev.sharp && typeof prev.sharp === "object" ? prev.sharp : null;
     if (nextSharp && prevSharp && (Number(prevSharp.n) || 0) > (Number(nextSharp.n) || 0)) return;
     state.sharpFeed.clv = { ...prev, ...clv };
+  }
+
+  function forwardLogEndpoint(state) {
+    const ds = state && state.dataSettings ? state.dataSettings : {};
+    const explicit = String(ds.forwardLogUrl || "").trim();
+    if (explicit) return explicit.replace(/\/+$/, "").replace(/\/v1\/forward\/picks$/i, "") + "/v1/forward/picks";
+    const raw = String(ds.sharpFeedUrl || (state && state.settings && state.settings.sharpFeedUrl) || "").trim();
+    const base = raw && /fly\.dev/i.test(raw) ? raw : FORWARD_LOG_FALLBACK_URL;
+    return base.replace(/\/+$/, "").replace(/\/v1\/sharp-feed$/i, "") + "/v1/forward/picks";
+  }
+
+  function syncForwardPicks(state, log, nowMs) {
+    const records = log && Array.isArray(log.records) ? log.records : [];
+    if (!records.length || typeof fetch !== "function") return 0;
+    const SF = getSharpFeed();
+    const events = Array.isArray(state.sharpFeed && state.sharpFeed.events) ? state.sharpFeed.events : [];
+    const picks = []; const keys = [];
+    for (const r of records) {
+      const key = `${r.eventId}|${r.market || "moneyline-two-way"}|${r.predictionAt}`;
+      if (_forwardPosted.has(key) || !(Number(r.kickoffAt) > nowMs)) continue;
+      const sharpEv = SF && typeof SF.findSharpEventForGame === "function" && events.length
+        ? SF.findSharpEventForGame(events, gameForRecord(state, r)) : null;
+      const sharpLine = sharpEv && (sharpEv.closing || sharpEv.latest) ? (sharpEv.closing || sharpEv.latest) : null;
+      picks.push({
+        eventId: r.eventId, eventKey: r.eventId,
+        league: r.league, sport: r.sport, matchup: r.matchup, side: r.side, market: r.market,
+        predictionAt: r.predictionAt, kickoffAt: r.kickoffAt,
+        paramsHash: r.paramsHash, params: r.params || {}, quote: r.quote || null,
+        modelProbability: r.modelProbability, marketProbability: r.marketProbability,
+        sharpEventKey: sharpEv && sharpEv.eventKey ? sharpEv.eventKey : "",
+        sharpHomeMl: sharpLine ? sharpLine.homeMl : null,
+        sharpAwayMl: sharpLine ? sharpLine.awayMl : null,
+        sharpCapturedAt: sharpLine ? sharpLine.capturedAt : null
+      });
+      keys.push(key);
+    }
+    if (!picks.length) return 0;
+    keys.forEach(k => _forwardPosted.add(k));
+    try {
+      Promise.resolve(fetch(forwardLogEndpoint(state), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ picks })
+      })).then(res => {
+        if (!res || !res.ok) keys.forEach(k => _forwardPosted.delete(k));
+      }).catch(() => { keys.forEach(k => _forwardPosted.delete(k)); });
+    } catch (_) { keys.forEach(k => _forwardPosted.delete(k)); }
+    return picks.length;
   }
 
   function syncForwardClvSignals(state, log, nowMs) {
@@ -375,7 +423,7 @@
       fresh.push(c);
     }
     const avail = fresh.filter(c => !c.sourceQuoteAt || c.sourceQuoteAt <= nowMs);
-    if (!avail.length) { try { syncForwardClvSignals(state, log, nowMs); } catch (_) {} renderForwardBox(); return 0; }
+    if (!avail.length) { try { syncForwardPicks(state, log, nowMs); } catch (_) {} try { syncForwardClvSignals(state, log, nowMs); } catch (_) {} renderForwardBox(); return 0; }
     if (!log) {
       log = FTmod.createLog({ params: currentParams, now: nowMs });
     }
@@ -394,6 +442,7 @@
     }
     state.forwardLog = log;
     try { FTmod.saveLog && FTmod.saveLog(store, log); } catch (_) {}
+    try { syncForwardPicks(state, log, nowMs); } catch (_) {}
     try { syncForwardClvSignals(state, log, nowMs); } catch (_) {}
     renderForwardBox();
     return added;

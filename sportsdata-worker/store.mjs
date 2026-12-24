@@ -744,6 +744,46 @@ export function createD1Store(db) {
           String(sig.source || ""), Number(sig.updatedAt) || Number(sig.takenAt) || Date.now()).run();
       return 1;
     },
+    async saveForwardPick(pick) {
+      if (!pick || !pick.eventKey || !pick.market || !(pick.kickoffAt > pick.predictionAt)) return false;
+      const res = await db.prepare(`INSERT OR IGNORE INTO forward_predictions
+        (event_key, league, sport, matchup, side, market, prediction_at, kickoff_at, received_at, params_hash,
+         model_probability, market_probability, sharp_event_key, sharp_home_ml, sharp_away_ml, sharp_captured_at,
+         quote_json, params_json, record_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(
+          String(pick.eventKey), String(pick.league || ""), String(pick.sport || ""), String(pick.matchup || ""),
+          String(pick.side || "HOME"), String(pick.market || "moneyline-two-way"),
+          Number(pick.predictionAt) || 0, Number(pick.kickoffAt) || 0, Number(pick.receivedAt) || 0, String(pick.paramsHash || ""),
+          Number(pick.modelProbability), Number(pick.marketProbability), String(pick.sharpEventKey || ""),
+          pick.sharpHomeMl ?? null, pick.sharpAwayMl ?? null, pick.sharpCapturedAt ?? null,
+          String(pick.quoteJson || ""), String(pick.paramsJson || "{}"), String(pick.recordJson || "{}")
+        ).run();
+      return Number(res?.meta?.changes || 0) > 0;
+    },
+    async getForwardPicks(filter = {}) {
+      const where = [];
+      const args = [];
+      if (filter.sinceMs) { where.push("prediction_at >= ?"); args.push(Number(filter.sinceMs) || 0); }
+      if (filter.eventKey) { where.push("event_key = ?"); args.push(String(filter.eventKey)); }
+      const limit = Math.max(1, Math.min(2000, Number(filter.limit) || 500));
+      args.push(limit);
+      const sql = `SELECT event_key, league, sport, matchup, side, market, prediction_at, kickoff_at, received_at, params_hash,
+        model_probability, market_probability, sharp_event_key, sharp_home_ml, sharp_away_ml, sharp_captured_at,
+        quote_json, params_json, record_json
+        FROM forward_predictions ${where.length ? "WHERE " + where.join(" AND ") : ""}
+        ORDER BY prediction_at DESC, id DESC LIMIT ?`;
+      const res = await db.prepare(sql).bind(...args).all();
+      const parse = (raw, fallback) => { try { return raw ? JSON.parse(raw) : fallback; } catch (_) { return fallback; } };
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({
+        eventKey: r.event_key, league: r.league, sport: r.sport, matchup: r.matchup, side: r.side, market: r.market,
+        predictionAt: Number(r.prediction_at) || 0, kickoffAt: Number(r.kickoff_at) || 0, receivedAt: Number(r.received_at) || 0,
+        paramsHash: r.params_hash, modelProbability: Number(r.model_probability), marketProbability: Number(r.market_probability),
+        sharpEventKey: r.sharp_event_key || "", sharpHomeMl: r.sharp_home_ml ?? null, sharpAwayMl: r.sharp_away_ml ?? null,
+        sharpCapturedAt: r.sharp_captured_at ?? null,
+        quote: parse(r.quote_json, null), params: parse(r.params_json, {}), record: parse(r.record_json, null)
+      }));
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
@@ -775,7 +815,7 @@ export function createFailoverStore(primary, secondary) {
     "saveSharpSnapshots", "saveOddsSnapshots", "getSharpSnapshots", "getOddsSnapshots",
     "saveSharpProps", "getSharpProps",
     "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune",
-    "saveClvSignal", "getClvSignals"
+    "saveClvSignal", "getClvSignals", "saveForwardPick", "getForwardPicks"
   ];
   const store = {
     kind: primary.kind === "d1" ? "d1-failover" : `${primary.kind}-failover`,

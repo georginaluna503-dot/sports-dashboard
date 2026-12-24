@@ -2361,3 +2361,53 @@ test("SBR worker endpoints serve pipeline, odds, props, calibration and models",
   assert.equal(res.status, 401);
   db.close();
 });
+
+test("Fly forward picks endpoint stores pregame picks and rejects post-kickoff backfill", async () => {
+  const { handleFlyRequest, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const { createD1Store } = await importWorker("store.mjs");
+  const db = createSqliteD1(":memory:");
+  applyMigrations(db);
+  const store = createD1Store(db);
+  const kickoffAt = NOW + 3600000;
+  const basePick = {
+    eventId: "401900001", league: "NBA", sport: "basketball", matchup: "LAL @ BOS",
+    side: "HOME", market: "moneyline-two-way", predictionAt: NOW - 60000, kickoffAt,
+    paramsHash: "abc123", params: { bbWeight: 0.15, minEdge: 2 },
+    modelProbability: 0.61, marketProbability: 0.57,
+    quote: { homeOdds: -150, awayOdds: 130, book: "ESPN" },
+    sharpEventKey: "pinnacle:77", sharpHomeMl: -155, sharpAwayMl: 135, sharpCapturedAt: NOW - 30000
+  };
+  let res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW, { picks: [basePick] });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.recorded, 1);
+  assert.equal(res.body.skipped, 0);
+
+  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW + 1000, { picks: [basePick] });
+  assert.equal(res.body.recorded, 0, "the first write must win and never be overwritten");
+  assert.equal(res.body.results[0].reason, "duplicate-game-decision");
+
+  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, kickoffAt, {
+    picks: [{ ...basePick, eventId: "late-game" }]
+  });
+  assert.equal(res.body.recorded, 0);
+  assert.equal(res.body.results[0].reason, "post-kickoff-retroactive-rejected");
+
+  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW, {
+    picks: [{ ...basePick, eventId: "late-sharp", sharpCapturedAt: kickoffAt + 1000 }]
+  });
+  assert.equal(res.body.recorded, 0);
+  assert.equal(res.body.results[0].reason, "sharp-quote-after-kickoff-rejected");
+
+  res = await handleFlyRequest("GET", new URL("https://fly.test/v1/forward/picks?eventKey=401900001"), {}, store, NOW);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.schema, "sports-forward-picks-v1");
+  assert.equal(res.body.count, 1);
+  const saved = res.body.picks[0];
+  assert.equal(saved.paramsHash, "abc123");
+  assert.equal(saved.modelProbability, 0.61);
+  assert.equal(saved.sharpHomeMl, -155);
+  assert.ok(saved.receivedAt <= kickoffAt);
+  assert.equal(saved.record.serverLogged, true);
+  db.close();
+});

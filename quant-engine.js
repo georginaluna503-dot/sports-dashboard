@@ -307,7 +307,13 @@
         return `${g.id || ""}|${g.startTimestamp || 0}|${g.homeScore}|${g.awayScore}|${g.homeMl ?? ""}|${g.awayMl ?? ""}|${g.hasRealMl ? 1 : 0}|${snapPart}`;
       })
       .sort();
-    const meta = `schema=2|bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|archive=${ctx.archiveCount ?? 0}|minEdge=${ctx.minEdge ?? ""}`;
+    const rawSharp = ctx.sharpFeed && Array.isArray(ctx.sharpFeed.events) ? ctx.sharpFeed.events : (Array.isArray(ctx.sharpEvents) ? ctx.sharpEvents : []);
+    const sharpPart = rawSharp
+      .filter(ev => ev && ev.closing)
+      .map(ev => `${ev.eventKey || ""}|${ev.closing.homeMl ?? ""}|${ev.closing.awayMl ?? ""}|${ev.startMs ?? ""}`)
+      .sort()
+      .join(";");
+    const meta = `schema=3|bb=${ctx.bbWeight ?? ""}|kelly=${ctx.kellyMult ?? ""}|archive=${ctx.archiveCount ?? 0}|minEdge=${ctx.minEdge ?? ""}|sharp=${sharpPart}`;
     let h = 2166136261 >>> 0;
     const s = `${meta};${rows.join(";")}`;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }

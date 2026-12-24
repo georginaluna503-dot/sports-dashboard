@@ -186,7 +186,8 @@
       bbWeight: state.settings?.bbWeight,
       kellyMult: state.settings?.kellyMult,
       archiveCount: Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0,
-      minEdge
+      minEdge,
+      sharpFeed: state.sharpFeed
     });
   }
 

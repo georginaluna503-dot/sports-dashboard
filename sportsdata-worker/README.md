@@ -19,6 +19,8 @@ All ESPN data is fetched directly by the browser and stored in IndexedDB. The Wo
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/v1/health` | Service status, storage kind, last run (errors and non-fatal warnings), provider config. |
+| GET | `/v1/forward/picks?limit=&since=&eventKey=` | Pregame forward-test picks stored before kickoff, with frozen quote, model probability and Pinnacle snapshot. |
+| POST | `/v1/forward/picks` | Append-only pregame forward picks. The server rejects picks at or after kickoff and never overwrites a first write. |
 | GET | `/v1/sharp-feed?since=&sport=&provider=&limit=` | Latest Pinnacle sharp snapshot per event, with opening/closing lines and CLV. Opening and closing are the first and last pregame snapshots captured by this Worker; closing is set only after kickoff and uses the last snapshot captured at or before kickoff. |
 | GET | `/v1/sharp-history?eventKey=&provider=&since=&limit=` | Raw sharp snapshots for one event. |
 | GET | `/v1/odds-snapshots?since=&eventKey=&sport=&limit=` | Latest ESPN odds snapshot per event plus first and last pre-start lines. The Fly mirror serves its Pinnacle sharp snapshots in this shape because ESPN collection is off there. |

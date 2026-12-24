@@ -214,7 +214,12 @@
       const rejectedHtml = rejectedSamples.length
         ? `<div class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"><span class="font-semibold">Dropped row reasons (first ${rejectedSamples.length}):</span> ${rejectedSamples.map(s => `row #${s.index}${s.id ? ` (${esc(s.id)})` : ""}: ${esc(s.reason)}`).join(" · ")}</div>`
         : "";
-      shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${pairedShown} paired games${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}${res.skippedRejectedRows ? ` · ${res.skippedRejectedRows} dropped before pairing` : ""}${rowSource === "backtest" && bt && Number.isFinite(Number(bt.totalGames)) ? ` · ${bt.totalGames} completed games` : ""}.</div>
+      const sharpPairedGames = bt && Number.isFinite(Number(bt.sharpPairedGames)) ? Number(bt.sharpPairedGames) : null;
+      const sharpCi = bt && Array.isArray(bt.sharpPairedBrierCi95) ? bt.sharpPairedBrierCi95 : null;
+      const sharpBackfill = sharpPairedGames !== null
+        ? ` · ${sharpPairedGames} Pinnacle-close paired${sharpCi && sharpCi[0] !== null && sharpCi[1] !== null ? ` (Brier Δ 95% CI ${num(sharpCi[0])} to ${num(sharpCi[1])}, LL Δ 95% CI ${num((bt.sharpPairedLogLossCi95 || [])[0])} to ${num((bt.sharpPairedLogLossCi95 || [])[1])})` : ""}`
+        : "";
+      shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${pairedShown} paired games${sharpBackfill}${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}${res.skippedRejectedRows ? ` · ${res.skippedRejectedRows} dropped before pairing` : ""}${rowSource === "backtest" && bt && Number.isFinite(Number(bt.totalGames)) ? ` · ${bt.totalGames} completed games` : ""}.</div>
         ${rejectedHtml}
         <div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
         ${paperTxt}
