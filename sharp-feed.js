@@ -169,7 +169,9 @@
       const line = finiteNum(raw.line);
       const overOdds = oddsNum(raw.overOdds);
       const underOdds = oddsNum(raw.underOdds);
-      if (!player || !market || line === null || overOdds === null || underOdds === null) continue;
+      // One-sided player props (milestones, yes/no lines) are valid; keep them
+      // when at least one side has a price.
+      if (!player || !market || line === null || (overOdds === null && underOdds === null)) continue;
       const key = `${player.toLowerCase()}|${market.toLowerCase()}|${line}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -547,7 +549,7 @@
 
   function normalizedEvents(feed) {
     const rawEvents = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.events) ? feed.events : []);
-    return rawEvents.map(raw => (raw && raw.eventKey && raw.latest ? raw : normalizeSharpEvent(raw))).filter(Boolean);
+    return rawEvents.map(raw => normalizeSharpEvent(raw)).filter(Boolean);
   }
 
   function findSharpEventForGame(feed, game) {
@@ -577,14 +579,20 @@
       const matchup = game ? `${game.away || ev.away} @ ${game.home || ev.home}` : `${ev.away} @ ${ev.home}`;
       const startMs = ev.startMs ?? (game && gameStartMs(game)) ?? null;
       for (const prop of ev.props) {
-        const key = `${game?.id || ev.eventKey}|${prop.player.toLowerCase()}|${prop.market.toLowerCase()}|${prop.line}|pinnacle`;
+        const player = String(prop?.player || "").trim();
+        const market = String(prop?.market || "").trim();
+        const line = finiteNum(prop?.line);
+        const overOdds = oddsNum(prop?.overOdds);
+        const underOdds = oddsNum(prop?.underOdds);
+        if (!player || !market || line === null || (overOdds === null && underOdds === null)) continue;
+        const key = `${game?.id || ev.eventKey}|${player.toLowerCase()}|${market.toLowerCase()}|${line}|pinnacle`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const idPart = `${ev.eventKey}:${prop.player}:${prop.market}:${prop.line}`.toLowerCase().replace(/[^a-z0-9:_-]+/g, "_");
+        const idPart = `${ev.eventKey}:${player}:${market}:${line}`.toLowerCase().replace(/[^a-z0-9:_-]+/g, "_");
         rows.push({
-          id: `pinnacle:${idPart}`, player: prop.player, team: "", sport: ev.sport, league,
-          market: prop.market, line: prop.line, lineDisplay: String(prop.line),
-          overOdds: prop.overOdds, underOdds: prop.underOdds,
+          id: `pinnacle:${idPart}`, player, team: "", sport: ev.sport, league,
+          market, line, lineDisplay: String(line),
+          overOdds, underOdds,
           sportsbook: "Pinnacle Odds", source: "Pinnacle", book: "Pinnacle Odds",
           dataSourceLabel: sourceLabel, quoteTs: prop.sourceQuoteAt ?? ev.sourceQuoteAt ?? ev.latest?.sourceQuoteAt ?? null,
           propBookCount: 1, hasBookOdds: true, sharpFeed: true, importedBb: false, importedPp: false,

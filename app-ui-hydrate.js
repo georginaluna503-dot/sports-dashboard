@@ -26,6 +26,7 @@
     const {
       buildTeamAndPropFeatureStore,
       canonicalTeamKey,
+      loadDurableLedger,
       dedupeGamesList,
       dedupePropsList,
       evaluateAllProps,
@@ -104,7 +105,12 @@
             if (pregameSnapshots) cacheStore.setPregameSnapshots(pregameSnapshots);
             const marketSteamHistory = obj(idbData.marketSteamHistory);
             if (marketSteamHistory) state.marketSteamHistory = marketSteamHistory;
-            if (arr(idbData.betLedger)) cacheStore.setBetLedger(idbData.betLedger);
+            // The durable mirror is written synchronously on every save, so it
+            // is newer than IndexedDB (450ms debounce) and authoritative when present.
+            const idbLedger = arr(idbData.betLedger);
+            const durableLedger = typeof loadDurableLedger === "function" ? loadDurableLedger() : null;
+            const ledger = Array.isArray(durableLedger) ? durableLedger : idbLedger;
+            if (ledger) cacheStore.setBetLedger(ledger);
             if (idbData.backtestResults) cacheStore.setBacktestResults(idbData.backtestResults);
             providersStore.setProviders(arr(idbData.providers) || []);
             providersStore.setFutures(arr(idbData.futures) || []);

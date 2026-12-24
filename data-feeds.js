@@ -1623,6 +1623,16 @@
     return out;
   }
 
+  const DURABLE_LEDGER_KEY = "sports-dashboard-ledger-v1";
+  function loadDurableLedger() {
+    try {
+      const raw = localStorage.getItem(DURABLE_LEDGER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch (_) { return null; }
+  }
+
   function saveDataCache() {
     let durableLedgerSaved = false;
     // Persist non-secret settings now and queue encrypted token writes. Tokens
@@ -1632,7 +1642,7 @@
     try {
       // Keep a separate durable ledger mirror before cache writes.
       try {
-        localStorage.setItem("sports-dashboard-ledger-v1",
+        localStorage.setItem(DURABLE_LEDGER_KEY,
           JSON.stringify(Array.isArray(state.betLedger) ? state.betLedger : []));
         durableLedgerSaved = true;
       } catch (_) {}
@@ -1724,17 +1734,10 @@
   function loadDataCache() {
     try {
       hydrateDataSettingsFromStorage();
-      let durableLedgerLoaded = false;
-      try {
-        const durable = localStorage.getItem("sports-dashboard-ledger-v1");
-        if (durable) {
-          const ledger = JSON.parse(durable);
-          if (Array.isArray(ledger)) {
-            state.betLedger = ledger;
-            durableLedgerLoaded = true;
-          }
-        }
-      } catch (_) {}
+      const durableLedger = loadDurableLedger();
+      if (Array.isArray(durableLedger)) {
+        state.betLedger = durableLedger;
+      }
       const raw = localStorage.getItem(getCacheKey());
       if (!raw) return false;
       const parsed = JSON.parse(raw);
@@ -1758,7 +1761,7 @@
       if (Array.isArray(parsed.teamEfficiency)) { if (!ratingStore.teamEfficiency) ratingStore.teamEfficiency = new Map(); ratingStore.teamEfficiency.clear(); for (const kv of parsed.teamEfficiency) if (Array.isArray(kv) && kv[0] && kv[1]) ratingStore.teamEfficiency.set(kv[0], kv[1]); }
       if (parsed.pregameSnapshots && typeof parsed.pregameSnapshots === "object") state.pregameSnapshots = parsed.pregameSnapshots;
       if (parsed.marketSteamHistory && typeof parsed.marketSteamHistory === "object") state.marketSteamHistory = parsed.marketSteamHistory;
-      if (!durableLedgerLoaded && Array.isArray(parsed.betLedger))
+      if (!Array.isArray(durableLedger) && Array.isArray(parsed.betLedger))
         state.betLedger = parsed.betLedger;
       if (parsed.backtestResults) state.backtestResults = parsed.backtestResults;
       if (parsed.intelShadowResult && typeof parsed.intelShadowResult === "object") state.intelShadowResult = parsed.intelShadowResult;
@@ -3018,6 +3021,7 @@
     hydrateSecureSecrets,
     hydrateDataSettingsFromStorage,
     flushPendingIdbWrite,
+    loadDurableLedger,
     saveDataCache,
     loadDataCache,
     clearDataCache,

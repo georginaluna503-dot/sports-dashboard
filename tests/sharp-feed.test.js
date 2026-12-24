@@ -504,6 +504,30 @@ test("buildPinnaclePropRows maps event props to matched games and labels Pinnacl
   assert.ok(S.findSharpEventForGame(feed, g));
 });
 
+test("player props keep single-sided lines, normalize pre-shaped events and drop malformed rows", () => {
+  const S = loadSharpFeed();
+  const g = game();
+  const ev = feedEvent({
+    props: [
+      { player: "Milestone Player", market: "Total Points", line: 20.5, overOdds: -120, underOdds: null, capturedAt: 123 },
+      { player: "", market: "Total Assists", line: 5.5, overOdds: -110, underOdds: -110 },
+      { player: "No Price", market: "Total Rebounds", line: 7.5, overOdds: null, underOdds: null }
+    ]
+  });
+  const normalized = S.normalizeSharpEvent(ev);
+  assert.equal(normalized.props.length, 1, "malformed and unpriced props must be dropped");
+  assert.equal(normalized.props[0].player, "Milestone Player");
+  assert.equal(normalized.props[0].overOdds, -120);
+  assert.equal(normalized.props[0].underOdds, null);
+
+  const rows = S.buildPinnaclePropRows({ events: [ev] }, [g]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].player, "Milestone Player");
+  assert.equal(rows[0].line, 20.5);
+  assert.equal(rows[0].overOdds, -120);
+  assert.equal(rows[0].underOdds, null);
+});
+
 test("CLV payload includes a spread signal when opening and latest spread prices exist", () => {
   const S = loadSharpFeed();
   const now = Date.UTC(2026, 11, 18, 12, 0);

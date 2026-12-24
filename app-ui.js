@@ -65,7 +65,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
-    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics,
+    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics, loadDurableLedger,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
@@ -151,7 +151,7 @@
   }));
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
-    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync,
+    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync, loadDurableLedger,
     cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSecureSecrets, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, idbWritePayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     stripEspnLeaderSamplesFromPlayerStats,

@@ -326,6 +326,9 @@ function pinnaclePropMarket(units, description, category = "") {
   if (direct) return direct;
   const desc = String(description || "").toLowerCase();
   if (/points?\s*\+\s*rebounds?\s*\+\s*assists?|pra\b/.test(desc)) return "Points + Rebounds + Assists";
+  if (/points?\s*\+\s*rebounds?|pts?\s*\+\s*rebs?/.test(desc)) return "Points + Rebounds";
+  if (/points?\s*\+\s*assists?|pts?\s*\+\s*asts?/.test(desc)) return "Points + Assists";
+  if (/rebounds?\s*\+\s*assists?|rebs?\s*\+\s*asts?/.test(desc)) return "Rebounds + Assists";
   if (/3[- ]?point|three/.test(desc)) return "Total 3-Pointers Made";
   if (/shots? on goal/.test(desc)) return "Total Shots on Goal";
   if (/shots? on target/.test(desc)) return "Total Shots";
@@ -365,7 +368,7 @@ function pinnaclePropPlayer(entry) {
     const parts = desc.split(/\s+-\s+|\s*:\s*/);
     if (parts.length > 1) desc = parts[parts.length - 1].trim();
   }
-  const suffix = desc.match(/^(.+?)\s+(?:total\s+)?(?:points?\s*\+\s*rebounds?\s*\+\s*assists?|points?|assists?|rebounds?|steals?|blocks?|turnovers?|3[- ]?pointers?(?:\s+made)?|shots? on goal|shots? on target|shots?|saves?|goals?|hits?|home runs?|total bases?|strikeouts?|stolen bases?|rbi|runs batted in|passing touchdowns?|rushing touchdowns?|receiving touchdowns?|passing yards|rushing yards|receiving yards|receptions?|interceptions?|sacks?|tackles?)\s*$/i);
+  const suffix = desc.match(/^(.+?)\s+(?:total\s+)?(?:points?\s*\+\s*rebounds?\s*\+\s*assists?|points?\s*\+\s*rebounds?|points?\s*\+\s*assists?|rebounds?\s*\+\s*assists?|points?|assists?|rebounds?|steals?|blocks?|turnovers?|3[- ]?pointers?(?:\s+made)?|shots? on goal|shots? on target|shots?|saves?|goals?|hits?|home runs?|total bases?|strikeouts?|stolen bases?|rbi|runs batted in|passing touchdowns?|rushing touchdowns?|receiving touchdowns?|passing yards|rushing yards|receiving yards|receptions?|interceptions?|sacks?|tackles?)\s*$/i);
   if (suffix && !/^(total|over|under)$/i.test(suffix[1].trim())) desc = suffix[1].trim();
   return desc;
 }
@@ -422,7 +425,9 @@ export function parsePinnacleProps(related, markets, matchup, capturedAt, option
           if (line === null) line = byPid[0].points;
         }
       }
-      if (overOdds === null || underOdds === null || line === null) continue;
+      // Keep one-sided props (milestones and yes/no markets) when a line and at
+      // least one price exist; both-sides parsing above still fills paired lines.
+      if (line === null || (overOdds === null && underOdds === null)) continue;
       const key = `${player.toLowerCase()}|${market}|${line}`;
       if (seen.has(key)) continue;
       seen.add(key);

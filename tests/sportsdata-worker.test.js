@@ -2000,6 +2000,31 @@ test("parsePinnacleProps reads player props from related special matchups", asyn
   assert.equal(guard.line, 18.5);
 });
 
+test("parsePinnacleProps keeps combo and one-sided player prop markets", async () => {
+  const P = await importWorker("providers.mjs");
+  const related = [
+    { id: 801, type: "special", units: "Regular", special: { category: "Player Props", description: "Test Guard Points + Assists" } },
+    { id: 802, type: "special", units: "Regular", special: { category: "Player Props", description: "Test Wing Points + Rebounds" } },
+    { id: 803, type: "special", units: "Regular", special: { category: "Player Props", description: "Test Center Rebounds + Assists" } },
+    { id: 804, type: "special", units: "Regular", special: { category: "Player Props", description: "Test Milestone Total Points" } }
+  ];
+  const markets = [
+    { matchupId: 801, type: "total", period: 0, prices: [{ participantId: 1, designation: "over", points: 28.5, price: -115 }, { participantId: 2, designation: "under", points: 28.5, price: -105 }] },
+    { matchupId: 802, type: "total", period: 0, prices: [{ participantId: 1, designation: "over", points: 30.5, price: -110 }, { participantId: 2, designation: "under", points: 30.5, price: -110 }] },
+    { matchupId: 803, type: "total", period: 0, prices: [{ participantId: 1, designation: "over", points: 12.5, price: -110 }, { participantId: 2, designation: "under", points: 12.5, price: -110 }] },
+    { matchupId: 804, type: "total", period: 0, prices: [{ participantId: 1, designation: "over", points: 24.5, price: -120 }] }
+  ];
+  const props = P.parsePinnacleProps(related, markets, matchupFixture(), NOW);
+  assert.ok(props.find(p => p.player === "Test Guard" && p.market === "Points + Assists"), "combo description must strip the market from the player name");
+  assert.ok(props.find(p => p.player === "Test Wing" && p.market === "Points + Rebounds"));
+  assert.ok(props.find(p => p.player === "Test Center" && p.market === "Rebounds + Assists"));
+  const milestone = props.find(p => p.player === "Test Milestone");
+  assert.ok(milestone, "one-sided prop must be kept");
+  assert.equal(milestone.market, "Total Points");
+  assert.equal(milestone.overOdds, -120);
+  assert.equal(milestone.underOdds, null);
+});
+
 test("parsePinnacleProps recognizes baseball, football and hockey player prop descriptions", async () => {
   const P = await import("../sportsdata-worker/providers.mjs");
   const related = [

@@ -115,6 +115,39 @@ function loadDataFeeds({ storage = new Map(), state: customState = {}, fakeIDB }
   return { DF, state, storage, sandbox };
 }
 
+test("loadDataCache prefers the newer durable ledger mirror over the cached ledger", () => {
+  const storage = new Map();
+  storage.set("test-cache", JSON.stringify({
+    savedAt: 1,
+    scores: [{ id: "g" }],
+    betLedger: [
+      { id: "bet-1", stake: 10, status: "pending" },
+      { id: "bet-2", stake: 20, status: "pending" }
+    ]
+  }));
+  storage.set("sports-dashboard-ledger-v1", JSON.stringify([
+    { id: "bet-1", stake: 10, status: "won" },
+    { id: "bet-3", stake: 30, status: "pending" }
+  ]));
+  const { DF, state } = loadDataFeeds({ storage });
+  assert.equal(DF.loadDataCache(), true);
+  assert.deepEqual(state.betLedger.map((b) => b.id), ["bet-1", "bet-3"]);
+  assert.equal(state.betLedger.find((b) => b.id === "bet-1").status, "won", "durable mirror must replace the stale cached ledger");
+});
+
+test("loadDataCache falls back to the cached ledger when no durable mirror exists", () => {
+  const storage = new Map();
+  storage.set("test-cache", JSON.stringify({
+    savedAt: 1,
+    scores: [{ id: "g" }],
+    betLedger: [{ id: "cached-1", stake: 10, status: "pending" }]
+  }));
+  const { DF, state } = loadDataFeeds({ storage });
+  assert.equal(DF.loadDataCache(), true);
+  assert.deepEqual(state.betLedger.map((b) => b.id), ["cached-1"]);
+  assert.equal(DF.loadDurableLedger(), null);
+});
+
 test("browser tokens use a non-extractable IndexedDB key with v2 AES-GCM envelopes", async () => {
   const fakeIDB = createFakeIndexedDB();
   const storage = new Map();
