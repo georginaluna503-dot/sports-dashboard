@@ -16,7 +16,6 @@
   const SU = _SU || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
 
   function getSharpFeedClient() {
-    if (typeof root !== "undefined" && root && root.SharpFeed) return root.SharpFeed;
     if (typeof globalThis !== "undefined" && globalThis.SharpFeed) return globalThis.SharpFeed;
     if (typeof window !== "undefined" && window.SharpFeed) return window.SharpFeed;
     if (typeof require === "function") { try { return require("./sharp-feed.js"); } catch (_) {} }
