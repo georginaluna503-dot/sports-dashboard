@@ -128,27 +128,31 @@
 
     const homeMl = U.validOdds(g.homeMl) ?? primaryBook?.homeMl ?? null;
     const awayMl = U.validOdds(g.awayMl) ?? primaryBook?.awayMl ?? null;
+    const drawMl = U.validOdds(g.drawMl) ?? primaryBook?.drawMl ?? null;
     const spread = U.finiteNumber(g.homeSpread ?? g.spread) ?? primaryBook?.spread ?? null;
     const total = U.finiteNumber(g.overUnder ?? g.total) ?? primaryBook?.total ?? null;
     const openHomeMl = U.validOdds(g.openHomeMl ?? primaryBook?.openHomeMl) ?? U.validOdds(snap?.openHomeMl) ?? null;
     const openAwayMl = U.validOdds(g.openAwayMl ?? primaryBook?.openAwayMl) ?? U.validOdds(snap?.openAwayMl) ?? null;
+    const openDrawMl = U.validOdds(g.openDrawMl ?? primaryBook?.openDrawMl) ?? U.validOdds(snap?.openDrawMl) ?? null;
     const openSpread = U.finiteNumber(g.openSpread ?? primaryBook?.openSpread) ?? U.finiteNumber(snap?.openSpread);
     const openTotal = U.finiteNumber(g.openTotal ?? primaryBook?.openTotal) ?? U.finiteNumber(snap?.openTotal);
     const closeHomeMl = U.validOdds(g.closeHomeMl ?? primaryBook?.closeHomeMl);
     const closeAwayMl = U.validOdds(g.closeAwayMl ?? primaryBook?.closeAwayMl);
+    const closeDrawMl = U.validOdds(g.closeDrawMl ?? primaryBook?.closeDrawMl);
     const closeSpread = U.finiteNumber(g.closeSpread ?? primaryBook?.closeSpread);
     const closeTotal = U.finiteNumber(g.closeTotal ?? primaryBook?.closeTotal);
-    const hasAnyPrice = homeMl !== null || awayMl !== null || spread !== null || total !== null ||
-      openHomeMl !== null || openAwayMl !== null || closeHomeMl !== null || closeAwayMl !== null;
+    const hasAnyPrice = homeMl !== null || awayMl !== null || drawMl !== null || spread !== null || total !== null ||
+      openHomeMl !== null || openAwayMl !== null || openDrawMl !== null ||
+      closeHomeMl !== null || closeAwayMl !== null || closeDrawMl !== null;
     if (!hasAnyPrice) return null;
 
     if (!books.length) {
       books = [{
         book: String(g.bookName || primaryBook?.book || (source === SOURCE_LIVE ? "Unspecified Book" : "ESPN Scoreboard")),
         providerId: primaryBook?.providerId ?? null,
-        homeMl, awayMl, spread, total, overUnder: total,
-        openHomeMl, openAwayMl, openSpread, openTotal,
-        closeHomeMl, closeAwayMl, closeSpread, closeTotal,
+        homeMl, awayMl, drawMl, spread, total, overUnder: total,
+        openHomeMl, openAwayMl, openDrawMl, openSpread, openTotal,
+        closeHomeMl, closeAwayMl, closeDrawMl, closeSpread, closeTotal,
         sourceQuoteAt: U.parseTimestamp(g.sourceQuoteAt ?? g.quoteTs ?? null)
       }];
     }
@@ -161,11 +165,11 @@
     const isPregame = options.isPregame !== undefined
       ? Boolean(options.isPregame)
       : (startTimestamp > 0 ? capturedAtMs < startTimestamp - 60000 : true);
-    const open = (openHomeMl !== null || openAwayMl !== null || openSpread !== null || openTotal !== null)
-      ? { homeMl: openHomeMl, awayMl: openAwayMl, spread: openSpread, total: openTotal }
+    const open = (openHomeMl !== null || openAwayMl !== null || openDrawMl !== null || openSpread !== null || openTotal !== null)
+      ? { homeMl: openHomeMl, awayMl: openAwayMl, drawMl: openDrawMl, spread: openSpread, total: openTotal }
       : null;
-    const close = (closeHomeMl !== null || closeAwayMl !== null || closeSpread !== null || closeTotal !== null)
-      ? { homeMl: closeHomeMl, awayMl: closeAwayMl, spread: closeSpread, total: closeTotal }
+    const close = (closeHomeMl !== null || closeAwayMl !== null || closeDrawMl !== null || closeSpread !== null || closeTotal !== null)
+      ? { homeMl: closeHomeMl, awayMl: closeAwayMl, drawMl: closeDrawMl, spread: closeSpread, total: closeTotal }
       : null;
     const hasOpenClose = Boolean(open && close && open.homeMl !== null && open.awayMl !== null &&
       close.homeMl !== null && close.awayMl !== null);
@@ -190,7 +194,7 @@
       isPregame,
       providerCount: providerCount !== null && providerCount > 0 ? Math.round(providerCount) : books.length,
       dispersionBps: dispersionBps !== null ? dispersionBps : 0,
-      primary: { homeMl, awayMl, spread, total },
+      primary: { homeMl, awayMl, drawMl, spread, total },
       open,
       close,
       hasOpenClose,
@@ -550,7 +554,7 @@
       throw new Error("Odds archive host fetchers are not configured");
     }
     const opts = options && typeof options === "object" ? options : {};
-    const days = Math.max(1, Math.min(60, Math.floor(Number(daysBack) || 14)));
+    const days = Math.max(1, Math.min(365, Math.floor(Number(daysBack) || 14)));
     const nowMs = U.finiteNumber(opts.nowMs) !== null ? Number(opts.nowMs) : Date.now();
     const state = _host.getState ? (_host.getState() || {}) : {};
     const category = opts.category || "all";
@@ -659,6 +663,8 @@
               if (sp !== null) g.homeSpread = sp;
               const tot = U.finiteNumber(primary.overUnder ?? primary.total);
               if (tot !== null) g.overUnder = tot;
+              const drawMl = U.validOdds(primary.drawMl);
+              if (drawMl !== null) g.drawMl = drawMl;
               if (U.validOdds(primary.openHomeMl) !== null && U.validOdds(primary.openAwayMl) !== null) {
                 g.openHomeMl = primary.openHomeMl;
                 g.openAwayMl = primary.openAwayMl;
@@ -668,6 +674,7 @@
                 if (openSpread !== null) g.openSpread = openSpread;
                 if (openTotal !== null) g.openTotal = openTotal;
               }
+              if (U.validOdds(primary.openDrawMl) !== null) g.openDrawMl = primary.openDrawMl;
               const closeH = U.validOdds(primary.closeHomeMl) ?? U.validOdds(primary.homeMl);
               const closeA = U.validOdds(primary.closeAwayMl) ?? U.validOdds(primary.awayMl);
               if (closeH !== null && closeA !== null) {
@@ -676,6 +683,8 @@
                 g.closeSpread = U.finiteNumber(primary.closeSpread) ?? g.homeSpread ?? null;
                 g.closeTotal = U.finiteNumber(primary.closeTotal) ?? g.overUnder ?? null;
               }
+              const closeD = U.validOdds(primary.closeDrawMl) ?? U.validOdds(primary.drawMl);
+              if (closeD !== null) g.closeDrawMl = closeD;
               g.source = g.source || "ESPN";
               g.archiveOddsSource = "espn-core";
               oddsGames++;

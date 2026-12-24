@@ -113,6 +113,7 @@
     _cacheContentSignature,
     blendLogitProbability,
     marketAnchoredBlend,
+    modelWeightForMatchup,
     canonicalTeamKey,
     clamp,
     clampProb,
@@ -550,7 +551,10 @@
     const isSoccer = g.sport === "soccer";
     const leagueKey = String(g.league || "").toUpperCase();
     const baseModelWeight = clamp(Number(state.settings?.bbWeight) || 0, 0, 0.15);
-    let gameModelWeight = baseModelWeight;
+    const adaptiveBaseWeight = typeof modelWeightForMatchup === "function"
+      ? modelWeightForMatchup(baseModelWeight, { sport: g.sport, homeTeam: g.homeFull || g.home, awayTeam: g.awayFull || g.away, league: g.league })
+      : baseModelWeight;
+    let gameModelWeight = adaptiveBaseWeight;
     try {
       const fit = state.backtestResults && state.backtestResults.leagueWeightFit;
       const rec = fit && fit.byLeague ? fit.byLeague[leagueKey] : null;
@@ -560,7 +564,7 @@
         if (Number.isFinite(modelLl) && Number.isFinite(marketLl) && modelLl > marketLl) {
           const recW = Number(rec.recommendedWeight);
           const capW = Number.isFinite(recW) ? clamp(recW, 0.05, 0.15) : 0.10;
-          gameModelWeight = Math.min(baseModelWeight, capW);
+          gameModelWeight = Math.min(adaptiveBaseWeight, capW);
         }
       }
     } catch (_) {}

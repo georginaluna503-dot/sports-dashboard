@@ -161,11 +161,37 @@
   /* Betting math is owned by betting-math.js; blendLogitProbability binds state defaults here. */
   const {
     parseAmericanOdds, impliedProb, decimalFromAmerican, probToAmerican,
-    noVigMultiWay, noVigTwoWay, shinNoVig, toPointsShare,
+    noVigMultiWay, noVigTwoWay, shinNoVig, toPointsShare, adaptiveModelWeight,
     expectedValueAsianQuarterLine, computeSyntheticPinnacleConsensus, detectMarketSteamMove
   } = _BET;
   function blendLogitProbability(mktProb, modProb, w = state.settings?.bbWeight) {
     return _BET.blendLogitProbability(mktProb, modProb, w);
+  }
+  // Lower the model weight when either team has thin history or high Glicko RD.
+  // An empty rating store keeps the configured base weight for isolated calls.
+  /** @param {any} baseWeight @param {any} [opts] */
+  function modelWeightForMatchup(baseWeight, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const store = ratingStore;
+    const hasStore = Boolean(store && ((store.teamStats && store.teamStats.size > 0) || (store.glicko2 && store.glicko2.size > 0)));
+    if (!hasStore) return adaptiveModelWeight(baseWeight, { storeHasData: false });
+    const homeName = o.homeTeam || o.homeName || "";
+    const awayName = o.awayTeam || o.awayName || "";
+    if (!homeName || !awayName) return adaptiveModelWeight(baseWeight, { storeHasData: false });
+    const sportTag = String(o.sport || "other");
+    const gamesOf = (n) => {
+      const rec = store.teamStats && store.teamStats.get(`${sportTag}|${canonicalTeamKey(n)}`);
+      return rec && Number.isFinite(Number(rec.games)) ? Number(rec.games) : 0;
+    };
+    const rdOf = (n) => {
+      const rec = store.glicko2 && store.glicko2.get(`${sportTag}:${normalizeTeamKey(n)}`);
+      return rec && Number.isFinite(Number(rec.rd)) ? Number(rec.rd) : 350;
+    };
+    return adaptiveModelWeight(baseWeight, {
+      storeHasData: true,
+      homeGames: gamesOf(homeName), awayGames: gamesOf(awayName),
+      homeRd: rdOf(homeName), awayRd: rdOf(awayName)
+    });
   }
   function marketAnchoredBlend(mktProb, modProb, w = state.settings?.bbWeight, maxShift = 0.03) {
     return _BET.marketAnchoredBlend(mktProb, modProb, w, maxShift);
@@ -482,26 +508,84 @@
     return clampProb(rawProb);
   }
 
+  function applyPriorSeasonRatings(priorRatings = []) {
+    // Seed Elo/Glicko from the previous completed season's standings before
+    // replaying in-window games. Only teams keyed by sport+name are seeded;
+    // duplicate entries (e.g. a club in both a domestic league and a cup)
+    // keep the row with more games. No in-window information is used.
+    if (!Array.isArray(priorRatings) || !priorRatings.length) return 0;
+    const unique = new Map();
+    for (const row of priorRatings) {
+      if (!row || typeof row !== "object") continue;
+      const sport = String(row.sport || "").toLowerCase();
+      const teamName = row.teamFull || row.team || "";
+      const norm = normalizeTeamKey(teamName);
+      const winPct = Number(row.winPct);
+      const games = Number(row.games);
+      if (!sport || !norm || !Number.isFinite(winPct) || !Number.isFinite(games) || games < 8) continue;
+      const key = `${sport}:${norm}`;
+      const prev = unique.get(key);
+      if (!prev || games > prev.games) unique.set(key, { sport, key, winPct, games });
+    }
+    let seeded = 0;
+    for (const row of unique.values()) {
+      const offset = clamp((row.winPct - 0.5) * 400, -180, 180);
+      const rating = Number((1500 + offset).toFixed(1));
+      const rd = Number(clamp(260 - 120 * Math.min(1, row.games / 40), 120, 260).toFixed(1));
+      if (!ratingStore.elo.has(row.key)) ratingStore.elo.set(row.key, rating);
+      if (!ratingStore.glicko2.has(row.key)) ratingStore.glicko2.set(row.key, { r: rating, rd, vol: 0.06 });
+      seeded++;
+    }
+    return seeded;
+  }
+
   function seedRatingsFromGames(games = [], options = {}) {
     _engineVersion++;
     ratingStore.elo.clear(); ratingStore.glicko2.clear(); ratingStore.processedGames.clear();
     ratingStore.lgbSamples = []; ratingStore.lgbTrees = null; ratingStore.xgbTrees = null; ratingStore.gbdtValidation = null;
     for (const key of ["elo", "glicko2", "lightgbm"]) ratingStore.calibration[key] = {logLossSum:0, correct:0, count:0};
-    const auditBySport = new Map();
+    applyPriorSeasonRatings(options && options.priorRatings);
     const ordered = [...games].sort((a, b) => (Number(a.startTimestamp) || 0) - (Number(b.startTimestamp) || 0));
+    // Lightweight per-team history for walk-forward features. Rebuilding the
+    // full feature store for every game made seeding O(n^2); this matches the
+    // decayed teamStats formula while adding only O(team games) per team.
+    const teamStatHistory = new Map();
+    const lastGameTsByTeam = new Map();
+    const computeLocalTeamFeature = (sport, name, ts) => {
+      const sportTag = sport || "other";
+      const tk = `${sportTag}|${canonicalTeamKey(name)}`;
+      const rec = teamStatHistory.get(tk);
+      const leagueAvg = rec ? getLeagueScoringBaseline(sportTag, rec.league || "").avg : getLeagueScoringBaseline(sportTag, "").avg;
+      if (!rec || !rec.entries.length) return { avgFor: leagueAvg, avgAgainst: leagueAvg, atk: 1.0, def: 1.0, pyth: 0.5, games: 0 };
+      let wSum = 0, wFor = 0, wAgainst = 0, count = 0;
+      for (const e of rec.entries) {
+        if (!(e.ts < ts)) continue;
+        const daysAgo = e.ts > 0 ? Math.max(0, (ts - e.ts) / 86400000) : 7;
+        const w = Math.exp(-0.005 * Math.min(180, daysAgo));
+        wSum += w; wFor += w * e.pf; wAgainst += w * e.pa; count += 1;
+      }
+      if (!count || !(wSum > 0)) return { avgFor: leagueAvg, avgAgainst: leagueAvg, atk: 1.0, def: 1.0, pyth: 0.5, games: 0 };
+      const shrink = count / (count + 4);
+      const shrunkFor = shrink * (wFor / Math.max(1e-6, wSum)) + (1 - shrink) * leagueAvg;
+      const shrunkAgainst = shrink * (wAgainst / Math.max(1e-6, wSum)) + (1 - shrink) * leagueAvg;
+      const gamma = (sportTag === "basketball" && /WNBA|NCAAB|NCAAW|MBB|WBB|COLLEGE/i.test(rec.league || "")) ? 11.5 : (SPORT_PYTH_EXP[sportTag] || 2.0);
+      const fPow = Math.pow(Math.max(0.1, shrunkFor), gamma), aPow = Math.pow(Math.max(0.1, shrunkAgainst), gamma);
+      const loR = sportTag === "soccer" ? 0.55 : 0.45, hiR = sportTag === "soccer" ? 1.75 : 2.1;
+      return {
+        avgFor: shrunkFor, avgAgainst: shrunkAgainst,
+        atk: clamp(shrunkFor / leagueAvg, loR, hiR), def: clamp(shrunkAgainst / leagueAvg, loR, hiR),
+        pyth: fPow / (fPow + aPow), games: count
+      };
+    };
+    const localRestHours = (sport, name, ts) => {
+      const last = lastGameTsByTeam.get(`${sport || "other"}:${normalizeTeamKey(name)}`);
+      if (!Number.isFinite(last) || !(last < ts - 6 * 3600000)) return 72;
+      return clamp((ts - last) / 3600000, 12, 240);
+    };
     for (const g of ordered) {
       if (!isGameConcluded(g)) continue;
       const ts = Number(g.startTimestamp) || Date.parse(g.date || "");
       if (!Number.isFinite(ts) || ts <= 0) continue;
-      const sportKey = String(g.sport || "other").toLowerCase();
-      const sportPast = auditBySport.get(sportKey) || [];
-      const savedStandings = state.standings, savedLeagueStats = state.leagueStats;
-      try {
-        state.standings = []; state.leagueStats = {};
-        buildTeamAndPropFeatureStore(sportPast.filter(p => (Number(p.startTimestamp) || Date.parse(p.date || "")) < ts), [], [], { asOfTimestamp: ts });
-      } finally { state.standings = savedStandings; state.leagueStats = savedLeagueStats; }
-      sportPast.push(g);
-      auditBySport.set(sportKey, sportPast);
       const sportTag = g.sport || "other";
       const aNorm = normalizeTeamKey(g.awayFull || g.away), hNorm = normalizeTeamKey(g.homeFull || g.home);
       const aKey = `${sportTag}:${aNorm}`, hKey = `${sportTag}:${hNorm}`;
@@ -518,9 +602,17 @@
       const SCALE = 173.7178, phiA = gA.rd / SCALE, phiH = gH.rd / SCALE;
       const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
       const glickoExpH = clampProb(1 / (1 + Math.exp(-gPhi * (((gH.r - gA.r) / SCALE) + 0.14))));
-      const tFeatA = getTeamFeature(g.sport, g.awayFull || g.away, g.league || ""), tFeatH = getTeamFeature(g.sport, g.homeFull || g.home, g.league || "");
-      const restWH = findLastRestHours(g.homeFull || g.home, g.startTimestamp, games);
-      const restWA = findLastRestHours(g.awayFull || g.away, g.startTimestamp, games);
+      // Add this game to the team history after computing walk-forward
+      // features for it (entries at ts are excluded by the strict < ts test).
+      for (const [tk, pf, pa] of [[`${sportTag}|${canonicalTeamKey(g.homeFull || g.home)}`, hNum, aNum], [`${sportTag}|${canonicalTeamKey(g.awayFull || g.away)}`, aNum, hNum]]) {
+        if (!teamStatHistory.has(tk)) teamStatHistory.set(tk, { league: g.league || "", entries: [] });
+        teamStatHistory.get(tk).entries.push({ ts, pf, pa });
+      }
+      const tFeatA = computeLocalTeamFeature(sportTag, g.awayFull || g.away, ts), tFeatH = computeLocalTeamFeature(sportTag, g.homeFull || g.home, ts);
+      const restWH = localRestHours(sportTag, g.homeFull || g.home, ts);
+      const restWA = localRestHours(sportTag, g.awayFull || g.away, ts);
+      lastGameTsByTeam.set(`${sportTag}:${normalizeTeamKey(g.homeFull || g.home)}`, ts);
+      lastGameTsByTeam.set(`${sportTag}:${normalizeTeamKey(g.awayFull || g.away)}`, ts);
       const walkFeats = [(eloH - eloA) / 400, (gH.r - gA.r) / 400, (gA.rd - gH.rd) / 200, tFeatH.atk - tFeatA.atk, tFeatH.pyth - tFeatA.pyth, tFeatA.def - tFeatH.def, clamp((restWH - restWA) / 72, -1, 1)];
       const lgbExpH = blendLogitProbability(predictLightGBM(walkFeats), predictXGBoost(walkFeats), 0.5);
       if (actualH !== 0.5) {
@@ -540,9 +632,22 @@
         if (ratingStore.lgbSamples.length > 2500) ratingStore.lgbSamples.shift();
       }
     }
+
     buildTeamAndPropFeatureStore(games, state.props, state.standings, { asOfTimestamp: options && options.asOfTimestamp });
     rebuildSpforgeAgg();
+    const modelCache = options && options.modelCache && typeof options.modelCache === "object" ? options.modelCache : null;
+    const retrainEvery = Math.max(1, Math.floor(Number(options && options.lgbRetrainEvery) || 1));
     if (ratingStore.lgbSamples.length >= 30) {
+      const sampleLen = ratingStore.lgbSamples.length;
+      const canReuse = Boolean(modelCache && Array.isArray(modelCache.lgbTrees) && Array.isArray(modelCache.xgbTrees) &&
+        Number.isFinite(Number(modelCache.samplesLen)) && Number(modelCache.samplesLen) <= sampleLen &&
+        retrainEvery > 1 && (sampleLen - Number(modelCache.samplesLen)) < retrainEvery);
+      if (canReuse) {
+        ratingStore.lgbTrees = modelCache.lgbTrees;
+        ratingStore.xgbTrees = modelCache.xgbTrees;
+        ratingStore.gbdtValidation = modelCache.gbdtValidation;
+        return;
+      }
       const splitIdx = Math.floor(ratingStore.lgbSamples.length * 0.8);
       const trainSet = ratingStore.lgbSamples.slice(0, splitIdx);
       const valSet = ratingStore.lgbSamples.slice(splitIdx);
@@ -578,6 +683,12 @@
         baseLogLoss: Number(baseLl.toFixed(6)),
         candidates: { lightgbm: lgbGate, xgboost: xgbGate }
       };
+      if (modelCache) {
+        modelCache.samplesLen = sampleLen;
+        modelCache.lgbTrees = ratingStore.lgbTrees;
+        modelCache.xgbTrees = ratingStore.xgbTrees;
+        modelCache.gbdtValidation = ratingStore.gbdtValidation;
+      }
     }
   }
 
@@ -677,7 +788,7 @@
     _engineVersion++;
     return true;
   }
-  function prepareEngine({ scores = null, props = null, recalibrate = true, reset = false, log = false, asOfTimestamp = null } = {}) {
+  function prepareEngine({ scores = null, props = null, recalibrate = true, reset = false, log = false, asOfTimestamp = null, priorRatings = null, modelCache = null, lgbRetrainEvery = 1 } = {}) {
     if (reset) resetEngine();
     else matchupSimCache.clear();
     const sc = Array.isArray(scores) ? scores : (state.scores || []);
@@ -685,7 +796,8 @@
     const deduped = dedupeGamesList(sc);
     state.scores = deduped;
     state.props = pr;
-    seedRatingsFromGames(deduped, { asOfTimestamp });
+    const prior = Array.isArray(priorRatings) ? priorRatings : (state.preseasonRatings || state.priorRatings || []);
+    seedRatingsFromGames(deduped, { asOfTimestamp, priorRatings: prior, modelCache, lgbRetrainEvery });
     if (recalibrate) runEspnCalibration({ log });
     return {
       games: deduped.length,
@@ -822,7 +934,7 @@
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
-    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, marketAnchoredBlend, buildScoreLookupIndex,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, marketAnchoredBlend, modelWeightForMatchup, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, selectPropDistribution, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
@@ -1157,6 +1269,8 @@
     shinNoVig,
     blendLogitProbability,
     marketAnchoredBlend,
+    adaptiveModelWeight,
+    modelWeightForMatchup,
     spreadCoverProb,
     expectedValue,
     expectedValueAsianQuarterLine,

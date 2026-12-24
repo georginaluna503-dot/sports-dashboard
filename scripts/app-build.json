@@ -1,5 +1,5 @@
 {
-  "version": "9dae414bca77",
+  "version": "fba4e7d7b696",
   "bundle": "app.bundle.js",
   "scripts": 84,
   "workerBundle": "quant-worker.bundle.js",

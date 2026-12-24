@@ -101,6 +101,7 @@ function renderPerformancePage(report) {
   const informedCal = cal.marketInformed || {};
   const informedVsMarket = (sep.informedVsMarket && sep.informedVsMarket.brierImprovement) || {};
   const soccer = r.soccerThreeWayRps || {};
+  const devigAB = r.devigComparison || null;
   const sampleTitle = `${Number.isFinite(Number(ev.pairedGames)) ? Number(ev.pairedGames) : 0}/${Number.isFinite(Number(ev.minGames)) ? Number(ev.minGames) : 500}`;
   return `<!doctype html>
 <html lang="en">
@@ -204,7 +205,8 @@ function renderPerformancePage(report) {
     <ul>
       <li>${esc(dataset.binaryGames ?? "—")} binary games and ${esc(dataset.soccerGames ?? "—")} soccer games come from real completed ESPN games with open/close Core v2 odds. No synthetic odds are used.</li>
       <li>Model only never sees odds. Market-informed blends the model with closing no-vig odds at weight ${fmt(sep.blendWeight, 2)}.</li>
-      <li>Soccer three-way RPS: ${fmt(soccer.meanRps)} vs baseline ${fmt(soccer.baselineMeanRps)} over ${esc(soccer.games ?? "—")} scored games (lower is better).</li>
+      <li>Soccer three-way RPS: ${fmt(soccer.meanRps)} vs baseline ${fmt(soccer.baselineMeanRps)} over ${esc(soccer.games ?? "—")} scored games (lower is better).${Number(soccer.marketBenchmarkGames) > 0 ? ` De-vigged closing three-way market benchmark: ${fmt(soccer.marketMeanRps)} over ${esc(soccer.marketBenchmarkGames)} games; 0.15 market blend: ${fmt(soccer.blendedMeanRps)}.` : ""}</li>
+      ${devigAB && devigAB.methods ? `<li>De-vig A/B on the chronological holdout (${esc(devigAB.holdoutGames ?? "—")} games, same model-only probability): model-informed Brier standard ${fmt(devigAB.methods.standard && devigAB.methods.standard.modelInformedBrier)}, shin ${fmt(devigAB.methods.shin && devigAB.methods.shin.modelInformedBrier)}, power ${fmt(devigAB.methods.power && devigAB.methods.power.modelInformedBrier)} (lower is better).</li>` : ""}
       <li>Evidence gate: at least ${esc(ev.minGames ?? 500)} paired games, paired Brier improvement 95% CI entirely above zero, and CLV 95% CI entirely above zero. Current status: <strong>${esc(status)}</strong>.</li>
     </ul>
   </section>

@@ -996,7 +996,9 @@ describe("QuantEngine Regression Suite", () => {
     const pureAdjusted = ctxAdj !== 0 && pureRaw > 0 && pureRaw < 1
       ? QE.clampProb(1 / (1 + Math.exp(-(Math.log(pureRaw / (1 - pureRaw)) + ctxAdj))))
       : pureRaw;
-    const expectedShare = QE.marketAnchoredBlend(nvHomeShare, pureAdjusted, 0.15, 0.03);
+    const adaptiveW = QE.modelWeightForMatchup(0.15, { sport: "soccer", homeTeam: "Arsenal", awayTeam: "Chelsea", league: "EPL" });
+    assert.ok(adaptiveW > 0 && adaptiveW <= 0.15, "thin soccer history must lower the model weight");
+    const expectedShare = QE.marketAnchoredBlend(nvHomeShare, pureAdjusted, adaptiveW, 0.03);
     const expectedHome = expectedShare - 0.5 * row.mlDrawProb;
     assert.ok(Math.abs(row.mlHomeProb - expectedHome) < 1e-6, `Expected the model-draw home conversion ${expectedHome}, got ${row.mlHomeProb}`);
   });
@@ -1039,7 +1041,8 @@ describe("QuantEngine Regression Suite", () => {
     const sim = row.sim;
     const modelDraw = QE.clampProb(0.65 * sim.dcDrawProb + 0.35 * (sim.mcGameSim?.mcDrawProb ?? sim.dcDrawProb));
     const [, rawDraw] = QE.noVigMultiWay([scheduled.awayMl, scheduled.drawMl, scheduled.homeMl]);
-    const expectedDraw = QE.marketAnchoredBlend(rawDraw, modelDraw, 0.15, 0.03);
+    const adaptiveDrawW = QE.modelWeightForMatchup(0.15, { sport: "soccer", homeTeam: "Arsenal", awayTeam: "Chelsea", league: "EPL" });
+    const expectedDraw = QE.marketAnchoredBlend(rawDraw, modelDraw, adaptiveDrawW, 0.03);
     assert.ok(Math.abs(row.mlDrawProb - expectedDraw) < 1e-9, `Expected the blended draw ${expectedDraw}, got ${row.mlDrawProb}`);
   });
 

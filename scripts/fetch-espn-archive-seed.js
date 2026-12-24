@@ -184,12 +184,108 @@ function validateCoreRecords(records) {
       if (!book || !book.book || book.book === "ESPN Consensus") {
         throw new Error(`Seed record has an invalid book label: ${id}`);
       }
-      for (const value of [book.homeMl, book.awayMl, book.openHomeMl, book.openAwayMl, book.closeHomeMl, book.closeAwayMl]) {
+      for (const value of [book.homeMl, book.awayMl, book.drawMl, book.openHomeMl, book.openAwayMl, book.openDrawMl, book.closeHomeMl, book.closeAwayMl, book.closeDrawMl]) {
         if (!validAmericanOdds(value)) throw new Error(`Seed record has invalid odds (${value}): ${id}`);
+      }
+    }
+    for (const side of [record.primary, record.open, record.close]) {
+      if (!side || typeof side !== "object") continue;
+      for (const value of [side.homeMl, side.awayMl, side.drawMl]) {
+        if (!validAmericanOdds(value)) throw new Error(`Seed record has invalid side odds (${value}): ${id}`);
       }
     }
   }
   return records;
+}
+
+const STANDINGS_LEAGUES = Object.freeze({
+  "basketball|NBA": ["basketball", "nba"],
+  "basketball|NCAAB": ["basketball", "mens-college-basketball"],
+  "basketball|NCAAW": ["basketball", "womens-college-basketball"],
+  "hockey|NHL": ["hockey", "nhl"],
+  "football|NFL": ["football", "nfl"],
+  "football|NCAAF": ["football", "college-football"],
+  "soccer|EPL": ["soccer", "eng.1"],
+  "soccer|LA LIGA": ["soccer", "esp.1"],
+  "soccer|BUNDESLIGA": ["soccer", "ger.1"],
+  "soccer|SERIE A": ["soccer", "ita.1"],
+  "soccer|LIGUE 1": ["soccer", "fra.1"],
+  "soccer|MLS": ["soccer", "usa.1"],
+  "soccer|LIGA MX": ["soccer", "mex.1"],
+  "soccer|UCL": ["soccer", "uefa.champions"],
+  "soccer|UEL": ["soccer", "uefa.europa"],
+  "soccer|UECL": ["soccer", "uefa.europa.conf"]
+});
+
+function parseStandingsEntries(json, sport) {
+  const groups = Array.isArray(json && json.children) ? json.children : (json && json.standings ? [json] : []);
+  const seen = new Set();
+  const rows = [];
+  for (const grp of groups) {
+    const entries = grp && grp.standings && Array.isArray(grp.standings.entries) ? grp.standings.entries : [];
+    for (const e of entries) {
+      const stats = {};
+      for (const st of (e && Array.isArray(e.stats) ? e.stats : [])) {
+        if (st && st.name) stats[st.name] = Number(st.value);
+      }
+      const teamFull = e && e.team ? String(e.team.displayName || e.team.name || "") : "";
+      const team = e && e.team ? String(e.team.abbreviation || teamFull) : "";
+      if (!teamFull || seen.has(teamFull.toLowerCase())) continue;
+      const wins = Number.isFinite(stats.wins) ? stats.wins : 0;
+      const losses = Number.isFinite(stats.losses) ? stats.losses : 0;
+      const ties = Number.isFinite(stats.ties) ? stats.ties : 0;
+      const games = Number.isFinite(stats.gamesPlayed) ? stats.gamesPlayed : (wins + losses + ties);
+      if (!(games >= 8)) continue;
+      let winPct = pointsToWinPct(sport, wins, losses, ties, games, stats.points, stats.winPercent);
+      if (!Number.isFinite(winPct)) continue;
+      winPct = Math.max(0, Math.min(1, winPct));
+      const avgPf = Number.isFinite(stats.avgPointsFor) ? stats.avgPointsFor
+        : (Number.isFinite(stats.pointsFor) ? stats.pointsFor / games : 0);
+      const avgPa = Number.isFinite(stats.avgPointsAgainst) ? stats.avgPointsAgainst
+        : (Number.isFinite(stats.pointsAgainst) ? stats.pointsAgainst / games : 0);
+      seen.add(teamFull.toLowerCase());
+      rows.push({ team, teamFull, wins, losses, ties, games, winPct: Number(winPct.toFixed(4)), avgPf: Number(avgPf.toFixed(3)), avgPa: Number(avgPa.toFixed(3)) });
+    }
+  }
+  return rows;
+}
+
+function pointsToWinPct(sport, wins, losses, ties, games, points, winPercent) {
+  if (sport === "soccer" && Number.isFinite(points) && games > 0) return points / (3 * games);
+  if (sport === "hockey" && Number.isFinite(points) && games > 0) return points / (2 * games);
+  if (Number.isFinite(winPercent)) return winPercent > 1 ? winPercent / 100 : winPercent;
+  return games > 0 ? (wins + 0.5 * ties) / games : NaN;
+}
+
+async function fetchPriorStandings(records, fetchImpl = globalThis.fetch, log = () => {}) {
+  const keys = Array.from(new Set((Array.isArray(records) ? records : []).map(r => `${r.sport}|${r.league}`))).sort();
+  const wanted = keys.filter(k => STANDINGS_LEAGUES[k]);
+  const out = [];
+  const errors = [];
+  for (const key of wanted) {
+    const [sport, leagueSlug] = STANDINGS_LEAGUES[key];
+    const [recordSport, recordLeague] = key.split("|");
+    const base = `https://site.web.api.espn.com/apis/v2/sports/${sport}/${leagueSlug}/standings`;
+    try {
+      const curRes = await fetchImpl(base, { headers: { Accept: "application/json" } });
+      if (!curRes || !curRes.ok) throw new Error(`standings HTTP ${curRes ? curRes.status : "?"}`);
+      const curJson = await curRes.json();
+      const currentYear = Number(curJson && curJson.season && curJson.season.year);
+      if (!Number.isFinite(currentYear) || currentYear <= 1900) throw new Error("missing season year");
+      const priorYear = currentYear - 1;
+      const priorRes = await fetchImpl(`${base}?season=${priorYear}`, { headers: { Accept: "application/json" } });
+      if (!priorRes || !priorRes.ok) throw new Error(`prior standings HTTP ${priorRes ? priorRes.status : "?"}`);
+      const priorJson = await priorRes.json();
+      const rows = parseStandingsEntries(priorJson, recordSport);
+      for (const row of rows) {
+        out.push({ sport: recordSport, league: recordLeague, season: priorYear, source: "ESPN standings", ...row });
+      }
+      log(`[seed] prior standings ${recordSport}/${recordLeague} season=${priorYear}: ${rows.length} teams`);
+    } catch (err) {
+      errors.push(`${key}: ${err && err.message ? err.message : err}`);
+    }
+  }
+  return { rows: out, errors, seasons: Array.from(new Set(out.map(r => `${r.sport}|${r.league}|${r.season}`))) };
 }
 
 function buildSeedPayload(records, summary, options = {}) {
@@ -205,6 +301,10 @@ function buildSeedPayload(records, summary, options = {}) {
   const leagues = Array.from(new Set(coreRecords.map(r => r.league)))
     .sort((a, b) => String(a).localeCompare(String(b)));
   const openCloseCount = coreRecords.filter(r => r.hasOpenClose).length;
+  const drawOddsCount = coreRecords.filter(r =>
+    [r.primary, r.open, r.close].some(s => s && validAmericanOdds(s.drawMl) && s.drawMl !== null && s.drawMl !== undefined) ||
+    (Array.isArray(r.books) && r.books.some(b => b && b.drawMl !== null && b.drawMl !== undefined))
+  ).length;
   return {
     schema: "sports-odds-archive-v1",
     exportedAt: fetchedAt,
@@ -215,9 +315,12 @@ function buildSeedPayload(records, summary, options = {}) {
       leagues,
       recordCount: coreRecords.length,
       openCloseCount,
+      drawOddsCount,
+      priorStandingsTeams: Array.isArray(opts.priorStandings) ? opts.priorStandings.length : 0,
       note: "Real ESPN Core v2 prices for completed games only. Open/close fields come from ESPN Core v2; missing fields are null. Scoreboard-only records are not included. No synthetic odds."
     },
     summary: summary && typeof summary === "object" ? summary : {},
+    preseasonRatings: Array.isArray(opts.priorStandings) ? opts.priorStandings : [],
     records: coreRecords
   };
 }
@@ -241,6 +344,7 @@ function serializeSeed(seed) {
     `    exportedAt: ${JSON.stringify(seed.exportedAt)},`,
     `    provenance: ${JSON.stringify(seed.provenance)},`,
     `    summary: ${JSON.stringify(seed.summary)},`,
+    `    preseasonRatings: ${JSON.stringify(Array.isArray(seed.preseasonRatings) ? seed.preseasonRatings : [])},`,
     "    records: ["
   ];
   records.forEach((record, index) => {
@@ -309,9 +413,9 @@ async function fetchArchiveRecords(opts) {
     process.stderr.write(`[seed] ${result.errorCount} fetch error(s); first ${Math.min(3, result.errors.length)}: ${result.errors.slice(0, 3).join(" | ")}\n`);
   }
   const rawRecords = await OA.getRecords({ limit: 100000 });
-  if (rawRecords.length >= 4000) {
-    // odds-archive.js keeps at most 4000 records in memory when IndexedDB is unavailable.
-    throw new Error("Fetched archive reached the 4000-record in-memory cap; use a smaller --days window.");
+  if (rawRecords.length >= 20000) {
+    // odds-archive.js keeps at most 20000 records in memory when IndexedDB is unavailable.
+    throw new Error("Fetched archive reached the 20000-record in-memory cap; use a smaller --days window.");
   }
   const coreRecords = rawRecords.filter(isCoreRecord);
   validateCoreRecords(coreRecords);
@@ -344,9 +448,15 @@ async function main(argv = process.argv.slice(2)) {
   try {
     const { result, exported, excludedScoreboardOnly } = await fetchArchiveRecords(opts);
     assertCompleteSnapshot(result, opts.allowPartial);
+    const coreRecords = (exported.records || []).filter(isCoreRecord);
+    const standings = await fetchPriorStandings(coreRecords, globalThis.fetch, (msg) => process.stderr.write(`${msg}\n`));
+    if (standings.errors.length) {
+      process.stderr.write(`[seed] prior standings skipped for ${standings.errors.length} league(s): ${standings.errors.slice(0, 4).join(" | ")}\n`);
+    }
     const seed = buildSeedPayload(exported.records, exported.summary, {
       days: opts.days,
-      fetchedAt: new Date().toISOString()
+      fetchedAt: new Date().toISOString(),
+      priorStandings: standings.rows
     });
     const text = serializeSeed(seed);
     const tmpPath = `${opts.out}.tmp-${process.pid}`;
@@ -357,8 +467,8 @@ async function main(argv = process.argv.slice(2)) {
     const outLabel = relOut && !relOut.startsWith("..") ? relOut : opts.out;
     console.log(
       `Wrote ${outLabel}: ${seed.records.length} Core v2 records ` +
-      `(${openCloseCount} with open/close, ${seed.provenance.leagues.length} leagues, ` +
-      `${text.split("\n").length} lines) from ${result.fetchedGames} games / ${result.concludedGames} concluded in ${opts.days}d.`
+      `(${openCloseCount} with open/close, ${seed.provenance.drawOddsCount} with draw odds, ${seed.provenance.leagues.length} leagues, ` +
+      `${seed.preseasonRatings.length} prior-season team ratings, ${text.split("\n").length} lines) from ${result.fetchedGames} games / ${result.concludedGames} concluded in ${opts.days}d.`
     );
     if (excludedScoreboardOnly > 0) {
       console.log(`Scoreboard-only games excluded: ${excludedScoreboardOnly} (Core v2 filter).`);
@@ -383,6 +493,8 @@ module.exports = {
   rewriteEspnUrl,
   installFetchWrapper,
   validateCoreRecords,
+  parseStandingsEntries,
+  fetchPriorStandings,
   buildSeedPayload,
   serializeSeed,
   fetchArchiveRecords,

@@ -499,15 +499,37 @@
     return pending;
   }
 
+  function parseDrawAmerican(raw) {
+    if (raw && typeof raw === "object") {
+      return parseDrawAmerican(raw.american ?? raw.odds ?? raw.value ?? raw.decimal);
+    }
+    if (raw === null || raw === undefined || raw === "") return NaN;
+    const n = Number(String(raw).trim().replace(/^\+/, ""));
+    if (!Number.isFinite(n) || n === 0) return NaN;
+    if (Math.abs(n) >= 100) return n;
+    if (n > 1.01 && n < 20) return n >= 2 ? Math.round((n - 1) * 100) : Math.round(-100 / (n - 1));
+    return NaN;
+  }
   function extractEspnMlOdds(o, side) {
     if (!o) return NaN;
     if (side === "draw") {
-      const raw = o.drawOdds?.moneyLine ?? o.drawOdds?.current?.moneyLine?.american ?? o.moneyline?.draw?.close?.odds ?? o.moneyline?.draw?.open?.odds;
-      return parseOddsSortable(raw);
+      // Prefer explicit close/open draw prices; fall back to current draw moneyline.
+      const closeRaw = o.close?.draw ?? o.moneyline?.draw?.close ?? o.drawOdds?.close;
+      if (closeRaw !== undefined && closeRaw !== null) {
+        const v = parseDrawAmerican(closeRaw);
+        if (Number.isFinite(v)) return v;
+      }
+      const curRaw = o.drawOdds?.moneyLine ?? o.drawOdds?.current?.moneyLine?.american ?? o.moneyline?.draw?.close?.odds ?? o.moneyline?.draw?.open?.odds;
+      return parseOddsSortable(curRaw);
     }
     const teamObj = side === "home" ? o.homeTeamOdds : o.awayTeamOdds;
     const raw = teamObj?.moneyLine ?? teamObj?.current?.moneyLine?.american ?? o.moneyline?.[side]?.close?.odds ?? o.moneyline?.[side]?.open?.odds;
     return parseOddsSortable(raw);
+  }
+  function extractEspnDrawOpenOdds(o) {
+    if (!o) return NaN;
+    const raw = o.open?.draw ?? o.moneyline?.draw?.open;
+    return parseDrawAmerican(raw);
   }
 
   function parseProviderQuoteAt(o) {
@@ -558,6 +580,8 @@
         const explicitCloseAwayMl = parseOddsSortable(o.moneyline?.away?.close?.odds ?? o.awayTeamOdds?.close?.moneyLine?.american);
         const closeHomeMl = Number.isFinite(explicitCloseHomeMl) ? explicitCloseHomeMl : extractEspnMlOdds(o, "home");
         const closeAwayMl = Number.isFinite(explicitCloseAwayMl) ? explicitCloseAwayMl : extractEspnMlOdds(o, "away");
+        const openDrawMl = extractEspnDrawOpenOdds(o);
+        const closeDrawMl = extractEspnMlOdds(o, "draw");
         const resolvedSpread = resolveHomeSpreadFromEspnOdds(o, game.home, game.away, o.homeTeamOdds?.moneyLine, o.awayTeamOdds?.moneyLine, game.homeSpread, game.sport);
         const parseLineNum = (v) => {
           if (v === null || v === undefined || v === "") return null;
@@ -610,7 +634,9 @@
           closeSpread,
           openTotal,
           closeTotal,
-          drawMl: Number.isFinite(extractEspnMlOdds(o, "draw")) ? extractEspnMlOdds(o, "draw") : null,
+          drawMl: Number.isFinite(closeDrawMl) ? closeDrawMl : null,
+          openDrawMl: Number.isFinite(openDrawMl) ? openDrawMl : null,
+          closeDrawMl: Number.isFinite(closeDrawMl) ? closeDrawMl : null,
           homeSpreadOdds: (() => { const v = parseOddsSortable(o.homeTeamOdds?.spreadOdds ?? o.pointSpread?.home?.close?.odds ?? o.pointSpread?.home?.open?.odds); return Number.isFinite(v) ? v : null; })(),
           awaySpreadOdds: (() => { const v = parseOddsSortable(o.awayTeamOdds?.spreadOdds ?? o.pointSpread?.away?.close?.odds ?? o.pointSpread?.away?.open?.odds); return Number.isFinite(v) ? v : null; })(),
           hasPropBets: Boolean(o.propBets)
@@ -1185,7 +1211,9 @@
       if (!isAttributedBookName(provName)) continue;
       const homeMl = pickOdds(item.homeTeamOdds?.moneyLine, item.homeTeamOdds?.current?.moneyLine?.american, item.homeMl, item.homeOdds, item.moneylineHome);
       const awayMl = pickOdds(item.awayTeamOdds?.moneyLine, item.awayTeamOdds?.current?.moneyLine?.american, item.awayMl, item.awayOdds, item.moneylineAway);
-      const drawMl = pickOdds(item.drawMl, item.drawOdds?.moneyLine, item.drawOdds?.current?.moneyLine?.american, item.moneyline?.draw?.close?.odds, item.moneyline?.draw?.open?.odds);
+      const drawMl = pickOdds(item.closeDrawMl, item.drawMl, item.drawOdds?.moneyLine, item.drawOdds?.current?.moneyLine?.american, item.moneyline?.draw?.close?.odds, item.moneyline?.draw?.open?.odds);
+      const openDrawMl = pickOdds(item.openDrawMl, item.moneyline?.draw?.open?.odds, item.open?.draw);
+      const closeDrawMl = pickOdds(item.closeDrawMl, item.closeDrawMl, item.close?.draw, drawMl);
       const spread = pickLine(item.spread, item.homeSpread, item.homeTeamOdds?.spread, item.homeTeamOdds?.pointSpread?.line, item.pointSpread?.home?.close?.line, item.pointSpread?.home?.open?.line);
       const totalObj = item.total && typeof item.total === "object" ? item.total : null;
       const overUnder = pickLine(item.overUnder, item.total, totalObj?.over?.close?.line, totalObj?.over?.open?.line, totalObj?.over?.line);
@@ -1210,7 +1238,7 @@
       }
       parsedBooks.push({
         provider: provName,
-        homeMl, awayMl, drawMl, spread, total: overUnder,
+        homeMl, awayMl, drawMl, openDrawMl, closeDrawMl, spread, total: overUnder,
         pHomeFair,
         pDrawFair,
         pAwayFair,
@@ -1323,6 +1351,8 @@
       const awaySpreadOdds = Number(oddsObj?.awayTeamOdds?.spreadOdds);
       const drawMlRaw = extractEspnMlOdds(oddsObj, "draw");
       const drawMl = Number.isFinite(drawMlRaw) && drawMlRaw !== 0 ? drawMlRaw : null;
+      const openDrawMlRaw = extractEspnDrawOpenOdds(oddsObj);
+      const openDrawMl = Number.isFinite(openDrawMlRaw) && openDrawMlRaw !== 0 ? openDrawMlRaw : null;
       const spreadVal = resolveHomeSpreadFromEspnOdds(oddsObj, home.team?.abbreviation, away.team?.abbreviation, homeMl, awayMl, NaN, sportCat);
       const overUnder = Number(oddsObj?.overUnder);
 
@@ -1376,6 +1406,8 @@
           homeMl: Number.isFinite(Number(homeMl)) ? Number(homeMl) : null,
           awayMl: Number.isFinite(Number(awayMl)) ? Number(awayMl) : null,
           drawMl,
+          openDrawMl,
+          closeDrawMl: drawMl,
           homeSpread: (spreadVal !== null && Number.isFinite(spreadVal)) ? spreadVal : null,
           homeSpreadOdds: Number.isFinite(homeSpreadOdds) && homeSpreadOdds !== 0 ? homeSpreadOdds : null,
           awaySpreadOdds: Number.isFinite(awaySpreadOdds) && awaySpreadOdds !== 0 ? awaySpreadOdds : null,
@@ -2231,18 +2263,31 @@
         sharpCloseEvents.push(ev);
       }
     }
-          const pinnacleCloseForGame = (g) => {
+    const PIN_CLOSE_MAX_DIFF_MS = 12 * 3600 * 1000;
+    const pinnacleCloseForGame = (g) => {
       if (!SF || !sharpCloseEvents.length || !g) return null;
       const gs = Number(g.startTimestamp) || 0;
-      let best = null; let bestDiff = Infinity;
+      if (!(gs > 0)) return null;
+      const candidates = [];
       for (const ev of sharpCloseEvents) {
         if (!SF.matchSharpEventToGame(ev, g)) continue;
         const evMs = Number(ev.startMs);
-        const diff = (Number.isFinite(evMs) && gs > 0) ? Math.abs(evMs - gs) : 0;
-        if (diff < bestDiff) { bestDiff = diff; best = ev; }
+        if (!Number.isFinite(evMs) || evMs <= 0) continue;
+        const diff = Math.abs(evMs - gs);
+        if (diff <= PIN_CLOSE_MAX_DIFF_MS) candidates.push({ ev, diff });
       }
-      if (best && gs > 0 && Number.isFinite(Number(best.startMs)) && bestDiff > 48 * 3600 * 1000) return null;
-      return best;
+      if (!candidates.length) return null;
+      candidates.sort((a, b) => a.diff - b.diff);
+      const best = candidates[0];
+      // Reject ambiguous matches when two Pinnacle events for the same teams
+      // sit within an hour of each other (for example a back-to-back series)
+      // and publish different closing prices.
+      if (candidates.length > 1 && (candidates[1].diff - best.diff) < 3600000) {
+        const sameQuote = validMl(candidates[1].ev.closing && candidates[1].ev.closing.homeMl) === validMl(best.ev.closing && best.ev.closing.homeMl) &&
+          validMl(candidates[1].ev.closing && candidates[1].ev.closing.awayMl) === validMl(best.ev.closing && best.ev.closing.awayMl);
+        if (!sameQuote) return null;
+      }
+      return best.ev;
     };
 
     const wfElo = new Map(), wfGlicko = new Map(), wfStats = new Map();

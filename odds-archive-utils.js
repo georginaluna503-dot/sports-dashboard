@@ -18,7 +18,7 @@
   const DB_VERSION = 1;
   const STORE = "quote_records";
   const MEMORY_LIMIT = 4000;
-  const RECENT_ID_LIMIT = 3000;
+  const RECENT_ID_LIMIT = 20000;
   const MAX_BOOKS_PER_RECORD = 16;
   const DEFAULT_MAX_QUOTE_AGE_MS = 5 * 60 * 1000;
   const SOURCE_LIVE = "ESPN Live Poll";
@@ -105,17 +105,20 @@
     const openTotal = finiteNumber(raw.openTotal ?? raw.openOverUnder);
     const closeHomeMl = validOdds(raw.closeHomeMl ?? raw.closeHomeOdds);
     const closeAwayMl = validOdds(raw.closeAwayMl ?? raw.closeAwayOdds);
+    const drawMl = validOdds(raw.drawMl ?? raw.drawOdds?.moneyLine);
+    const openDrawMl = validOdds(raw.openDrawMl ?? raw.openDrawOdds ?? raw.open?.draw?.american);
+    const closeDrawMl = validOdds(raw.closeDrawMl ?? raw.closeDrawOdds ?? raw.close?.draw?.american);
     const closeSpread = finiteNumber(raw.closeSpread);
     const closeTotal = finiteNumber(raw.closeTotal ?? raw.closeOverUnder);
     const sourceQuoteAt = parseTimestamp(raw.sourceQuoteAt ?? raw.quoteTs ?? raw.providerTimestamp ?? raw.lastUpdate ?? raw.updatedAt ?? null);
-    if (homeMl === null && awayMl === null && spread === null && total === null &&
-        openHomeMl === null && closeHomeMl === null) return null;
+    if (homeMl === null && awayMl === null && drawMl === null && spread === null && total === null &&
+        openHomeMl === null && closeHomeMl === null && openDrawMl === null && closeDrawMl === null) return null;
     return {
       book,
       providerId: providerIdRaw === null || providerIdRaw === undefined ? null : String(providerIdRaw),
-      homeMl, awayMl, spread, total, overUnder: total,
-      openHomeMl, openAwayMl, openSpread, openTotal,
-      closeHomeMl, closeAwayMl, closeSpread, closeTotal,
+      homeMl, awayMl, drawMl, spread, total, overUnder: total,
+      openHomeMl, openAwayMl, openDrawMl, openSpread, openTotal,
+      closeHomeMl, closeAwayMl, closeDrawMl, closeSpread, closeTotal,
       sourceQuoteAt
     };
   }
@@ -177,7 +180,7 @@
     rec.books = rawBooks.filter(b => b && typeof b === "object").slice(0, MAX_BOOKS_PER_RECORD).map(b => {
       const out = { ...b };
       out.book = String(b.book || b.providerName || b.bookName || b.name || "Unknown").slice(0, 100);
-      for (const k of ["homeMl", "awayMl", "openHomeMl", "openAwayMl", "closeHomeMl", "closeAwayMl"]) {
+      for (const k of ["homeMl", "awayMl", "drawMl", "openHomeMl", "openAwayMl", "openDrawMl", "closeHomeMl", "closeAwayMl", "closeDrawMl"]) {
         out[k] = validOdds(b[k]);
       }
       for (const k of ["spread", "total", "openSpread", "openTotal", "closeSpread", "closeTotal"]) {
@@ -192,13 +195,14 @@
     rec.primary = {
       homeMl: validOdds(rawPrimary.homeMl),
       awayMl: validOdds(rawPrimary.awayMl),
+      drawMl: validOdds(rawPrimary.drawMl),
       spread: finiteNumber(rawPrimary.spread),
       total: finiteNumber(rawPrimary.total)
     };
     const rawOpen = rec.open && typeof rec.open === "object" ? rec.open : null;
-    rec.open = rawOpen ? { homeMl: validOdds(rawOpen.homeMl), awayMl: validOdds(rawOpen.awayMl), spread: finiteNumber(rawOpen.spread), total: finiteNumber(rawOpen.total) } : null;
+    rec.open = rawOpen ? { homeMl: validOdds(rawOpen.homeMl), awayMl: validOdds(rawOpen.awayMl), drawMl: validOdds(rawOpen.drawMl), spread: finiteNumber(rawOpen.spread), total: finiteNumber(rawOpen.total) } : null;
     const rawClose = rec.close && typeof rec.close === "object" ? rec.close : null;
-    rec.close = rawClose ? { homeMl: validOdds(rawClose.homeMl), awayMl: validOdds(rawClose.awayMl), spread: finiteNumber(rawClose.spread), total: finiteNumber(rawClose.total) } : null;
+    rec.close = rawClose ? { homeMl: validOdds(rawClose.homeMl), awayMl: validOdds(rawClose.awayMl), drawMl: validOdds(rawClose.drawMl), spread: finiteNumber(rawClose.spread), total: finiteNumber(rawClose.total) } : null;
     rec.hasOpenClose = typeof rec.hasOpenClose === "boolean" ? rec.hasOpenClose : Boolean(rec.open && rec.close && rec.open.homeMl !== null && rec.open.awayMl !== null && rec.close.homeMl !== null && rec.close.awayMl !== null);
     return rec;
   }

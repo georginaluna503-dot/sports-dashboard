@@ -13,6 +13,9 @@
     : (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null;
   const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
     || (typeof require === "function" ? require("./engine-math.js") : null);
+  const AA = typeof module === "object" && module.exports
+    ? (() => { try { return require("./archive-analytics.js"); } catch (_) { return null; } })()
+    : (typeof globalThis !== "undefined" && (globalThis.ArchiveAnalytics || (globalThis.window && globalThis.window.ArchiveAnalytics))) || null;
 
   function toDecimal(american) {
     const a = Number(american);
@@ -23,6 +26,25 @@
     const a = Number(american);
     if (!Number.isFinite(a) || a === 0) return 0.5;
     return a > 0 ? 100 / (a + 100) : Math.abs(a) / (Math.abs(a) + 100);
+  }
+  // De-vig a two-way moneyline and return the home fair probability.
+  // Supported methods: standard (multiplicative), shin, power (solved k).
+  function devigHomeProb(homeOdds, awayOdds, method = "standard", ctx = {}) {
+    const std = QE && typeof QE.noVigTwoWay === "function" ? QE.noVigTwoWay(awayOdds, homeOdds) : null;
+    const fallback = Array.isArray(std) && Number.isFinite(std[1]) ? std[1] : toImpliedProb(homeOdds) / Math.max(1e-6, toImpliedProb(homeOdds) + toImpliedProb(awayOdds));
+    const m = String(method || "standard").toLowerCase();
+    try {
+      if (m === "shin" && QE && typeof QE.shinNoVig === "function") {
+        const out = QE.shinNoVig([awayOdds, homeOdds]);
+        if (Array.isArray(out) && Number.isFinite(out[1]) && out[1] > 0 && out[1] < 1) return out[1];
+      }
+      if (m === "power" && AA && typeof AA.powerNoVig === "function") {
+        const k = Number(ctx.powerK) > 0 ? Number(ctx.powerK) : 1.75;
+        const out = AA.powerNoVig([awayOdds, homeOdds], k);
+        if (Array.isArray(out) && Number.isFinite(out[1]) && out[1] > 0 && out[1] < 1) return out[1];
+      }
+    } catch (_) {}
+    return fallback;
   }
 
   const clamp = SU.clamp;
@@ -418,6 +440,43 @@
       pregameSnapshots: {}
     };
     const modelWeight = SU ? SU.clamp(SU.finite(opts.modelWeight) ?? 0.15, 0, 1) : 0.15;
+    const devigMethod = String(opts.devigMethod || "standard").toLowerCase();
+    const priorRatings = Array.isArray(opts.priorRatings) ? opts.priorRatings : [];
+    const lgbModelCache = {};
+    const lgbRetrainEvery = Math.max(1, Math.floor(Number(opts.lgbRetrainEvery) || 25));
+    const warmupDays = Math.max(0, Number.isFinite(Number(opts.warmupDays)) ? Number(opts.warmupDays) : 0);
+    const evalStartMs = Number.isFinite(Number(opts.evalStartMs)) && Number(opts.evalStartMs) > 0 ? Number(opts.evalStartMs) : null;
+    const evalEndMs = Number.isFinite(Number(opts.evalEndMs)) && Number(opts.evalEndMs) > 0 ? Number(opts.evalEndMs) : null;
+    const powerPairs = [];
+    let warmupFirstMs = null, warmupCutoffMs = null, warmupGames = 0;
+
+    // Real de-vig A/B: evaluate standard/shin/power on the same walk-forward
+    // model-only probability, with the power exponent fit on the earlier 70%
+    // of eligible games only. Nothing is tuned on the holdout slice.
+    const devigABEnabled = opts.devigAB === true;
+    const abEligible = devigABEnabled ? sorted.filter(g => {
+      const ts = Number(g.dateMs ?? g.startTimestamp);
+      return Number.isFinite(ts) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) &&
+        Number(g.homeScore) !== Number(g.awayScore) && !["soccer", "golf", "racing"].includes(g.sport) &&
+        Number.isFinite(toDecimal(g.openHomeOdds)) && Number.isFinite(toDecimal(g.openAwayOdds));
+    }) : [];
+    const abSplitIdx = abEligible.length ? Math.max(1, Math.floor(abEligible.length * 0.7)) : 0;
+    const abHoldoutStartMs = abSplitIdx > 0 && abSplitIdx < abEligible.length
+      ? Number(abEligible[abSplitIdx].dateMs ?? abEligible[abSplitIdx].startTimestamp) : null;
+    const abTrainPairs = [];
+    if (devigABEnabled) {
+      for (const g of abEligible.slice(0, abSplitIdx)) {
+        const ih = toImpliedProb(g.openHomeOdds), ia = toImpliedProb(g.openAwayOdds);
+        if (Number.isFinite(ih) && ih > 0 && ih < 1 && Number.isFinite(ia) && ia > 0 && ia < 1) abTrainPairs.push([ih, ia]);
+      }
+    }
+    const abPowerK = AA && typeof AA.solveGroupPowerK === "function" && abTrainPairs.length >= 20 ? AA.solveGroupPowerK(abTrainPairs) : 1.75;
+    const abMethods = ["standard", "shin", "power"];
+    const abAcc = {};
+    for (const method of abMethods) {
+      abAcc[method] = { modelBrier: [], modelLogLoss: [], marketBrier: [], marketLogLoss: [], openBrier: [], closeBrier: [], closeLogLoss: [], moves: [] };
+    }
+    const abModelOnly = { brier: [], logLoss: [] };
 
     if (QE && typeof QE.configure === "function") {
       QE.configure({ getState: () => state });
@@ -448,6 +507,13 @@
       const g = sorted[i];
       const gDateMs = Number(g.dateMs ?? g.startTimestamp);
       if (!Number.isFinite(gDateMs) || !Number.isFinite(Number(g.homeScore)) || !Number.isFinite(Number(g.awayScore)) || Number(g.homeScore) === Number(g.awayScore) || ["soccer", "golf", "racing"].includes(g.sport) || !Number.isFinite(toDecimal(g.openHomeOdds)) || !Number.isFinite(toDecimal(g.openAwayOdds))) continue;
+      if (warmupFirstMs === null) { warmupFirstMs = gDateMs; warmupCutoffMs = warmupFirstMs + warmupDays * 86400000; }
+      const inScoringWindow = (!warmupCutoffMs || gDateMs >= warmupCutoffMs) && (evalStartMs === null || gDateMs >= evalStartMs) && (evalEndMs === null || gDateMs <= evalEndMs);
+      if (devigMethod === "power") {
+        const ih = toImpliedProb(g.openHomeOdds), ia = toImpliedProb(g.openAwayOdds);
+        if (Number.isFinite(ih) && Number.isFinite(ia)) powerPairs.push([ih, ia]);
+      }
+      if (!inScoringWindow) { warmupGames++; continue; }
       const homeWon = Number(g.homeScore) > Number(g.awayScore) ? 1 : 0;
 
       // Build prior history strictly from concluded games BEFORE gDateMs (walk-forward)
@@ -467,12 +533,14 @@
       }));
       state.scores = priorGames;
 
-      const openNV = QE.noVigTwoWay(g.openHomeOdds, g.openAwayOdds);
-      const closeNV = QE.noVigTwoWay(g.closeHomeOdds, g.closeAwayOdds);
-      const baseProbHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : 0.5;
+      const devigCtx = { powerK: devigMethod === "power" && AA && typeof AA.solveGroupPowerK === "function" && powerPairs.length >= 20 ? AA.solveGroupPowerK(powerPairs) : 1.75 };
+      const openConsensusProb = Number.isFinite(Number(g.openMarketProb)) && Number(g.openMarketProb) > 0 && Number(g.openMarketProb) < 1 ? clamp(Number(g.openMarketProb), 0.001, 0.999) : null;
+      const baseProbHome = openConsensusProb !== null
+        ? openConsensusProb
+        : clamp(devigHomeProb(g.openHomeOdds, g.openAwayOdds, devigMethod, devigCtx), 0.001, 0.999);
 
       if (QE && typeof QE.prepareEngine === "function") {
-        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: true, reset: true, asOfTimestamp: gDateMs });
+        QE.prepareEngine({ scores: priorGames, props: [], recalibrate: true, reset: true, asOfTimestamp: gDateMs, priorRatings, modelCache: lgbModelCache, lgbRetrainEvery });
       } else if (QE && typeof QE.buildTeamAndPropFeatureStore === "function") {
         QE.buildTeamAndPropFeatureStore(priorGames, [], state.standings, { asOfTimestamp: gDateMs });
       }
@@ -492,8 +560,11 @@
         }
       });
 
-      const hasValidClose = Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds));
-      const pClose = hasValidClose ? clamp(Array.isArray(closeNV) && Number.isFinite(closeNV[0]) ? closeNV[0] : baseProbHome, 0.01, 0.99) : null;
+      const closeConsensusProb = Number.isFinite(Number(g.closeMarketProb)) && Number(g.closeMarketProb) > 0 && Number(g.closeMarketProb) < 1 ? clamp(Number(g.closeMarketProb), 0.001, 0.999) : null;
+      const hasValidClose = closeConsensusProb !== null || (Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds)));
+      const pClose = hasValidClose
+        ? (closeConsensusProb !== null ? clamp(closeConsensusProb, 0.01, 0.99) : clamp(devigHomeProb(g.closeHomeOdds, g.closeAwayOdds, devigMethod, devigCtx), 0.01, 0.99))
+        : null;
       // Separate backtests: model-only never sees a price.
       let pModelOnly = clamp(sim && Number.isFinite(sim.modelOnlyProbHome) ? sim.modelOnlyProbHome : (sim && Number.isFinite(sim.probHome) ? sim.probHome : baseProbHome), 0.01, 0.99);
       if (QE && typeof QE.runEnsembleSimulationForMatchup === "function") {
@@ -511,6 +582,7 @@
       // configured model weight. sim.probHome already contains a market
       // blend, so reusing it here double-counted the market.
       let pModelOnlyAdj = pModelOnly;
+      let contextSignals = null;
       try {
         const homeTeamName = g.homeTeam || g.home || "";
         const awayTeamName = g.awayTeam || g.away || "";
@@ -526,7 +598,7 @@
         const restH = homeLast !== null ? (gDateMs - homeLast) / 3600000 : null;
         const restA = awayLast !== null ? (gDateMs - awayLast) / 3600000 : null;
         const ctxGame = { home: homeTeamName, away: awayTeamName, sport: g.sport || "basketball", startTimestamp: gDateMs, homeTeam: homeTeamName, awayTeam: awayTeamName };
-        const contextSignals = (MI && typeof MI.contextSignalsForGame === "function")
+        contextSignals = (MI && typeof MI.contextSignalsForGame === "function")
           ? MI.contextSignalsForGame(ctxGame, { restH, restA, ratingStore: (QE.ratingStore || {}), scores: priorGames, startMs: gDateMs }) : null;
         let ctxAdj = 0;
         if (contextSignals && contextSignals.rest) {
@@ -542,11 +614,39 @@
           pModelOnlyAdj = clamp(1 / (1 + Math.exp(-(Math.log(pModelOnly / (1 - pModelOnly)) + ctxAdj))), 0.01, 0.99);
         }
       } catch (_) {}
-      const pModel = clamp(QE.marketAnchoredBlend ? QE.marketAnchoredBlend(baseProbHome, pModelOnlyAdj, modelWeight, 0.03) : SU.blendLogit(baseProbHome, pModelOnlyAdj, modelWeight), 0.01, 0.99);
+      const adaptiveWeight = typeof QE.modelWeightForMatchup === "function"
+        ? QE.modelWeightForMatchup(modelWeight, { sport: g.sport || "basketball", homeTeam: g.homeTeam || g.home, awayTeam: g.awayTeam || g.away, league: g.league || "nba" })
+        : modelWeight;
+      const pModel = clamp(QE.marketAnchoredBlend ? QE.marketAnchoredBlend(baseProbHome, pModelOnlyAdj, adaptiveWeight, 0.03) : SU.blendLogit(baseProbHome, pModelOnlyAdj, adaptiveWeight), 0.01, 0.99);
+      if (devigABEnabled && abHoldoutStartMs !== null && gDateMs >= abHoldoutStartMs) {
+        const lo = (p) => -(homeWon * Math.log(Math.max(1e-9, p)) + (1 - homeWon) * Math.log(Math.max(1e-9, 1 - p)));
+        abModelOnly.brier.push((pModelOnlyAdj - homeWon) ** 2);
+        abModelOnly.logLoss.push(lo(pModelOnlyAdj));
+        const hasAbClose = Number.isFinite(toDecimal(g.closeHomeOdds)) && Number.isFinite(toDecimal(g.closeAwayOdds));
+        for (const method of abMethods) {
+          const pOpenM = clamp(devigHomeProb(g.openHomeOdds, g.openAwayOdds, method, { powerK: abPowerK }), 0.001, 0.999);
+          const pModelM = clamp(QE.marketAnchoredBlend ? QE.marketAnchoredBlend(pOpenM, pModelOnlyAdj, adaptiveWeight, 0.03) : SU.blendLogit(pOpenM, pModelOnlyAdj, adaptiveWeight), 0.01, 0.99);
+          const acc = abAcc[method];
+          acc.modelBrier.push((pModelM - homeWon) ** 2);
+          acc.modelLogLoss.push(lo(pModelM));
+          acc.openBrier.push((pOpenM - homeWon) ** 2);
+          if (!hasAbClose) continue;
+          const pCloseM = clamp(devigHomeProb(g.closeHomeOdds, g.closeAwayOdds, method, { powerK: abPowerK }), 0.01, 0.99);
+          acc.marketBrier.push((pCloseM - homeWon) ** 2);
+          acc.marketLogLoss.push(lo(pCloseM));
+          acc.closeBrier.push((pCloseM - homeWon) ** 2);
+          acc.closeLogLoss.push(lo(pCloseM));
+          acc.moves.push((pCloseM - pOpenM) * 100);
+        }
+      }
       separateRows.push({ league: g.league || "UNKNOWN", sport: g.sport || "", ts: gDateMs, outcome: homeWon, modelProb: pModelOnly, marketProb: pClose });
       evaluatedGames.push({
         id: g.id ?? null, sport: g.sport || "", league: String(g.league || "").toUpperCase(),
-        startTimestamp: gDateMs, homeWon, modelHomeProb: pModel, marketHomeProb: pClose
+        startTimestamp: gDateMs, homeWon, modelHomeProb: pModel, marketHomeProb: pClose,
+        modelOnlyProbHome: pModelOnly, modelWeight: adaptiveWeight,
+        contextSignals,
+        spreadImpliedProb: Number.isFinite(Number(g.spreadImpliedProb)) ? Number(g.spreadImpliedProb) : null,
+        mlSpreadGapPp: Number.isFinite(Number(g.mlSpreadGapPp)) ? Number(g.mlSpreadGapPp) : null
       });
 
       modelPreds.push(pModel);
@@ -565,7 +665,7 @@
       const evHome = QE.expectedValue(pModel, openHomeOdds);
       const evAway = QE.expectedValue(1 - pModel, openAwayOdds);
 
-      const openNoVigHome = Array.isArray(openNV) && Number.isFinite(openNV[0]) ? openNV[0] : toImpliedProb(openHomeOdds);
+      const openNoVigHome = baseProbHome;
       if (evHome >= evThreshold && evHome >= evAway) {
         bets++;
         const decRaw = toDecimal(openHomeOdds);
@@ -638,6 +738,39 @@
       method: "moving-block-bootstrap", reps: roiBoot.reps, blockSize: roiBoot.blockSize, seed: roiBoot.seed,
       roiValidReps: roiBoot.validReps, clvValidReps: clvBoot.validReps, sharpeValidReps: sharpeBoot.validReps
     };
+    let devigAB = null;
+    if (devigABEnabled) {
+      const mean = (arr) => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
+      const round = (v, d = 6) => v === null || !Number.isFinite(v) ? null : Number(v.toFixed(d));
+      const methods = {};
+      for (const method of abMethods) {
+        const acc = abAcc[method];
+        methods[method] = {
+          n: acc.modelBrier.length,
+          closeGames: acc.marketBrier.length,
+          modelInformedBrier: round(mean(acc.modelBrier)),
+          modelInformedLogLoss: round(mean(acc.modelLogLoss)),
+          marketCloseBrier: round(mean(acc.marketBrier)),
+          marketCloseLogLoss: round(mean(acc.marketLogLoss)),
+          openBrier: round(mean(acc.openBrier)),
+          closeBrier: round(mean(acc.closeBrier)),
+          closeLogLoss: round(mean(acc.closeLogLoss)),
+          meanOpenToCloseMovePp: round(mean(acc.moves), 3)
+        };
+      }
+      devigAB = {
+        method: "walk-forward-model-informed-chronological-70-30-holdout",
+        splitFraction: 0.7,
+        trainGames: abSplitIdx,
+        holdoutGames: abEligible.length - abSplitIdx,
+        holdoutStartAt: abHoldoutStartMs ? new Date(abHoldoutStartMs).toISOString() : null,
+        powerK: round(abPowerK, 4),
+        modelOnlyBrier: round(mean(abModelOnly.brier)),
+        modelOnlyLogLoss: round(mean(abModelOnly.logLoss)),
+        methods,
+        note: "Real de-vig A/B inside the walk-forward backtest: the same model-only probability is combined with standard, shin and power de-vig on a chronological 30% holdout. Power k is fit on the training 70% only; nothing is tuned on the holdout."
+      };
+    }
     return {
       dsrMetrics,
       fdrControl,
@@ -684,6 +817,13 @@
       leagueWeightFit,
       leagueReliability,
       modelWeightUsed: modelWeight,
+      weightAdaptation: "history-depth-glicko-rd",
+      devigMethod,
+      devigAB,
+      warmupDays,
+      warmupCutoffMs,
+      warmupGames,
+      scoredGames: n,
       evaluatedGames,
       mcBets,
       warnings

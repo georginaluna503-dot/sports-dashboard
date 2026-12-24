@@ -106,6 +106,25 @@
     const cap = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : DEFAULT_MAX_MARKET_SHIFT;
     return clampProb(pM + Math.max(-cap, Math.min(cap, blended - pM)));
   }
+  // Scale the model weight down when team history is thin, so cold-start
+  // ratings cannot pull the market prior. Returns the base weight when no
+  // history store is available.
+  const ADAPTIVE_MIN_FACTOR = 0.1;
+  /** @param {any} baseWeight @param {any} [info] */
+  function adaptiveModelWeight(baseWeight, info = {}) {
+    const base = clamp(Number.isFinite(Number(baseWeight)) ? Number(baseWeight) : DEFAULT_MODEL_WEIGHT, 0, 1);
+    const o = info && typeof info === "object" ? info : {};
+    if (!o.storeHasData) return base;
+    const homeGames = Number.isFinite(Number(o.homeGames)) ? Math.max(0, Number(o.homeGames)) : 0;
+    const awayGames = Number.isFinite(Number(o.awayGames)) ? Math.max(0, Number(o.awayGames)) : 0;
+    const games = Math.min(homeGames, awayGames);
+    const depth = games > 0 ? games / (games + 8) : 0;
+    const rdVals = [o.homeRd, o.awayRd].map(Number).filter(v => Number.isFinite(v));
+    const maxRd = rdVals.length ? Math.max(...rdVals) : 350;
+    const certainty = clamp((350 - maxRd) / (350 - 60), 0, 1);
+    const confidence = clamp(depth * certainty, 0, 1);
+    return Number((base * (ADAPTIVE_MIN_FACTOR + (1 - ADAPTIVE_MIN_FACTOR) * confidence)).toFixed(6));
+  }
   // Shrink the model probability toward the market in proportion to model uncertainty.
   function shrinkProbabilityTowardMarket(prob, marketProb, posteriorSd = 0.04) {
     const p = clampProb(prob);
@@ -423,6 +442,7 @@
     DEFAULT_MAX_MARKET_SHIFT,
     blendLogitProbability,
     marketAnchoredBlend,
+    adaptiveModelWeight,
     resolvePosteriorSd,
     shrinkProbabilityTowardMarket,
     toPointsShare,

@@ -15,7 +15,7 @@
   const DB_NAME = "sports_dashboard_odds_archive_v1";
   const DB_VERSION = 1;
   const STORE = "quote_records";
-  const MEMORY_LIMIT = 4000;
+  const MEMORY_LIMIT = 20000;
 
   function createStore(options = {}) {
     const dbName = options.dbName || DB_NAME;

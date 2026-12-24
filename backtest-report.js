@@ -225,29 +225,62 @@
     };
   }
 
+  function oddsImplied(value) {
+    const n = SU.finite(value);
+    if (n === null || n === 0) return null;
+    return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100);
+  }
+  // Three-way Shin de-vig, ordered [home, draw, away]. Returns null on bad prices.
+  function shinThreeWay(oddsArr) {
+    if (!Array.isArray(oddsArr) || oddsArr.length !== 3) return null;
+    const imp = oddsArr.map(oddsImplied);
+    if (imp.some(v => v === null || !(v > 0) || !(v < 1))) return null;
+    const sumImp = imp.reduce((a, b) => a + b, 0);
+    if (!(sumImp > 0.5 && sumImp < 1.5)) return null;
+    if (sumImp <= 1.0001) return imp.map(p => p / sumImp);
+    let lo = 0, hi = 0.95;
+    const f = (z) => imp.reduce((s, p) => s + (Math.sqrt(Math.max(1e-12, z * z + 4 * (1 - z) * (p * p / sumImp))) - z) / (2 * (1 - z)), 0) - 1;
+    for (let i = 0; i < 32; i++) { const mid = 0.5 * (lo + hi); if (f(mid) > 0) lo = mid; else hi = mid; }
+    const z = 0.5 * (lo + hi);
+    const raw = imp.map(p => Math.max(1e-6, (Math.sqrt(Math.max(1e-12, z * z + 4 * (1 - z) * (p * p / sumImp))) - z) / (2 * (1 - z))));
+    const tot = raw.reduce((a, b) => a + b, 0);
+    return raw.map(p => p / tot);
+  }
+
   /**
    * Walk-forward three-way Dixon-Coles backtest scored with ranked
    * probability score (RPS). Uses only prior completed games in the same
-   * league to estimate team scoring rates and home advantage.
+   * league to estimate team scoring rates and home advantage. When closing
+   * three-way prices are present, the output also benchmarks the model against
+   * the Shin de-vigged closing market and scores a market-anchored blend.
    */
   function runSoccerThreeWayBacktest(games, opts = {}) {
     if (!ES || typeof ES.dcProbabilities !== "function") throw new Error("engine-soccer.js is required for soccer RPS backtest");
     const rho = SU.finite(opts.rho) ?? -0.11;
     const minTeamGames = Math.max(0, Math.floor(SU.finite(opts.minTeamGames) ?? 0));
+    const marketBlendWeight = SU.clamp(SU.finite(opts.marketBlendWeight) ?? 0.15, 0, 1);
     const BASE_GOALS = 1.35, SHRINK_GAMES = 4;
-    const list = (Array.isArray(games) ? games : []).map((g, idx) => ({
-      g, idx,
-      ts: SU.finite(g && (g.dateMs ?? g.startTimestamp ?? g.ts)),
-      hs: SU.finite(g && g.homeScore), as: SU.finite(g && g.awayScore),
-      sport: String(g && g.sport || "").toLowerCase(),
-      league: String(g && g.league || "UNKNOWN").toUpperCase(),
-      home: String(g && (g.homeTeam || g.homeFull || g.home || "")).trim().toLowerCase(),
-      away: String(g && (g.awayTeam || g.awayFull || g.away || "")).trim().toLowerCase()
-    })).filter(x => x.g && x.sport === "soccer" && x.ts !== null && x.hs !== null && x.as !== null && x.home && x.away && x.home !== x.away);
+    const list = (Array.isArray(games) ? games : []).map((g, idx) => {
+      const close = g && g.close && typeof g.close === "object" ? g.close : null;
+      const closeH = SU.finite(g && (g.closeHomeOdds ?? g.closeHomeMl ?? (close && close.homeMl)));
+      const closeA = SU.finite(g && (g.closeAwayOdds ?? g.closeAwayMl ?? (close && close.awayMl)));
+      const closeD = SU.finite(g && (g.closeDrawOdds ?? g.closeDrawMl ?? g.drawOdds ?? g.drawMl ?? (close && close.drawMl)));
+      return {
+        g, idx,
+        ts: SU.finite(g && (g.dateMs ?? g.startTimestamp ?? g.ts)),
+        hs: SU.finite(g && g.homeScore), as: SU.finite(g && g.awayScore),
+        sport: String(g && g.sport || "").toLowerCase(),
+        league: String(g && g.league || "UNKNOWN").toUpperCase(),
+        home: String(g && (g.homeTeam || g.homeFull || g.home || "")).trim().toLowerCase(),
+        away: String(g && (g.awayTeam || g.awayFull || g.away || "")).trim().toLowerCase(),
+        marketProbs: shinThreeWay([closeH, closeD, closeA])
+      };
+    }).filter(x => x.g && x.sport === "soccer" && x.ts !== null && x.hs !== null && x.as !== null && x.home && x.away && x.home !== x.away);
     list.sort((a, b) => (a.ts - b.ts) || (a.idx - b.idx));
     const leagues = new Map();
     const teams = new Map();
     const rpsValues = [], baseRpsValues = [], diffs = [];
+    const marketRpsValues = [], blendedRpsValues = [], marketDiffs = [], blendedDiffs = [];
     const byLeagueMap = new Map();
     let skipped = 0;
     for (const item of list) {
@@ -277,6 +310,20 @@
         const baseP = [(lg.homeWins + 1) / total, (lg.draws + 1) / total, (lg.awayWins + 1) / total];
         const rps = SU.rps3(p, outcomeIdx);
         const baseRps = SU.rps3(baseP, outcomeIdx);
+        const marketP = item.marketProbs;
+        let blendP = null;
+        if (marketP) {
+          const w = marketBlendWeight;
+          blendP = marketP.map((mp, i) => (1 - w) * mp + w * p[i]);
+          const bs = blendP.reduce((s, v) => s + v, 0);
+          if (bs > 0) blendP = blendP.map(v => v / bs);
+        }
+        const marketRps = marketP ? SU.rps3(marketP, outcomeIdx) : null;
+        const blendedRps = blendP ? SU.rps3(blendP, outcomeIdx) : null;
+        if (marketRps !== null && rps !== null) marketDiffs.push(marketRps - rps);
+        if (blendedRps !== null && marketRps !== null) blendedDiffs.push(marketRps - blendedRps);
+        if (marketRps !== null) marketRpsValues.push(marketRps);
+        if (blendedRps !== null) blendedRpsValues.push(blendedRps);
         if (rps !== null && baseRps !== null) {
           rpsValues.push(rps); baseRpsValues.push(baseRps); diffs.push(baseRps - rps);
           if (!byLeagueMap.has(league)) byLeagueMap.set(league, { league, games: 0, rpsSum: 0, baseRpsSum: 0 });
@@ -297,6 +344,11 @@
     const n = rpsValues.length;
     const meanRps = n ? rpsValues.reduce((s, v) => s + v, 0) / n : null;
     const baselineMeanRps = n ? baseRpsValues.reduce((s, v) => s + v, 0) / n : null;
+    const meanOf = (arr) => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
+    const marketMeanRps = meanOf(marketRpsValues);
+    const blendedMeanRps = meanOf(blendedRpsValues);
+    const marketDiffCi = SU.pairedDiffCi(marketDiffs);
+    const blendedDiffCi = SU.pairedDiffCi(blendedDiffs);
     const ci = SU.meanCi95(rpsValues);
     const diffCi = SU.pairedDiffCi(diffs);
     const byLeague = Array.from(byLeagueMap.values()).map(x => ({
@@ -316,6 +368,18 @@
       rpsSkillPct: meanRps !== null && baselineMeanRps > 0 ? round((1 - meanRps / baselineMeanRps) * 100, 2) : null,
       meanRpsCi95: ci.halfWidth === null ? [null, null] : [round(ci.low), round(ci.high)],
       pairedSkillCi: diffCi,
+      marketBenchmarkGames: marketRpsValues.length,
+      marketMeanRps: round(marketMeanRps),
+      marketSkillVsMarket: meanRps !== null && marketMeanRps !== null ? round(marketMeanRps - meanRps) : null,
+      marketPairedSkillCi: marketDiffCi,
+      marketBlendWeight,
+      blendedMeanRps: round(blendedMeanRps),
+      blendedSkillVsMarket: blendedMeanRps !== null && marketMeanRps !== null ? round(marketMeanRps - blendedMeanRps) : null,
+      blendedSkillVsBaseline: blendedMeanRps !== null && baselineMeanRps !== null ? round(baselineMeanRps - blendedMeanRps) : null,
+      blendedPairedSkillCi: blendedDiffCi,
+      marketBenchmarkNote: marketRpsValues.length
+        ? "Closing three-way prices de-vigged with Shin; blend uses the configured model weight."
+        : "No closing three-way (draw) prices in this dataset; baseline stays smoothed league base rates.",
       sampleGate: SU.powerGate({
         n, sd: diffCi.n > 1 && diffCi.se !== null ? diffCi.se * Math.sqrt(diffCi.n) : null,
         targetEffect: SU.finite(opts.targetRpsEffect) ?? 0.01, minN: 30
