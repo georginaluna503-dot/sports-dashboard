@@ -806,7 +806,8 @@
     const teamObj = athObj?.team ? await resolveEspnRef(athObj.team) : null;
     const itemTeamObj = it.team ? await resolveEspnRef(it.team) : null;
     const teamName = teamObj?.displayName || teamObj?.name || itemTeamObj?.displayName || itemTeamObj?.name || it.team?.displayName || "";
-    const quoteTs = Math.max(parseProviderQuoteAt(it) || 0, underItem ? (parseProviderQuoteAt(underItem) || 0) : 0) || null;
+    const fallbackQuoteTs = Math.max(0, Number(opts.fallbackQuoteAt) || 0);
+    const quoteTs = Math.max(parseProviderQuoteAt(it) || 0, underItem ? (parseProviderQuoteAt(underItem) || 0) : 0, fallbackQuoteTs) || null;
 
     return {
       id: `espn-prop-${game.id}-${pid}-${it.id || idx}`,
@@ -874,7 +875,7 @@
           }
         }
         const parsedPage = await mapWithConcurrency(groups, 4, (grp) =>
-          parseEspnPropBetDetail(grp.items[0], game, cfg, pid, providerName, grp.idx, { underItem: grp.items[1] || null })
+          parseEspnPropBetDetail(grp.items[0], game, cfg, pid, providerName, grp.idx, { underItem: grp.items[1] || null, fallbackQuoteAt: matchedBook?.sourceQuoteAt ?? matchedBook?.quoteTs ?? null })
         );
         const valid = parsedPage.filter(Boolean);
         // Some feed markets repeat the same binary market for one athlete with
@@ -1209,6 +1210,9 @@
       const provName = (item.provider && item.provider.name) ? String(item.provider.name)
         : (item.providerName || item.book || item.bookName || item.name || (item.provider && item.provider.id ? `book_${item.provider.id}` : ""));
       if (!isAttributedBookName(provName)) continue;
+      // In-play providers (e.g. "DraftKings - Live Odds") quote live prices;
+      // keep them out of pregame consensus, dispersion and best-line selection.
+      if (/\blive\b/i.test(provName)) continue;
       const homeMl = pickOdds(item.homeTeamOdds?.moneyLine, item.homeTeamOdds?.current?.moneyLine?.american, item.homeMl, item.homeOdds, item.moneylineHome);
       const awayMl = pickOdds(item.awayTeamOdds?.moneyLine, item.awayTeamOdds?.current?.moneyLine?.american, item.awayMl, item.awayOdds, item.moneylineAway);
       const drawMl = pickOdds(item.closeDrawMl, item.drawMl, item.drawOdds?.moneyLine, item.drawOdds?.current?.moneyLine?.american, item.moneyline?.draw?.close?.odds, item.moneyline?.draw?.open?.odds);
@@ -2069,6 +2073,29 @@
     const btn = document.getElementById("btnRefreshAllProps");
     if (btn && forceAll) { btn.disabled = true; btn.textContent = "Syncing Stats..."; }
     try {
+      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed) || null;
+      const feedUrl = String((state.dataSettings && state.dataSettings.sharpFeedUrl) || (state.settings && state.settings.sharpFeedUrl) || "").trim();
+      if (!state._baselineCache) state._baselineCache = { hydratedAt: 0, pushedAt: 0 };
+      // Rehydrate cached static player baselines (season/rolling averages) from
+      // Fly SQLite / D1 once per page load instead of re-fetching every prop row.
+      if (sf && feedUrl && typeof sf.fetchPlayerBaselines === "function" && !state._baselineCache.hydratedAt) {
+        state._baselineCache.hydratedAt = Date.now();
+        try {
+          const cached = await sf.fetchPlayerBaselines(feedUrl, { limit: 5000, fetchImpl: typeof fetch === "function" ? fetch : null });
+          let merged = 0;
+          for (const b of (Array.isArray(cached?.baselines) ? cached.baselines : [])) {
+            const entry = b && b.payload && b.payload.entry ? b.payload.entry : (b && b.payload && b.payload.stats ? b.payload : null);
+            if (!entry || !b.baselineKey) continue;
+            const key = String(b.baselineKey).toLowerCase();
+            const cur = ratingStore.playerStats.get(key);
+            if (!cur || !cur.espnResolved || !cur.stats || !Object.keys(cur.stats).length) {
+              ratingStore.playerStats.set(key, entry);
+              merged++;
+            }
+          }
+          if (merged) logTerminal("CACHE", `Player baselines rehydrated from server cache (${merged} athletes).`);
+        } catch (_) {}
+      }
       const combined = [...(Array.isArray(propsList) ? propsList : []), ...(Array.isArray(state.betBetterProps) ? state.betBetterProps : [])];
       const targets = state.sportCat === "all" ? combined : combined.filter(p => p.sport === state.sportCat);
       const uniquePlayers = [], seen = new Set();
@@ -2098,6 +2125,35 @@
       });
       await Promise.all(workers);
       logTerminal("PARSE", `Player Refresh complete: ${resolvedCount}/${uniquePlayers.length} athletes resolved from ESPN API.`);
+      // Push refreshed static player baselines back to the Fly SQLite / D1 cache.
+      if (sf && feedUrl && typeof sf.pushPlayerBaselines === "function" && Date.now() - (state._baselineCache.pushedAt || 0) > 300000) {
+        try {
+          const baselines = [];
+          for (const p of uniquePlayers.slice(0, 200)) {
+            const key = canonicalPlayerKey(p.player);
+            const entry = ratingStore.playerStats.get(key);
+            if (!entry) continue;
+            const statVals = Object.values(entry.stats || {});
+            const first = statVals[0] || null;
+            const recent = first && Array.isArray(first.recentVals) ? first.recentVals.slice(-5).map(Number).filter(Number.isFinite) : [];
+            baselines.push({
+              baselineKey: key, sport: p.sport || entry.sport || "", league: p.league || entry.league || "",
+              player: entry.player || p.player, normalizedPlayer: key, team: entry.team || p.team || "",
+              gamesPlayed: entry.gamesPlayed ?? null,
+              per36: first && Number.isFinite(Number(first.per36)) ? Number(first.per36) : null,
+              usage: first && Number.isFinite(Number(first.usage)) ? Number(first.usage) : null,
+              seasonAvg: first && Number.isFinite(Number(first.avg)) ? Number(first.avg) : null,
+              rollingAvg: recent.length ? Number((recent.reduce((a, b) => a + b, 0) / recent.length).toFixed(2)) : null,
+              sd: first && Number.isFinite(Number(first.sd)) ? Number(first.sd) : null,
+              payload: { entry }
+            });
+          }
+          if (baselines.length) {
+            state._baselineCache.pushedAt = Date.now();
+            void sf.pushPlayerBaselines(feedUrl, baselines, { fetchImpl: typeof fetch === "function" ? fetch : null });
+          }
+        } catch (_) {}
+      }
       state.providerSync.espnStats = resolvedCount > 0
         ? { status: "ok", detail: `${resolvedCount}/${uniquePlayers.length}` }
         : { status: uniquePlayers.length ? "warn" : "idle", detail: `${resolvedCount}/${uniquePlayers.length}` };

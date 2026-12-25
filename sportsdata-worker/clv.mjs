@@ -14,6 +14,7 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import { buildSharpFeedFromRows } from "./providers.mjs";
+import { summarizePropClvPositions } from "./prop-clv.mjs";
 
 export const CLV_TARGET_GAMES = 7500;
 export const SHARP_CLV_MARKETS = Object.freeze(["moneyline", "spread", "total"]);
@@ -307,5 +308,16 @@ export async function getClvSummary(store, nowMs = Date.now()) {
   if (!store || typeof store.getClvSignals !== "function") return summarizeClvSignals([], nowMs);
   let signals = [];
   try { signals = await store.getClvSignals({}); } catch (_) { signals = []; }
-  return summarizeClvSignals(signals, nowMs);
+  const summary = summarizeClvSignals(signals, nowMs);
+  // Retail player props consensus positions (Fly SQLite / D1) graded from
+  // ESPN box scores take precedence over ad-hoc player_consensus signals.
+  if (typeof store.getPropClvPositions === "function") {
+    try {
+      const positions = await store.getPropClvPositions({ limit: 100000 });
+      if (Array.isArray(positions) && positions.length) {
+        summary.playerProps = summarizePropClvPositions(positions, nowMs);
+      }
+    } catch (_) { /* prop CLV table missing must not break sharp CLV */ }
+  }
+  return summary;
 }

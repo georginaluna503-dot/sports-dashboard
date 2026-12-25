@@ -873,6 +873,10 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                   <option value="BetBetter">BetBetter</option>
                   <option value="Pinnacle Odds">Pinnacle Odds</option>
                 </select>
+                <label for="chkPropPaperMode" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300" title="Show top-ranked OVER/UNDER leans and the exact block reason for every prop.">
+                  <input id="chkPropPaperMode" type="checkbox" class="h-3.5 w-3.5 accent-amber-400" checked>
+                  Paper / Research Mode
+                </label>
               </div>
               <div class="flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
                 <span>Resolved ESPN Profiles: <span id="parsedPlayersCount" class="font-semibold text-emerald-400 tabular-nums">0</span></span>
@@ -894,6 +898,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
               <div>
                 <h2 class="text-sm font-semibold text-white">Player Props Model Projections &amp; Signals</h2>
                 <p class="text-xs text-slate-400">Click any row for full Poisson-Binomial, Monte Carlo, posterior grid, Bayesian &amp; XGBoost breakdown.</p>
+                <p id="propsSummaryLine" class="mt-1 text-[11px] text-slate-300 tabular-nums">0 visible · 0 active evaluated · 0 Worker fetched · 0 Core v2 raw · 0 OVER / 0 UNDER playable · 3,000 cached cap</p>
                 <p class="mt-1 text-[10px] text-amber-300/90">Data limits: ESPN and BetBetter public feeds, or PrizePicks JSON import. Each line shows its source, book count and quote age. Single-book or stale lines are marked WEAK EV.</p>
               </div>
               <div class="flex items-center gap-2">
@@ -1874,7 +1879,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
         <div class="flex items-center justify-between gap-2 border-b border-[#2F3139] bg-[#282A31] px-3.5 py-2.5 rounded-t-xl">
           <div class="flex min-w-0 items-center gap-2">
             <span id="terminalLiveDot" class="h-2 w-2 shrink-0 rounded-full bg-emerald-400"></span>
-            <h3 class="truncate text-[11px] font-bold uppercase tracking-wide text-slate-200">Data Retrieval Terminal</h3>
+            <h3 class="text-[11px] font-bold uppercase leading-tight tracking-wide text-slate-200">Data Retrieval Terminal</h3>
           </div>
           <div class="flex shrink-0 items-center gap-1.5">
             <span id="cacheSizeBadge" class="whitespace-nowrap rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 tabular-nums">0 KB</span>
@@ -2045,11 +2050,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=fba4e7d7b696"></script>
+<script defer src="./app.bundle.js?v=06a3e3dcea23"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=fba4e7d7b696").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=06a3e3dcea23").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

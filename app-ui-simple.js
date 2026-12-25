@@ -28,6 +28,7 @@
   const fmtOdds = (v) => {
     const n = num(v);
     if (n === null || n === 0) return "—";
+    if (n === -100 || n === 100) return "+100";
     return n > 0 ? `+${n}` : String(n);
   };
   const getState = () => {

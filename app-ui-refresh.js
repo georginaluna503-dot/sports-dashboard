@@ -42,7 +42,7 @@
       const active = result && Number.isFinite(Number(result.active)) ? Number(result.active) : ((state.props || []).length + (state.betBetterProps || []).length);
       const fetched = result && Number.isFinite(Number(result.fetched)) ? Number(result.fetched) : active;
       const prev = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
-      state.propsPipeline = { ...prev, fetched, active, cap: 3000, cached: Number.isFinite(Number(prev.cached)) ? Number(prev.cached) : null };
+      state.propsPipeline = { ...prev, fetched, active, cap: 3000, rawCoreV2: Number.isFinite(Number(prev.rawCoreV2)) ? Number(prev.rawCoreV2) : null, cached: Number.isFinite(Number(prev.cached)) ? Number(prev.cached) : null };
       if (source && providersStore && typeof providersStore.setProviderSyncEntry === "function") {
         providersStore.setProviderSyncEntry("propsEval", source === "worker" ? { status: "ok", detail: `Worker · ${requests} req` } : { status: "warn", detail: "Local fallback" }); renderProviderSyncBadge();
       }
@@ -120,6 +120,7 @@
         if (oddsOutcome.status === "rejected") throw oddsOutcome.reason;
         if (feedsOutcome.status === "rejected") throw feedsOutcome.reason;
         const liveProps = Array.isArray(oddsOutcome.value) ? oddsOutcome.value : [];
+        state.propsPipeline = { ...(state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {}), rawCoreV2: liveProps.length };
         const { liveProviders, liveFutures } = feedsOutcome.value || { liveProviders: [], liveFutures: [] };
         setSyncStatus("syncing", "Syncing ESPN: summaries & players...", `Stage 3/6 · Odds ${fmtMs(oddsDurationMs)} · feeds ${fmtMs(feedsDurationMs)} · ${liveProps.length} props fetched`);
         if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());

@@ -20,6 +20,7 @@ import {
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
+import { gradeSettledPropPositions, ingestPropConsensus, recordPropTake, summarizePropClvPositions } from "./prop-clv.mjs";
 import { getForwardPicks, recordForwardPicks } from "./forward-picks.mjs";
 import { collectSbrData, resolveSbrConfig } from "./sbr-client.mjs";
 import { handleSbrProxy } from "./sbr-proxy.mjs";
@@ -44,7 +45,9 @@ const MIGRATIONS = [
   "0009_sharp_props_source_quote_at.sql",
   "0010_clv_lines.sql",
   "0011_sbr.sql",
-  "0012_forward_predictions.sql"
+  "0012_forward_predictions.sql",
+  "0013_prop_clv_positions.sql",
+  "0014_player_baselines.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
@@ -83,6 +86,10 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
     try { sbrStatus = await sbrStore.getSbrStatus(); } catch (_) { sbrStatus = null; }
   }
   const sbrConfig = resolveSbrConfig(env || {});
+  let propClv = null;
+  if (store && typeof store.getPropClvPositions === "function") {
+    try { propClv = summarizePropClvPositions(await store.getPropClvPositions({ limit: 100000 }), nowMs); } catch (_) { propClv = null; }
+  }
   return {
     ok: lastRun ? lastRun.ok !== false : true,
     service: FLY_SERVICE_NAME,
@@ -113,9 +120,11 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
       endpoint: sbrConfig.endpoint,
       ...(sbrStatus || {})
     },
+    propClv,
     endpoints: [
       "/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
-      "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect"
+      "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect",
+      "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines"
     ]
   };
 }
@@ -148,6 +157,9 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
       try {
         const res = await recordClvSignal(store, raw, nowMs);
         if (res.recorded) recorded++;
+        if (String(raw?.kind || "").toLowerCase() === "player_consensus" && raw?.player && Number.isFinite(Number(raw?.line))) {
+          try { await recordPropTake(store, raw, nowMs); } catch (_) {}
+        }
         results.push(res);
       } catch (err) {
         results.push({ recorded: false, reason: String(err?.message || err) });
@@ -155,10 +167,73 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     }
     return { status: 200, body: { ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) } };
   }
+  if (verb === "POST" && path === "/v1/prop-clv/takes") {
+    const rawList = Array.isArray(body?.takes) ? body.takes : (body && typeof body === "object" ? [body] : []);
+    if (!rawList.length) return { status: 400, body: { error: "takes array is required" } };
+    if (rawList.length > 250) return { status: 400, body: { error: "at most 250 takes per request" } };
+    const results = [];
+    let recorded = 0;
+    for (const raw of rawList) {
+      try {
+        const res = await recordPropTake(store, raw, nowMs);
+        if (res.recorded) recorded++;
+        results.push(res);
+      } catch (err) {
+        results.push({ recorded: false, reason: String(err?.message || err) });
+      }
+    }
+    return { status: 200, body: { ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) } };
+  }
+  if (verb === "POST" && path === "/v1/player-baselines") {
+    const rawList = Array.isArray(body?.baselines) ? body.baselines : (body && typeof body === "object" ? [body] : []);
+    if (!rawList.length) return { status: 400, body: { error: "baselines array is required" } };
+    if (rawList.length > 1000) return { status: 400, body: { error: "at most 1000 baselines per request" } };
+    if (typeof store.savePlayerBaselines !== "function") return { status: 503, body: { error: "player baseline store is unavailable" } };
+    const saved = await store.savePlayerBaselines(rawList.map(row => ({ ...row, updatedAt: Number(row?.updatedAt) || nowMs })));
+    return { status: 200, body: { ok: true, saved, updatedAt: new Date(nowMs).toISOString() } };
+  }
   if (verb !== "GET") return { status: 405, body: { error: "Method not allowed" } };
 
   if (path === "/v1/clv/summary") {
     return { status: 200, body: await getClvSummary(store, nowMs) };
+  }
+
+  if (path === "/v1/prop-clv/positions") {
+    if (typeof store.getPropClvPositions !== "function") return { status: 503, body: { error: "prop CLV table is unavailable" } };
+    const limit = clampInt(url.searchParams.get("limit"), 1, 5000, 500);
+    const eventId = String(url.searchParams.get("eventId") || url.searchParams.get("eventKey") || "").trim();
+    const settledOnly = String(url.searchParams.get("settled") || "") === "1" || String(url.searchParams.get("settled") || "").toLowerCase() === "true";
+    const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
+    const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
+    return {
+      status: 200,
+      body: {
+        schema: "sports-prop-clv-positions-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        count: positions.length,
+        summary: summarizePropClvPositions(all, nowMs),
+        positions
+      }
+    };
+  }
+
+  if (path === "/v1/player-baselines") {
+    if (typeof store.getPlayerBaselines !== "function") return { status: 503, body: { error: "player baseline store is unavailable" } };
+    const limit = clampInt(url.searchParams.get("limit"), 1, 5000, 1000);
+    const player = String(url.searchParams.get("player") || "").trim();
+    const league = String(url.searchParams.get("league") || "").trim();
+    const sport = String(url.searchParams.get("sport") || "").trim();
+    const sinceMs = url.searchParams.get("since") ? parseSince(url.searchParams.get("since"), 0) : 0;
+    const baselines = await store.getPlayerBaselines({ limit, player: player || undefined, league: league || undefined, sport: sport || undefined, sinceMs });
+    return {
+      status: 200,
+      body: {
+        schema: "sports-player-baselines-v1",
+        generatedAt: new Date(nowMs).toISOString(),
+        count: baselines.length,
+        baselines
+      }
+    };
   }
 
   if (path === "/v1/forward/picks") {
@@ -384,6 +459,33 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     }
   }
 
+  // Retail player props consensus CLV: ingest pregame quotes (open/take/close),
+  // then grade settled positions from ESPN box scores once games finish.
+  let propClv = null;
+  let propGraded = null;
+  if (store && typeof store.getPropClvPositions === "function" && typeof store.savePropClvPositions === "function") {
+    try {
+      const props = [];
+      if (sbrStore && typeof sbrStore.getSbrProps === "function") {
+        try {
+          const sbrProps = await sbrStore.getSbrProps({ limit: 1000, sinceMs: nowMs - 3 * 86400000 });
+          props.push(...(Array.isArray(sbrProps?.props) ? sbrProps.props : []));
+        } catch (err) { warnings.push(`prop clv sbr read: ${err?.message || err}`); }
+      }
+      if (typeof store.getSharpProps === "function") {
+        try {
+          const sharpProps = await store.getSharpProps({ sinceMs: nowMs - 3 * 86400000 });
+          props.push(...(Array.isArray(sharpProps) ? sharpProps : []));
+        } catch (err) { warnings.push(`prop clv sharp read: ${err?.message || err}`); }
+      }
+      propClv = await ingestPropConsensus(store, props, { nowMs });
+      const maxEvents = clampInt(env?.PROP_CLV_GRADE_EVENTS, 0, 20, 4);
+      if (maxEvents > 0) propGraded = await gradeSettledPropPositions(store, { fetchImpl, env, nowMs, maxEvents });
+    } catch (err) {
+      warnings.push(`prop clv: ${err?.message || err}`);
+    }
+  }
+
   if (Math.floor(nowMs / 60000) % pruneEveryMin === 0) {
     try {
       await store.prune(nowMs - retentionDays * 86400000);
@@ -417,6 +519,8 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     sbrPropCount: sbrSummary ? Number(sbrSummary.props) || 0 : 0,
     sbrLineCount: sbrSummary ? Number(sbrSummary.lines) || 0 : 0,
     clvClosed,
+    propClv,
+    propGraded,
     sbr: sbrSummary,
     errors: errors.slice(0, 12),
     warnings: warnings.slice(0, 12)

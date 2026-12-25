@@ -373,8 +373,111 @@
     return { status, code: status.toUpperCase(), freshCount: fresh, eventCount: events.length, transitions, reasons };
   }
 
+  // ── Shared player props summary ───────────────────────────────────────
+  function validPropPrice(v) {
+    return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0;
+  }
+  function propBlockReasons(p) {
+    if (!p || typeof p !== "object") return [];
+    if (Array.isArray(p.blockReasons) && p.blockReasons.length) return p.blockReasons.map(String).filter(Boolean);
+    if (p.skippedOneSided) return ["One-sided alt/milestone (no milestone model)"];
+    const out = [];
+    if (p.isOut) out.push("Player out");
+    if (p.missingModelData) out.push("Missing model data");
+    const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
+    if (!hasO && !hasU) out.push("No two-sided price");
+    const label = String(p.evQualityLabel || "");
+    const books = Number(p.propBookCount || 1);
+    const weakSingle = p.weakSingleBook === true || (p.weakEv === true && books < 2 && !/stale|quote/i.test(label)) || (p.weakEv === true && /single book/i.test(label));
+    if (weakSingle) out.push("Single book");
+    const weakStale = p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(label)) || (p.weakEv === true && p.quoteAgeMin === null && !weakSingle);
+    if (weakStale) out.push("Stale quote");
+    if (p.hasSharpAnchor === false) out.push("No sharp anchor");
+    if (p.signal === "PASS" && !p.isOut && !p.missingModelData) {
+      const ev = hasNum(p.evPct) ? Number(p.evPct) : null;
+      if (ev !== null && ev < 1.5) out.push("Edge below threshold");
+      else if (ev === null) out.push("No edge");
+    }
+    return Array.from(new Set(out));
+  }
+  function buildPropsSummary(state, rows) {
+    const st = state && typeof state === "object" ? state : {};
+    const props = Array.isArray(st.props) ? st.props : [];
+    const bb = Array.isArray(st.betBetterProps) ? st.betBetterProps : [];
+    const pipe = st.propsPipeline && typeof st.propsPipeline === "object" ? st.propsPipeline : {};
+    const visible = Array.isArray(rows)
+      ? rows.filter(Boolean)
+      : (Array.isArray(st._lastFilteredProps) ? st._lastFilteredProps.filter(Boolean) : props);
+    const toCount = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null);
+    const fromSync = (() => {
+      const detail = String(st.providerSync?.espnCore?.detail || "");
+      const m = detail.match(/(\d[\d,]*)P\b/);
+      return m ? Number(m[1].replace(/,/g, "")) : null;
+    })();
+    const rawCoreV2 = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? fromSync ?? 0;
+    const activeEvaluated = toCount(pipe.active) ?? (props.length + bb.length);
+    const workerFetched = toCount(pipe.fetched) ?? activeEvaluated;
+    const cachedCap = toCount(pipe.cap) || 3000;
+    const playableOver = visible.filter(p => p && p.signal === "OVER").length;
+    const playableUnder = visible.filter(p => p && p.signal === "UNDER").length;
+    const hasLean = (p) => p && !p.isOut && (p.paperLean || p.sideLean) && (hasNum(p.chosenProb) || hasNum(p.blendedOver) || p.signal === "OVER" || p.signal === "UNDER");
+    const paperOver = visible.filter(p => hasLean(p) && (p.paperLean || p.sideLean) === "OVER").length;
+    const paperUnder = visible.filter(p => hasLean(p) && (p.paperLean || p.sideLean) === "UNDER").length;
+    let blocked = 0;
+    const reasons = new Map();
+    for (const p of visible) {
+      // Playable OVER/UNDER rows are not blocked even when they carry weak
+      // flags; blocked counts rows that stay in paper/research state.
+      if (p && (p.signal === "OVER" || p.signal === "UNDER")) continue;
+      const rs = propBlockReasons(p);
+      if (!rs.length) continue;
+      blocked++;
+      for (const r of rs) reasons.set(r, (reasons.get(r) || 0) + 1);
+    }
+    const topReasons = Array.from(reasons.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 4)
+      .map(([reason, count]) => ({ reason, count }));
+    return {
+      rawCoreV2, workerFetched, activeEvaluated, uiVisible: visible.length, cachedCap,
+      playableOver, playableUnder, paperOver, paperUnder, blocked, topReasons,
+      paperMode: Boolean(st.filters && st.filters.propPaperMode !== false)
+    };
+  }
+  function formatPropsKpiSplit(summary, paperMode) {
+    const s = summary || {};
+    const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
+    const blocked = Number(s.blocked) || 0;
+    const reasons = Array.isArray(s.topReasons) && s.topReasons.length
+      ? ` (${s.topReasons.slice(0, 3).map(r => `${r.reason}: ${fmt(r.count)}`).join(", ")})`
+      : "";
+    const usePaper = paperMode === undefined ? s.paperMode !== false : Boolean(paperMode);
+    if (usePaper) return `${fmt(s.paperOver)} OVER lean / ${fmt(s.paperUnder)} UNDER lean · ${fmt(blocked)} blocked${reasons}`;
+    return `${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER · ${fmt(blocked)} blocked${reasons}`;
+  }
+  function formatPropsSummaryLine(summary) {
+    const s = summary || {};
+    const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
+    return `${fmt(s.uiVisible)} visible · ${fmt(s.activeEvaluated)} active evaluated · ${fmt(s.workerFetched)} Worker fetched · ${fmt(s.rawCoreV2)} Core v2 raw · ${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(s.cachedCap)} cached cap`;
+  }
+
+  function applyPropsSummaryToUi(state, rows, doc) {
+    const summary = buildPropsSummary(state, rows);
+    if (state) {
+      state.propsSummary = summary;
+      state._lastFilteredProps = Array.isArray(rows) ? rows.filter(Boolean) : (state._lastFilteredProps || []);
+    }
+    const paperMode = Boolean(state && state.filters && state.filters.propPaperMode !== false);
+    if (doc && typeof doc.getElementById === "function") {
+      const chk = doc.getElementById("chkPropPaperMode"); if (chk) chk.checked = paperMode;
+      const line = doc.getElementById("propsSummaryLine"); if (line) line.textContent = formatPropsSummaryLine(summary);
+    }
+    return summary;
+  }
+
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
+    validPropPrice, propBlockReasons, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

@@ -215,7 +215,8 @@
       pregameSnapshots: {},
       marketSteamHistory: {},
       researchAudit: null,
-      filters: { marketSearch: "", oddsLeague: "ALL", playingSoonOnly: false, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
+      filters: { marketSearch: "", oddsLeague: "ALL", playingSoonOnly: false, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", propPaperMode: true, sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
+      propsSummary: null,
       hidePinnacleOdds: (() => { try { return typeof localStorage !== "undefined" && localStorage.getItem("sa_hide_pinnacle_odds") === "1"; } catch (_) { return false; } })(),
       propsPage: 1,
       propsPageSize: 200,
@@ -249,7 +250,9 @@
   function fmtOdds(o) {
     if (o === null || o === undefined || o === "") return "—";
     const n = Number(o);
-    return (!Number.isFinite(n) || n === 0) ? "—" : (n > 0 ? `+${n}` : `${n}`);
+    if (!Number.isFinite(n) || n === 0) return "—";
+    if (n === -100 || n === 100) return "+100";
+    return n > 0 ? `+${n}` : `${n}`;
   }
   function fmtSpread(s) {
     if (s === null || s === undefined || s === "") return "—";

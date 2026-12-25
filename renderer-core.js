@@ -145,10 +145,11 @@
     const isOver = rec.includes("OVER");
     const isUnder = rec.includes("UNDER");
     const isLean = rec.startsWith("LEAN");
+    const isPaper = rec.startsWith("PAPER");
     let cls = "bg-slate-800 text-slate-400";
-    if (isOver && !isLean) cls = isStrong ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60" : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40";
-    else if (isUnder && !isLean) cls = isStrong ? "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/60" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/40";
-    else if (isLean) cls = "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/35";
+    if (isOver && !isLean && !isPaper) cls = isStrong ? "bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60" : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40";
+    else if (isUnder && !isLean && !isPaper) cls = isStrong ? "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/60" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/40";
+    else if (isLean || isPaper) cls = "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/35";
     const safeProbPct = (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? (Number(p.chosenProb) * 100).toFixed(0) : null;
     const safeHitPct = (p.hitRate !== null && p.hitRate !== undefined && p.hitRate !== "" && Number.isFinite(Number(p.hitRate))) ? Number(p.hitRate).toFixed(0) : null;
     const sub = rec === "OUT / SKIP"

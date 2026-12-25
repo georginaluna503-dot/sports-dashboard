@@ -607,8 +607,55 @@
     return rows;
   }
 
+  function sharpApiRoot(base) {
+    const raw = String(base || "").trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(raw)) return "";
+    return raw.replace(/\/v1\/sharp-feed\/?$/i, "").replace(/\/v1$/i, "");
+  }
+
+  async function fetchPlayerBaselines(base, options = {}) {
+    const root = sharpApiRoot(base);
+    if (!root) return { baselines: [] };
+    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (typeof fetchImpl !== "function") return { baselines: [] };
+    const limit = Math.max(1, Math.min(5000, Number(options.limit) || 5000));
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (options.player) qs.set("player", String(options.player));
+    if (options.since) qs.set("since", String(options.since));
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), Math.max(1000, Number(options.timeoutMs) || 6000)) : null;
+    try {
+      const res = await fetchImpl(`${root}/v1/player-baselines?${qs.toString()}`, { headers: { accept: "application/json" }, cache: "no-store", signal: ctrl?.signal });
+      if (!res || !res.ok) return { baselines: [] };
+      const json = await res.json();
+      return { baselines: Array.isArray(json?.baselines) ? json.baselines : [] };
+    } catch (_) {
+      return { baselines: [] };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function pushPlayerBaselines(base, baselines, options = {}) {
+    const root = sharpApiRoot(base);
+    if (!root || !Array.isArray(baselines) || !baselines.length) return false;
+    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (typeof fetchImpl !== "function") return false;
+    try {
+      const res = await fetchImpl(`${root}/v1/player-baselines`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ baselines: baselines.slice(0, 1000) })
+      });
+      return Boolean(res && res.ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
   return Object.freeze({
     DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, fetchSharpFeed, applySharpBenchmarkToGames,
+    fetchPlayerBaselines, pushPlayerBaselines,
     buildSharpClvRows, buildClvSignalPayload, postClvSignals, chosenSideOfGame,
     normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport,
     canonicalLeagueKey, canonicalLeagueLabel,

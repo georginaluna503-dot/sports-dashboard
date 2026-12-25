@@ -1658,7 +1658,7 @@
       const compactProps = compactPropsForCache(state.props, 3000);
       const compactBbProps = compactPropsForCache(state.betBetterProps, 500);
       { const prevPipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
-        state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : (state.props.length + (state.betBetterProps || []).length), active: state.props.length + (state.betBetterProps || []).length, cached: compactProps.length, cap: 3000 }; }
+        state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : (state.props.length + (state.betBetterProps || []).length), active: state.props.length + (state.betBetterProps || []).length, rawCoreV2: Number.isFinite(Number(prevPipe.rawCoreV2)) ? Number(prevPipe.rawCoreV2) : null, cached: compactProps.length, cap: 3000 }; }
       const compactPlayers = compactPlayerStatsForCache(ratingStore.playerStats.entries(), 600);
       const compactLeagueStats = compactLeagueStatsForCache(state.leagueStats);
       const idbPayload = {
@@ -1864,7 +1864,11 @@
       const termSum = document.getElementById("termCacheSummary");
       const termCnt = document.getElementById("termCacheCounts");
       if (termSum) termSum.textContent = `IndexedDB: ${kb} KB`;
-      if (termCnt) termCnt.textContent = `${state.scores.length}G · ${state.props.length}P · ${state.providers.length}B · ${state.futures.length}F`;
+      const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
+      const propSummary = state.propsSummary || (SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state) : null);
+      if (termCnt) termCnt.textContent = propSummary
+        ? `${state.scores.length}G · ${Number(propSummary.uiVisible) || 0}P visible / ${Number(propSummary.activeEvaluated) || 0}P active / ${Number(propSummary.workerFetched) || 0}P fetched · ${Number(propSummary.playableOver) || 0}O/${Number(propSummary.playableUnder) || 0}U · ${state.providers.length}B · ${state.futures.length}F`
+        : `${state.scores.length}G · ${state.props.length}P · ${state.providers.length}B · ${state.futures.length}F`;
     } catch (_) {}
   }
 

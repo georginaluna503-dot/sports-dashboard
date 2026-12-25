@@ -45,7 +45,7 @@ class Default(WorkerEntrypoint):
             status, payload = 500, {"error": "Internal server error"}
         headers = {"content-type": "application/json; charset=utf-8"}
         headers.update(service.cors_headers())
-        if url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json"):
+        if url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot"):
             headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
         if payload is None:
             return Response("", status=status, headers=headers)

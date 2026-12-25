@@ -32,6 +32,7 @@ import {
 } from "./providers.mjs";
 import { createD1Store, createFailoverStore, createMemoryStore } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
+import { recordPropTake, summarizePropClvPositions } from "./prop-clv.mjs";
 import { handleMcpRequest, listMcpTools, MCP_ENDPOINT, MCP_SERVER_INFO } from "./mcp.mjs";
 import { handleSbrProxy, isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
 import { evaluatePropsPayload, PROPS_EVAL_SCHEMA } from "./props.mjs";
@@ -479,8 +480,60 @@ export async function handleRequest(request, env = {}, deps = {}) {
           configured: isSbrProxyConfigured(env),
           requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
         },
-        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
+        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
       });
+    }
+
+    if (method === "POST" && path === "/v1/player-baselines") {
+      let body = null;
+      try { body = await request.json(); } catch (_) { body = null; }
+      const rawList = Array.isArray(body?.baselines) ? body.baselines : (body && typeof body === "object" ? [body] : []);
+      if (!rawList.length) return jsonResponse({ error: "baselines array is required" }, 400);
+      if (rawList.length > 1000) return jsonResponse({ error: "at most 1000 baselines per request" }, 400);
+      if (typeof store.savePlayerBaselines !== "function") return jsonResponse({ error: "player baseline store is unavailable" }, 503);
+      const saved = await store.savePlayerBaselines(rawList.map(row => ({ ...row, updatedAt: Number(row?.updatedAt) || nowMs })));
+      return jsonResponse({ ok: true, saved, updatedAt: new Date(nowMs).toISOString() });
+    }
+
+    if (method === "GET" && path === "/v1/player-baselines") {
+      if (typeof store.getPlayerBaselines !== "function") return jsonResponse({ error: "player baseline store is unavailable" }, 503);
+      const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 1000));
+      const player = String(url.searchParams.get("player") || "").trim();
+      const league = String(url.searchParams.get("league") || "").trim();
+      const sport = String(url.searchParams.get("sport") || "").trim();
+      const sinceMs = parseSince(url.searchParams.get("since"), 0);
+      const baselines = await store.getPlayerBaselines({ limit, player: player || undefined, league: league || undefined, sport: sport || undefined, sinceMs });
+      return jsonResponse({ schema: "sports-player-baselines-v1", generatedAt: new Date(nowMs).toISOString(), count: baselines.length, baselines });
+    }
+
+    if (method === "POST" && path === "/v1/prop-clv/takes") {
+      let body = null;
+      try { body = await request.json(); } catch (_) { body = null; }
+      const rawList = Array.isArray(body?.takes) ? body.takes : (body && typeof body === "object" ? [body] : []);
+      if (!rawList.length) return jsonResponse({ error: "takes array is required" }, 400);
+      if (rawList.length > 250) return jsonResponse({ error: "at most 250 takes per request" }, 400);
+      const results = [];
+      let recorded = 0;
+      for (const raw of rawList) {
+        try {
+          const res = await recordPropTake(store, raw, nowMs);
+          if (res.recorded) recorded++;
+          results.push(res);
+        } catch (err) {
+          results.push({ recorded: false, reason: String(err?.message || err) });
+        }
+      }
+      return jsonResponse({ ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) });
+    }
+
+    if (method === "GET" && path === "/v1/prop-clv/positions") {
+      if (typeof store.getPropClvPositions !== "function") return jsonResponse({ error: "prop CLV table is unavailable" }, 503);
+      const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
+      const eventId = String(url.searchParams.get("eventId") || url.searchParams.get("eventKey") || "").trim();
+      const settledOnly = ["1", "true"].includes(String(url.searchParams.get("settled") || "").toLowerCase());
+      const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
+      const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
+      return jsonResponse({ schema: "sports-prop-clv-positions-v1", generatedAt: new Date(nowMs).toISOString(), count: positions.length, summary: summarizePropClvPositions(all, nowMs), positions });
     }
 
     if (method === "GET" && path === "/v1/clv/summary") {
@@ -510,6 +563,9 @@ export async function handleRequest(request, env = {}, deps = {}) {
         try {
           const res = await recordClvSignal(store, raw, nowMs);
           if (res.recorded) recorded++;
+          if (String(raw?.kind || "").toLowerCase() === "player_consensus" && raw?.player && Number.isFinite(Number(raw?.line))) {
+            try { await recordPropTake(store, raw, nowMs); } catch (_) {}
+          }
           results.push(res);
         } catch (err) {
           results.push({ recorded: false, reason: String(err?.message || err) });

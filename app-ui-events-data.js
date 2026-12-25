@@ -194,8 +194,8 @@
         }
         if (e.target.closest("#btnResetPropFilters")) {
           state.sportCat = "all"; state.leagueFilter = "ALL";
-          state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = "";
-          document.getElementById("filterPropSignal").value = "ALL";
+          state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = ""; state.filters.propPaperMode = true;
+          { const chkPaperReset = document.getElementById("chkPropPaperMode"); if (chkPaperReset) chkPaperReset.checked = true; document.getElementById("filterPropSignal").value = "ALL"; }
           document.getElementById("filterPropBook").value = "ALL";
           document.getElementById("searchProps").value = "";
           state.propsPage = 1;

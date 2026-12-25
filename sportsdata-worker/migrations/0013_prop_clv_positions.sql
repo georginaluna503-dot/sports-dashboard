@@ -1,0 +1,38 @@
+CREATE TABLE IF NOT EXISTS prop_clv_positions (
+  position_key TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  event_key TEXT,
+  sport TEXT,
+  league TEXT,
+  away TEXT,
+  home TEXT,
+  start_ms INTEGER,
+  normalized_player TEXT NOT NULL,
+  player TEXT,
+  market_key TEXT NOT NULL,
+  market TEXT,
+  line REAL NOT NULL,
+  open_prob REAL,
+  open_over_odds REAL,
+  open_under_odds REAL,
+  open_at INTEGER,
+  take_side TEXT,
+  take_prob REAL,
+  take_odds REAL,
+  take_at INTEGER,
+  take_source TEXT,
+  close_prob REAL,
+  close_over_odds REAL,
+  close_under_odds REAL,
+  close_at INTEGER,
+  book_count INTEGER DEFAULT 0,
+  books TEXT,
+  actual REAL,
+  outcome TEXT,
+  settled_at INTEGER,
+  clv_pct REAL,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_prop_clv_event ON prop_clv_positions(event_id);
+CREATE INDEX IF NOT EXISTS idx_prop_clv_start ON prop_clv_positions(start_ms);
+CREATE INDEX IF NOT EXISTS idx_prop_clv_settled ON prop_clv_positions(settled_at);

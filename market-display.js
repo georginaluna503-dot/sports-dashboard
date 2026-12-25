@@ -218,6 +218,8 @@
     for (const raw of list) {
       const row = normalizeBookRow(raw);
       if (!row) continue;
+      // In-play rows (e.g. "DraftKings - Live Odds") must not mix with pregame lines.
+      if (/\blive\b/i.test(row.name)) continue;
       const key = row.name.toLowerCase();
       const existing = byName.get(key);
       if (!existing) {
@@ -304,24 +306,37 @@
     const worstDraw = worstOddsEntry(books, "drawMl");
 
     // Fair no-vig probabilities: prefer verified/engine consensus probs when present,
-    // otherwise de-vig the best executable pair (and draw when quoted).
+    // otherwise de-vig the best executable prices. A draw market always needs one
+    // three-way de-vig for home, draw and away together — never two-way home/away
+    // probabilities with a draw appended afterwards.
     let fairHome = null;
     let fairAway = null;
     let fairDraw = null;
     let fairSource = null;
-    if (meta) {
-      const mh = finiteNum(meta.consensusHomeProb);
-      const ma = finiteNum(meta.consensusAwayProb);
-      const md = finiteNum(meta.consensusDrawProb);
-      if (mh !== null && mh > 0 && mh < 1 && ma !== null && ma > 0 && ma < 1) {
-        fairHome = mh;
-        fairAway = ma;
-        fairDraw = md !== null && md > 0 && md < 1 ? md : null;
+    const metaMh = meta ? finiteNum(meta.consensusHomeProb) : null;
+    const metaMa = meta ? finiteNum(meta.consensusAwayProb) : null;
+    const metaMd = meta ? finiteNum(meta.consensusDrawProb) : null;
+    const metaHomeOk = metaMh !== null && metaMh > 0 && metaMh < 1;
+    const metaAwayOk = metaMa !== null && metaMa > 0 && metaMa < 1;
+    const metaDrawOk = metaMd !== null && metaMd > 0 && metaMd < 1;
+    const metaThreeWayOk = metaHomeOk && metaAwayOk && metaDrawOk && Math.abs(metaMh + metaMa + metaMd - 1) <= 0.02;
+    const gameDrawRaw = finiteNum(game && (game.drawMl ?? game.drawMlVal ?? game.primary?.drawMl ?? game.close?.drawMl ?? game.closeDrawMl ?? game.open?.drawMl ?? game.openDrawMl));
+    const drawOdds = (bestDrawRaw && bestDrawRaw.odds !== null && bestDrawRaw.odds !== undefined) ? bestDrawRaw.odds : gameDrawRaw;
+    const hasDrawMarket = drawOdds !== null || metaDrawOk;
+    if (metaThreeWayOk) {
+      fairHome = metaMh;
+      fairAway = metaMa;
+      fairDraw = metaMd;
+      fairSource = "consensus";
+    } else if (!hasDrawMarket && metaHomeOk && metaAwayOk) {
+      // Two-way consensus is still valid only when no draw leg exists; require it to sum to 1.
+      if (Math.abs(metaMh + metaMa - 1) <= 0.02) {
+        fairHome = metaMh;
+        fairAway = metaMa;
         fairSource = "consensus";
       }
     }
     if (fairHome === null && bestHomeRaw && bestAwayRaw) {
-      const drawOdds = bestDrawRaw ? bestDrawRaw.odds : null;
       if (drawOdds !== null) {
         const three = devigMultiWay([bestHomeRaw.odds, bestAwayRaw.odds, drawOdds]);
         if (three) {
@@ -648,6 +663,7 @@
   function formatAmericanOdds(odds) {
     const n = validAmericanOdds(odds);
     if (n === null) return null;
+    if (n === -100 || n === 100) return "+100";
     return n > 0 ? `+${n}` : `${n}`;
   }
 

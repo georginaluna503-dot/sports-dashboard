@@ -421,7 +421,7 @@
       profile, line, hasProfile,
       projection, sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
-      quoteAgeMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
+      quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
       homeMult, starterMult, contextMult, gameTime, resolvedStartTs
     };
@@ -448,6 +448,36 @@
 
   function hasValidPropPrice(v) {
     return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0;
+  }
+  // One-sided alt/milestone lines (for example 25+ Points) are not evaluated
+  // because no dedicated milestone model exists; they also trigger false
+  // cross-book duplicate warnings. Two-sided lines stay in scope.
+  function isSkippedOneSidedAlt(p) {
+    if (!p || typeof p !== "object") return false;
+    const hasO = hasValidPropPrice(p.overOdds);
+    const hasU = hasValidPropPrice(p.underOdds);
+    if (hasO === hasU) return false;
+    const label = String(p.lineDisplay || "");
+    const market = String(p.market || "");
+    const oddsType = String(p.oddsType || "").toLowerCase();
+    return /\+$/.test(label) || /milestone/i.test(market) || oddsType === "goblin" || oddsType === "demon";
+  }
+  function skippedOneSidedRow(p) {
+    return {
+      ...p,
+      signal: "PASS",
+      playRec: "SKIP (one-sided alt)",
+      sideLean: null,
+      paperLean: null,
+      paperBlocked: true,
+      missingModelData: false,
+      evPct: null,
+      propKelly: 0,
+      skippedOneSided: true,
+      hasSharpAnchor: false,
+      blockReasons: ["One-sided alt/milestone (no milestone model)"],
+      blockReason: "One-sided alt/milestone (no milestone model)"
+    };
   }
 
   function resolvePropModelProbability({ p, row, useFullSim }) {
@@ -591,6 +621,21 @@
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb;
     if (missingModelData) { signal = "PASS"; playRec = "MISSING MODEL DATA"; propKelly = 0; }
+    const blockReasons = [];
+    if (row.isOut) blockReasons.push("Player out");
+    if (missingModelData) blockReasons.push("Missing model data");
+    if (!canPrice || !hasChosenPrice) blockReasons.push("No two-sided price");
+    if (row.weakSingleBook) blockReasons.push("Single book");
+    if (row.weakStaleQuote) blockReasons.push("Stale quote");
+    if (!market.sharpRef) blockReasons.push("No sharp anchor");
+    if (signal === "PASS" && !row.isOut && !missingModelData && canPrice && hasChosenPrice) {
+      if (Number.isFinite(bestSideEv) && bestSideEv < minEvTh) blockReasons.push("Edge below threshold");
+      else if (!Number.isFinite(bestSideEv)) blockReasons.push("No edge");
+      if (!propProbOk) blockReasons.push("Win prob below threshold");
+    }
+    const blockReason = blockReasons.length ? blockReasons[0] : null;
+    const paperLean = (canPrice && hasChosenPrice && !row.isOut) ? sideLean : null;
+    const paperBlocked = blockReasons.length > 0 || signal === "PASS";
     const injuryBadge = row.isOut
       ? { label: "OUT", cls: "bg-rose-500/20 text-rose-300 border border-rose-500/30", title: row.inj?.injuryType || "Out" }
       : (row.isDoubtful
@@ -626,7 +671,7 @@
       mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
       nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
-      propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
+      propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
       contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
     };
   }
@@ -814,7 +859,7 @@
     const evaluated = new Array(list.length);
     let sliceStart = now();
     for (let i = 0; i < list.length; i++) {
-      evaluated[i] = evaluateSingleProp(list[i], env);
+      evaluated[i] = isSkippedOneSidedAlt(list[i]) ? skippedOneSidedRow(list[i]) : evaluateSingleProp(list[i], env);
       if (now() - sliceStart >= sliceBudgetMs) {
         await _MATH.yieldToMain();
         if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
@@ -1115,7 +1160,7 @@
       const posterior = workerPropPosteriorCost(p);
       return 1 + Math.max(model ? PROPS_WORKER_MODEL_EXTRA_COST : 0, posterior);
     };
-    const propsEntries = workerValidEntries(propsRaw).map(e => {
+    const propsEntries = workerValidEntries(propsRaw).filter(e => !isSkippedOneSidedAlt(e.p)).map(e => {
       const p = slimPropForWorker(e.p);
       return {
         idx: e.idx, p, bytes: JSON.stringify(p).length + 1,
@@ -1123,7 +1168,7 @@
         group: propGameIdentity(e.p) || `p|${e.idx}`
       };
     });
-    const bbEntries = workerValidEntries(bbRaw).map(e => {
+    const bbEntries = workerValidEntries(bbRaw).filter(e => !isSkippedOneSidedAlt(e.p)).map(e => {
       const p = slimPropForWorker(e.p);
       return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: workerCost(e.p) };
     });
@@ -1399,6 +1444,8 @@
           requests: Number(workerRes.workerRequests) || 0, ms: Number(workerRes.workerMs) || 0
         };
       }
+      workerRes.props = workerRes.props.map(p => (isSkippedOneSidedAlt(p) ? skippedOneSidedRow(p) : p));
+      workerRes.betBetterProps = workerRes.betBetterProps.map(p => (isSkippedOneSidedAlt(p) ? skippedOneSidedRow(p) : p));
       if (!workerRes.appliedPortfolio) {
         const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
         await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);

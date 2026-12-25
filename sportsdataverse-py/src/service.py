@@ -15,6 +15,45 @@ SERVICE_NAME = "sportsdataverse-py"
 DEFAULT_MAX_LEAGUES_PER_RUN = 3
 DEFAULT_MODELING_LIMIT = 500
 MAX_MODELING_LIMIT = 5000
+DEFAULT_SNAPSHOT_CACHE_TTL_SECONDS = 30
+# Module-level snapshot cache shared by the Fly server and the warm Cloudflare
+# Worker isolate. Repeat cold loads inside the TTL skip D1/SQLite reads and
+# payload rebuilds; collect and clear invalidate it.
+_SNAPSHOT_CACHE = {"key": None, "expiresAt": 0.0, "payload": None}
+
+
+def _snapshot_cache_ttl(env):
+    return _int_env(
+        env_get(env, "SNAPSHOT_CACHE_TTL_SECONDS"),
+        DEFAULT_SNAPSHOT_CACHE_TTL_SECONDS,
+        0,
+        300,
+    )
+
+
+def _snapshot_cache_key(env):
+    db = storage.get_db(env)
+    memory_sig = None
+    if db is None:
+        memory = storage.memory_store()
+        memory_sig = (
+            len(memory.get("snapshots") or {}),
+            len(memory.get("ticks") or []),
+            len(memory.get("runs") or []),
+        )
+    return (id(env), id(db) if db is not None else None, storage.storage_kind(env), memory_sig)
+
+
+def invalidate_snapshot_cache():
+    _SNAPSHOT_CACHE["key"] = None
+    _SNAPSHOT_CACHE["expiresAt"] = 0.0
+    _SNAPSHOT_CACHE["payload"] = None
+
+
+def _remember_snapshot(key, ttl, payload):
+    _SNAPSHOT_CACHE["key"] = key
+    _SNAPSHOT_CACHE["expiresAt"] = time.monotonic() + ttl
+    _SNAPSHOT_CACHE["payload"] = payload
 
 
 def env_get(env, name, default=None):
@@ -218,6 +257,7 @@ async def collect_all(env, fetch_json, now_ms=None):
     }
     if storage_error:
         summary["storageError"] = storage_error
+    invalidate_snapshot_cache()
     return summary
 
 
@@ -456,6 +496,16 @@ async def modeling_data(env, query, now_ms=None):
 
 
 async def snapshot_data(env, fetch_json=None, now_ms=None):
+    ttl = _snapshot_cache_ttl(env)
+    use_cache = now_ms is None and ttl > 0
+    cache_key = _snapshot_cache_key(env) if use_cache else None
+    if (
+        use_cache
+        and _SNAPSHOT_CACHE["key"] == cache_key
+        and _SNAPSHOT_CACHE["payload"] is not None
+        and time.monotonic() < _SNAPSHOT_CACHE["expiresAt"]
+    ):
+        return _SNAPSHOT_CACHE["payload"]
     try:
         snapshots = await storage.load_snapshots(env)
         ticks = await storage.load_ticks(env)
@@ -472,9 +522,14 @@ async def snapshot_data(env, fetch_json=None, now_ms=None):
         result["fallback"] = True
         result["fallbackSource"] = fallback_url
         result["servedBy"] = SERVICE_NAME
+        if use_cache:
+            _remember_snapshot(cache_key, ttl, result)
         return result
     generated = int(now_ms) if now_ms is not None else int(time.time() * 1000)
-    return snapshot_builder.build_snapshot(snapshots, ticks, generated)
+    payload = snapshot_builder.build_snapshot(snapshots, ticks, generated)
+    if use_cache:
+        _remember_snapshot(cache_key, ttl, payload)
+    return payload
 
 
 async def ticks_data(env, query, now_ms=None):
@@ -511,7 +566,7 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
             return 405, {"error": "Method not allowed"}
         return 200, await modeling_data(env, query, now_ms=now_ms)
 
-    if clean_path in ("/snapshot.json", "/v1/snapshot.json"):
+    if clean_path in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot"):
         if verb != "GET":
             return 405, {"error": "Method not allowed"}
         return 200, await snapshot_data(env, fetch_json=fetch_json, now_ms=now_ms)
@@ -577,6 +632,7 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
         if auth_error:
             return auth_error
         cleared = await storage.clear_all(env)
+        invalidate_snapshot_cache()
         return 200, {
             "ok": True,
             "cleared": True,

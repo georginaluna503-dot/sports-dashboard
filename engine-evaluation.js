@@ -65,6 +65,11 @@
   function bookLabelOf(bk) {
     return String(bk?.providerName || bk?.book || bk?.bookName || bk?.provider || bk?.name || "").trim();
   }
+  // In-play book rows (e.g. "DraftKings - Live Odds") are live prices on the
+  // same event. Never blend them with pregame quotes in consensus or lines.
+  function isLiveBookRow(bk) {
+    return /\blive\b/i.test(bookLabelOf(bk));
+  }
   function leadershipWeightsForBooks(books) {
     if (!AA || typeof AA.getActiveLeadership !== "function") return null;
     let lead = null;
@@ -198,7 +203,9 @@
   }
 
   function pickSportsbookLineForGame(g) {
-    const books = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [];
+    const rawBooks = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [];
+    const pregameBooks = rawBooks.filter(bk => bk && !isLiveBookRow(bk));
+    const books = pregameBooks.length ? pregameBooks : rawBooks;
     const sel = state.filters.sportsbook || "PRIMARY";
     const agg = resolveGameOddsConsensus(g, books);
     if (!books.length) return { bookName: g.bookName || "ESPN BET", homeMl: g.homeMl, awayMl: g.awayMl, drawMl: g.drawMl, spread: g.homeSpread, homeSpreadOdds: g.homeSpreadOdds ?? null, awaySpreadOdds: g.awaySpreadOdds ?? null, overUnder: g.overUnder, sourceQuoteAt: g.sourceQuoteAt ?? null, oddsConsensus: agg };
@@ -327,7 +334,7 @@
     // but it never supplies model or market probabilities.
     let sharpBaseProbHome = Number.isFinite(nvHome) ? nvHome : null;
     let mlConsensus = null;
-    const allBooks = Array.isArray(g.allOdds) ? g.allOdds : [];
+    const allBooks = Array.isArray(g.allOdds) ? g.allOdds.filter(bk => bk && !isLiveBookRow(bk)) : [];
     const oddsConsensus = line.oddsConsensus || resolveGameOddsConsensus(g, allBooks);
     const mlQuotes = allBooks
       .filter(bk => bk && isAttributedBookName(bookLabelOf(bk)) && Number.isFinite(Number(bk.homeMl)) && Math.abs(Number(bk.homeMl)) >= 100 &&
@@ -778,9 +785,12 @@
     const weakStaleQuote = quoteAgeMin === null || quoteAgeMin > 2;
     const evQuality = !(hasMlLine || hasSpreadLine) ? "NO_LINE" : ((weakSingleBook || weakSpreadSingle) ? "WEAK_SINGLE_BOOK" : (weakStaleQuote ? "WEAK_STALE_QUOTE" : "OK"));
     const evQualityLabel = evQuality === "WEAK_SINGLE_BOOK" ? (weakSpreadSingle && !weakSingleBook ? "WEAK: spread quote single-book" : "WEAK: single book") : (evQuality === "WEAK_STALE_QUOTE" ? (quoteAgeMin === null ? "WEAK: quote time unverified" : `WEAK: quote ${quoteAgeMin.toFixed(1)} min old`) : (evQuality === "NO_LINE" ? "No line" : "OK"));
-    const singleHomeProb = nvHome;
-    const singleAwayProb = nvAway;
-    const singleDrawProb = soccer3Way ? soccer3Way.pD3 : null;
+    // Soccer 3-way nvHome/nvAway are points shares (win + 0.5*draw). The
+    // consensus probabilities are true outcome probabilities and must sum to 1,
+    // so use the three-way win probabilities before the draw is attached.
+    const singleHomeProb = soccer3Way ? clampProb(soccer3Way.pH3) : nvHome;
+    const singleAwayProb = soccer3Way ? clampProb(soccer3Way.pA3) : nvAway;
+    const singleDrawProb = soccer3Way ? clampProb(soccer3Way.pD3) : null;
     const verifiedMlBookCount = mlConsensus && mlConsensus.verifiedObserved ? mlConsensus.bookCount : 0;
     const unifiedConsensus = mlConsensus || {
       source: "unverified_or_single_book",

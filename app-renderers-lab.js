@@ -53,9 +53,13 @@
     const activeBbPreds = betBetterPredictionsInScope(state.betBetterPredictions || [], state, state.scores || []).length;
     const pipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : null;
     const fmtStage = (n) => (Number(n) || 0).toLocaleString("en-US");
-    const pipelineText = pipe
-      ? `${fmtStage(pipe.fetched)} fetched · ${fmtStage(pipe.active ?? state.props.length)} active · ${fmtStage(pipe.cached)} cached (cap ${fmtStage(pipe.cap || 3000)})`
-      : `${fmtStage(state.props.length)} active · cache stages pending`;
+    const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
+    const propSummary = state.propsSummary || (SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state) : null);
+    const pipelineText = propSummary && SU && typeof SU.formatPropsSummaryLine === "function"
+      ? SU.formatPropsSummaryLine(propSummary)
+      : (pipe
+        ? `${fmtStage(pipe.fetched)} fetched · ${fmtStage(pipe.active ?? state.props.length)} active · ${fmtStage(pipe.cached)} cached (cap ${fmtStage(pipe.cap || 3000)})`
+        : `${fmtStage(state.props.length)} active · cache stages pending`);
     const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
     const liveUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : null;
     const usage = liveUsage || { used: 0, limit: 100000, remaining: 100000, day: "" };
@@ -748,19 +752,20 @@
     const calTempText = appliedCal.temp.toFixed(3);
     const calBiasText = `${appliedCal.bias >= 0 ? "+" : ""}${appliedCal.bias.toFixed(3)}`;
     const calLogLoss = (cal.logLossCal !== null && cal.logLossCal !== undefined && Number.isFinite(Number(cal.logLossCal))) ? Number(cal.logLossCal).toFixed(4) : "—";
+    const labRow = (label, value, cls = "text-slate-200") => `<div class="flex items-start justify-between gap-3 rounded-lg bg-slate-950/60 px-3 py-2"><span class="shrink-0 text-slate-300">${label}</span><span class="min-w-0 break-words text-right font-semibold ${cls} tabular-nums">${value}</span></div>`;
     document.getElementById("labWeightsBox").innerHTML = `
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>MOV-Elo Weight</span><span class="font-semibold text-sky-400 tabular-nums">${(empW.wElo * 100).toFixed(1)}%</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Glicko-2 Weight</span><span class="font-semibold text-indigo-400 tabular-nums">${(empW.wGlicko * 100).toFixed(1)}%</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>GBDT + XGBoost Weight</span><span class="font-semibold text-emerald-400 tabular-nums">${(empW.wLgb * 100).toFixed(1)}%</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Temp / Bias</span><span class="font-semibold text-amber-400 tabular-nums">T=${calTempText} / b=${calBiasText}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Active</span><span class="font-semibold ${appliedCal.applied ? "text-emerald-300" : "text-slate-300"} tabular-nums">${appliedCal.applied ? "Yes (OOS gate passed)" : "No (baseline / gate not passed)"}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Log-Loss</span><span class="font-semibold text-sky-300 tabular-nums">${calLogLoss}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Source</span><span class="font-semibold text-slate-200 tabular-nums">${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Calibration Target</span><span class="font-semibold text-amber-300 tabular-nums">${escapeHtml(calTargetLabel)}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Evaluation Scope</span><span class="font-semibold ${calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300"} tabular-nums">${escapeHtml(calScopeLabel)}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Per-Sport Calibration</span><span class="font-semibold text-cyan-300 tabular-nums">${Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback"}</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Sim Engines</span><span class="font-semibold text-fuchsia-300 tabular-nums">footballsim · fbsimcore · basket-sim · ZenGM</span></div>
-      <div class="flex justify-between rounded-lg bg-slate-950/60 px-3 py-2"><span>Active Engine</span><span class="font-semibold text-violet-300 tabular-nums">v${escapeHtml(window.QuantEngine?.version || "1.7.0-quant")} · Per-Sport Cal · Convex QP (PSD)</span></div>
+      ${labRow("MOV-Elo Weight", `${(empW.wElo * 100).toFixed(1)}%`, "text-sky-400")}
+      ${labRow("Glicko-2 Weight", `${(empW.wGlicko * 100).toFixed(1)}%`, "text-indigo-400")}
+      ${labRow("GBDT + XGBoost Weight", `${(empW.wLgb * 100).toFixed(1)}%`, "text-emerald-400")}
+      ${labRow("Calibration Temp / Bias", `T=${calTempText} / b=${calBiasText}`, "text-amber-400")}
+      ${labRow("Calibration Active", appliedCal.applied ? "Yes (OOS gate passed)" : "No (baseline / gate not passed)", appliedCal.applied ? "text-emerald-300" : "text-slate-300")}
+      ${labRow("Calibration Log-Loss", calLogLoss, "text-sky-300")}
+      ${labRow("Calibration Source", `${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)`, "text-slate-200")}
+      ${labRow("Calibration Target", escapeHtml(calTargetLabel), "text-amber-300")}
+      ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
+      ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
+      ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.7.0-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     renderCalibrationFallback(cal.bins || []);
   }

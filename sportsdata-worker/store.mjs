@@ -268,6 +268,10 @@ export function createMemoryStore(seed = {}) {
   const sharpProps = Array.isArray(seed.sharpProps) ? seed.sharpProps.map(r => ({ ...r })) : [];
   const clvSignals = new Map();
   for (const s of Array.isArray(seed.clvSignals) ? seed.clvSignals : []) clvSignals.set(clvKey(s), { ...s });
+  const propClvPositions = new Map();
+  for (const p of Array.isArray(seed.propClvPositions) ? seed.propClvPositions : []) propClvPositions.set(String(p.positionKey), { ...p });
+  const playerBaselines = new Map();
+  for (const b of Array.isArray(seed.playerBaselines) ? seed.playerBaselines : []) playerBaselines.set(String(b.baselineKey), { ...b });
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
   const sharpKeys = new Set(sharp.map(r => `${r.provider}|${r.eventKey}|${r.capturedAt}`));
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
@@ -457,6 +461,49 @@ export function createMemoryStore(seed = {}) {
         (!filter.eventKey || String(s.eventKey) === String(filter.eventKey)) &&
         (filter.openOnly !== true || !s.closedAt)
       ).map(s => ({ ...s }));
+    },
+    async savePropClvPositions(rows) {
+      let n = 0;
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || !row.positionKey) continue;
+        propClvPositions.set(String(row.positionKey), { ...row });
+        n++;
+      }
+      return n;
+    },
+    async getPropClvPositions(filter = {}) {
+      const limit = Math.max(1, Math.min(100000, Number(filter.limit) || 100000));
+      const beforeMs = Number(filter.beforeMs) || 0;
+      return Array.from(propClvPositions.values()).filter(p =>
+        (!filter.eventId || String(p.eventId) === String(filter.eventId)) &&
+        (filter.settledOnly !== true || p.settledAt) &&
+        (filter.unsettledOnly !== true || !p.settledAt) &&
+        (!beforeMs || ((Number(p.startMs) || 0) > 0 && Number(p.startMs) <= beforeMs))
+      ).slice(0, limit).map(p => ({ ...p }));
+    },
+    async savePlayerBaselines(rows) {
+      let n = 0;
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row) continue;
+        const key = String(row.baselineKey || `${String(row.sport || "")}|${String(row.league || "")}|${String(row.normalizedPlayer || row.player || "")}`).toLowerCase();
+        if (!key) continue;
+        playerBaselines.set(key, { ...row, baselineKey: key });
+        n++;
+      }
+      return n;
+    },
+    async getPlayerBaselines(filter = {}) {
+      const limit = Math.max(1, Math.min(5000, Number(filter.limit) || 1000));
+      const sinceMs = Number(filter.sinceMs) || 0;
+      const player = String(filter.player || "").toLowerCase();
+      const league = String(filter.league || "").toLowerCase();
+      const sport = String(filter.sport || "").toLowerCase();
+      return Array.from(playerBaselines.values()).filter(b =>
+        Number(b.updatedAt) >= sinceMs &&
+        (!player || String(b.normalizedPlayer || b.player || "").toLowerCase().includes(player)) &&
+        (!league || String(b.league || "").toLowerCase() === league) &&
+        (!sport || String(b.sport || "").toLowerCase() === sport)
+      ).slice(0, limit).map(b => ({ ...b }));
     },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
@@ -784,6 +831,101 @@ export function createD1Store(db) {
         quote: parse(r.quote_json, null), params: parse(r.params_json, {}), record: parse(r.record_json, null)
       }));
     },
+    async savePropClvPositions(rows) {
+      const cols = ["position_key", "event_id", "event_key", "sport", "league", "away", "home", "start_ms",
+        "normalized_player", "player", "market_key", "market", "line", "open_prob", "open_over_odds", "open_under_odds", "open_at",
+        "take_side", "take_prob", "take_odds", "take_at", "take_source", "close_prob", "close_over_odds", "close_under_odds", "close_at",
+        "book_count", "books", "actual", "outcome", "settled_at", "clv_pct", "updated_at"];
+      const sql = `INSERT INTO prop_clv_positions (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
+        ON CONFLICT(position_key) DO UPDATE SET
+        ${cols.filter(c => c !== "position_key").map(c => `${c} = excluded.${c}`).join(", ")}`;
+      let n = 0;
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || !r.positionKey) continue;
+        const books = Array.isArray(r.books) ? JSON.stringify(r.books) : (r.books ?? null);
+        await db.prepare(sql).bind(
+          String(r.positionKey), String(r.eventId || ""), r.eventKey ?? null, r.sport ?? null, r.league ?? null,
+          r.away ?? null, r.home ?? null, r.startMs ?? null, String(r.normalizedPlayer || ""), r.player ?? null,
+          String(r.marketKey || ""), r.market ?? null, r.line ?? null, r.openProb ?? null, r.openOverOdds ?? null,
+          r.openUnderOdds ?? null, r.openAt ?? null, r.takeSide ?? null, r.takeProb ?? null, r.takeOdds ?? null,
+          r.takeAt ?? null, r.takeSource ?? null, r.closeProb ?? null, r.closeOverOdds ?? null, r.closeUnderOdds ?? null,
+          r.closeAt ?? null, Number(r.bookCount) || 0, books, r.actual ?? null, r.outcome ?? null, r.settledAt ?? null,
+          r.clvPct ?? null, Number(r.updatedAt) || Date.now()
+        ).run();
+        n++;
+      }
+      return n;
+    },
+    async getPropClvPositions(filter = {}) {
+      const where = [];
+      const args = [];
+      if (filter.eventId) { where.push("event_id = ?"); args.push(String(filter.eventId)); }
+      if (filter.settledOnly === true) where.push("settled_at IS NOT NULL");
+      if (filter.unsettledOnly === true) where.push("settled_at IS NULL");
+      if (Number(filter.beforeMs) > 0) { where.push("start_ms IS NOT NULL AND start_ms <= ?"); args.push(Number(filter.beforeMs)); }
+      const limit = Math.max(1, Math.min(100000, Number(filter.limit) || 100000));
+      args.push(limit);
+      const res = await db.prepare(`SELECT * FROM prop_clv_positions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, position_key ASC LIMIT ?`).bind(...args).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => {
+        let books = r.books;
+        if (typeof r.books === "string" && r.books) { try { books = JSON.parse(r.books); } catch (_) { books = r.books; } }
+        return {
+          positionKey: r.position_key, eventId: r.event_id, eventKey: r.event_key, sport: r.sport, league: r.league,
+          away: r.away, home: r.home, startMs: r.start_ms, normalizedPlayer: r.normalized_player, player: r.player,
+          marketKey: r.market_key, market: r.market, line: r.line, openProb: r.open_prob, openOverOdds: r.open_over_odds,
+          openUnderOdds: r.open_under_odds, openAt: r.open_at, takeSide: r.take_side, takeProb: r.take_prob,
+          takeOdds: r.take_odds, takeAt: r.take_at, takeSource: r.take_source, closeProb: r.close_prob,
+          closeOverOdds: r.close_over_odds, closeUnderOdds: r.close_under_odds, closeAt: r.close_at,
+          bookCount: Number(r.book_count) || 0, books, actual: r.actual, outcome: r.outcome,
+          settledAt: r.settled_at, clvPct: r.clv_pct, updatedAt: r.updated_at
+        };
+      });
+    },
+    async savePlayerBaselines(rows) {
+      const sql = `INSERT INTO player_baselines
+        (baseline_key, sport, league, player, normalized_player, team, position, games_played, per36, usage, season_avg, rolling_avg, sd, payload, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(baseline_key) DO UPDATE SET
+        sport = excluded.sport, league = excluded.league, player = excluded.player, normalized_player = excluded.normalized_player,
+        team = excluded.team, position = excluded.position, games_played = excluded.games_played, per36 = excluded.per36,
+        usage = excluded.usage, season_avg = excluded.season_avg, rolling_avg = excluded.rolling_avg, sd = excluded.sd,
+        payload = excluded.payload, updated_at = excluded.updated_at`;
+      let n = 0;
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r) continue;
+        const key = String(r.baselineKey || `${String(r.sport || "")}|${String(r.league || "")}|${String(r.normalizedPlayer || r.player || "")}`).toLowerCase();
+        if (!key) continue;
+        const payload = typeof r.payload === "string" ? r.payload : JSON.stringify(r.payload ?? {});
+        await db.prepare(sql).bind(
+          key, r.sport ?? null, r.league ?? null, r.player ?? null, r.normalizedPlayer ?? null, r.team ?? null,
+          r.position ?? null, r.gamesPlayed ?? null, r.per36 ?? null, r.usage ?? null, r.seasonAvg ?? null,
+          r.rollingAvg ?? null, r.sd ?? null, payload, Number(r.updatedAt) || Date.now()
+        ).run();
+        n++;
+      }
+      return n;
+    },
+    async getPlayerBaselines(filter = {}) {
+      const where = [];
+      const args = [];
+      if (Number(filter.sinceMs) > 0) { where.push("updated_at >= ?"); args.push(Number(filter.sinceMs)); }
+      if (filter.league) { where.push("lower(league) = ?"); args.push(String(filter.league).toLowerCase()); }
+      if (filter.sport) { where.push("lower(sport) = ?"); args.push(String(filter.sport).toLowerCase()); }
+      if (filter.player) { where.push("lower(coalesce(normalized_player, player)) LIKE ?"); args.push(`%${String(filter.player).toLowerCase()}%`); }
+      const limit = Math.max(1, Math.min(5000, Number(filter.limit) || 1000));
+      args.push(limit);
+      const res = await db.prepare(`SELECT * FROM player_baselines ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC, baseline_key ASC LIMIT ?`).bind(...args).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => {
+        let payload = {};
+        try { payload = r.payload ? JSON.parse(r.payload) : {}; } catch (_) { payload = {}; }
+        return {
+          baselineKey: r.baseline_key, sport: r.sport, league: r.league, player: r.player,
+          normalizedPlayer: r.normalized_player, team: r.team, position: r.position,
+          gamesPlayed: r.games_played, per36: r.per36, usage: r.usage, seasonAvg: r.season_avg,
+          rollingAvg: r.rolling_avg, sd: r.sd, payload, updatedAt: r.updated_at
+        };
+      });
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
@@ -815,7 +957,8 @@ export function createFailoverStore(primary, secondary) {
     "saveSharpSnapshots", "saveOddsSnapshots", "getSharpSnapshots", "getOddsSnapshots",
     "saveSharpProps", "getSharpProps",
     "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune",
-    "saveClvSignal", "getClvSignals", "saveForwardPick", "getForwardPicks"
+    "saveClvSignal", "getClvSignals", "saveForwardPick", "getForwardPicks",
+    "savePropClvPositions", "getPropClvPositions", "savePlayerBaselines", "getPlayerBaselines"
   ];
   const store = {
     kind: primary.kind === "d1" ? "d1-failover" : `${primary.kind}-failover`,

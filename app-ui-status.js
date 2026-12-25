@@ -47,7 +47,11 @@
       const espnItem = (ps.espnSite?.detail && /%/.test(ps.espnSite.detail)) ? ps.espnSite : { status: espnLoadedLeagues > 0 ? "ok" : (ps.espnSite?.status || "idle"), detail: `${espnFallbackPct}% (${espnLoadedLeagues}/${ALL_ESPN_LEAGUES.length})` };
       const hasBbCached = (state.betBetterRankings?.length || 0) > 0 || (state.betBetterProps?.length || 0) > 0 || (state.betBetterPredictions?.length || 0) > 0;
       const bbItem = (ps.betbetter?.detail && /%/.test(ps.betbetter.detail)) ? ps.betbetter : { status: hasBbCached ? "ok" : "warn", detail: hasBbCached ? `Cached (${state.betBetterRankings?.length || 0} SRS)` : "0% (ESPN Fallback)" };
-      const propsItem = ps.propsEval || { status: "idle", detail: "Local fallback" };
+      const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
+      const propSummary = state.propsSummary || (SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state) : null);
+      const propsItem = propSummary
+        ? { status: (ps.propsEval && ps.propsEval.status === "warn") ? "warn" : "ok", detail: `${Number(propSummary.uiVisible) || 0} visible / ${Number(propSummary.activeEvaluated) || 0} active · ${Number(propSummary.playableOver) || 0} OVER / ${Number(propSummary.playableUnder) || 0} UNDER` }
+        : (ps.propsEval || { status: "idle", detail: "Local fallback" });
       el.innerHTML = [
         chip("ESPN", espnItem),
         chip("Core v2", ps.espnCore),

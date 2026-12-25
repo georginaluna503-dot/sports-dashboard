@@ -39,6 +39,13 @@
     const s = String(name ?? "").trim();
     return Boolean(s) && !UNATTRIBUTED_BOOK_RE.test(s);
   }
+  // In-play books (for example "DraftKings - Live Odds") quote live prices on
+  // the same event as pregame books. Never mix them into pregame leadership,
+  // de-vig profiles or cross-market checks.
+  const LIVE_BOOK_RE = /\blive\b/i;
+  function isLiveBookName(name) {
+    return LIVE_BOOK_RE.test(String(name ?? ""));
+  }
   const implied = _SU.validImpliedProb;
   function standardNoVig(oddsArr) {
     if (!Array.isArray(oddsArr) || oddsArr.length < 2) return null;
@@ -106,6 +113,7 @@
       const rawName = bk.book || bk.providerName || bk.bookName || bk.provider || bk.name || bk.bookId || "";
       const name = String(rawName || "book");
       if (homeMl === null || awayMl === null) continue;
+      if (isLiveBookName(name)) continue;
       const attributed = isAttributedBook(rawName);
       const pH = implied(homeMl), pA = implied(awayMl), pD = drawMl !== null ? implied(drawMl) : null;
       const twoWaySum = pH + pA;
@@ -309,7 +317,7 @@
       const eventId = String(rec.eventId ?? rec.gameId ?? rec.id ?? `${rec.matchup || ""}|${rec.startTimestamp ?? ""}`);
       if (!events.has(eventId)) events.set(eventId, { snapshots: [], closes: [] });
       const ev = events.get(eventId);
-      const books = extractBookQuotes(rec).filter(q => q && q.attributed !== false && isAttributedBook(q.book));
+      const books = extractBookQuotes(rec).filter(q => q && !isLiveBookName(q.book) && q.attributed !== false && isAttributedBook(q.book));
       const ts = finite(rec.capturedAtMs ?? rec.observedAt ?? rec.sourceQuoteAt);
       for (const q of books) {
         const st = statFor(q.book);
@@ -326,7 +334,7 @@
       let bookList = Array.isArray(rec.books) ? rec.books : [];
       for (const bk of bookList) {
         const name = String(bk?.book || bk?.providerName || bk?.bookName || bk?.name || rec.source || "");
-        if (!isAttributedBook(name)) continue;
+        if (!isAttributedBook(name) || isLiveBookName(name)) continue;
         const openH = validOdds(bk.openHomeMl), openA = validOdds(bk.openAwayMl);
         const closeH = validOdds(bk.closeHomeMl), closeA = validOdds(bk.closeAwayMl);
         if (openH === null || openA === null || closeH === null || closeA === null) continue;
@@ -339,7 +347,7 @@
         const closeH = validOdds(rec.close.homeMl), closeA = validOdds(rec.close.awayMl);
         if (openH !== null && openA !== null && closeH !== null && closeA !== null) {
           const p0 = fairHome(openH, openA), p1 = fairHome(closeH, closeA);
-          if (p0 !== null && p1 !== null && isAttributedBook(rec.source)) closeEntries.push({ key: normKey(rec.source), book: rec.source, delta: p1 - p0 });
+          if (p0 !== null && p1 !== null && isAttributedBook(rec.source) && !isLiveBookName(rec.source)) closeEntries.push({ key: normKey(rec.source), book: rec.source, delta: p1 - p0 });
         }
       }
       if (closeEntries.length) {
@@ -498,6 +506,7 @@
       }
       for (const bk of allBooks) {
         if (!bk || typeof bk !== "object") continue;
+        if (isLiveBookName(bk.book || bk.providerName || bk.bookName || bk.provider || bk.name || "")) continue;
         const h = validOdds(bk.homeMl ?? bk.homeOdds), a = validOdds(bk.awayMl ?? bk.awayOdds), d = validOdds(bk.drawMl ?? bk.drawOdds);
         if (h === null || a === null) continue;
         const bkName = String(bk.book || bk.providerName || bk.name || "book");
@@ -549,10 +558,11 @@
       }
     }
     // Multi-book dispersion when per-book lines are attached.
-    if (allBooks.length >= 2) {
+          if (allBooks.length >= 2) {
       const spreads = [], totals = [], probs = [];
       for (const bk of allBooks) {
         if (!bk || typeof bk !== "object") continue;
+        if (isLiveBookName(bk.book || bk.providerName || bk.bookName || bk.provider || bk.name || "")) continue;
         const s = finite(bk.spread ?? bk.homeSpread);
         if (s !== null) spreads.push(s);
         const t = finite(bk.total ?? bk.overUnder);
@@ -610,6 +620,13 @@
       const market = String(p.market || p.statType || p.propType || p.stat || "").trim().toUpperCase();
       const line = normalizePropLine(p);
       if (!player || !market) continue;
+      const oddsPre = normalizePropOdds(p);
+      const oneSided = (oddsPre.over === null) !== (oddsPre.under === null);
+      const display = String(p.lineDisplay || "");
+      const wager = String(p.allowedWagerTypes || "").toLowerCase();
+      // One-sided alt/milestone lines are not evaluated and must not create
+      // false cross-book duplicate warnings.
+      if (oneSided && (/\+$/.test(display) || /milestone/i.test(market) || wager === "over")) continue;
       const sport = String(p.sport || "").toLowerCase();
       const groupKey = `${sport}|${player.toLowerCase()}|${market}`;
       if (!byGroup.has(groupKey)) byGroup.set(groupKey, { sport, player, market, entries: [] });
@@ -727,6 +744,7 @@
   return Object.freeze({
     normKey,
     isAttributedBook,
+    isLiveBookName,
     implied,
     standardNoVig,
     powerNoVig,

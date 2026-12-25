@@ -257,8 +257,10 @@
     document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
     const topWinProb = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);
     document.getElementById("kpiTopEdge").textContent = topWinProb > 0 ? `Top Win Prob: ${(topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —";
-    document.getElementById("kpiProps").textContent = String(filteredProps.length);
-    document.getElementById("kpiPropSplit").textContent = `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
+    const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
+    const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
+    document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
+    document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
 
     renderCalibrationKpis();
 
@@ -286,14 +288,11 @@
     try { window.AppUiSimple?.render?.(); } catch (_) {}
     applyDashboardLanguage(state.lang);
   }
-
-
-    return Object.freeze({
-      applyDashboardLanguage,
-      renderCalibrationKpis,
-      renderAll
-    });
+  return Object.freeze({
+    applyDashboardLanguage,
+    renderCalibrationKpis,
+    renderAll
+  });
   }
-
   return Object.freeze({ createRenderTools });
 });
