@@ -261,6 +261,7 @@
     const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
     document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
     document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
+    renderProviderSyncBadge();
 
     renderCalibrationKpis();
 

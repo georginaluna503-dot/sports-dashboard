@@ -1897,9 +1897,9 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           </div>
         </div>
         <div id="terminalOutput" tabindex="0" role="log" aria-label="Data retrieval terminal" class="h-[440px] shrink-0 overflow-y-auto overflow-x-hidden p-3 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5"></div>
-        <div id="terminalCacheFooter" class="flex shrink-0 items-center justify-between gap-2 rounded-b-xl border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 text-[10px] font-mono text-slate-400 tabular-nums">
+        <div id="terminalCacheFooter" class="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-b-xl border-t border-[#2F3139] bg-[#1E1F25] px-3.5 py-2 text-[10px] font-mono text-slate-400 tabular-nums">
           <span id="termCacheSummary" class="truncate">Cache: 0.0 KB / 5,120 KB</span>
-          <span id="termCacheCounts" class="shrink-0 whitespace-nowrap">0G · 0P · 0B · 0F</span>
+          <span id="termCacheCounts" class="min-w-0 whitespace-normal break-words">0G · 0P · 0B · 0F</span>
         </div>
       </aside>
     </div>
@@ -2050,11 +2050,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=06a3e3dcea23"></script>
+<script defer src="./app.bundle.js?v=273c2a202923"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=06a3e3dcea23").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=273c2a202923").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

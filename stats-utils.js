@@ -393,12 +393,25 @@
     const weakStale = p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(label)) || (p.weakEv === true && p.quoteAgeMin === null && !weakSingle);
     if (weakStale) out.push("Stale quote");
     if (p.hasSharpAnchor === false) out.push("No sharp anchor");
-    if (p.signal === "PASS" && !p.isOut && !p.missingModelData) {
+    // Edge reasons need a price to compare against. Rows with NO PRICE skip
+    // the edge check (same rule as engine-props.js).
+    const hasPrice = (hasO || hasU) && String(p.playRec || "") !== "NO PRICE";
+    if (p.signal === "PASS" && !p.isOut && !p.missingModelData && hasPrice) {
       const ev = hasNum(p.evPct) ? Number(p.evPct) : null;
       if (ev !== null && ev < 1.5) out.push("Edge below threshold");
       else if (ev === null) out.push("No edge");
     }
     return Array.from(new Set(out));
+  }
+  // A paper lean needs a model probability or an explicit signal. Rows with
+  // missing model data still carry a sideLean from the line comparison and
+  // must not show a PAPER badge.
+  function propPaperLean(p) {
+    if (!p || typeof p !== "object" || p.isOut) return null;
+    const lean = p.paperLean || p.sideLean;
+    if (lean !== "OVER" && lean !== "UNDER") return null;
+    if (p.signal === "OVER" || p.signal === "UNDER" || hasNum(p.chosenProb) || hasNum(p.blendedOver)) return lean;
+    return null;
   }
   function buildPropsSummary(state, rows) {
     const st = state && typeof state === "object" ? state : {};
@@ -420,9 +433,8 @@
     const cachedCap = toCount(pipe.cap) || 3000;
     const playableOver = visible.filter(p => p && p.signal === "OVER").length;
     const playableUnder = visible.filter(p => p && p.signal === "UNDER").length;
-    const hasLean = (p) => p && !p.isOut && (p.paperLean || p.sideLean) && (hasNum(p.chosenProb) || hasNum(p.blendedOver) || p.signal === "OVER" || p.signal === "UNDER");
-    const paperOver = visible.filter(p => hasLean(p) && (p.paperLean || p.sideLean) === "OVER").length;
-    const paperUnder = visible.filter(p => hasLean(p) && (p.paperLean || p.sideLean) === "UNDER").length;
+    const paperOver = visible.filter(p => propPaperLean(p) === "OVER").length;
+    const paperUnder = visible.filter(p => propPaperLean(p) === "UNDER").length;
     let blocked = 0;
     const reasons = new Map();
     for (const p of visible) {
@@ -477,7 +489,7 @@
 
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
-    validPropPrice, propBlockReasons, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine,
+    validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

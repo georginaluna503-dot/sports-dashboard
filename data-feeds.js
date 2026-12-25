@@ -1867,7 +1867,7 @@
       const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
       const propSummary = state.propsSummary || (SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state) : null);
       if (termCnt) termCnt.textContent = propSummary
-        ? `${state.scores.length}G · ${Number(propSummary.uiVisible) || 0}P visible / ${Number(propSummary.activeEvaluated) || 0}P active / ${Number(propSummary.workerFetched) || 0}P fetched · ${Number(propSummary.playableOver) || 0}O/${Number(propSummary.playableUnder) || 0}U · ${state.providers.length}B · ${state.futures.length}F`
+        ? `${state.scores.length}G · ${Number(propSummary.uiVisible) || 0}P visible / ${Number(propSummary.activeEvaluated) || 0}P active / ${Number(propSummary.workerFetched) || 0}P fetched · ${propSummary.paperMode ? `${Number(propSummary.paperOver) || 0}O/${Number(propSummary.paperUnder) || 0}U lean` : `${Number(propSummary.playableOver) || 0}O/${Number(propSummary.playableUnder) || 0}U`} · ${state.providers.length}B · ${state.futures.length}F`
         : `${state.scores.length}G · ${state.props.length}P · ${state.providers.length}B · ${state.futures.length}F`;
     } catch (_) {}
   }

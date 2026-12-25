@@ -50,7 +50,7 @@
       const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
       const propSummary = state.propsSummary || (SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state) : null);
       const propsItem = propSummary
-        ? { status: (ps.propsEval && ps.propsEval.status === "warn") ? "warn" : "ok", detail: `${Number(propSummary.uiVisible) || 0} visible / ${Number(propSummary.activeEvaluated) || 0} active · ${Number(propSummary.playableOver) || 0} OVER / ${Number(propSummary.playableUnder) || 0} UNDER` }
+        ? { status: (ps.propsEval && ps.propsEval.status === "warn") ? "warn" : "ok", detail: `${Number(propSummary.uiVisible) || 0} visible / ${Number(propSummary.activeEvaluated) || 0} active · ${propSummary.paperMode ? `${Number(propSummary.paperOver) || 0} OVER lean / ${Number(propSummary.paperUnder) || 0} UNDER lean` : `${Number(propSummary.playableOver) || 0} OVER / ${Number(propSummary.playableUnder) || 0} UNDER`}` }
         : (ps.propsEval || { status: "idle", detail: "Local fallback" });
       el.innerHTML = [
         chip("ESPN", espnItem),

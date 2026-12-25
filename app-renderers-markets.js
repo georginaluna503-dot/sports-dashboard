@@ -469,7 +469,7 @@
     const paperMode = Boolean(state.filters && state.filters.propPaperMode !== false);
     tbody.innerHTML = topSpacer + pageRows.map(p => {
       const sigBadge = formatPlayRecBadge(p);
-      const paperLean = p.paperLean || p.sideLean;
+      const paperLean = paperMode && SU && typeof SU.propPaperLean === "function" ? SU.propPaperLean(p) : null;
       const blockReasons = paperMode && SU && typeof SU.propBlockReasons === "function" ? SU.propBlockReasons(p) : [];
       const paperBadge = paperMode && paperLean
         ? `<span class="mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ${paperLean === "OVER" ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30"}" title="Paper / Research lean — not a playable signal">PAPER ${escapeHtml(paperLean)}</span>`
@@ -523,7 +523,7 @@
           <td class="px-3 py-3" data-label="Market &amp; Line">
             <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
             <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${escapeHtml(lineLabel)}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
-            <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? ` · quote ${p.quoteAgeMin}m old` : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
+            <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? (Number(p.quoteAgeMin) < 0 ? " · quote time in future" : ` · quote ${p.quoteAgeMin}m old`) : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
             ${propBookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-prop-books="1">${propBookSummaryHtml}</div>` : ""}
             ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
           </td>
