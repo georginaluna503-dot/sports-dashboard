@@ -171,6 +171,19 @@
     renderPinnacleMoneylinePanel(state, sharpEvents);
     renderPortfolioRiskStrip();
     document.getElementById("marketCountBadge").textContent = `${rows.length} games`;
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll("#minEdgePills [data-min-edge]").forEach(pill => {
+        const active = Number(pill.dataset && pill.dataset.minEdge) === Number(state.settings && state.settings.minEdge);
+        if (pill.classList) pill.classList.toggle("active", active);
+      });
+    }
+    const edgeBanner = document.getElementById("strongEdgeBanner");
+    if (edgeBanner) {
+      const strongEdgeCount = rows.filter(m => Number(m.bestEdgePct) >= 2).length;
+      const showBanner = rows.length > 0 && strongEdgeCount === 0 && Number(state.settings && state.settings.minEdge) < 2;
+      edgeBanner.textContent = showBanner ? `0 Strong Edge plays right now — showing all ${rows.length} matchups` : "";
+      if (edgeBanner.classList) edgeBanner.classList.toggle("hidden", !showBanner);
+    }
     const tbody = document.getElementById("marketsTableBody");
     const mlTopEl = document.getElementById("topProbableMoneylinesBody");
     const spTopEl = document.getElementById("topProbableSpreadsBody");

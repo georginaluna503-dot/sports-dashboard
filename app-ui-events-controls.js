@@ -263,6 +263,12 @@
         debouncedSliderUpdate();
       });
       document.getElementById("selectMinEdge").addEventListener("change", e => { state.settings.minEdge = Number(e.target.value); renderAll(); });
+      document.getElementById("minEdgePills")?.addEventListener("click", e => {
+        const btn = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-min-edge]") : null;
+        if (!btn) return;
+        state.settings.minEdge = Number(btn.dataset.minEdge);
+        renderAll();
+      });
       document.getElementById("selectSportsbook").addEventListener("change", e => { state.filters.sportsbook = e.target.value; renderAll(); });
     }
 

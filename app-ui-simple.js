@@ -182,7 +182,7 @@
     const rows = Array.isArray(state._lastEvaluatedMarkets) ? state._lastEvaluatedMarkets.slice() : [];
     const sportCat = state.sportCat || "all";
     const league = String(state.leagueFilter || "ALL").toUpperCase();
-    const minEdge = num(state.settings && state.settings.minEdge) ?? 2;
+    const minEdge = num(state.settings && state.settings.minEdge) ?? -100;
     return rows.filter((m) => {
       if (!m || typeof m !== "object") return false;
       if (sportCat !== "all" && m.sport !== sportCat) return false;

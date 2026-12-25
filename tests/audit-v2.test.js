@@ -57,7 +57,7 @@ describe("Safer defaults and UI patch", () => {
     assert.ok(html.includes('id="btnHeaderMenu"') && html.includes('id="headerActions"'), "header menu controls required");
     assert.ok(html.includes('id="lblModelWeight" class="text-sky-400">15%</span>'), "slider label must show 15%");
     assert.ok(html.includes('value="15" class="mt-1 h-1.5 w-36'), "model weight slider default must be 15");
-    assert.ok(/<option value="2" selected>/.test(html), "min edge default must be +2%");
+    assert.ok(/<option value="-100" selected>/.test(html), "min edge default must be All Matchups (-100)");
     assert.ok(html.includes('role="tablist"') && html.includes('role="tab" aria-selected="false"'), "tab semantics required");
     assert.ok(html.includes('id="statusBanner" role="region"'), "sync status landmark required");
     assert.ok(html.includes('id="terminalOutput" tabindex="0" role="log"'), "terminal keyboard access required");
@@ -72,13 +72,13 @@ describe("Safer defaults and UI patch", () => {
     FD.configure({ getState: () => state, getQE: () => ({ clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) }), syncDataSettingsForm: () => {} });
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "bad", minEdge: null } });
     assert.equal(state.settings.bbWeight, 0.15);
-    assert.equal(state.settings.minEdge, 0);
+    assert.equal(state.settings.minEdge, -100);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: 0.4, minEdge: 4 } });
     assert.equal(state.settings.bbWeight, 0.15, "stored model weight is capped at the 15% paper limit");
     assert.equal(state.settings.minEdge, 4);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "", minEdge: "" } });
     assert.equal(state.settings.bbWeight, 0.15, "empty stored weight falls back to 0.15");
-    assert.equal(state.settings.minEdge, 0, "empty stored min edge falls back to +EV (0%)");
+    assert.equal(state.settings.minEdge, -100, "empty stored min edge falls back to All Matchups (-100)");
   });
 });
 

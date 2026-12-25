@@ -348,6 +348,9 @@ html.dark .text-slate-500{color:#8a98ae}
 html.dark .bg-indigo-500{background-color:#4f46e5}
 #leaguePills{flex-wrap:nowrap;min-width:0}
 #leaguePills > *{flex:0 0 auto;white-space:nowrap}
+#minEdgePills .edge-pill{background:#1e293b;color:#94a3b8;border:1px solid #334155;cursor:pointer}
+#minEdgePills .edge-pill:hover{color:#e2e8f0}
+#minEdgePills .edge-pill.active{background:#0ea5e9;color:#0f172a;border-color:#0ea5e9;font-weight:700}
 header > div{position:relative}
 #btnHeaderMenu{display:inline-flex;order:3}
 #headerActions{order:2}
@@ -379,6 +382,9 @@ body.light-theme #headerActions.open{box-shadow:0 12px 32px rgba(0,0,0,.16)}
   #headerActions.open{position:fixed;top:calc(3.5rem + .25rem);left:.5rem;right:.5rem;width:auto;z-index:60;max-height:calc(100vh - 7rem);overflow-y:auto}
   #leaguePills{flex-wrap:nowrap}
   #leaguePills > *{flex:0 0 auto;white-space:nowrap}
+#minEdgePills .edge-pill{background:#1e293b;color:#94a3b8;border:1px solid #334155;cursor:pointer}
+#minEdgePills .edge-pill:hover{color:#e2e8f0}
+#minEdgePills .edge-pill.active{background:#0ea5e9;color:#0f172a;border-color:#0ea5e9;font-weight:700}
 }
 </style>
 <style id="mobile-cards-patch">
@@ -702,11 +708,16 @@ table.mobile-cards td[data-label]::before{white-space:normal}
               <div>
                 <label for="selectMinEdge" class="block text-[11px] font-medium text-slate-400">Min Edge Filter</label>
                 <select id="selectMinEdge" class="mt-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
-                  <option value="-100">All Matchups</option>
-                  <option value="0" selected>+EV Only (&ge; 0%)</option>
+                  <option value="-100" selected>All Matchups</option>
+                  <option value="0">+EV Only (&ge; 0%)</option>
                   <option value="2">Strong Edge (&ge; 2%)</option>
                   <option value="5">High Conviction (&ge; 5%)</option>
                 </select>
+                <div id="minEdgePills" role="group" aria-label="Min edge presets" class="mt-1 flex flex-wrap gap-1">
+                  <button type="button" data-min-edge="-100" class="edge-pill rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition">All Matchups</button>
+                  <button type="button" data-min-edge="0" class="edge-pill rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition">+EV Only (&ge; 0%)</button>
+                  <button type="button" data-min-edge="2" class="edge-pill rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition">Strong Edge (&ge; 2%)</button>
+                </div>
               </div>
               <div>
                 <label for="selectSportsbook" class="block text-[11px] font-medium text-slate-400">Sportsbook Line</label>
@@ -773,6 +784,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
               </div>
               <span id="marketCountBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums">0 games</span>
             </div>
+            <div id="strongEdgeBanner" class="hidden border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-200"></div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-xs mobile-cards">
                 <thead id="marketsThead" class="border-b border-[#2F3139] bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
@@ -2050,11 +2062,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=24c23377a3f3"></script>
+<script defer src="./app.bundle.js?v=d08de50006a9"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=24c23377a3f3").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=d08de50006a9").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

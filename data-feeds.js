@@ -1515,7 +1515,7 @@
       const rawKelly = numOrNull(state.settings.kellyMult);
       state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
       const rawMinEdge = numOrNull(state.settings.minEdge);
-      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 0;
+      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : -100;
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
       adoptLegacyTokens(parsed.dataSettings);
