@@ -1511,13 +1511,13 @@ describe("QuantEngine Regression Suite", () => {
   it("improves sport simulators with DC low-score weights, Poisson ZenGM soccer, and OT resolution", () => {
     const { QE } = loadQuantEngine();
     const SM = require(path.join(__dirname, "..", "sport-models.js"));
-    assert.equal(SM.DEFAULT_MC_TRIALS, 450);
+    assert.equal(SM.DEFAULT_MC_TRIALS, 2000);
     assert.equal(SM.SPORT_MODELS.basketball.mcTrialCap, 300);
     assert.equal(SM.SPORT_MODELS.hockey.otDecisionProb, 0.60);
-    assert.equal(QE.DEFAULT_MC_TRIALS, 450);
+    assert.equal(QE.DEFAULT_MC_TRIALS, 2000);
     assert.deepEqual(SM.resolveMcTrialBudget(1000, "basketball"), { simTrials: 300, mcTrials: 1000 });
     assert.deepEqual(SM.resolveMcTrialBudget(1000, "soccer"), { simTrials: 1000, mcTrials: 1000 });
-    assert.deepEqual(SM.resolveMcTrialBudget(undefined, "soccer"), { simTrials: 450, mcTrials: 450 });
+    assert.deepEqual(SM.resolveMcTrialBudget(undefined, "soccer"), { simTrials: 2000, mcTrials: 2000 });
     const featH = { atk: 1.15, def: 0.95, pyth: 0.56 };
     const featA = { atk: 0.95, def: 1.10, pyth: 0.46 };
 

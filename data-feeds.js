@@ -1479,14 +1479,16 @@
       adoptLegacyTokens(legacy);
       let changed = assignSafeSettings(state.dataSettings, parsed);
       if (Object.keys(legacy).length) { changed = true; persistDataSettings(); }
-      // One-time move from the old 8-way default to the faster 12-way default.
-      const concKey = "apexquant_max_concurrency_12_migrated";
+      // One-time move from the old burst defaults (8/12 concurrency, 6500 ms
+      // timeout, 450 MC trials) to throttle-safe defaults for ESPN gamelogs.
+      const concKey = "apexquant_max_concurrency_6_migrated";
       if (!localStorage.getItem(concKey)) {
-        if (Number(state.dataSettings.maxConcurrency) === 8) {
-          state.dataSettings.maxConcurrency = 12;
-          changed = true;
-          persistDataSettings();
-        }
+        let migrated = false;
+        const oldConc = Number(state.dataSettings.maxConcurrency);
+        if (oldConc === 8 || oldConc === 12) { state.dataSettings.maxConcurrency = 6; migrated = true; }
+        if (Number(state.dataSettings.requestTimeoutMs) === 6500) { state.dataSettings.requestTimeoutMs = 12000; migrated = true; }
+        if (Number(state.dataSettings.mcTrials) === 450) { state.dataSettings.mcTrials = 2000; migrated = true; }
+        if (migrated) { changed = true; persistDataSettings(); }
         localStorage.setItem(concKey, "1");
       }
       if (changed) _host.syncDataSettingsForm();

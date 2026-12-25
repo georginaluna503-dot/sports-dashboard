@@ -64,8 +64,8 @@
           autoRefreshSec: clamp(numVal("dsAutoRefreshSec", 60), 15, 600),
           espnLookbackDays: clamp(numVal("dsLookbackDays", 3), 1, 7),
           espnUpcomingDays: clamp(numVal("dsUpcomingDays", 7), 1, 14),
-          maxConcurrency: clamp(numVal("dsConcurrency", 12), 2, 12),
-          requestTimeoutMs: clamp(numVal("dsTimeoutMs", 6500), 2000, 15000),
+          maxConcurrency: clamp(numVal("dsConcurrency", 6), 2, 12),
+          requestTimeoutMs: clamp(numVal("dsTimeoutMs", 12000), 2000, 15000),
           minEvPct: clamp(numVal("dsMinEvPct", 1.5), 0, 20),
           minWinProbPct: clamp(numVal("dsMinProbPct", 52.5), 50, 80),
           strongHitRatePct: clamp(numVal("dsStrongHitPct", 60), 50, 90),
@@ -92,8 +92,8 @@
         const retainedDvToken = String(state.dataSettings?.sportsdataverseToken || "").trim();
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
-          cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 12,
-          requestTimeoutMs: 6500, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", sbrProxyToken: retainedSbrToken, sharpFeedUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
+          cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 6,
+          requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", sbrProxyToken: retainedSbrToken, sharpFeedUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
           enableSportsdataverse: true, sportsdataverseUrl: "https://sportsdataverse-py-fallback.fly.dev", sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev", sportsdataverseToken: retainedDvToken
         });
         state.dataverseClvSample = null;

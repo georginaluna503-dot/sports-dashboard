@@ -49,7 +49,7 @@
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
       pregameSnapshots: {}, sportCat: "all",
       settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
-      dataSettings: { maxConcurrency: 12, requestTimeoutMs: 6500, corsProxyUrl: "" }
+      dataSettings: { maxConcurrency: 6, requestTimeoutMs: 12000, corsProxyUrl: "" }
     }),
     SPORT_CONFIG: {},
     ALL_ESPN_LEAGUES: [],
@@ -1839,6 +1839,130 @@
     return hm ? hm[1] : null;
   }
 
+  /* ── Athlete ID cache (playerName + team -> espnAthleteId, 7-day TTL) ── */
+  const ATHLETE_ID_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const ATHLETE_ID_CACHE_LS_KEY = "sa_athlete_id_cache_v1";
+  const ATHLETE_ID_CACHE_DB = "apexquant_athlete_ids";
+  const ATHLETE_ID_CACHE_STORE = "ids";
+  const _athleteIdMem = new Map();
+  let _athleteIdLsLoaded = false;
+  let _athleteIdIdbHydrated = false;
+  const PLAYER_SEARCH_ALIASES = Object.freeze({
+    nic: "nicholas", nick: "nicholas", nicolas: "nicholas",
+    mike: "michael", chris: "christopher", matt: "matthew", josh: "joshua",
+    will: "william", bill: "william", billy: "william", dave: "david",
+    dan: "daniel", joe: "joseph", tony: "anthony", rob: "robert",
+    bob: "robert", bobby: "robert", jim: "james", jimmy: "james",
+    steve: "steven", stephen: "steven", greg: "gregory", pat: "patrick",
+    ben: "benjamin", sam: "samuel"
+  });
+  function playerNameSearchVariants(name = "") {
+    const clean = String(name || "").replace(/\s*\(combo\)\s*/gi, "").trim();
+    const stripSuffix = (s) => s.replace(/\b(jr|sr|ii|iii|iv)\b\.?/gi, " ")
+      .replace(/[^a-zA-Z0-9'\- ]/g, " ").replace(/\s+/g, " ").trim();
+    const plain = stripSuffix(clean);
+    const noDots = stripSuffix(clean.replace(/\./g, ""));
+    const variants = [clean, plain, noDots];
+    for (const base of [plain, noDots]) {
+      if (!base) continue;
+      const mapped = base.split(" ").map(t => PLAYER_SEARCH_ALIASES[t.toLowerCase()] || t).join(" ");
+      variants.push(mapped.replace(/\b\w/g, ch => ch.toUpperCase()));
+      variants.push(mapped);
+    }
+    return Array.from(new Set(variants.filter(Boolean)));
+  }
+  function athleteIdCacheKey(playerKey, teamKey) { return `${playerKey}|${teamKey || ""}`; }
+  function _loadAthleteIdLocalStorage() {
+    if (_athleteIdLsLoaded) return;
+    _athleteIdLsLoaded = true;
+    try {
+      const raw = typeof localStorage !== "undefined" && localStorage ? localStorage.getItem(ATHLETE_ID_CACHE_LS_KEY) : null;
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      for (const rec of (Array.isArray(parsed) ? parsed : [])) {
+        if (!rec || !rec.key || !rec.athleteId) continue;
+        if (!_athleteIdMem.has(rec.key)) _athleteIdMem.set(rec.key, rec);
+      }
+    } catch (_) {}
+  }
+  function _openAthleteIdDb() {
+    return new Promise(resolve => {
+      if (typeof indexedDB === "undefined" || !indexedDB) { resolve(null); return; }
+      try {
+        const req = indexedDB.open(ATHLETE_ID_CACHE_DB, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (db && db.objectStoreNames && !db.objectStoreNames.contains(ATHLETE_ID_CACHE_STORE)) db.createObjectStore(ATHLETE_ID_CACHE_STORE, { keyPath: "key" });
+        };
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) { resolve(null); }
+    });
+  }
+  async function hydrateAthleteIdCache() {
+    _loadAthleteIdLocalStorage();
+    if (_athleteIdIdbHydrated) return;
+    _athleteIdIdbHydrated = true;
+    const db = await _openAthleteIdDb();
+    if (!db) return;
+    await new Promise(resolve => {
+      try {
+        const tx = db.transaction(ATHLETE_ID_CACHE_STORE, "readonly");
+        const req = tx.objectStore(ATHLETE_ID_CACHE_STORE).getAll();
+        req.onsuccess = () => {
+          for (const rec of (Array.isArray(req.result) ? req.result : [])) {
+            if (rec && rec.key && rec.athleteId && !_athleteIdMem.has(rec.key)) _athleteIdMem.set(rec.key, rec);
+          }
+          resolve();
+        };
+        req.onerror = () => resolve();
+      } catch (_) { resolve(); }
+    });
+  }
+  function getCachedAthleteId(playerName, teamHint = "", now = Date.now()) {
+    _loadAthleteIdLocalStorage();
+    const pk = canonicalPlayerKey(playerName);
+    if (!pk) return null;
+    const tk = canonicalTeamKey(teamHint || "");
+    const keys = tk ? [athleteIdCacheKey(pk, tk), athleteIdCacheKey(pk, "")] : [athleteIdCacheKey(pk, "")];
+    for (const key of keys) {
+      const rec = _athleteIdMem.get(key);
+      if (!rec || !rec.athleteId) continue;
+      const age = now - Number(rec.savedAt || 0);
+      if (age >= 0 && age <= ATHLETE_ID_CACHE_TTL_MS) return String(rec.athleteId);
+      _athleteIdMem.delete(key);
+    }
+    // Team hint may arrive as full name or abbreviation; the athlete ID is
+    // the same person, so accept a same-player record with a valid TTL.
+    for (const [key, rec] of _athleteIdMem.entries()) {
+      if (!rec || rec.playerKey !== pk || !rec.athleteId) continue;
+      const age = now - Number(rec.savedAt || 0);
+      if (age >= 0 && age <= ATHLETE_ID_CACHE_TTL_MS) return String(rec.athleteId);
+      if (age > ATHLETE_ID_CACHE_TTL_MS) _athleteIdMem.delete(key);
+    }
+    return null;
+  }
+  function rememberAthleteId(playerName, teamHint, athleteId, displayName = "", now = Date.now()) {
+    const pk = canonicalPlayerKey(playerName);
+    if (!pk || !athleteId) return null;
+    const key = athleteIdCacheKey(pk, canonicalTeamKey(teamHint || ""));
+    const rec = { key, playerKey: pk, athleteId: String(athleteId), name: String(displayName || playerName || ""), savedAt: now };
+    _athleteIdMem.set(key, rec);
+    try {
+      _loadAthleteIdLocalStorage();
+      const rows = Array.from(_athleteIdMem.values()).sort((a, b) => Number(b.savedAt || 0) - Number(a.savedAt || 0)).slice(0, 500);
+      if (typeof localStorage !== "undefined" && localStorage) localStorage.setItem(ATHLETE_ID_CACHE_LS_KEY, JSON.stringify(rows));
+    } catch (_) {}
+    void _openAthleteIdDb().then(db => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(ATHLETE_ID_CACHE_STORE, "readwrite");
+        tx.objectStore(ATHLETE_ID_CACHE_STORE).put(rec);
+      } catch (_) {}
+    });
+    return rec;
+  }
+
   function parseEspnAthleteStatsJson(json, playerNameFallback, sportCat, league, athId, isPrevSeason = false) {
     let imported = 0, gp = null;
     const cats = Array.isArray(json?.categories) ? json.categories : [];
@@ -1933,21 +2057,17 @@
     if (!cleanName || cleanName.includes("+") || cleanName === "Unknown Player") return false;
     if (/^(esports|boxing)$/i.test(String(sportCat || ""))) return false;
 
+    await hydrateAthleteIdCache();
+    const perReqTimeout = Math.max(4000, Math.min(20000, Number(state.dataSettings?.requestTimeoutMs) || 12000));
     const pk = canonicalPlayerKey(playerName), known = KNOWN_ESPN_ATHLETE_IDS[pk];
-    let athId = espnAthleteIdHint || ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId || ratingStore.playerStats.get(pk)?.espnAthleteId || known?.id;
+    const teamKey = canonicalTeamKey(teamHint || "");
+    let athId = espnAthleteIdHint || ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId || ratingStore.playerStats.get(pk)?.espnAthleteId || known?.id || getCachedAthleteId(pk, teamHint);
     const norm = normalizeEspnLeagueSlug(leagueCode, sportCat);
     const sp = known?.sport || norm.sport, lg = known?.league || norm.league;
-    const teamKey = canonicalTeamKey(teamHint || "");
 
     if (!athId) {
       try {
-        const searchJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(cleanName)}&limit=25&type=player`, 5500);
-        const candidates = [
-          ...(Array.isArray(searchJson?.items) ? searchJson.items : []),
-          ...(Array.isArray(searchJson?.results) ? searchJson.results.flatMap(r => r.contents || []) : [])
-        ].filter(it => extractEspnAthleteId(it));
-        const byLeague = candidates.filter(it => (!it.sport || String(it.sport).toLowerCase() === sp) && (!it.league || String(it.league).toLowerCase() === lg));
-        const pool = byLeague.length ? byLeague : candidates.filter(it => !it.sport || String(it.sport).toLowerCase() === sp);
+        const wantedNames = new Set(playerNameSearchVariants(cleanName).map(v => canonicalPlayerKey(v)));
         const matchesTeam = (it) => {
           if (!teamKey) return false;
           const candTeam = [it.team?.displayName, it.team?.shortDisplayName, it.team?.abbreviation, it.subtitle, it.description]
@@ -1955,17 +2075,38 @@
             .filter(Boolean);
           return candTeam.some(ct => ct === teamKey || ct.includes(teamKey) || teamKey.includes(ct));
         };
+        const nameOf = (it) => it?.displayName || it?.fullName || it?.name || it?.athlete?.displayName || "";
+        const matchesName = (it) => {
+          const cn = canonicalPlayerKey(nameOf(it));
+          return Boolean(cn) && wantedNames.has(cn);
+        };
         let hit = null;
-        if (teamKey) {
-          hit = pool.find(matchesTeam) || (pool.length === 1 ? pool[0] : null);
-        } else if (pool.length === 1) {
-          hit = pool[0];
-        } else if (pool.length > 1) {
-          logTerminal("WARN", `Ambiguous ESPN athlete search for ${cleanName} (${pool.length} matches, no team hint).`, "warn");
+        for (const query of playerNameSearchVariants(cleanName)) {
+          const searchJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(query)}&limit=25&type=player`, perReqTimeout);
+          const candidates = [
+            ...(Array.isArray(searchJson?.items) ? searchJson.items : []),
+            ...(Array.isArray(searchJson?.results) ? searchJson.results.flatMap(r => r.contents || []) : [])
+          ].filter(it => extractEspnAthleteId(it));
+          const byLeague = candidates.filter(it => (!it.sport || String(it.sport).toLowerCase() === sp) && (!it.league || String(it.league).toLowerCase() === lg));
+          const pool = byLeague.length ? byLeague : candidates.filter(it => !it.sport || String(it.sport).toLowerCase() === sp);
+          const scored = pool.filter(matchesName);
+          // Match on normalized name + team abbreviation before falling back.
+          if (teamKey) {
+            hit = scored.find(matchesTeam) || (scored.length === 1 ? scored[0] : null);
+          } else if (scored.length === 1) {
+            hit = scored[0];
+          } else if (!scored.length && pool.length === 1 && !pool.some(it => nameOf(it))) {
+            hit = pool[0];
+          }
+          if (hit) break;
+          if (!teamKey && scored.length > 1 && query === playerNameSearchVariants(cleanName)[0]) {
+            logTerminal("WARN", `Ambiguous ESPN athlete search for ${cleanName} (${scored.length} matches, no team hint).`, "warn");
+          }
         }
         const extracted = extractEspnAthleteId(hit);
         if (extracted) {
           athId = extracted;
+          rememberAthleteId(pk, teamHint, athId, nameOf(hit) || cleanName);
           logTerminal("PARSE", `Resolved ESPN Athlete ID #${athId} for ${cleanName}${teamHint ? ` (${teamHint})` : ""}.`);
         }
       } catch (_) {}
@@ -1979,9 +2120,9 @@
       reason => ({ status: "rejected", value: undefined, reason })
     );
     const baseAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}`;
-    const curGlPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog`, 6500));
-    const mainStatsPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/stats`, 6500));
-    const overviewPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/overview`, 6000));
+    const curGlPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog`, perReqTimeout));
+    const mainStatsPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/stats`, perReqTimeout));
+    const overviewPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/overview`, perReqTimeout));
     const curGlRes = await curGlPromise;
     // Read the season list from the current game log so winter leagues (NBA/NHL)
     // request the real prior season and players without one skip the request.
@@ -1998,7 +2139,7 @@
     const curSeasonYr = Number.isFinite(currentSeasonValue) ? currentSeasonValue : curYr;
     const prevGlRes = prevYr === null
       ? { status: "fulfilled", value: null }
-      : await settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog?season=${prevYr}`, 6000));
+      : await settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog?season=${prevYr}`, perReqTimeout));
 
     if (prevGlRes.status === "fulfilled" && prevGlRes.value) {
       const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, playerName, sp, lg.toUpperCase(), athId, "prev");
@@ -2016,7 +2157,7 @@
       // Explicit fallback for current + previous season stats
       for (const yr of [prevYr, curSeasonYr].filter((v, i, a) => v !== null && a.indexOf(v) === i)) {
         try {
-          const stJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, 5500);
+          const stJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, perReqTimeout);
           const { imported } = parseEspnAthleteStatsJson(stJson, playerName, sp, lg.toUpperCase(), athId, yr === prevYr);
           if (imported > 0) resolvedAny = true;
         } catch (_) {}
@@ -2035,7 +2176,7 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const coreV3 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, 5000);
+        const coreV3 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout);
         if (coreV3?.statistics) {
           const { imported } = parseEspnAthleteStatsJson(coreV3, playerName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
@@ -2044,7 +2185,7 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const coreV2 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, 5000);
+        const coreV2 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, perReqTimeout);
         if (coreV2?.splits) {
           const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, playerName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
@@ -2053,12 +2194,12 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const statLog = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statisticslog`, 5000);
+        const statLog = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statisticslog`, perReqTimeout);
         const entries = Array.isArray(statLog?.entries) ? statLog.entries.slice(0, 3) : [];
         for (const ent of entries) {
           const statRef = ent?.statistics?.[0]?.statistics?.$ref || ent?.statistics?.$ref;
           if (!statRef) continue;
-          const refJson = await fetchJsonWithTimeout(toHttpsUrl(statRef), 4500).catch(() => null);
+          const refJson = await fetchJsonWithTimeout(toHttpsUrl(statRef), perReqTimeout).catch(() => null);
           if (refJson?.splits) {
             const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, playerName, sp, lg.toUpperCase(), athId, false);
             if (imported > 0) resolvedAny = true;
@@ -2114,9 +2255,10 @@
         logTerminal("ENGINE", "No additional ESPN-supported athletes queued for sync in current view.");
         return;
       }
-      logTerminal("ENGINE", `Syncing ESPN player stats for ${uniquePlayers.length} athletes (concurrency=6)...`);
+      const syncConc = Math.max(2, Math.min(6, Number(state.dataSettings && state.dataSettings.maxConcurrency) || 6));
+      logTerminal("ENGINE", `Syncing ESPN player stats for ${uniquePlayers.length} athletes (concurrency=${syncConc})...`);
       let resolvedCount = 0, cursor = 0;
-      const workers = Array.from({ length: Math.min(6, uniquePlayers.length) }, async () => {
+      const workers = Array.from({ length: Math.min(syncConc, uniquePlayers.length) }, async () => {
         while (cursor < uniquePlayers.length) {
           const idx = cursor++;
           const p = uniquePlayers[idx];
@@ -2124,7 +2266,7 @@
         }
       });
       await Promise.all(workers);
-      logTerminal("PARSE", `Player Refresh complete: ${resolvedCount}/${uniquePlayers.length} athletes resolved from ESPN API.`);
+      logTerminal("PARSE", `Player Refresh complete: ${resolvedCount}/${uniquePlayers.length} athletes resolved from ESPN API (profile cache ${ratingStore.playerStats.size} keys).`);
       // Push refreshed static player baselines back to the Fly SQLite / D1 cache.
       if (sf && feedUrl && typeof sf.pushPlayerBaselines === "function" && Date.now() - (state._baselineCache.pushedAt || 0) > 300000) {
         try {
@@ -3210,6 +3352,11 @@
     parseEspnLeagueInjuriesJson,
     normalizeEspnLeagueSlug,
     extractEspnAthleteId,
+    playerNameSearchVariants,
+    hydrateAthleteIdCache,
+    getCachedAthleteId,
+    rememberAthleteId,
+    ATHLETE_ID_CACHE_TTL_MS,
     parseEspnAthleteStatsJson,
     parseEspnGameLogJson,
     refreshEspnSinglePlayer,

@@ -209,11 +209,27 @@
   // Key normalization runs once per prop and per stored stat. Memoize these
   // pure string functions to cut Worker CPU on large slates.
   const playerKeyCache = new Map();
+  // Common nickname aliases so feed names (Nic Claxton) and ESPN names
+  // (Nicolas Claxton) resolve to the same player key.
+  const PLAYER_NICKNAME_ALIASES = Object.freeze({
+    nic: "nicholas", nick: "nicholas", nicolas: "nicholas",
+    mike: "michael", chris: "christopher", matt: "matthew", josh: "joshua",
+    will: "william", bill: "william", billy: "william", dave: "david",
+    dan: "daniel", joe: "joseph", tony: "anthony", rob: "robert",
+    bob: "robert", bobby: "robert", jim: "james", jimmy: "james",
+    steve: "steven", stephen: "steven", greg: "gregory", pat: "patrick",
+    ben: "benjamin", sam: "samuel"
+  });
   function canonicalPlayerKey(name = "") {
     const raw = String(name || "");
     const hit = playerKeyCache.get(raw);
     if (hit !== undefined) return hit;
-    const val = raw.toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
+    const tokens = raw.toLowerCase()
+      .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, " ")
+      .replace(/[^a-z0-9]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    const val = tokens.map(t => PLAYER_NICKNAME_ALIASES[t] || t).join("");
     if (playerKeyCache.size >= 5000) playerKeyCache.clear();
     playerKeyCache.set(raw, val);
     return val;

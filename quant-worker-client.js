@@ -23,9 +23,21 @@
     const getEHO = typeof deps.getEHO === "function" ? deps.getEHO : () => (root && root.EspnHistoricalOdds) || null;
     const getSCE = typeof deps.getSCE === "function" ? deps.getSCE : () => (root && root.SharpClvEvaluator) || null;
     let worker = null;
+    let workerBroken = false;
     let seq = 0;
-    /** @type {Map<number, { resolve: (v: any) => void, reject: (e: any) => void }>} */
+    /** @type {Map<number, { resolve: (v: any) => void, reject: (e: any) => void, task: string, payload: any }>} */
     const pending = new Map();
+
+    // If the Worker dies, finish queued tasks on the main thread instead of
+    // failing the caller. Later requests also run locally until terminate().
+    function fallbackPending() {
+      const entries = Array.from(pending.values());
+      pending.clear();
+      for (const entry of entries) {
+        try { entry.resolve(unwrapPortfolioEnvelope(runLocal(entry.task, entry.payload))); }
+        catch (err) { entry.reject(err); }
+      }
+    }
 
     function runLocal(task, payload = {}) {
       const type = String(task || "").trim().toLowerCase();
@@ -79,7 +91,7 @@
     }
 
     function ensureWorker() {
-      if (!WorkerCtor) return null;
+      if (!WorkerCtor || workerBroken) return null;
       if (worker) return worker;
       try {
         worker = new WorkerCtor(workerUrl);
@@ -93,10 +105,10 @@
           else entry.reject(new Error(msg.error || "Quant worker task failed"));
         };
         worker.onerror = () => {
-          for (const entry of pending.values()) entry.reject(new Error("Quant worker failed"));
-          pending.clear();
+          workerBroken = true;
           try { worker && worker.terminate && worker.terminate(); } catch (_) {}
           worker = null;
+          fallbackPending();
         };
       } catch (_) {
         worker = null;
@@ -118,12 +130,15 @@
           return;
         }
         const id = ++seq;
-        pending.set(id, { resolve, reject });
+        pending.set(id, { resolve, reject, task, payload });
         try {
           w.postMessage({ id, task, payload, wrapPortfolioMeta: /^portfolio/.test(String(task).trim().toLowerCase()) });
         } catch (err) {
           pending.delete(id);
-          reject(err);
+          workerBroken = true;
+          try { worker && worker.terminate && worker.terminate(); } catch (_) {}
+          worker = null;
+          try { resolve(unwrapPortfolioEnvelope(runLocal(task, payload))); } catch (localErr) { reject(localErr || err); }
         }
       });
     }
@@ -133,6 +148,7 @@
       pending.clear();
       try { worker && worker.terminate && worker.terminate(); } catch (_) {}
       worker = null;
+      workerBroken = false;
     }
 
     return {
@@ -145,7 +161,8 @@
       portfolioKelly: (payload = {}) => request("portfolio-kelly", payload),
       walkForwardBacktest: (payload = {}) => request("walk-forward-backtest", payload),
       sharpClv: (payload = {}) => request("sharp-clv", payload),
-      terminate
+      terminate,
+      isWorkerBroken: () => workerBroken
     };
   }
 

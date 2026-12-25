@@ -29,7 +29,7 @@
   const _SM = (typeof globalThis !== "undefined" && globalThis.SportModels)
     || (typeof window !== "undefined" && window.SportModels)
     || (typeof require === "function" ? require("./sport-models.js") : null);
-  const DEFAULT_MC_TRIALS = _SM && Number.isFinite(Number(_SM.DEFAULT_MC_TRIALS)) ? Number(_SM.DEFAULT_MC_TRIALS) : 450;
+  const DEFAULT_MC_TRIALS = _SM && Number.isFinite(Number(_SM.DEFAULT_MC_TRIALS)) ? Number(_SM.DEFAULT_MC_TRIALS) : 2000;
   const resolveMcTrialBudget = _SM ? _SM.resolveMcTrialBudget : null;
   const _PC = (typeof globalThis !== "undefined" && globalThis.PropCalibration)
     || (typeof window !== "undefined" && window.PropCalibration)

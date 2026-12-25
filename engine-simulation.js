@@ -860,7 +860,7 @@
     const base = getLeagueScoringBaseline(sportCat, leagueCode);
     const trialPlan = typeof resolveMcTrialBudget === "function"
       ? resolveMcTrialBudget(state.dataSettings?.mcTrials, sportCat, SPORT_MODELS)
-      : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 120, 1500), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 450, 150, 2000) };
+      : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 2000, 120, 2000), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 2000, 150, 2000) };
     const simTrials = trialPlan.simTrials;
     const mcTrials = trialPlan.mcTrials;
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);

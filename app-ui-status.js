@@ -98,6 +98,9 @@
         CACHE: "bg-amber-500/20 text-amber-300",
         ENGINE: "bg-purple-500/20 text-purple-300",
         PERF: "bg-cyan-500/20 text-cyan-300",
+        MODEL: "bg-violet-500/20 text-violet-300",
+        DATA: "bg-teal-500/20 text-teal-300",
+        DB: "bg-lime-500/20 text-lime-300",
         WARN: "bg-rose-500/20 text-rose-300"
       };
       const newEntries = state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);

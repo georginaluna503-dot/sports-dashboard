@@ -158,6 +158,7 @@
     steals: "POISSON", blocks: "POISSON", threes: "POISSON", hits: "POISSON", rbis: "POISSON", strikeouts: "POISSON",
     dunks: "POISSON", fg_made: "POISSON_BINOMIAL", two_pt_made: "POISSON_BINOMIAL",
     quarters_3pt: "POISSON_BINOMIAL", quarters_5pt: "POISSON_BINOMIAL",
+    points: "NEGBIN", pra: "NEGBIN", pts_rebs: "NEGBIN", pts_asts: "NEGBIN", rebs_asts: "NEGBIN",
     assists: "NEGBIN", rebounds: "NEGBIN", shots_on_goal: "NEGBIN", shots_on_target: "NEGBIN",
     saves: "NEGBIN", receptions: "NEGBIN", total_bases: "NEGBIN", tackles: "NEGBIN", clearances: "NEGBIN",
     passing_yards: "LOGNORMAL", rushing_yards: "LOGNORMAL", receiving_yards: "LOGNORMAL"

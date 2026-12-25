@@ -895,7 +895,7 @@
       .filter(b => b && String(b.status || "OPEN").toUpperCase() === "OPEN")
       .map(b => [b?.id, b?.stakeFraction, b?.portfolioKellyPct, b?.stakeUnits])));
     const gamesSig = isDefaultList ? gamesEvalSignature(gamesList) : "";
-    const cacheKey = isDefaultList ? `${getEngineVersion()}|${gamesSig}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 450}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${openLedgerSig}|${_cacheContentSignature()}` : "";
+    const cacheKey = isDefaultList ? `${getEngineVersion()}|${gamesSig}|${state.scores.length}|${(state.standings||[]).length}|${state.lastUpdated}|${state.settings.bbWeight}|${state.settings.kellyMult}|${state.filters.sportsbook}|${state.dataSettings?.mcTrials ?? DEFAULT_MC_TRIALS ?? 2000}|${state.dataSettings.minEvPct}|${state.dataSettings.minWinProbPct}|${cal.temp}|${cal.bias}|${cal.sampleCount}|${(state.betBetterPredictions||[]).length}|${(state.betBetterRankings||[]).length}|${ledgerSig}|${openLedgerSig}|${_cacheContentSignature()}` : "";
     return { isDefaultList, cacheKey };
   }
 

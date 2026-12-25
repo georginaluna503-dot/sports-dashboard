@@ -183,26 +183,39 @@ test("SBR data settings persist encrypted without scores, through cache clear, a
   assert.equal(replacedAgain.state.dataSettings.sbrProxyToken, "v1-new-token");
 });
 
-test("stored old default concurrency migrates once from 8 to 12 and keeps later choices", () => {
-  const { DF, state, storage } = loadDataFeeds({ dataSettings: { maxConcurrency: 8, sbrProxyToken: "tok" } });
+test("stored old burst defaults migrate once to 6-way concurrency, 12000 ms timeout and 2000 MC trials and keep later choices", () => {
+  const { DF, state, storage } = loadDataFeeds({ dataSettings: { maxConcurrency: 12, requestTimeoutMs: 6500, mcTrials: 450, sbrProxyToken: "tok" } });
   const settingsKey = DF.getDataSettingsKey();
-  storage.set(settingsKey, JSON.stringify({ maxConcurrency: 8, sbrProxyToken: "tok" }));
-  state.dataSettings = { maxConcurrency: 8, sbrProxyToken: "tok" };
+  storage.set(settingsKey, JSON.stringify({ maxConcurrency: 12, requestTimeoutMs: 6500, mcTrials: 450, sbrProxyToken: "tok" }));
+  state.dataSettings = { maxConcurrency: 12, requestTimeoutMs: 6500, mcTrials: 450, sbrProxyToken: "tok" };
   assert.equal(DF.hydrateDataSettingsFromStorage(), true);
-  assert.equal(state.dataSettings.maxConcurrency, 12);
+  assert.equal(state.dataSettings.maxConcurrency, 6);
+  assert.equal(state.dataSettings.requestTimeoutMs, 12000);
+  assert.equal(state.dataSettings.mcTrials, 2000);
   assert.equal(state.dataSettings.sbrProxyToken, "tok");
-  assert.equal(JSON.parse(storage.get(settingsKey)).maxConcurrency, 12, "migration must save 12 so the cached-settings pass keeps it");
-  assert.equal(storage.get("apexquant_max_concurrency_12_migrated"), "1");
-  // A cached-settings pass copies 8 back before the stored settings run again.
+  const stored = JSON.parse(storage.get(settingsKey));
+  assert.equal(stored.maxConcurrency, 6, "migration must save 6 so the cached-settings pass keeps it");
+  assert.equal(stored.requestTimeoutMs, 12000);
+  assert.equal(stored.mcTrials, 2000);
+  assert.equal(storage.get("apexquant_max_concurrency_6_migrated"), "1");
+  // A cached-settings pass copies the old burst defaults back before the stored settings run again.
   state.dataSettings.maxConcurrency = 8;
+  state.dataSettings.requestTimeoutMs = 6500;
+  state.dataSettings.mcTrials = 450;
   DF.hydrateDataSettingsFromStorage();
-  assert.equal(state.dataSettings.maxConcurrency, 12);
-  // A concurrency choice saved after the migration must stay as chosen.
+  assert.equal(state.dataSettings.maxConcurrency, 6);
+  assert.equal(state.dataSettings.requestTimeoutMs, 12000);
+  assert.equal(state.dataSettings.mcTrials, 2000);
+  // A choice saved after the migration must stay as chosen.
   state.dataSettings.maxConcurrency = 8;
+  state.dataSettings.requestTimeoutMs = 8000;
+  state.dataSettings.mcTrials = 800;
   DF.persistDataSettings();
   state.dataSettings = {};
   DF.hydrateDataSettingsFromStorage();
   assert.equal(state.dataSettings.maxConcurrency, 8, "a later user choice must not be migrated again");
+  assert.equal(state.dataSettings.requestTimeoutMs, 8000);
+  assert.equal(state.dataSettings.mcTrials, 800);
 });
 
 test("cache stores the prop evaluation schema version for hydration checks", async () => {

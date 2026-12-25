@@ -360,11 +360,11 @@ describe("Cloudflare Worker props path", () => {
     };
     const remoteRes = await remote.QE.evaluateAllPropsAsync({ copulaTrials: 200 });
     assert.equal(remoteRes.source, "worker");
-    assert.equal(bodies.length, 2, "102 model props must split across two Worker chunks");
+    assert.equal(bodies.length, 8, "102 NEGBIN Points props must split across CPU-safe Worker chunks");
     for (const body of bodies) assert.ok(body.props.length <= 130, `each chunk must stay CPU-safe, got ${body.props.length}`);
-    assert.equal(bodies[0].props.length, 53, "profile model props cost triple, so the first chunk holds 53");
-    const tailBody = bodies[1];
-    assert.equal(tailBody.props[0].id, "book_53");
+    assert.equal(bodies[0].props.length, 14, "NEGBIN posterior props cost 11 each, so the first chunk holds 14");
+    const tailBody = bodies[bodies.length - 1];
+    assert.equal(tailBody.props[0].id, "book_98");
     assert.equal(tailBody.props[tailBody.props.length - 1].id, "prizepicks");
     assert.equal(tailBody.options.propBookCounts.length, 1);
     assert.equal(tailBody.options.propBookCounts[0][1], 14, "split chunk must keep the full-slate book count");

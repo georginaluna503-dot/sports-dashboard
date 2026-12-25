@@ -49,14 +49,15 @@ describe("Math and simulator patch regressions", () => {
       sportsbook: "BetBetter", source: "BetBetter", importedBb: true, quoteTs: Date.now(),
       bbProjection: null, bbHitRate: null, bbWinProb: null, bbFairOdds: null
     }]);
-    assert.equal(row.missingModelData, true);
-    assert.equal(row.playRec, "MISSING MODEL DATA");
-    assert.equal(row.chosenProb, null);
-    assert.equal(row.evPct, null);
-    assert.equal(row.hitRate, null);
-    assert.equal(row.fairOdds, null);
+    assert.equal(row.missingModelData, false, "a two-sided market line must use the MARKET_PRIOR fallback");
+    assert.equal(row.marketPrior, true);
+    assert.equal(row.modelSource, "MARKET_PRIOR");
+    assert.equal(row.baselineSource, "MARKET_PRIOR");
+    assert.notEqual(row.playRec, "MISSING MODEL DATA");
+    assert.ok(Number.isFinite(row.chosenProb) && row.chosenProb > 0 && row.chosenProb < 1);
+    assert.ok(Number.isFinite(row.evPct));
     assert.equal(row.propKelly, 0);
-    assert.ok(Number.isFinite(row.projection) && row.projection > 20, `Projection must fall back to the line prior, got ${row.projection}`);
+    assert.ok(Number.isFinite(row.projection) && row.projection > 20, `Projection must fall back to the market prior, got ${row.projection}`);
     assert.notEqual(row.signal, "STRONG UNDER");
   });
 

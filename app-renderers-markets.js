@@ -474,6 +474,9 @@
       const paperBadge = paperMode && paperLean
         ? `<span class="mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ${paperLean === "OVER" ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30"}" title="Paper / Research lean — not a playable signal">PAPER ${escapeHtml(paperLean)}</span>`
         : "";
+      const marketPriorBadge = p.marketPrior
+        ? `<span class="mt-1 ml-1 inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Market Prior: de-vigged line fallback because no ESPN player logs are available yet">MARKET PRIOR</span>`
+        : "";
       const blockHtml = blockReasons.length
         ? `<div class="mt-1 flex flex-wrap justify-center gap-1">${blockReasons.slice(0, 3).map(r => `<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-300 ring-1 ring-slate-700" title="Exact block reason">${escapeHtml(r)}</span>`).join("")}</div>`
         : "";
@@ -545,7 +548,7 @@
             <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
-          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${blockHtml}</td>
+          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${blockHtml}</td>
           <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums" data-label="EV %"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
         </tr>
       `;

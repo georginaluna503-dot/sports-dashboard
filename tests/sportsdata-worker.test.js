@@ -1555,7 +1555,9 @@ test("POST /v1/props/evaluate validates input and evaluates props with the share
   assert.equal(body.counts.betBetterProps, 0);
   assert.equal(body.props.length, 1);
   assert.equal(body.props[0].player, "Test Player");
-  assert.equal(body.props[0].missingModelData, true);
+  assert.equal(body.props[0].missingModelData, false, "a priced prop with no logs uses MARKET_PRIOR instead of being dropped");
+  assert.equal(body.props[0].marketPrior, true);
+  assert.equal(body.props[0].modelSource, "MARKET_PRIOR");
   assert.equal(body.props[0].signal, "PASS");
   const tooMany = await post({ props: Array.from({ length: 5001 }, () => prop) });
   assert.equal(tooMany.status, 413);
@@ -1564,7 +1566,8 @@ test("POST /v1/props/evaluate validates input and evaluates props with the share
   assert.equal(skipped.status, 200);
   const skippedBody = await skipped.json();
   assert.equal(skippedBody.counts.props, 1);
-  assert.equal(skippedBody.props[0].missingModelData, true);
+  assert.equal(skippedBody.props[0].missingModelData, false);
+  assert.equal(skippedBody.props[0].marketPrior, true);
   assert.equal(skippedBody.props[0].bestBook, undefined, "skipPortfolio must leave global line shopping to the client");
   assert.equal(skippedBody.props[0].sgpCopula, undefined, "skipCopula must leave global same-game copula to the client");
 

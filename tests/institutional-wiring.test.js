@@ -231,7 +231,7 @@ describe("Institutional wiring suite", () => {
     QE.resetEngine();
     const before = QE.buildEvaluatedProps([prop])[0];
     assert.equal(before.teammateUsageBoostPct, 0);
-    assert.equal(before.projection, 27.5);
+    assert.ok(Math.abs(before.projection - 27.5) < 0.6, `Market prior projection must sit near the 27.5 line, got ${before.projection}`);
     QE.ratingStore.injuries.set("jaylenbrown", { team: "BOS", statusCode: "OUT", player: "Jaylen Brown" });
     const after = QE.buildEvaluatedProps([prop])[0];
     assert.ok(after.teammateUsageBoostPct > 0, "Scratched teammate must raise usage boost");

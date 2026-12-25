@@ -152,6 +152,16 @@
         const propsEvalResult = await evaluatePropsForRefresh();
         const { source: evalSource, requests: evalRequests } = publishPropsEval(propsEvalResult);
         const tEval = nowMs();
+        if (typeof logTerminal === "function") {
+          const evalRows = propsStore.getProps();
+          const modelBacked = evalRows.filter(p => p && !p.missingModelData && !p.marketPrior && !p.isOut).length;
+          const marketPrior = evalRows.filter(p => p && p.marketPrior === true).length;
+          const missingModel = evalRows.filter(p => p && p.missingModelData === true).length;
+          const playable = evalRows.filter(p => p && (p.signal === "OVER" || p.signal === "UNDER")).length;
+          logTerminal("MODEL", `Prop model: ${modelBacked} model-backed, ${marketPrior} market prior, ${missingModel} missing model data (${evalRows.length} rows, ${playable} playable). Distribution ${evalSource === "worker" ? "Cloudflare Worker" : "local browser fallback"} · MC ${Math.round(Number(settingsStore.getDataSettings().mcTrials) || 0)} trials.`);
+          logTerminal("DATA", `Data: ${scoresStore.getScores().length} games, ${evalRows.length} props, ${(state.providers || []).length} books, ${(state.futures || []).length} futures · ${evalRows.reduce((n, p) => n + (p && (p.signal === "OVER" || p.signal === "UNDER") ? 1 : 0), 0)} playable signals.`);
+          logTerminal("DB", `Database: IndexedDB cache will save ${Math.min(3000, evalRows.length)} capped props (${evalRows.length} active) · player profiles ${(state._playerProfileCount ?? evalRows.filter(p => p && p.espnResolved).length)} resolved rows.`);
+        }
         setSyncStatus("syncing", "Saving & rendering...", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · saving cache`);
         setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());

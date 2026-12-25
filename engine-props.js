@@ -280,6 +280,22 @@
     return val;
   }
 
+  // Find the projection whose model over-probability matches the de-vigged
+  // market probability. Used only as a MARKET_PRIOR fallback when no player
+  // game-log profile exists, so a priced prop is never dropped.
+  function marketImpliedProjection({ line, sd, targetOver, market, sport }) {
+    const target = clampProb(Number(targetOver));
+    const safeSd = Math.max(0.35, Number(sd) || 1);
+    let lo = Math.max(0.01, line - 3 * safeSd);
+    let hi = Math.max(lo + 0.02, line + 3 * safeSd);
+    for (let i = 0; i < 32; i++) {
+      const mid = (lo + hi) / 2;
+      const over = computePropOverUnderProb({ line, projection: mid, sd: safeSd, market, sport }).overProb;
+      if (over < target) lo = mid; else hi = mid;
+    }
+    return Number(((lo + hi) / 2).toFixed(2));
+  }
+
   function resolvePropRowContext(p, env) {
     const periodScale = getPropPeriodScale(p.market);
     const profileKey = `${p.player || ""}|${p.market || ""}|${p.sport || ""}|${periodScale}`;
@@ -292,6 +308,7 @@
     const line = Number(p.line);
     const hasProfile = Boolean(profile && profile.count >= 2);
     let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = null, hitRateUnderPct = null;
+    let marketPrior = false, marketPriorOver = null;
     const cv = getStatDispersionCV(p.market, p.sport);
 
     const pk = canonicalPlayerKey(p.player);
@@ -390,12 +407,25 @@
       }
     } else {
       const altShift = p.oddsType === "goblin" ? 1.035 : (p.oddsType === "demon" ? 0.965 : 1.0);
-      projection = hasFiniteValue(p.bbProjection) ? Number(Number(p.bbProjection).toFixed(2)) : Number((line * altShift).toFixed(2));
+      sd = Math.max(0.45, Math.abs(line) * cv);
+      const hasBookTwoWay = hasValidPropPrice(p.overOdds) && hasValidPropPrice(p.underOdds) && Number(line) > 0;
+      const bbWinNumRaw = hasFiniteValue(p.bbWinProb) ? Number(p.bbWinProb) : NaN;
+      const hasBbProbRaw = p.source === "BetBetter" && Number.isFinite(bbWinNumRaw) && bbWinNumRaw > 0 && bbWinNumRaw < 1;
+      if (hasFiniteValue(p.bbProjection)) {
+        projection = Number(Number(p.bbProjection).toFixed(2));
+      } else if (hasBookTwoWay && !hasBbProbRaw) {
+        const [pwrOver] = noVigTwoWay(p.overOdds, p.underOdds);
+        const [shinOver] = shinNoVig([p.overOdds, p.underOdds]);
+        marketPriorOver = clampProb(0.5 * (Number(pwrOver) + Number(shinOver)));
+        projection = marketImpliedProjection({ line, sd, targetOver: marketPriorOver, market: p.market, sport: p.sport });
+        marketPrior = true;
+      } else {
+        projection = Number((line * altShift).toFixed(2));
+      }
       if (typeof applyTeammateUsageRedistribution === "function") {
         teammateUse = getCachedTeammateUse(env, projection, p, resolvedTeam, pk);
         projection = Number(Number(teammateUse.adjustedProjection).toFixed(2));
       }
-      sd = Math.max(0.45, Math.abs(line) * cv);
       if (hasFiniteValue(p.bbHitRate)) {
         hitRateOverPct = p.bbSignal === "UNDER" ? Number((100 - Number(p.bbHitRate)).toFixed(1)) : Number(p.bbHitRate);
         hitRateUnderPct = Number((100 - hitRateOverPct).toFixed(1));
@@ -418,7 +448,7 @@
     }
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
-      profile, line, hasProfile,
+      profile, line, hasProfile, marketPrior, marketPriorOver,
       projection, sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
@@ -483,7 +513,7 @@
   function resolvePropModelProbability({ p, row, useFullSim }) {
     const probRes = computePropOverUnderProb({ line: row.line, projection: row.projection, sd: row.sd, market: p.market, sport: p.sport, rSpecific: row.rSpecific });
     const mcPlan = typeof resolveMcTrialBudget === "function" ? resolveMcTrialBudget(state.dataSettings?.mcTrials, "", {}) : null;
-    const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 450)));
+    const mcCount = Math.max(100, Math.min(2000, mcPlan ? mcPlan.mcTrials : (Number(state.dataSettings?.mcTrials) || DEFAULT_MC_TRIALS || 2000)));
     const seedKey = `${p.player}|${p.market}|${row.line}|${p.sport}`;
     const exactPmfPricing = probRes.exactPmf === true;
     // A prop cannot signal without two-sided prices, and an OUT player is forced
@@ -537,7 +567,10 @@
     }
     const sharpRef = sharpAnchorMap.get(propLineIdentity(p, row.line));
     const nvOver = (sharpRef && (p.sportsbook === "PrizePicks" || !hasBothOdds)) ? sharpRef.nvOver : ownNvOver;
-    const blendedOver = (model.hasBbProb && !row.hasProfile && !p.hasBookOdds) ? model.rawEnsembleOver : blendLogitProbability(nvOver, model.rawEnsembleOver, state.settings.bbWeight);
+    let blendedOver = (model.hasBbProb && !row.hasProfile && !p.hasBookOdds) ? model.rawEnsembleOver : blendLogitProbability(nvOver, model.rawEnsembleOver, state.settings.bbWeight);
+    // Small overconfidence shrink: pull extreme probabilities (>75% or <25%)
+    // slightly toward the no-vig market anchor before EV and Kelly sizing.
+    if (blendedOver > 0.75 || blendedOver < 0.25) blendedOver = clampProb(0.92 * blendedOver + 0.08 * clampProb(nvOver));
     const blendedUnder = clampProb(1 - blendedOver);
     return { hasOverOdds, hasUnderOdds, hasBothOdds, ownNvOver, sharpRef, nvOver, blendedOver, blendedUnder };
   }
@@ -619,7 +652,8 @@
     }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
-    const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb;
+    const hasMarketPrior = row.marketPrior === true;
+    const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior;
     if (missingModelData) { signal = "PASS"; playRec = "MISSING MODEL DATA"; propKelly = 0; }
     const blockReasons = [];
     if (row.isOut) blockReasons.push("Player out");
@@ -663,9 +697,11 @@
     return {
       ...pWithTeam, missingModelData, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
-      hasModelProjection: Boolean(row.hasProfile || hasExternalProjection),
+      hasModelProjection: Boolean(row.hasProfile || hasExternalProjection || hasMarketPrior),
+      marketPrior: hasMarketPrior, marketPriorOver: row.marketPriorOver,
+      baselineSource: hasMarketPrior ? "MARKET_PRIOR" : (row.hasProfile ? (((row.profile?.recentVals || []).length < 5 && (row.profile?.curSeasonAvg !== null && row.profile?.curSeasonAvg !== undefined)) ? "SEASON_AVG" : "GAME_LOGS") : (hasExternalProjection ? "EXTERNAL" : "MISSING")),
       projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
-      pricingMethod: model.mcPricingMethod, exactPmf: model.probRes.exactPmf === true,
+      pricingMethod: model.mcPricingMethod, modelSource: hasMarketPrior ? "MARKET_PRIOR" : (row.hasProfile ? "ESPN_PROFILE" : (hasExternalProjection ? "EXTERNAL_PROJECTION" : (model.hasBbProb ? "BETBETTER_PROB" : "NONE"))), exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
       mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
