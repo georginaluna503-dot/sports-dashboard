@@ -178,7 +178,7 @@
       lastUpdated: 0,
       autoRefreshTimer: null,
       autoRefreshOn: false,
-      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
+      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 0 },
       dataSettings: {
         enableEspnSite: true,
         enableEspnCore: true,

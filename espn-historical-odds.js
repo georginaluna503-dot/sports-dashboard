@@ -48,7 +48,7 @@
     getState: () => ({
       scores: [], props: [], betBetterProps: [], providers: [], futures: [],
       pregameSnapshots: {}, sportCat: "all",
-      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 2 },
+      settings: { bbWeight: 0.15, kellyMult: 0.25, minEdge: 0 },
       dataSettings: { maxConcurrency: 6, requestTimeoutMs: 12000, corsProxyUrl: "" }
     }),
     SPORT_CONFIG: {},
@@ -417,7 +417,8 @@
   function resolveHomeSpreadFromEspnOdds(oddsObj, homeAbbr = "", awayAbbr = "", homeMl = NaN, awayMl = NaN, fallbackSpread = NaN, sportCat = "") {
     const sc = String(sportCat || "").toLowerCase();
     const maxValidSpread = sc === "soccer" ? 4.5 : (/^(hockey|baseball)$/.test(sc) ? 5.5 : 45);
-    let spreadVal = Number(oddsObj?.spread);
+    const spreadRaw = oddsObj?.spread;
+    let spreadVal = (spreadRaw === null || spreadRaw === undefined || spreadRaw === "") ? NaN : Number(spreadRaw);
     const hAbbr = String(homeAbbr || "").toUpperCase();
     const aAbbr = String(awayAbbr || "").toUpperCase();
     if (typeof oddsObj?.details === "string") {
@@ -442,7 +443,8 @@
       if (oddsObj?.awayTeamOdds?.favorite === true && spreadVal < 0) return Math.abs(spreadVal);
       return spreadVal;
     }
-    const nestedLine = Number(String(oddsObj?.pointSpread?.home?.close?.line ?? oddsObj?.pointSpread?.home?.open?.line ?? "").trim().replace(/^\+/, ""));
+    const nestedRaw = oddsObj?.pointSpread?.home?.close?.line ?? oddsObj?.pointSpread?.home?.open?.line;
+    const nestedLine = (nestedRaw === null || nestedRaw === undefined || String(nestedRaw).trim() === "") ? NaN : Number(String(nestedRaw).trim().replace(/^\+/, ""));
     if (Number.isFinite(nestedLine) && Math.abs(nestedLine) <= maxValidSpread) return nestedLine;
     if (Number.isFinite(fallbackSpread) && Math.abs(fallbackSpread) <= maxValidSpread) return fallbackSpread;
     return null;
@@ -1407,8 +1409,8 @@
           awayId: away?.team?.id ? String(away.team.id) : (away?.athlete?.id ? String(away.athlete.id) : ""),
           awayScore: resolveIndScore(away, home), awayRecord: away.records?.[0]?.summary || "",
           hasRealMl,
-          homeMl: Number.isFinite(Number(homeMl)) ? Number(homeMl) : null,
-          awayMl: Number.isFinite(Number(awayMl)) ? Number(awayMl) : null,
+          homeMl: (homeMl !== null && homeMl !== undefined && Number.isFinite(homeMl)) ? Number(homeMl) : null,
+          awayMl: (awayMl !== null && awayMl !== undefined && Number.isFinite(awayMl)) ? Number(awayMl) : null,
           drawMl,
           openDrawMl,
           closeDrawMl: drawMl,

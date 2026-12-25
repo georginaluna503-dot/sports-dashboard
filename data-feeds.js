@@ -1029,7 +1029,17 @@
       homeScore: extractEspnScoreNumber(g.homeScore),
       awayScore: extractEspnScoreNumber(g.awayScore),
       startTimestamp: Number.isFinite(Number(g.startTimestamp)) ? Number(g.startTimestamp) : 0,
-      homeSpread: (g.homeSpread !== null && g.homeSpread !== undefined && Number.isFinite(Number(g.homeSpread))) ? Number(g.homeSpread) : null,
+      homeMl: (g.hasRealMl === true && g.homeMl !== null && g.homeMl !== undefined && Number.isFinite(Number(g.homeMl)) && Number(g.homeMl) !== 0) ? Number(g.homeMl) : null,
+      awayMl: (g.hasRealMl === true && g.awayMl !== null && g.awayMl !== undefined && Number.isFinite(Number(g.awayMl)) && Number(g.awayMl) !== 0) ? Number(g.awayMl) : null,
+      homeSpread: (function() {
+        const raw = g.homeSpread;
+        if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) return null;
+        const n = Number(raw);
+        // Treat a 0 spread as real only when there is actual odds data; otherwise
+        // it is a stale/missing value that must not masquerade as PK.
+        if (n === 0 && !(g.hasRealMl === true) && !(Array.isArray(g.allOdds) && g.allOdds.length > 0)) return null;
+        return n;
+      })(),
       overUnder: (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder)) && Number(g.overUnder) > 0) ? Number(g.overUnder) : null
     };
   }
@@ -1505,7 +1515,7 @@
       const rawKelly = numOrNull(state.settings.kellyMult);
       state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
       const rawMinEdge = numOrNull(state.settings.minEdge);
-      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 2;
+      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : 0;
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
       adoptLegacyTokens(parsed.dataSettings);

@@ -24,7 +24,7 @@
       sbrOdds, sharpFeed, sportsDataverse, quantWorker, onSharpClvSample, onDataverseClvSample,
       evaluateAllMatchups, oddsArchive, getState
     } = ctx;
-    const MAX_ENRICH_GAMES = 48;
+    const MAX_ENRICH_GAMES = 120;
     function selectGamesForOddsEnrichment(scoresList) {
       const nowMs = Date.now();
       const liveRank = (g) => isGameLive(g) ? 0 : 1;

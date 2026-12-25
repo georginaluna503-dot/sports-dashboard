@@ -703,8 +703,8 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                 <label for="selectMinEdge" class="block text-[11px] font-medium text-slate-400">Min Edge Filter</label>
                 <select id="selectMinEdge" class="mt-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
                   <option value="-100">All Matchups</option>
-                  <option value="0">+EV Only (&ge; 0%)</option>
-                  <option value="2" selected>Strong Edge (&ge; 2%)</option>
+                  <option value="0" selected>+EV Only (&ge; 0%)</option>
+                  <option value="2">Strong Edge (&ge; 2%)</option>
                   <option value="5">High Conviction (&ge; 5%)</option>
                 </select>
               </div>
@@ -2050,11 +2050,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=f8000f16c002"></script>
+<script defer src="./app.bundle.js?v=24c23377a3f3"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=f8000f16c002").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=24c23377a3f3").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

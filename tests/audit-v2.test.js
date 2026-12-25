@@ -72,13 +72,13 @@ describe("Safer defaults and UI patch", () => {
     FD.configure({ getState: () => state, getQE: () => ({ clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) }), syncDataSettingsForm: () => {} });
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "bad", minEdge: null } });
     assert.equal(state.settings.bbWeight, 0.15);
-    assert.equal(state.settings.minEdge, 2);
+    assert.equal(state.settings.minEdge, 0);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: 0.4, minEdge: 4 } });
     assert.equal(state.settings.bbWeight, 0.15, "stored model weight is capped at the 15% paper limit");
     assert.equal(state.settings.minEdge, 4);
     FD.hydrateSettingsFromCache({ settings: { bbWeight: "", minEdge: "" } });
     assert.equal(state.settings.bbWeight, 0.15, "empty stored weight falls back to 0.15");
-    assert.equal(state.settings.minEdge, 2, "empty stored min edge falls back to +2%");
+    assert.equal(state.settings.minEdge, 0, "empty stored min edge falls back to +EV (0%)");
   });
 });
 
