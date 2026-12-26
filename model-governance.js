@@ -36,10 +36,11 @@
     { id: "market_anchor_15", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
     { id: "balanced_shrunk", label: "Balanced Shrunk (15% model, 10% shrink)", blendWeight: 0.15, shrinkToMarket: 0.10, calibration: "none" },
     { id: "calibrated_15", label: "Calibrated 15% (Platt on train)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "fit" },
+    { id: "hier_temp_15", label: "Hierarchical L2 Temperature (15% model, sport T shrunk to global)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "platt_hier" },
     { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
   ]);
   const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" });
-  const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
+  const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES.find(c => c.id === "residual_prior") || DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
   const RESIDUAL_FEATURE_NAMES = Object.freeze([
     "modelLogitDiff", "restEdgeNorm", "b2bDiff", "travelNorm", "lineupDiff", "scratchDiff"
   ]);
@@ -243,14 +244,15 @@
     return clampNum(score, -8, 8);
   }
 
-  function fitPlattByGroup(rows, residualModel, opts = {}) {
+  function fitPlattByGroup(rows, residualModel, opts = {}, baseFn = null) {
     const minGroup = Math.max(12, Math.floor(finite(opts.plattMinGroup) ?? 40));
     // A league needs 100 holdout rows before its own T/b is trusted. Before
     // that, shrink league T/b strongly toward its sport (or global) fit.
     const fullLeagueN = Math.max(minGroup, Math.floor(finite(opts.plattFullLeagueN) ?? 100));
     const data = [];
+    const baseLogitFn = typeof baseFn === "function" ? baseFn : (r) => residualBaseLogit(r, residualModel);
     for (const r of rows) {
-      const z = residualBaseLogit(r, residualModel);
+      const z = baseLogitFn(r);
       if (z !== null) data.push({ z, y: r.homeWon, league: r.league, sport: r.sport });
     }
     const fitSubset = (list) => fitPlattData(list.map(d => ({ z: d.z, y: d.y })), opts);
@@ -324,6 +326,13 @@
       const platt = fitPlattByGroup(split.train, residualModel, opts);
       cal = { type: "residual-market-prior", residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
       predict = (row) => applyPlattGroup(residualBaseLogit(row, residualModel), row, platt);
+    } else if (cand.calibration === "platt_hier") {
+      // Hierarchical L2-regularized temperature scaling: per-sport T is shrunk
+      // toward the global T. Nothing is written back to production calibration.
+      const baseFn = (row) => baseLogit(row, cand);
+      const platt = fitPlattByGroup(split.train, null, opts, baseFn);
+      cal = { type: "hierarchical-temperature", platt, temp: platt.global.temp, bias: platt.global.bias };
+      predict = (row) => applyPlattGroup(baseFn(row), row, platt);
     } else {
       cal = cand.calibration === "fit" ? fitPlatt(split.train, cand, opts) : { temp: 1, bias: 0, fitSamples: 0, fitted: false };
       predict = (row) => {
@@ -719,7 +728,109 @@
     return normalizeRows([...picked.values()]);
   }
 
+  function _teamKey(v) {
+    return String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+  function _metricRow(id, label, samples, note = "") {
+    const n = samples.length;
+    if (!n) return { id, label, sampleCount: 0, accuracy: null, brier: null, logLoss: null, note };
+    let hits = 0, brierSum = 0, llSum = 0;
+    for (const s of samples) {
+      const p = clampProb(s.p);
+      if ((p >= 0.5) === (s.y === 1)) hits++;
+      brierSum += brier(s.y, p);
+      llSum += logLoss(s.y, p);
+    }
+    return {
+      id, label, sampleCount: n,
+      accuracy: Number((hits / n).toFixed(4)),
+      brier: Number((brierSum / n).toFixed(4)),
+      logLoss: Number((llSum / n).toFixed(4)),
+      note
+    };
+  }
+  /**
+   * Read-only benchmark rows for external models/datasets and the hierarchical
+   * temperature challenger. Nothing is promoted; rows only report orthogonal
+   * Brier / Log-Loss next to the Glicko-2 67.1% incumbent baseline.
+   */
+  function benchmarkExternalModels(input = {}) {
+    const games = Array.isArray(input.games) ? input.games : [];
+    const finalGames = games.filter(g => g && (g.completed === true || /post|final|completed|full time/i.test(String(g.statusState || g.status || ""))));
+    const byTeam = new Map();
+    for (const g of finalGames) {
+      const hs = finite(g.homeScore), as = finite(g.awayScore);
+      if (hs === null || as === null) continue;
+      const rec = { g, hs, as };
+      for (const t of [g.homeFull, g.home, g.homeTeam?.displayName, g.awayFull, g.away, g.awayTeam?.displayName]) {
+        const k = _teamKey(t); if (k && !byTeam.has(k)) byTeam.set(k, rec);
+      }
+    }
+    const bbSamples = [];
+    for (const p of (Array.isArray(input.betBetterPredictions) ? input.betBetterPredictions : [])) {
+      if (!p || typeof p !== "object") continue;
+      let prob = finite(p.win_prob ?? p.winProb ?? p.winProbability ?? p.modelProbability ?? p.probability);
+      if (prob === null) continue;
+      if (prob > 1 && prob <= 100) prob = prob / 100;
+      if (!(prob > 0 && prob < 1)) continue;
+      let y = null;
+      const pickKey = _teamKey(p.team || p.pick || p.selection);
+      const rec = pickKey ? byTeam.get(pickKey) : null;
+      if (rec) {
+        const homeKeys = [rec.g.homeFull, rec.g.home, rec.g.homeTeam?.displayName, rec.g.awayFull, rec.g.away, rec.g.awayTeam?.displayName].map(_teamKey);
+        const pickedHome = homeKeys.slice(0, 3).includes(pickKey);
+        if (rec.hs !== rec.as) y = ((rec.hs > rec.as) === pickedHome) ? 1 : 0;
+      } else if (p.won === true || p.hit === true || p.result === "WIN") y = 1;
+      else if (p.won === false || p.hit === false || p.result === "LOSS") y = 0;
+      if (y !== null) bbSamples.push({ y, p: prob });
+    }
+    const dvSamples = [];
+    const sources = [...(Array.isArray(input.dataverseGames) ? input.dataverseGames : []), ...(Array.isArray(input.archiveRecords) ? input.archiveRecords : [])];
+    const seen = new Set();
+    for (const rec of sources) {
+      if (!rec || typeof rec !== "object") continue;
+      const bench = rec.dataverseBenchmark || rec;
+      const hs = finite(rec.homeScore), as = finite(rec.awayScore);
+      if (hs === null || as === null || hs === as) continue;
+      const id = String(rec.gameId || rec.eventId || rec.id || `${rec.matchup || ""}|${rec.startTimestamp || ""}`);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const line = (bench.closing || bench.close || bench) || {};
+      const hMl = finite(line.homeMl ?? line.home), aMl = finite(line.awayMl ?? line.away);
+      const pHome = hMl !== null && aMl !== null && Math.abs(hMl) >= 100 && Math.abs(aMl) >= 100 ? devigHome(hMl, aMl) : null;
+      if (pHome === null) continue;
+      dvSamples.push({ y: hs > as ? 1 : 0, p: pHome });
+    }
+    const rows = [];
+    const hier = input.shadowResult && Array.isArray(input.shadowResult.candidates)
+      ? input.shadowResult.candidates.find(c => c.id === "hier_temp_15") : null;
+    if (hier && hier.metrics) {
+      rows.push({
+        id: "hier_temp_15", label: "Hierarchical L2 temperature (shadow)",
+        sampleCount: hier.metrics.holdoutRows ?? null, accuracy: null,
+        brier: hier.metrics.brier ?? null, logLoss: hier.metrics.logLoss ?? null,
+        note: `b=${hier.metrics.calibration && Number.isFinite(Number(hier.metrics.calibration.bias)) ? Number(hier.metrics.calibration.bias).toFixed(4) : "—"}`
+      });
+    }
+    rows.push(_metricRow("betbetter", "BetBetter predictions", bbSamples, "settled predictions linked to final scores"));
+    rows.push(_metricRow("sportsdataverse", "Sportsdataverse games", dvSamples, "de-vigged close vs final result"));
+    const gk = input.glicko2 && Number(input.glicko2.count) > 0 ? input.glicko2 : null;
+    const incumbentAccuracy = finite(input.incumbentAccuracy) ?? (gk ? Number((gk.correct / gk.count).toFixed(4)) : 0.671);
+    const incumbent = {
+      id: "incumbent", label: "Glicko-2 incumbent", accuracy: incumbentAccuracy,
+      brier: finite(input.incumbentBrier), logLoss: finite(input.incumbentLogLoss)
+    };
+    for (const r of rows) {
+      r.accuracyDelta = r.accuracy !== null && incumbent.accuracy !== null ? Number((r.accuracy - incumbent.accuracy).toFixed(4)) : null;
+      r.brierDelta = r.brier !== null && incumbent.brier !== null ? Number((r.brier - incumbent.brier).toFixed(4)) : null;
+      r.logLossDelta = r.logLoss !== null && incumbent.logLoss !== null ? Number((r.logLoss - incumbent.logLoss).toFixed(4)) : null;
+      r.shadowOnly = true;
+    }
+    return { schema: "external-benchmark-v1", generatedAt: Date.now(), incumbent, rows, readOnly: true };
+  }
+
   return Object.freeze({
+    benchmarkExternalModels,
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,
     RESIDUAL_CANDIDATE,

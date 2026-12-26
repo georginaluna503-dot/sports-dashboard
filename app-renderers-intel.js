@@ -270,6 +270,46 @@
       <p class="mt-2 text-[11px] text-slate-400">Overall gate: ${gate.passed ? "PASS" : "SMALL SAMPLE"} (${gate.games || bt.totalGames || 0}/${gate.minGames || 200} games, ${gate.bets || bt.bets || 0}/${gate.minBets || 100} bets${gate.powerGate ? `, ROI power ${gate.powerGate.passed ? "PASS" : "FAIL"}: ${esc(gate.powerGate.text || "")}` : ""}). League rows need 30 games & 10 bets; props need 30 held-out samples. Bands are frequentist approximations, not guarantees.</p>`;
     }
     setHtml("intelReliabilityBox", card("Reliability Gates & Uncertainty Bands", "Sample-size gates and confidence bands used across the dashboard.", relHtml));
+
+    try {
+      const AA = g("ArchiveAnalytics");
+      const QE = g("QuantEngine");
+      const records = Array.isArray(state._archiveRecords) ? state._archiveRecords : [];
+      const drift = AA && typeof AA.computeOpenCloseDrift === "function" ? AA.computeOpenCloseDrift(records) : null;
+      const glicko2 = QE && QE.ratingStore && QE.ratingStore.calibration ? QE.ratingStore.calibration.glicko2 : null;
+      const bench = typeof MG.benchmarkExternalModels === "function" ? MG.benchmarkExternalModels({
+        games: state.scores || [], betBetterPredictions: state.betBetterPredictions || [],
+        archiveRecords: records, shadowResult: res, glicko2
+      }) : null;
+      const driftRows = drift ? drift.bySportBook.slice(0, 12).map(r => [
+        `<span class="font-semibold text-white">${esc(r.book)}</span>`,
+        `<span class="text-[10px] uppercase text-slate-500">${esc(r.sport)}</span>`,
+        String(r.events),
+        `${Number(r.meanDrift) >= 0 ? "+" : ""}${(Number(r.meanDrift) * 100).toFixed(2)}%`,
+        `${(Number(r.meanAbsDrift) * 100).toFixed(2)}%`
+      ]) : [];
+      const driftTxt = drift
+        ? `${table(["Book", "Sport", "Pairs", "Mean drift (close−open)", "Mean |drift|"], driftRows, "No book open to close pairs with pregame prices yet.", ["", "", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">${drift.openCloseEvents.toLocaleString("en-US")} local open to close events · ${drift.pairCount.toLocaleString("en-US")} book pairs. Read-only calibration drift diagnostic; live/in-play books and unattributed quotes are excluded.</p>`
+        : `<div class="text-xs text-slate-400">Archive drift analytics are not loaded.</div>`;
+      const benchRows = bench ? [
+        [`<span class="font-semibold text-white">${esc(bench.incumbent.label)}</span> ${badge("INCUMBENT", "")}`,
+          "—", fmtProb(bench.incumbent.accuracy), num(bench.incumbent.brier) !== null ? Number(bench.incumbent.brier).toFixed(4) : "—", num(bench.incumbent.logLoss) !== null ? Number(bench.incumbent.logLoss).toFixed(4) : "—", "—"],
+        ...bench.rows.map(r => [
+          `<span class="font-semibold text-white">${esc(r.label)}</span> ${badge("SHADOW", "")}`,
+          r.sampleCount !== null && r.sampleCount !== undefined ? String(r.sampleCount) : "—",
+          num(r.accuracy) !== null ? fmtProb(r.accuracy) : "—",
+          num(r.brier) !== null ? Number(r.brier).toFixed(4) : "—",
+          num(r.logLoss) !== null ? Number(r.logLoss).toFixed(4) : "—",
+          num(r.accuracyDelta) !== null ? `${Number(r.accuracyDelta) >= 0 ? "+" : ""}${(Number(r.accuracyDelta) * 100).toFixed(1)} pts` : "—"
+        ])
+      ] : [];
+      const benchTxt = bench
+        ? `${table(["Challenger", "N", "Accuracy", "Brier", "Log-Loss", "Accuracy vs Glicko-2"], benchRows, "No benchmark rows yet.", ["", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Read-only shadow benchmarks. Glicko-2 elite baseline is shown at 67.1% when no live incumbent count exists. BetBetter and Sportsdataverse rows use only settled/completed games. Nothing is promoted automatically; paper mode stays locked.</p>`
+        : `<div class="text-xs text-slate-400">Benchmark module unavailable.</div>`;
+      setHtml("intelModelsDiagBox", card("Calibration Drift & Read-Only Shadow Challengers", "Open to close drift by book/sport plus orthogonal Brier and log-loss checks against the Glicko-2 incumbent.", `${benchTxt}<div class="mt-3"><div class="mb-1 text-xs font-semibold text-slate-300">Open to close calibration drift by book and sport</div>${driftTxt}</div>`));
+    } catch (err) {
+      setHtml("intelModelsDiagBox", card("Calibration Drift & Read-Only Shadow Challengers", "", `<div class="text-xs text-rose-300">Failed to render model diagnostics: ${esc(err?.message || err)}</div>`));
+    }
   }
 
   function renderLive(state) {

@@ -469,6 +469,103 @@
     return computeBookLeadership(records, opts).weights;
   }
 
+  // Read-only open→close calibration drift paired to local archive events.
+  // Groups mean signed probability drift (close − open) by book and by sport.
+  function computeOpenCloseDrift(records, opts = {}) {
+    const list = Array.isArray(records) ? records : [];
+    const minEvents = Math.max(1, Math.floor(finite(opts.minEvents) ?? 1));
+    const pairs = [];
+    let openCloseEvents = 0;
+    for (const rec of list) {
+      if (!rec || typeof rec !== "object") continue;
+      const sport = String(rec.sport || "").toLowerCase() || "other";
+      const entries = [];
+      const bookList = Array.isArray(rec.books) ? rec.books : [];
+      for (const bk of bookList) {
+        const name = String(bk?.book || bk?.providerName || bk?.bookName || bk?.name || rec.source || "");
+        if (!isAttributedBook(name) || isLiveBookName(name)) continue;
+        const openH = validOdds(bk.openHomeMl), openA = validOdds(bk.openAwayMl);
+        const closeH = validOdds(bk.closeHomeMl), closeA = validOdds(bk.closeAwayMl);
+        if (openH === null || openA === null || closeH === null || closeA === null) continue;
+        const p0 = fairHome(openH, openA), p1 = fairHome(closeH, closeA);
+        if (p0 === null || p1 === null) continue;
+        entries.push({ book: name, delta: p1 - p0 });
+      }
+      if (!entries.length && rec.open && rec.close) {
+        const openH = validOdds(rec.open.homeMl), openA = validOdds(rec.open.awayMl);
+        const closeH = validOdds(rec.close.homeMl), closeA = validOdds(rec.close.awayMl);
+        if (openH !== null && openA !== null && closeH !== null && closeA !== null) {
+          const p0 = fairHome(openH, openA), p1 = fairHome(closeH, closeA);
+          if (p0 !== null && p1 !== null && isAttributedBook(rec.source) && !isLiveBookName(rec.source)) entries.push({ book: String(rec.source), delta: p1 - p0 });
+        }
+      }
+      if (!entries.length) continue;
+      openCloseEvents++;
+      for (const e of entries) pairs.push({ book: e.book, sport, delta: e.delta });
+    }
+    const summarize = (keyFn) => {
+      const groups = new Map();
+      for (const p of pairs) {
+        const key = keyFn(p);
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, { key, events: 0, sum: 0, sumAbs: 0, sumSq: 0 });
+        const g = groups.get(key);
+        g.events++;
+        g.sum += p.delta;
+        g.sumAbs += Math.abs(p.delta);
+        g.sumSq += p.delta * p.delta;
+      }
+      return Array.from(groups.values())
+        .filter(g => g.events >= minEvents)
+        .map(g => {
+          const mean = g.sum / g.events;
+          const variance = Math.max(0, g.sumSq / g.events - mean * mean);
+          return {
+            events: g.events,
+            meanDrift: Number(mean.toFixed(5)),
+            meanAbsDrift: Number((g.sumAbs / g.events).toFixed(5)),
+            sdDrift: Number(Math.sqrt(variance).toFixed(5))
+          };
+        });
+    };
+    const byBook = new Map();
+    for (const p of pairs) {
+      const k = normKey(p.book);
+      if (!byBook.has(k)) byBook.set(k, { book: p.book, rows: [] });
+      byBook.get(k).rows.push(p);
+    }
+    const bookRows = [];
+    for (const { book, rows } of byBook.values()) {
+      const n = rows.length;
+      const sum = rows.reduce((a, r) => a + r.delta, 0);
+      const sumAbs = rows.reduce((a, r) => a + Math.abs(r.delta), 0);
+      bookRows.push({ book, events: n, meanDrift: Number((sum / n).toFixed(5)), meanAbsDrift: Number((sumAbs / n).toFixed(5)) });
+    }
+    bookRows.sort((a, b) => b.events - a.events || a.book.localeCompare(b.book));
+    const sportSummaries = summarize(p => p.sport).map(s => ({ sport: s.key, ...s }));
+    const sportKeys = Array.from(new Set(pairs.map(p => p.sport))).sort();
+    const bySportBook = [];
+    for (const sp of sportKeys) {
+      for (const b of bookRows) {
+        const rows = pairs.filter(p => p.sport === sp && p.book === b.book);
+        if (rows.length < minEvents) continue;
+        const sum = rows.reduce((a, r) => a + r.delta, 0);
+        const sumAbs = rows.reduce((a, r) => a + Math.abs(r.delta), 0);
+        bySportBook.push({ sport: sp, book: b.book, events: rows.length, meanDrift: Number((sum / rows.length).toFixed(5)), meanAbsDrift: Number((sumAbs / rows.length).toFixed(5)) });
+      }
+    }
+    bySportBook.sort((a, b) => b.events - a.events || a.book.localeCompare(b.book));
+    return {
+      schema: "open-close-drift-v1",
+      generatedAt: Date.now(),
+      openCloseEvents,
+      pairCount: pairs.length,
+      byBook: bookRows,
+      bySport: sportSummaries.map(s => ({ sport: s.sport, events: s.events, meanDrift: s.meanDrift, meanAbsDrift: s.meanAbsDrift })),
+      bySportBook
+    };
+  }
+
   // ── Cross-market conflict detection ───────────────────────────────────
   const SD_SPREAD = { basketball: 11.5, football: 13.5, hockey: 2.4, baseball: 2.9, soccer: 1.45 };
   const TOTAL_RANGE = { basketball: [120, 340], football: [25, 100], hockey: [2.5, 20], baseball: [4, 25], soccer: [0.5, 8.5], tennis: [15, 70], mma: [0.5, 8] };
@@ -762,6 +859,7 @@
     bookWeightFor,
     computeBookLeadership,
     leadershipWeights,
+    computeOpenCloseDrift,
     detectCrossMarketConflicts,
     detectPropConflicts,
     buildCrossMarketReport,

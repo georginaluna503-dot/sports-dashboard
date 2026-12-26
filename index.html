@@ -1875,7 +1875,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
             <button type="button" data-intel-section="forward" aria-pressed="false" class="intel-subtab shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:text-slate-200">Forward Test</button>
           </nav>
           <div id="intelSectionMarket" class="space-y-4"><div id="intelLeadershipBox"></div><div id="intelDevigBox"></div><div id="intelConflictsBox"></div></div>
-          <div id="intelSectionModels" class="hidden space-y-4"><div id="intelShadowBox"></div><div id="intelReliabilityBox"></div></div>
+          <div id="intelSectionModels" class="hidden space-y-4"><div id="intelShadowBox"></div><div id="intelModelsDiagBox"></div><div id="intelReliabilityBox"></div></div>
           <div id="intelSectionLive" class="hidden space-y-4"><div id="intelLiveBox"></div></div>
           <div id="intelSectionWatchlist" class="hidden space-y-4"><div id="intelWatchlistBox"></div><p id="intelWatchlistStatus" class="text-[11px] text-slate-400" role="status"></p></div>
           <div id="intelSectionExplain" class="hidden space-y-4"><div id="intelExplainBox"></div></div>
@@ -2071,11 +2071,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=2bdded998787"></script>
+<script defer src="./app.bundle.js?v=d0e6994181b5"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=2bdded998787").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=d0e6994181b5").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
