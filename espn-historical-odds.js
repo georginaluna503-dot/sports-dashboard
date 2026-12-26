@@ -2186,6 +2186,8 @@
       for (const ev of rowList) {
         const vals = ev?.stats || [], evId = ev?.eventId || ev?.id || Math.random().toString(36).slice(2, 8);
         if (!Array.isArray(vals) || !vals.length) continue;
+        const haRaw = String(ev?.homeAway || ev?.homeAwayTeam || ev?.location || ev?.atVs || "").trim().toLowerCase();
+        const homeAway = /^(home|vs\.?)$/.test(haRaw) ? "home" : (/^(away|@)$/.test(haRaw) ? "away" : null);
         lbls.forEach((lbl, idx) => {
           const num = parseStatNumericValue(vals[idx]);
           if (Number.isFinite(num)) {
@@ -2193,7 +2195,7 @@
               player: playerName, team: teamName, sport: sportCat, league, marketKey: lbl, value: num,
               source: isPrev ? "ESPN Last Season GL" : "ESPN GameLog",
               isPrevSeason: isPrev, gamesPlayed: gpCount, espnAthleteId: athId, espnResolved: true,
-              sampleKey: `gl|${seasonTag}|${evId}|${lbl}`
+              sampleKey: `gl|${seasonTag}|${evId}|${lbl}`, homeAway
             });
             imported++;
           }

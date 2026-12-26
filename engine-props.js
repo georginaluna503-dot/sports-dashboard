@@ -41,6 +41,7 @@
     DEFAULT_MC_TRIALS,
     resolveMcTrialBudget,
     bayesianPropShrinkage,
+    computePropDownsideAdjustment,
     blendLogitProbability,
     buildScoreLookupIndex,
     calibratePropProbability,
@@ -314,6 +315,7 @@
     const hasProfile = Boolean(profile && (historyGames >= 5 || hasSeasonAvg));
     const lowSample = Boolean(profile && !hasProfile);
     let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = null, hitRateUnderPct = null;
+    let projectionMean = null, projectionMedian = null, skewAdjustment = 0;
     let marketPrior = false, marketPriorOver = null;
     const cv = getStatDispersionCV(p.market, p.sport);
 
@@ -368,19 +370,26 @@
       }
       homeMult = isHomePlayer ? 1.015 : 0.985;
     }
-    const absSpread = Math.abs(Number(matchedGame?.homeSpread) || 0);
     const isCountingStat = /point|pts|assist|ast|pass|rush|rec|yard|goal|shot|pra/i.test(String(p.market || ""));
-    const blowoutMult = (absSpread >= 12.5 && isCountingStat && /^(basketball|football)$/.test(p.sport || "")) ? 0.965 : 1.0;
+    const downside = typeof computePropDownsideAdjustment === "function"
+      ? computePropDownsideAdjustment({ sport: p.sport, market: p.market, homeSpread: matchedGame?.homeSpread ?? null, isHomePlayer, recentVals: profile?.recentVals || [] })
+      : { multiplier: 1, blowoutMult: 1, foulTroubleMult: 1, lowMinuteFraction: 0, reason: "unavailable" };
     const propSit = matchedGame ? getCachedSituationalModifiers(env, matchedGame, p.sport) : { totalMult: 1.0, passMult: 1.0 };
     const isPassOrRec = /pass|rec|comp|att|td/i.test(String(p.market || ""));
     const sitPropMult = isCountingStat ? (propSit.totalMult * (isPassOrRec ? propSit.passMult : 1.0)) : 1.0;
-    const contextMult = isOut ? 1.0 : clamp(oppDefMult * paceMult * homeMult * starterMult * injMult * usageShock * blowoutMult * sitPropMult, 0.75, 1.25);
+    const contextMult = isOut ? 1.0 : clamp(oppDefMult * paceMult * homeMult * starterMult * injMult * usageShock * downside.multiplier * sitPropMult, 0.75, 1.25);
 
     if (hasProfile) {
       const bayes = bayesianPropShrinkage({ line, profile, sport: p.sport, market: p.market, lineDisplay: p.lineDisplay, allowedWagerTypes: p.allowedWagerTypes });
       const rawBayes = bayes.bayesMean * contextMult;
+      const rawMean = (Number.isFinite(bayes.meanBayesMean) ? bayes.meanBayesMean : bayes.bayesMean) * contextMult;
+      const rawMedian = (Number.isFinite(bayes.medianBayesMean) ? bayes.medianBayesMean : bayes.bayesMean) * contextMult;
+      skewAdjustment = Number(bayes.skewAdjustment) || 0;
       const bbProjNum = hasFiniteValue(p.bbProjection) ? Number(p.bbProjection) : NaN;
-      projection = Number((Number.isFinite(bbProjNum) && bbProjNum > 0 ? (0.70 * rawBayes + 0.30 * bbProjNum) : rawBayes).toFixed(2));
+      const hasBbProj = Number.isFinite(bbProjNum) && bbProjNum > 0;
+      projection = Number((hasBbProj ? (0.70 * rawBayes + 0.30 * bbProjNum) : rawBayes).toFixed(2));
+      projectionMean = Number((hasBbProj ? (0.70 * rawMean + 0.30 * bbProjNum) : rawMean).toFixed(2));
+      projectionMedian = Number((hasBbProj ? (0.70 * rawMedian + 0.30 * bbProjNum) : rawMedian).toFixed(2));
       if (typeof applyTeammateUsageRedistribution === "function") {
         teammateUse = getCachedTeammateUse(env, projection, p, resolvedTeam, pk);
         projection = Number(Number(teammateUse.adjustedProjection).toFixed(2));
@@ -440,6 +449,8 @@
         hitRateOverPct = Number((baseP * 100).toFixed(1));
         hitRateUnderPct = Number(((1 - baseP) * 100).toFixed(1));
       }
+      projectionMean = projectionMean === null ? projection : projectionMean;
+      projectionMedian = projectionMedian === null ? projection : projectionMedian;
     }
     let resolvedStartTs = Number(p.startTimestamp) > 0 ? Number(p.startTimestamp) : 0;
     if (matchedGame && !resolvedStartTs && Number(matchedGame.startTimestamp) > 0) resolvedStartTs = Number(matchedGame.startTimestamp);
@@ -455,7 +466,8 @@
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
       profile, line, hasProfile, lowSample, marketPrior, marketPriorOver,
-      projection, sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
+      projection, projectionMean, projectionMedian, skewAdjustment, downsideMult: downside.multiplier, downsideReason: downside.reason,
+      sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
@@ -582,6 +594,25 @@
     return { hasOverOdds, hasUnderOdds, hasBothOdds, ownNvOver, sharpRef, nvOver, blendedOver, blendedUnder };
   }
 
+  function buildRecentHomeAwaySplit(profile, line) {
+    const vals = (Array.isArray(profile?.recentVals) ? profile.recentVals : []).map(Number);
+    const ha = Array.isArray(profile?.recentHomeAway) ? profile.recentHomeAway : [];
+    const n = Math.min(10, vals.length);
+    const offset = vals.length - n;
+    const ln = Number(line);
+    const home = { over: 0, n: 0 }, away = { over: 0, n: 0 };
+    if (!Number.isFinite(ln)) return null;
+    for (let i = 0; i < n; i++) {
+      const side = ha[ha.length - n + i];
+      const v = vals[offset + i];
+      if ((side !== "home" && side !== "away") || !Number.isFinite(v)) continue;
+      const bucket = side === "home" ? home : away;
+      bucket.n++;
+      if (v > ln) bucket.over++;
+    }
+    return home.n || away.n ? { home, away } : null;
+  }
+
   function buildPropDecisionRow({ p, row, model, market, scoreIdx, ledgerFeedback = null }) {
     const {
       hasOverOdds, hasUnderOdds, hasBothOdds, nvOver, blendedOver, blendedUnder
@@ -678,7 +709,7 @@
       else primaryBlockReason = "NO_EDGE_PASS";
     }
     const propStatusBadge = row.isOut ? "OUT"
-      : (row.weakSingleBook ? "LEAN (SINGLE BOOK)"
+      :       (row.weakSingleBook ? "LEAN (single book)"
         : (row.weakStaleQuote ? "STALE"
           : (lowSampleFlag ? "LOW SAMPLE"
             : ((signal === "OVER" || signal === "UNDER") ? "PLAYABLE" : "WATCH"))));
@@ -731,7 +762,7 @@
       hasModelProjection: Boolean(row.hasProfile || hasExternalProjection || hasMarketPrior),
       marketPrior: hasMarketPrior, marketPriorOver: row.marketPriorOver,
       baselineSource: hasMarketPrior ? "MARKET_PRIOR" : (row.hasProfile ? (((row.profile?.recentVals || []).length < 5 && (row.profile?.curSeasonAvg !== null && row.profile?.curSeasonAvg !== undefined)) ? "SEASON_AVG" : "GAME_LOGS") : (hasExternalProjection ? "EXTERNAL" : "MISSING")),
-      projection: row.projection, sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
+      projection: row.projection, projectionMean: row.projectionMean !== null && row.projectionMean !== undefined ? row.projectionMean : null, projectionMedian: row.projectionMedian !== null && row.projectionMedian !== undefined ? row.projectionMedian : null, skewAdjustment: row.skewAdjustment || 0, downsideMult: Number(row.downsideMult) || 1, downsideReason: row.downsideReason || "none", sd: Number(row.sd.toFixed(2)), dist: hasModelData ? model.probRes.dist : null, equation: hasModelData ? model.probRes.equation : null,
       pricingMethod: model.mcPricingMethod, modelSource: hasMarketPrior ? "MARKET_PRIOR" : (row.hasProfile ? "ESPN_PROFILE" : (hasExternalProjection ? "EXTERNAL_PROJECTION" : (model.hasBbProb ? "BETBETTER_PROB" : "NONE"))), exactPmf: model.probRes.exactPmf === true,
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
@@ -739,7 +770,7 @@
       nvOver, marketFairProb: hasModelData ? Number(marketFairProb.toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), primaryBlockReason, blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
-      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
+      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || [], recentHomeAway: Array.isArray(row.profile?.recentHomeAway) ? row.profile.recentHomeAway : [], homeAwaySplit: buildRecentHomeAwaySplit(row.profile, row.line)
     };
   }
 

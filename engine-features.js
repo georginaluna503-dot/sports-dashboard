@@ -323,7 +323,7 @@
     return Number.isFinite(n) ? n : NaN;
   }
 
-  function recordPlayerStatSample({ player, team = "", sport = "other", league = "", marketKey, value, source = "ESPN API", isSeasonAvg = false, isPrevSeason = false, gamesPlayed = null, espnAthleteId = null, espnResolved = false, sampleKey = "" }) {
+  function recordPlayerStatSample({ player, team = "", sport = "other", league = "", marketKey, value, source = "ESPN API", isSeasonAvg = false, isPrevSeason = false, gamesPlayed = null, espnAthleteId = null, espnResolved = false, sampleKey = "", homeAway = null }) {
     // Scoreboard leaders are season totals. They must never enter per-game profiles.
     if (String(source || "") === "ESPN Leader" || /^ldr\|/.test(String(sampleKey || ""))) return;
     const pk = canonicalPlayerKey(player), mk = normalizePlayerStatKey(marketKey, sport), val = Number(value);
@@ -342,7 +342,7 @@
     if (espnResolved) entry.espnResolved = true;
     if (!isPrevSeason && Number.isFinite(Number(gamesPlayed)) && Number(gamesPlayed) > 0) entry.gamesPlayed = Number(gamesPlayed);
     else if (isPrevSeason && !entry.gamesPlayed && Number.isFinite(Number(gamesPlayed)) && Number(gamesPlayed) > 0) entry.gamesPlayed = Number(gamesPlayed);
-    if (!entry.stats[mk]) entry.stats[mk] = { sum: 0, sumSq: 0, count: 0, avg: 0, sd: 0, curSeasonAvg: null, lastSeasonAvg: null, rSpecific: null, recentVals: [], keyedVals: {}, source, seenKeys: [] };
+    if (!entry.stats[mk]) entry.stats[mk] = { sum: 0, sumSq: 0, count: 0, avg: 0, sd: 0, curSeasonAvg: null, lastSeasonAvg: null, rSpecific: null, recentVals: [], recentHomeAway: [], keyedVals: {}, source, seenKeys: [] };
     const st = entry.stats[mk];
     if (isSeasonAvg && !sampleKey) sampleKey = `season-summary|${isPrevSeason ? "previous" : "current"}`;
     if (sampleKey) { if (st.seenKeys.includes(sampleKey)) return; st.seenKeys.push(sampleKey); if (st.seenKeys.length > 80) st.seenKeys.shift(); }
@@ -353,6 +353,11 @@
     } else {
       st.sum += val; st.sumSq += val * val; st.count += 1;
       st.recentVals.push(val); if (st.recentVals.length > 24) st.recentVals.shift();
+      const normHA = homeAway === "home" || homeAway === "away" ? homeAway : null;
+      if (!Array.isArray(st.recentHomeAway)) st.recentHomeAway = [];
+      while (st.recentHomeAway.length < st.recentVals.length - 1) st.recentHomeAway.push(null);
+      st.recentHomeAway.push(normHA);
+      if (st.recentHomeAway.length > st.recentVals.length) st.recentHomeAway = st.recentHomeAway.slice(-st.recentVals.length);
       if (sampleKey && !isSeasonAvg && !String(sampleKey).startsWith("season-summary")) {
         const parts = String(sampleKey).split("|");
         const evKey = (parts[0] === "gl" && parts.length >= 3) ? parts[2] : parts[0];

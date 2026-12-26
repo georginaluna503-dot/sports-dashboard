@@ -169,3 +169,29 @@ describe("Player prop modeling upgrades", () => {
     assert.match(html, /id="dsMcTrials"[^>]*value="2000"/);
   });
 });
+
+describe("Prop skew and minutes downside fixes", () => {
+  it("trims upward mean-vs-median skew before Bayesian shrinkage", () => {
+    const { QE } = loadEngine();
+    const profile = { count: 10, avg: 24.3, recentVals: [45, 20, 21, 22, 20, 19, 23, 21, 22, 20] };
+    const shrink = QE.bayesianPropShrinkage({ line: 21, profile, sport: "basketball", market: "Points" });
+    assert.ok(shrink.skewAdjustment > 0, "outlier high game must be detected as upward skew");
+    assert.equal(shrink.skewAdjusted, true);
+    assert.ok(shrink.medianBayesMean < shrink.bayesMean, "median projection must sit below robust mean");
+    assert.ok(shrink.bayesMean < shrink.meanBayesMean, "robust Bayesian mean must trim the upward mean bias");
+  });
+
+  it("applies blowout and foul-trouble minutes downside to counting stats only", () => {
+    const { QE } = loadEngine();
+    const blowout = QE.computePropDownsideAdjustment({ sport: "basketball", market: "Points", homeSpread: -14, isHomePlayer: true, recentVals: [1, 2, 3, 4, 28, 27, 29, 30, 26, 25] });
+    assert.ok(blowout.multiplier < 1, "blowout and low-minute games must cut counting projection");
+    assert.ok(blowout.blowoutMult < 1);
+    assert.ok(blowout.foulTroubleMult < 1);
+    const football = QE.computePropDownsideAdjustment({ sport: "football", market: "Passing Yards", homeSpread: 15, recentVals: [] });
+    assert.ok(football.blowoutMult < 1);
+    const eff = QE.computePropDownsideAdjustment({ sport: "basketball", market: "FG%", homeSpread: -14, recentVals: [1, 2, 3, 4, 20, 21] });
+    assert.equal(eff.multiplier, 1, "efficiency stats must not get a counting-minutes haircut");
+    assert.equal(QE.selectPropDistribution("Shots", "AUTO", 3.5, "hockey"), "NEGBIN");
+    assert.equal(QE.selectPropDistribution("Passing Yards", "AUTO", 250.5, "football"), "LOGNORMAL");
+  });
+});

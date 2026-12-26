@@ -913,7 +913,7 @@
     studentTQuantile: _MATH.studentTQuantile
   });
   const {
-    selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, evalExactDiscretePropLine, bayesianPropShrinkage,
+    selectPropDistribution, applyTeammateUsageRedistribution, computePropOverUnderProb, evalExactDiscretePropLine, bayesianPropShrinkage, computePropDownsideAdjustment,
     runPropPosterior, runPropMonteCarlo, simulateCorrelatedPropsCopula, computeConjugatePropPosterior
   } = _propsModule;
 
@@ -935,7 +935,7 @@
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
-    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature, bayesianPropShrinkage, blendLogitProbability, marketAnchoredBlend, modelWeightForMatchup, buildScoreLookupIndex,
+    DEFAULT_MC_TRIALS, resolveMcTrialBudget, _CAL, _SOCCER, _cacheContentSignature,     bayesianPropShrinkage, computePropDownsideAdjustment, blendLogitProbability, marketAnchoredBlend, modelWeightForMatchup, buildScoreLookupIndex,
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, selectPropDistribution, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
@@ -1294,6 +1294,7 @@
     selectPropDistribution,
     computePropOverUnderProb,
     bayesianPropShrinkage,
+    computePropDownsideAdjustment,
     computeConjugatePropPosterior,
     runPropPosterior,
     runPropMonteCarlo,

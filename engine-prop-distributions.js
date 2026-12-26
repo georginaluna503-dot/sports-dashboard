@@ -160,7 +160,7 @@
     quarters_3pt: "POISSON_BINOMIAL", quarters_5pt: "POISSON_BINOMIAL",
     points: "NEGBIN", pra: "NEGBIN", pts_rebs: "NEGBIN", pts_asts: "NEGBIN", rebs_asts: "NEGBIN",
     assists: "NEGBIN", rebounds: "NEGBIN", shots_on_goal: "NEGBIN", shots_on_target: "NEGBIN",
-    saves: "NEGBIN", receptions: "NEGBIN", total_bases: "NEGBIN", tackles: "NEGBIN", clearances: "NEGBIN",
+    saves: "NEGBIN", receptions: "NEGBIN", total_bases: "NEGBIN", tackles: "NEGBIN", clearances: "NEGBIN", shots: "NEGBIN",
     passing_yards: "LOGNORMAL", rushing_yards: "LOGNORMAL", receiving_yards: "LOGNORMAL"
   }));
   function selectPropDistribution(market = "", override = "AUTO", projection = null, sport = "") {
@@ -309,7 +309,15 @@
     }
     const recent = Array.isArray(profile.recentVals) && profile.recentVals.length ? profile.recentVals : [];
     const ewma = recent.length >= 2 ? computeEwmaMean(recent, 0.25) : profile.avg;
-    const obsMean = recent.length ? (0.65 * ewma + 0.35 * profile.avg) : profile.avg;
+    const meanObs = recent.length ? (0.65 * ewma + 0.35 * profile.avg) : profile.avg;
+    // Compare mean and median on the recent window. One outlier game can pull
+    // the mean above the median, which biased projections upward (7 OVER / 0
+    // UNDER). For windows of 5+ games, shrink the upward-skewed mean halfway
+    // toward the median before Bayesian shrinkage so projections stay honest.
+    const sortedRecent = recent.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    const recentMedian = sortedRecent.length ? (sortedRecent.length % 2 ? sortedRecent[(sortedRecent.length - 1) / 2] : 0.5 * (sortedRecent[sortedRecent.length / 2 - 1] + sortedRecent[sortedRecent.length / 2])) : null;
+    const upwardSkew = recent.length >= 5 && recentMedian !== null ? Math.max(0, meanObs - recentMedian) : 0;
+    const obsMean = upwardSkew > 0 ? 0.5 * meanObs + 0.5 * recentMedian : meanObs;
     const nEff = Math.min(24, Math.max(profile.count, recent.length));
     const obsWeight = nEff / (nEff + kappa);
     // A milestone line (for example 3+ goals -> line 2.5) is a tail threshold,
@@ -320,7 +328,47 @@
     const priorMean = isMilestone ? Math.max(0.01, Number.isFinite(obsMean) ? obsMean : profile.avg) : line;
     const posterior = computeConjugatePropPosterior(priorMean, 1, obsMean, kappa, nEff);
     const bayesMean = posterior.mean;
-    return { bayesMean, priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd };
+    const meanBayesMean = obsWeight * meanObs + (1 - obsWeight) * priorMean;
+    const medianObs = recentMedian !== null ? recentMedian : meanObs;
+    const medianBayesMean = obsWeight * medianObs + (1 - obsWeight) * priorMean;
+    return {
+      bayesMean, meanBayesMean, medianBayesMean, recentMean: meanObs, recentMedian,
+      skewAdjustment: Number(upwardSkew.toFixed(4)), skewAdjusted: upwardSkew > 0,
+      priorWeight: 1 - obsWeight, obsWeight, posteriorSd: posterior.sd, predictiveSd: posterior.predictiveSd
+    };
+  }
+
+  /**
+   * Downside minutes adjustment for blowout blowouts and foul trouble. Only
+   * counting stats lose minutes; efficiency markets are left untouched.
+   */
+  function computePropDownsideAdjustment({ sport = "", market = "", homeSpread = null, isHomePlayer = false, recentVals = [] } = {}) {
+    const m = String(market || "").toLowerCase();
+    const counting = /point|pts|assist|ast|pass|rush|rec|yard|goal|shot|pra|rebound|reb|three|3pt/.test(m);
+    if (!counting) return { multiplier: 1, blowoutMult: 1, foulTroubleMult: 1, lowMinuteFraction: 0, reason: "non-counting" };
+    const sp = String(sport || "").toLowerCase();
+    let blowoutMult = 1;
+    const absSpread = Number.isFinite(Number(homeSpread)) ? Math.abs(Number(homeSpread)) : 0;
+    if (absSpread > 0 && /^(basketball|football|hockey)$/.test(sp)) {
+      if (sp === "basketball") blowoutMult = absSpread >= 13.5 ? 0.90 : (absSpread >= 9.5 ? 0.94 : (absSpread >= 7 ? 0.97 : 1));
+      else if (sp === "football") blowoutMult = absSpread >= 14 ? 0.92 : (absSpread >= 10 ? 0.96 : 1);
+      else blowoutMult = absSpread >= 3 ? 0.96 : 1;
+    }
+    const vals = (Array.isArray(recentVals) ? recentVals : []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    let foulTroubleMult = 1, lowMinuteFraction = 0;
+    if (vals.length >= 5 && sp === "basketball") {
+      const med = vals.length % 2 ? vals[(vals.length - 1) / 2] : 0.5 * (vals[vals.length / 2 - 1] + vals[vals.length / 2]);
+      if (med > 0) {
+        const low = vals.filter(v => v <= 0.5 * med).length;
+        lowMinuteFraction = low / vals.length;
+        if (low > 0) foulTroubleMult = clamp(1 - 0.25 * lowMinuteFraction, 0.90, 0.99);
+      }
+    }
+    return {
+      multiplier: clamp(blowoutMult * foulTroubleMult, 0.85, 1),
+      blowoutMult, foulTroubleMult, lowMinuteFraction: Number(lowMinuteFraction.toFixed(3)),
+      reason: blowoutMult < 1 || foulTroubleMult < 1 ? "blowout-or-foul-trouble" : "none"
+    };
   }
 
   function buildPropPosteriorModel({ bayesMean, sd, dist, recentVals, rSpecific }) {
@@ -888,6 +936,7 @@
       computePropOverUnderProb,
       evalExactDiscretePropLine,
       bayesianPropShrinkage,
+      computePropDownsideAdjustment,
       computeConjugatePropPosterior,
       runPropPosterior,
       runPropMonteCarlo,
