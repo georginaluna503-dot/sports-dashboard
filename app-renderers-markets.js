@@ -484,9 +484,10 @@
       const sigBadge = formatPlayRecBadge(p);
       const _priceFlags = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0);
       const isMilestoneLine = _priceFlags[0] !== _priceFlags[1];
-      const statusLabel = isMilestoneLine ? "MILESTONE" : (p.propStatusBadge || (p.missingModelData ? "LOW SAMPLE" : ((p.signal === "OVER" || p.signal === "UNDER") ? "PLAYABLE" : "WATCH")));
+      const rawStatusLabel = isMilestoneLine ? "MILESTONE" : (p.propStatusBadge || (p.missingModelData ? "LOW SAMPLE" : ((p.signal === "OVER" || p.signal === "UNDER") ? "PLAYABLE" : "WATCH")));
+      const statusLabel = /LEAN \(SINGLE BOOK\)/i.test(rawStatusLabel) ? "LEAN (single book)" : rawStatusLabel;
       const statusTone = statusLabel === "PLAYABLE" ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
-        : (statusLabel === "LEAN (SINGLE BOOK)" || statusLabel === "WATCH" ? "bg-amber-500/15 text-amber-300 ring-amber-500/30"
+        : (statusLabel === "LEAN (single book)" || statusLabel === "WATCH" ? "bg-amber-500/15 text-amber-300 ring-amber-500/30"
           : (statusLabel === "MILESTONE" ? "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30"
             : (statusLabel === "OUT" ? "bg-rose-500/15 text-rose-300 ring-rose-500/30" : "bg-slate-700/60 text-slate-300 ring-slate-600")));
       const statusBadgeHtml = `<span class="mt-1 ml-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ring-1 ${statusTone}" data-prop-status="${escapeHtml(statusLabel)}">${escapeHtml(statusLabel)}</span>`;
@@ -536,6 +537,28 @@
         const cls = !hasLineNum ? "bg-slate-600" : (v > lineNum ? "bg-emerald-400" : (v < lineNum ? "bg-slate-600" : "bg-slate-400"));
         return `<span class="inline-block w-1.5 rounded-sm ${cls}" style="height:10px" title="${escapeHtml(String(v))}"></span>`;
       }).join("");
+      const haAll = Array.isArray(p.recentHomeAway) ? p.recentHomeAway : [];
+      const splitFromArrays = (() => {
+        if (!hasLineNum || !last10.length || !haAll.length) return null;
+        const offset = recentAll.length - last10.length;
+        let hO = 0, hN = 0, aO = 0, aN = 0;
+        for (let i = 0; i < last10.length; i++) {
+          const side = haAll[recentAll.length - last10.length + i];
+          const v = recentAll[offset + i];
+          if (side === "home") { hN++; if (v > lineNum) hO++; }
+          else if (side === "away") { aN++; if (v > lineNum) aO++; }
+        }
+        return (hN || aN) ? { home: { over: hO, n: hN }, away: { over: aO, n: aN } } : null;
+      })();
+      const split = p.homeAwaySplit && typeof p.homeAwaySplit === "object" ? p.homeAwaySplit : splitFromArrays;
+      const haParts = [];
+      if (split && split.home && split.home.n) haParts.push(`H ${split.home.over}/${split.home.n}`);
+      if (split && split.away && split.away.n) haParts.push(`A ${split.away.over}/${split.away.n}`);
+      const last10HaText = haParts.join(" · ");
+      const hasMeanMed = hasProjNum && Number.isFinite(Number(p.projectionMean)) && Number.isFinite(Number(p.projectionMedian));
+      const projCompareHtml = hasMeanMed
+        ? `<div class="text-[9px] text-slate-500" data-prop-proj-compare="1">mean ${Number(p.projectionMean).toFixed(1)} · med ${Number(p.projectionMedian).toFixed(1)}${Number(p.skewAdjustment) > 0 ? " · skew trimmed" : ""}${Number(p.downsideMult) < 1 ? ` · min x${Number(p.downsideMult).toFixed(2)}` : ""}</div>`
+        : "";
 
       return `
         <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
@@ -554,6 +577,7 @@
                 <div class="flex items-end gap-0.5">${last10StripHtml}</div>
                 <span class="rounded bg-slate-800 px-1 py-0.5 text-[10px] font-bold text-slate-200 tabular-nums" title="Games over the line in the last 10">${escapeHtml(last10HitText)}</span>
                 <span class="rounded ${last10.length >= 10 ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30" : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"} px-1 py-0.5 text-[9px] font-bold">${escapeHtml(last10SampleBadge)}</span>
+                ${last10HaText ? `<span class="rounded bg-slate-800 px-1 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums" title="Home and away over-line split in the last 10 games" data-prop-ha-split="1">${escapeHtml(last10HaText)}</span>` : ""}
               </div>
               <div class="mt-0.5 text-[9px] text-slate-500">Last 10 games vs. line — history, not a prediction</div>
             ` : `<span class="text-[11px] text-slate-500">Click Sync ESPN</span>`}
@@ -568,6 +592,7 @@
           <td class="px-3 py-3 text-right tabular-nums" data-label="Projection">
             <div class="font-bold text-white">${hasProjNum ? projNum.toFixed(2) : "—"}</div>
             <div class="text-[11px] ${hasLineDiff ? (diff >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-500"}">${hasLineDiff ? `${diffStr} vs line | ` : ""}${escapeHtml(hasModelData ? (p.dist || "—") : "—")}</div>
+            ${projCompareHtml}
           </td>
           <td class="px-3 py-3 tabular-nums" data-label="Win Probability">
             <div class="flex items-center justify-between gap-2">

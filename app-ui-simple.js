@@ -171,11 +171,41 @@
   function propWarning(p) {
     if (p.isOut) return { text: "OUT", tone: "bad", blocked: true };
     if (p.missingModelData) return { text: "MISSING MODEL", tone: "bad", blocked: true };
+    const singleBook = p.weakSingleBook === true || p.primaryBlockReason === "SINGLE_BOOK_LEAN" || /single book/i.test(String(p.propStatusBadge || p.evQualityLabel || ""));
+    if (singleBook && p.hasSharpAnchor !== true) return { text: "LEAN (single book)", tone: "warn", blocked: true };
     if (p.weakEv) return { text: p.evQualityLabel || "WEAK LINE", tone: "warn", blocked: true };
     const quote = quoteWarning(p);
     if (quote) return quote;
     if (p.signal === "PASS") return { text: "NO EDGE", tone: "warn", blocked: true };
     return { text: "OK", tone: "ok", blocked: false };
+  }
+
+  function last10Strip(p) {
+    const all = Array.isArray(p.recentVals) ? p.recentVals.map(Number).filter(Number.isFinite) : [];
+    const last10 = all.slice(-10);
+    const lineNum = num(p.line);
+    if (!last10.length || lineNum === null) return "";
+    const overHits = last10.filter(v => v > lineNum).length;
+    const bars = last10.map(v => {
+      const cls = v > lineNum ? "bg-emerald-400" : (v < lineNum ? "bg-slate-600" : "bg-slate-400");
+      return `<span class="inline-block w-1.5 rounded-sm ${cls}" style="height:10px" title="${esc(String(v))}"></span>`;
+    }).join("");
+    let split = p.homeAwaySplit && typeof p.homeAwaySplit === "object" ? p.homeAwaySplit : null;
+    if (!split && Array.isArray(p.recentHomeAway) && p.recentHomeAway.length) {
+      const offset = all.length - last10.length;
+      const home = { over: 0, n: 0 }, away = { over: 0, n: 0 };
+      for (let i = 0; i < last10.length; i++) {
+        const side = p.recentHomeAway[all.length - last10.length + i];
+        const v = all[offset + i];
+        if (side === "home") { home.n++; if (v > lineNum) home.over++; }
+        else if (side === "away") { away.n++; if (v > lineNum) away.over++; }
+      }
+      if (home.n || away.n) split = { home, away };
+    }
+    const splitTxt = split && ((split.home && split.home.n) || (split.away && split.away.n))
+      ? `${split.home && split.home.n ? `H ${split.home.over}/${split.home.n}` : ""}${split.home && split.home.n && split.away && split.away.n ? " · " : ""}${split.away && split.away.n ? `A ${split.away.over}/${split.away.n}` : ""}`
+      : "";
+    return `<div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400" data-simple-last10="1"><span class="flex items-end gap-0.5" title="Last ${last10.length} games vs line">${bars}</span><span class="rounded bg-slate-800 px-1 py-0.5 font-bold text-slate-200 tabular-nums">${overHits}/${last10.length}</span>${splitTxt ? `<span class="rounded bg-slate-800 px-1 py-0.5 tabular-nums" title="Home and away over-line split">${esc(splitTxt)}</span>` : ""}</div>`;
   }
 
   function filterMarkets(state) {
@@ -250,6 +280,8 @@
       return `<article class="rounded-xl border border-[#2F3139] bg-slate-950/60 p-3" data-simple-card="prop" data-prop-id="${esc(p.id)}">
         <div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="truncate text-xs font-bold text-white">${esc(p.player || "Player")} · ${esc(p.market || "Prop")}</div><div class="text-[10px] text-slate-400">${esc(p.matchup || "")}${p.league ? ` · ${esc(p.league)}` : ""}</div></div>${badge(warn.text, warn.tone)}</div>
         <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Pick", side)}${field("Line", value(line))}${field("Odds", fmtOdds(odds))}${field("Book", p.sportsbook || "ESPN BET")}${field("Model prob", pct(p.chosenProb))}${field("Edge", signedPct(p.evPct))}${field("Quote age", quoteAge(p))}${field("Unit size", unitSize(p, "propKelly"))}</div>
+        <div class="mt-1.5 text-[10px] tabular-nums text-slate-300" data-prop-prob-breakdown="1">Mkt Fair ${pct(p.marketFairProb)} · Model ${pct(p.modelRawProb)} · Blended ${pct(p.chosenProb)}</div>
+        ${last10Strip(p)}
         ${actionButtons("data-simple-detail-prop", "data-simple-log-prop", p.id, warn.blocked || num(p.propKelly) === null || num(p.propKelly) <= 0, warn.blocked ? warn.text : "No positive stake")}
       </article>`;
     }).join("");
