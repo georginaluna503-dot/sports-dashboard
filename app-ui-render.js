@@ -208,7 +208,7 @@
     }
     renderPropMarketPills(marketCounts, baseBookSportProps.length);
 
-    const filteredProps = baseBookSportProps.filter(p => {
+    const filteredProps = baseBookSportProps.filter(p => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; if ((state.filters.propQueue === "MILESTONES") !== _milestone) return false;
       if (state.filters.propSignal === "HIGH_HIT" && !(p.signal !== "PASS" && (p.hitRate >= 60 || (p.chosenProb >= 0.58 && p.evPct >= 2)))) return false;
       if (state.filters.propSignal === "OVER" && p.signal !== "OVER") return false;
       if (state.filters.propSignal === "UNDER" && p.signal !== "UNDER") return false;

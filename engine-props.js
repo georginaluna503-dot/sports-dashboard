@@ -306,7 +306,13 @@
       env.profileCache.set(profileKey, profile);
     }
     const line = Number(p.line);
-    const hasProfile = Boolean(profile && profile.count >= 2);
+    // Require at least 5 historical games before the game-log model can price
+    // a prop. A season-average profile from ESPN carries gamesPlayed, so a
+    // regular with 5+ games stays eligible even when per-game logs are thin.
+    const historyGames = Math.max(Number(profile?.recentVals?.length) || 0, Number(profile?.gamesPlayed) || 0);
+    const hasSeasonAvg = Boolean(profile && profile.curSeasonAvg !== null && profile.curSeasonAvg !== undefined && Number(profile.gamesPlayed) >= 5);
+    const hasProfile = Boolean(profile && (historyGames >= 5 || hasSeasonAvg));
+    const lowSample = Boolean(profile && !hasProfile);
     let projection, sd, rSpecific = null, overHits = 0, underHits = 0, totalRecent = 0, hitRateOverPct = null, hitRateUnderPct = null;
     let marketPrior = false, marketPriorOver = null;
     const cv = getStatDispersionCV(p.market, p.sport);
@@ -448,7 +454,7 @@
     }
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
-      profile, line, hasProfile, marketPrior, marketPriorOver,
+      profile, line, hasProfile, lowSample, marketPrior, marketPriorOver,
       projection, sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
@@ -654,7 +660,17 @@
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const hasMarketPrior = row.marketPrior === true;
     const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior;
-    if (missingModelData) { signal = "PASS"; playRec = "MISSING MODEL DATA"; propKelly = 0; }
+    if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
+    const lowSampleFlag = Boolean(row.lowSample || row.marketPrior || missingModelData);
+    const propStatusBadge = row.isOut ? "OUT"
+      : (row.weakSingleBook ? "LEAN (SINGLE BOOK)"
+        : (row.weakStaleQuote ? "STALE"
+          : (lowSampleFlag ? "LOW SAMPLE"
+            : ((signal === "OVER" || signal === "UNDER") ? "PLAYABLE" : "WATCH"))));
+    const modelRawOver = clampProb(Number(model.rawEnsembleOver));
+    const marketFairOver = clampProb(Number(nvOver));
+    const modelRawProb = sideLean === "UNDER" ? clampProb(1 - modelRawOver) : modelRawOver;
+    const marketFairProb = sideLean === "UNDER" ? clampProb(1 - marketFairOver) : marketFairOver;
     const blockReasons = [];
     if (row.isOut) blockReasons.push("Player out");
     if (missingModelData) blockReasons.push("Missing model data");
@@ -705,7 +721,7 @@
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
       mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
-      nvOver, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
+      nvOver, marketFairProb: hasModelData ? Number(marketFairProb.toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
       contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
@@ -875,11 +891,46 @@
     return buildPropDecisionRow({ p, row, model, market, scoreIdx: env.scoreIdx, ledgerFeedback: env.ledgerFeedback });
   }
 
+  // Canonical market enum. A key outside this set means the feed market name
+  // has no alias yet and should be added to normalizePlayerStatKey.
+  const KNOWN_PROP_MARKET_KEYS = new Set([
+    "points", "rebounds", "assists", "threes", "blocks", "steals", "turnovers", "passing_yards", "passing_tds",
+    "rushing_yards", "receiving_yards", "receptions", "strikeouts", "home_runs", "hits", "total_bases",
+    "shots_on_goal", "shots_on_target", "saves", "goals", "aces", "double_faults", "first_serve_pct", "break_points",
+    "winners", "significant_strikes", "takedowns", "knockdowns", "control_time", "landed_punches", "birdies",
+    "eagles", "strokes_gained", "gir_pct", "driving_distance", "avg_finish", "laps_led", "fastest_laps",
+    "positions_gained", "kills", "deaths", "cs_per_min", "acs", "pra", "pts_rebs", "pts_asts", "rebs_asts",
+    "blks_stls", "goal_assist", "rush_rec_yards", "quarters_3pt", "quarters_5pt"
+  ]);
+  let lastUnmappedMarketLogSig = "";
+  function logUnmappedMarketDiagnostics(rows) {
+    const counts = new Map();
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r) continue;
+      const mk = normalizePlayerStatKey(r.market, r.sport);
+      const mapped = KNOWN_PROP_MARKET_KEYS.has(mk);
+      if (mapped && r.modelSource !== "MARKET_PRIOR" && !r.missingModelData) continue;
+      const tag = !mapped ? "unmapped" : (r.missingModelData ? "missing" : "no-logs");
+      const pair = `${String(r.league || r.sport || "?").toUpperCase()} · ${String(r.market || "?")} [${tag}]`;
+      counts.set(pair, (counts.get(pair) || 0) + 1);
+    }
+    if (!counts.size) return [];
+    const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10)
+      .map(([pair, count]) => ({ pair, count }));
+    if (state) state.propsJoinDiagnostics = { topUnmapped: top, at: Date.now() };
+    const sig = top.map(t => `${t.pair}=${t.count}`).join("|");
+    if (sig !== lastUnmappedMarketLogSig) {
+      lastUnmappedMarketLogSig = sig;
+      logProps(`PROP JOIN top 10 (league · market): ${top.map(t => `${t.pair} (${t.count})`).join("; ")}`);
+    }
+    return top;
+  }
   function buildEvaluatedProps(rawProps) {
     rawProps = filterValidProps(rawProps);
     const env = preparePropEvaluationContext(rawProps);
     env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
     const evaluated = rawProps.map(p => evaluateSingleProp(p, env));
+    logUnmappedMarketDiagnostics(evaluated);
     attachSameGameCopulaSync(evaluated);
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
     return evaluated;
@@ -904,6 +955,7 @@
     }
     if (list.length > 250) await _MATH.yieldToMain();
     if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
+    logUnmappedMarketDiagnostics(evaluated);
     if (options.skipCopula !== true) await attachSameGameCopula(evaluated, options);
     if (options.skipPortfolio !== true) await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
     return evaluated;

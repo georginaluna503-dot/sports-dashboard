@@ -173,6 +173,7 @@
       const debouncedPropSearch = debounce(() => renderAll(), 120);
       document.getElementById("searchProps").addEventListener("input", e => { state.filters.propSearch = e.target.value; state.propsPage = 1; debouncedPropSearch(); });
       document.getElementById("filterPropSignal").addEventListener("change", e => { state.filters.propSignal = e.target.value; state.propsPage = 1; renderAll(); });
+      document.getElementById("filterPropQueue")?.addEventListener("change", e => { state.filters.propQueue = e.target.value || "PLAYABLE"; state.propsPage = 1; renderAll(); });
       document.getElementById("chkPropPaperMode")?.addEventListener("change", e => { state.filters.propPaperMode = Boolean(e.target.checked); state.propsPage = 1; renderAll(); });
       document.getElementById("propMarketPills").addEventListener("click", e => {
         const btn = e.target.closest(".prop-market-pill");

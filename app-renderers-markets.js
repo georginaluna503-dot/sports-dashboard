@@ -482,6 +482,14 @@
     const paperMode = Boolean(state.filters && state.filters.propPaperMode !== false);
     tbody.innerHTML = topSpacer + pageRows.map(p => {
       const sigBadge = formatPlayRecBadge(p);
+      const _priceFlags = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0);
+      const isMilestoneLine = _priceFlags[0] !== _priceFlags[1];
+      const statusLabel = isMilestoneLine ? "MILESTONE" : (p.propStatusBadge || (p.missingModelData ? "LOW SAMPLE" : ((p.signal === "OVER" || p.signal === "UNDER") ? "PLAYABLE" : "WATCH")));
+      const statusTone = statusLabel === "PLAYABLE" ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+        : (statusLabel === "LEAN (SINGLE BOOK)" || statusLabel === "WATCH" ? "bg-amber-500/15 text-amber-300 ring-amber-500/30"
+          : (statusLabel === "MILESTONE" ? "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30"
+            : (statusLabel === "OUT" ? "bg-rose-500/15 text-rose-300 ring-rose-500/30" : "bg-slate-700/60 text-slate-300 ring-slate-600")));
+      const statusBadgeHtml = `<span class="mt-1 ml-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ring-1 ${statusTone}" data-prop-status="${escapeHtml(statusLabel)}">${escapeHtml(statusLabel)}</span>`;
       const paperLean = paperMode && SU && typeof SU.propPaperLean === "function" ? SU.propPaperLean(p) : null;
       const blockReasons = paperMode && SU && typeof SU.propBlockReasons === "function" ? SU.propBlockReasons(p) : [];
       const paperBadge = paperMode && paperLean
@@ -556,12 +564,13 @@
               <div class="h-full rounded-full ${barColor}" style="width:${hasChosenProb ? Math.min(100, Math.max(8, Number(probPct))) : 0}%"></div>
             </div>
             <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver)} · U ${fmtBlend(p.blendedUnder)}</div>
+            <div class="mt-0.5 text-[10px] text-slate-400" data-prop-prob-breakdown="1">Mkt Fair ${fmtBlend(p.marketFairProb)} · Model ${fmtBlend(p.modelRawProb)} · Blended ${fmtBlend(p.chosenProb)}</div>
           </td>
           <td class="px-3 py-3 text-right tabular-nums" data-label="Hit Rate">
             <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
-          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${blockHtml}</td>
+          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${statusBadgeHtml}${blockHtml}</td>
           <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums" data-label="EV %"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
         </tr>
       `;

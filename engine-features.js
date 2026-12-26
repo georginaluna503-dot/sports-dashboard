@@ -252,7 +252,7 @@
     if (/^(goals_per_shot|shots_per_90|goals_per_90)$/.test(s)) return s;
     if (/^quarters?\b.*\b(?:3|three)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_3pt";
     if (/^quarters?\b.*\b(?:5|five)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_5pt";
-    if (/(?:\bpoints?\b|\bpts?\b)\s*\+\s*(?:\brebounds?\b|\brebs?\b)\s*\+\s*(?:\bassists?\b|\basts?\b)|\bpra\b|pts\+?rebs?\+?asts?/.test(s)) return "pra";
+    if (/(?:\bpoints?\b|\bpts?\b)\s*[+&]\s*(?:\brebounds?\b|\brebs?\b)\s*[+&]\s*(?:\bassists?\b|\basts?\b)|\bpra\b|p\s*\+\s*r\s*\+\s*a|pts\+?rebs?\+?asts?|points?[_ ]rebounds?[_ ]assists?|pts[_ ]reb[_ ]ast/.test(s)) return "pra";
     if (/pts\+?rebs?|points\s*[+&]\s*rebounds/.test(s)) return "pts_rebs";
     if (/pts\+?asts?|points\s*[+&]\s*assists/.test(s)) return "pts_asts";
     if (/rebs?\+?asts?|rebounds\s*[+&]\s*assists/.test(s)) return "rebs_asts";
@@ -262,7 +262,7 @@
     if (/^pts$|pointspergame|avgpoints|\bpoints\b/.test(s)) return "points";
     if (/^reb$|reboundspergame|avgrebounds|totalrebounds|\brebounds\b/.test(s)) return "rebounds";
     if (/^ast$|assistspergame|avgassists|\bassists\b/.test(s)) return "assists";
-    if (/^3pt$|^3pm$|three\s*-?point|3-pt|3-point|\bthrees\b/.test(s)) return "threes";
+    if (/^3ptm$|^3pm$|^3pt$|^3p$|^threes?(_made)?$|three\s*-?point|\bthree\s*pointers?\b|3-pt|3-point|\bthrees\b|threes_made/.test(s)) return "threes";
     if (/^blk$|blocked\s*shots|\bblocks\b/.test(s)) return "blocks";
     if (/^stl$|\bsteals\b/.test(s)) return "steals";
     if (/^to$|turnovers/.test(s)) return "turnovers";
@@ -275,7 +275,7 @@
     if (/^hr$|homeruns|home\s*runs/.test(s)) return "home_runs";
     if (/^h$|hits/.test(s) && sc === "baseball") return "hits";
     if (/^tb$|total\s*bases/.test(s)) return "total_bases";
-    if (/^sog$|shots\s*on\s*goal/.test(s)) return "shots_on_goal";
+    if (/^sog$|^shots$|^total\s*shots$|shots?\s*on\s*goal|shots_on_goal/.test(s)) return "shots_on_goal";
     if (/^sot$|shots\s*on\s*target/.test(s)) return "shots_on_target";
     if (/^sv$|saves/.test(s)) return "saves";
     if (/^g$|goals/.test(s)) return "goals";
@@ -384,13 +384,45 @@
     return { avg, sd, count, recentVals, source: parts[0].source, ...baseMeta };
   }
 
+  // Legacy caches or external writers may store player entries under the raw
+  // feed name. Normalize both sides of the lookup with canonicalPlayerKey so
+  // "P.J. Washington", "PJ Washington", and "Jaren Jackson Jr." all join.
+  let playerStatsCanonicalIndex = { size: -1, map: null, firstKey: null, lastKey: null };
+  function findPlayerStatEntryByCanonicalKey(pk) {
+    const store = ratingStore.playerStats;
+    if (!store || typeof store.entries !== "function") return null;
+    const keys = Array.from(store.keys());
+    const firstKey = keys[0] || null, lastKey = keys[keys.length - 1] || null;
+    const idx = playerStatsCanonicalIndex;
+    if (!idx.map || idx.size !== store.size || idx.firstKey !== firstKey || idx.lastKey !== lastKey) {
+      const map = new Map();
+      for (const [k, v] of store.entries()) {
+        const ck = canonicalPlayerKey(k);
+        if (ck && !map.has(ck)) map.set(ck, v);
+      }
+      playerStatsCanonicalIndex = { size: store.size, map, firstKey, lastKey };
+    }
+    return playerStatsCanonicalIndex.map.get(pk) || null;
+  }
   function getPlayerStatProfile(playerName = "", marketName = "", sportCat = "") {
     const pk = canonicalPlayerKey(playerName), mk = normalizePlayerStatKey(marketName, sportCat);
     if (!pk || !mk) return null;
-    const entry = ratingStore.playerStats.get(pk);
+    let entry = ratingStore.playerStats.get(pk);
+    if (!entry) {
+      entry = findPlayerStatEntryByCanonicalKey(pk);
+      if (entry) ratingStore.playerStats.set(pk, entry);
+    }
     if (!entry || !entry.stats) return null;
     const baseMeta = { team: entry.team, sport: entry.sport, league: entry.league, espnResolved: Boolean(entry.espnResolved), gamesPlayed: entry.gamesPlayed || 0, espnAthleteId: entry.espnAthleteId || null };
-    if (entry.stats[mk] && entry.stats[mk].count > 0) return { ...entry.stats[mk], ...baseMeta };
+    let statEntry = entry.stats[mk];
+    if (!statEntry || !(statEntry.count > 0)) {
+      // Stored market keys may come from an older alias (e.g. 3PTM, shots).
+      // Re-normalize stored keys so feed aliases join the canonical enum.
+      for (const k of Object.keys(entry.stats)) {
+        if (normalizePlayerStatKey(k, sportCat) === mk && entry.stats[k] && entry.stats[k].count > 0) { statEntry = entry.stats[k]; break; }
+      }
+    }
+    if (statEntry && statEntry.count > 0) return { ...statEntry, ...baseMeta };
     const s = entry.stats;
     if (mk === "pra") return combineStatProfiles([s.points, s.rebounds, s.assists], baseMeta);
     if (mk === "pts_rebs") return combineStatProfiles([s.points, s.rebounds], baseMeta);

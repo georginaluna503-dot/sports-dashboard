@@ -47,7 +47,8 @@ const MIGRATIONS = [
   "0011_sbr.sql",
   "0012_forward_predictions.sql",
   "0013_prop_clv_positions.sql",
-  "0014_player_baselines.sql"
+  "0014_player_baselines.sql",
+  "0015_prop_close_alias.sql"
 ];
 
 const CORS_HEADERS = Object.freeze({
