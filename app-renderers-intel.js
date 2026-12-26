@@ -277,9 +277,10 @@
       const records = Array.isArray(state._archiveRecords) ? state._archiveRecords : [];
       const drift = AA && typeof AA.computeOpenCloseDrift === "function" ? AA.computeOpenCloseDrift(records) : null;
       const glicko2 = QE && QE.ratingStore && QE.ratingStore.calibration ? QE.ratingStore.calibration.glicko2 : null;
+      const gbdtOffShadow = hasRows && typeof MG.evaluateGbdtOffShadow === "function" ? MG.evaluateGbdtOffShadow(rows) : null;
       const bench = typeof MG.benchmarkExternalModels === "function" ? MG.benchmarkExternalModels({
         games: state.scores || [], betBetterPredictions: state.betBetterPredictions || [],
-        archiveRecords: records, shadowResult: res, glicko2
+        archiveRecords: records, shadowResult: res, glicko2, gbdtOffShadow
       }) : null;
       const driftRows = drift ? drift.bySportBook.slice(0, 12).map(r => [
         `<span class="font-semibold text-white">${esc(r.book)}</span>`,
@@ -293,20 +294,24 @@
         : `<div class="text-xs text-slate-400">Archive drift analytics are not loaded.</div>`;
       const benchRows = bench ? [
         [`<span class="font-semibold text-white">${esc(bench.incumbent.label)}</span> ${badge("INCUMBENT", "")}`,
-          "—", fmtProb(bench.incumbent.accuracy), num(bench.incumbent.brier) !== null ? Number(bench.incumbent.brier).toFixed(4) : "—", num(bench.incumbent.logLoss) !== null ? Number(bench.incumbent.logLoss).toFixed(4) : "—", "—"],
+          "—", fmtProb(bench.incumbent.accuracy), num(bench.incumbent.brier) !== null ? Number(bench.incumbent.brier).toFixed(4) : "—", num(bench.incumbent.logLoss) !== null ? Number(bench.incumbent.logLoss).toFixed(4) : "—", "—", "—"],
         ...bench.rows.map(r => [
-          `<span class="font-semibold text-white">${esc(r.label)}</span> ${badge("SHADOW", "")}`,
+          `<span class="font-semibold text-white">${esc(r.label)}</span> ${badge("SHADOW", "")}${r.note ? ` <span class="text-[10px] text-slate-500">${esc(r.note)}</span>` : ""}`,
           r.sampleCount !== null && r.sampleCount !== undefined ? String(r.sampleCount) : "—",
           num(r.accuracy) !== null ? fmtProb(r.accuracy) : "—",
           num(r.brier) !== null ? Number(r.brier).toFixed(4) : "—",
           num(r.logLoss) !== null ? Number(r.logLoss).toFixed(4) : "—",
+          num(r.ece) !== null && r.ece !== undefined ? `${(Number(r.ece) * 100).toFixed(1)}%` : "—",
           num(r.accuracyDelta) !== null ? `${Number(r.accuracyDelta) >= 0 ? "+" : ""}${(Number(r.accuracyDelta) * 100).toFixed(1)} pts` : "—"
         ])
       ] : [];
       const benchTxt = bench
-        ? `${table(["Challenger", "N", "Accuracy", "Brier", "Log-Loss", "Accuracy vs Glicko-2"], benchRows, "No benchmark rows yet.", ["", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Read-only shadow benchmarks. Glicko-2 elite baseline is shown at 67.1% when no live incumbent count exists. BetBetter and Sportsdataverse rows use only settled/completed games. Nothing is promoted automatically; paper mode stays locked.</p>`
+        ? `${table(["Challenger", "N", "Accuracy", "Brier", "Log-Loss", "ECE", "Accuracy vs Glicko-2"], benchRows, "No benchmark rows yet.", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Read-only shadow benchmarks. Market Anchor (10% model), hierarchical L2 temperature, lean Pinnacle-prior residual (rest/B2B + steam) and GBDT-off (Glicko-2 + MOV-Elo only) are tracked for review only. Nothing is promoted automatically; paper mode stays locked.</p>`
         : `<div class="text-xs text-slate-400">Benchmark module unavailable.</div>`;
-      setHtml("intelModelsDiagBox", card("Calibration Drift & Read-Only Shadow Challengers", "Open to close drift by book/sport plus orthogonal Brier and log-loss checks against the Glicko-2 incumbent.", `${benchTxt}<div class="mt-3"><div class="mb-1 text-xs font-semibold text-slate-300">Open to close calibration drift by book and sport</div>${driftTxt}</div>`));
+      const disc = state.marketDiscrepancyClv && Number(state.marketDiscrepancyClv.n) > 0
+        ? `<div class="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100" data-market-discrepancy-clv="1"><strong>Top-down soft-line CLV (separate from rating model):</strong> n=${Number(state.marketDiscrepancyClv.n)} · mean CLV ${num(state.marketDiscrepancyClv.meanPct, 2)}% · beat close ${num(state.marketDiscrepancyClv.beatClosePct, 1)}%${Array.isArray(state.marketDiscrepancies) && state.marketDiscrepancies.length ? ` · ${state.marketDiscrepancies.length} logged opportunities` : ""}</div>`
+        : "";
+      setHtml("intelModelsDiagBox", card("Calibration Drift & Read-Only Shadow Challengers", "Open to close drift by book/sport plus orthogonal Brier and log-loss checks against the Glicko-2 incumbent.", `${benchTxt}${disc}<div class="mt-3"><div class="mb-1 text-xs font-semibold text-slate-300">Open to close calibration drift by book and sport</div>${driftTxt}</div>`));
     } catch (err) {
       setHtml("intelModelsDiagBox", card("Calibration Drift & Read-Only Shadow Challengers", "", `<div class="text-xs text-rose-300">Failed to render model diagnostics: ${esc(err?.message || err)}</div>`));
     }

@@ -439,3 +439,35 @@ test("forward evaluateLog records tied finals as pushes instead of pending", () 
   assert.equal(ev.flatStake.winRate, null);
   assert.equal(ev.evidence.status, "NO PROVEN EDGE");
 });
+
+test("forward diagnostics bucket settled records by time to kickoff and league", () => {
+  const now = 1797000000000;
+  const log = FT.createLog({ params: FT.freezeParams({ bbWeight: 0.25, minEdge: 2, kellyMult: 0.25, engineVersion: "1.7.0-quant" }), now });
+  const specs = [
+    { eventId: "early", league: "NBA", ttk: 27 * 3600000, kickoff: now + 27 * 3600000 },
+    { eventId: "mid", league: "NHL", ttk: 8 * 3600000, kickoff: now + 8 * 3600000 },
+    { eventId: "late", league: "NBA", ttk: 3600000, kickoff: now + 3600000 }
+  ];
+  const candidates = specs.map(s => ({
+    eventId: s.eventId, sport: "basketball", league: s.league, matchup: `${s.eventId} away @ ${s.eventId} home`,
+    side: "HOME", modelProbability: 0.6, marketProbability: 0.55,
+    kickoffAt: s.kickoff, predictionAt: s.kickoff - s.ttk,
+    quoteBook: "ESPN BET", homeOdds: -150, awayOdds: 130, sourceQuoteAt: s.kickoff - s.ttk - 1000, source: "ESPN public feed"
+  }));
+  assert.equal(FT.appendCandidates(log, candidates, { now, params: log.paramsFrozen }).added, 3);
+  const games = specs.map((s, i) => ({ id: s.eventId, completed: true, statusState: "post", homeScore: 110 + i, awayScore: 100, closeHomeMl: -160, closeAwayMl: 140, startTimestamp: s.kickoff }));
+  const ev = FT.evaluateLog(log, games, { nowMs: now + 40 * 3600000 });
+  assert.equal(ev.settled, 3);
+  assert.equal(ev.diagnostics.readOnly, true);
+  const b = ev.diagnostics.byTimeToKickoff;
+  assert.equal(b.find(x => x.key === ">24h").n, 1);
+  assert.equal(b.find(x => x.key === "6-24h").n, 1);
+  assert.equal(b.find(x => x.key === "<2h").n, 1);
+  assert.ok(b.find(x => x.key === ">24h").meanLogLossEdge !== null);
+  const leagues = ev.diagnostics.byLeague;
+  assert.equal(leagues.find(x => x.key === "NBA").n, 2);
+  assert.equal(leagues.find(x => x.key === "NHL").n, 1);
+  assert.equal(FT.timeToKickoffBucket(27 * 3600000), ">24h");
+  assert.equal(FT.timeToKickoffBucket(6 * 3600000), "6-24h");
+  assert.equal(FT.timeToKickoffBucket(3600000), "<2h");
+});

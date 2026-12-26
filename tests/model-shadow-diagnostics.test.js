@@ -84,3 +84,51 @@ test("open-to-close calibration drift groups by book and sport and excludes live
   assert.ok(drift.bySportBook.some(r => r.sport === "football" && r.book === "Pinnacle"));
   assert.ok(!drift.byBook.some(b => /live/i.test(b.book)));
 });
+
+test("lean Pinnacle-prior residual uses only rest, back-to-back and steam features", () => {
+  const rows = [];
+  for (let i = 0; i < 260; i++) {
+    const p = 0.4 + 0.2 * ((i * 37) % 100) / 100;
+    const y = ((i * 53) % 100) / 100 < p ? 1 : 0;
+    rows.push({
+      id: `lean${i}`, sport: "basketball", league: "NBA",
+      startTimestamp: 1767225600000 + i * 3600000, homeWon: y,
+      modelHomeProb: y ? 0.68 : 0.32, marketHomeProb: p, sharpHomeProb: p,
+      restEdgeHours: (i % 5) - 2,
+      contextSignals: { rest: { homeBackToBack: i % 7 === 0, awayBackToBack: i % 5 === 0 } },
+      steamDeltaProb: ((i % 9) - 4) / 100, steamDirection: i % 2 ? "HOME" : "AWAY"
+    });
+  }
+  const res = MG.runShadowChallenge(rows);
+  const lean = res.candidates.find(c => c.id === "lean_pinnacle_residual");
+  assert.ok(lean, "lean residual candidate must exist");
+  assert.deepEqual(lean.metrics.calibration.residualModel.featureNames, ["restEdgeNorm", "b2bDiff", "steamLogitShift"]);
+  assert.equal(lean.metrics.calibration.residualModel.weights.length, 4, "intercept + 3 lean features");
+  const bench = MG.benchmarkExternalModels({ shadowResult: res });
+  assert.ok(bench.rows.some(r => r.id === "market_anchor"), "Market Anchor must be tracked as a top benchmark");
+  assert.ok(bench.rows.some(r => r.id === "lean_pinnacle_residual"));
+  assert.ok(bench.rows.every(r => r.shadowOnly === true));
+});
+
+test("GBDT-off shadow compares Glicko-2 + MOV-Elo only on the same chronological split", () => {
+  const rows = [];
+  for (let i = 0; i < 220; i++) {
+    const p = 0.4 + 0.2 * ((i * 37) % 100) / 100;
+    const y = ((i * 53) % 100) / 100 < p ? 1 : 0;
+    rows.push({
+      id: `g${i}`, sport: "basketball", league: "NBA",
+      startTimestamp: 1767225600000 + i * 3600000, homeWon: y,
+      modelHomeProb: p + (y ? 0.04 : -0.04), marketHomeProb: p,
+      eloOnlyHomeProb: p + (y ? 0.06 : -0.06)
+    });
+  }
+  const out = MG.evaluateGbdtOffShadow(rows);
+  assert.equal(out.available, true);
+  assert.equal(out.readOnly, true);
+  assert.equal(out.autoPromote, false);
+  assert.equal(out.incumbent.id, "incumbent");
+  assert.equal(out.gbdtOff.id, "gbdt_off");
+  assert.ok(out.paired && Number.isFinite(out.paired.meanImprovement));
+  assert.ok(Number.isFinite(out.deltas.logLoss));
+  assert.ok(Number.isFinite(out.deltas.ece));
+});

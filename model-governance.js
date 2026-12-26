@@ -37,12 +37,16 @@
     { id: "balanced_shrunk", label: "Balanced Shrunk (15% model, 10% shrink)", blendWeight: 0.15, shrinkToMarket: 0.10, calibration: "none" },
     { id: "calibrated_15", label: "Calibrated 15% (Platt on train)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "fit" },
     { id: "hier_temp_15", label: "Hierarchical L2 Temperature (15% model, sport T shrunk to global)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "platt_hier" },
+    { id: "lean_pinnacle_residual", label: "Lean Pinnacle-prior residual (rest/B2B + steam only)", mode: "residual_lean", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" },
     { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
   ]);
   const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" });
   const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES.find(c => c.id === "residual_prior") || DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
   const RESIDUAL_FEATURE_NAMES = Object.freeze([
     "modelLogitDiff", "restEdgeNorm", "b2bDiff", "travelNorm", "lineupDiff", "scratchDiff"
+  ]);
+  const LEAN_RESIDUAL_FEATURE_NAMES = Object.freeze([
+    "restEdgeNorm", "b2bDiff", "steamLogitShift"
   ]);
 
   // Accept 0-1 probabilities plus 0-100 percentage values and numeric strings.
@@ -105,6 +109,11 @@
         source: String(r.source || ""),
         restEdgeHours: finite(r.restEdgeHours ?? r.context?.rest?.edgeHours),
         b2bDiff: finite(r.b2bDiff ?? r.backToBackDiff),
+        pinnacleSteamLogit: finite(r.pinnacleSteamLogit ?? r.steamLogitShift ?? r.pinnacleSteam?.logitShift),
+        pinnacleSteamDelta: finite(r.pinnacleSteamDelta ?? r.steamDeltaProb ?? r.steamDelta ?? r.pinnacleSteam?.deltaProb),
+        steamDirection: String(r.steamDirection ?? r.pinnacleSteamDirection ?? r.pinnacleSteam?.direction ?? ""),
+        eloOnlyHomeProb: nf(r.eloOnlyHomeProb ?? r.gbdtOffHomeProb ?? r.gbdtOffProb),
+        glicko2HomeProb: nf(r.glicko2HomeProb), movEloHomeProb: nf(r.movEloHomeProb),
         travelMilesDiff: finite(r.travelMilesDiff ?? r.travelDiff),
         lineupDiff: finite(r.lineupDiff),
         lateScratchDiff: finite(r.lateScratchDiff),
@@ -172,13 +181,32 @@
     return row.sharpHomeProb !== null ? row.sharpHomeProb : row.marketHomeProb;
   }
 
-  function residualFeatures(row) {
+  function steamLogitShift(row) {
+    const direct = finite(row.pinnacleSteamLogit ?? row.steamLogitShift);
+    if (direct !== null) return clampNum(direct, -1.5, 1.5);
+    const delta = finite(row.pinnacleSteamDelta ?? row.steamDeltaProb ?? row.steamDelta);
+    if (delta !== null) {
+      const dir = String(row.steamDirection || "").toUpperCase();
+      const signed = dir === "AWAY" ? -Math.abs(delta) : (dir === "HOME" ? Math.abs(delta) : delta);
+      return clampNum(signed * 4, -1.5, 1.5);
+    }
+    return 0;
+  }
+
+  function residualFeatures(row, mode = "full") {
     const pM = priorForRow(row), pMod = row.modelHomeProb;
-    if (pM === null || pMod === null) return null;
+    if (pM === null || (mode !== "lean" && pMod === null)) return null;
     const ctx = row.contextSignals && typeof row.contextSignals === "object" ? row.contextSignals : {};
     const restEdge = finite(ctx.rest?.edgeHours ?? row.restEdgeHours);
     const b2b = (ctx.rest?.homeBackToBack ? 1 : 0) - (ctx.rest?.awayBackToBack ? 1 : 0);
     const b2bDiff = finite(row.b2bDiff) ?? b2b;
+    if (mode === "lean") {
+      return [
+        clampNum((restEdge ?? 0) / 72, -1.5, 1.5),
+        clampNum(b2bDiff ?? 0, -1, 1),
+        steamLogitShift(row)
+      ];
+    }
     const travel = finite(row.travelMilesDiff ?? ctx.travel?.milesEdge);
     const lineup = finite(row.lineupDiff ?? ctx.lineups?.edge);
     const scratches = finite(row.lateScratchDiff ?? ctx.injuries?.edge);
@@ -193,11 +221,13 @@
   }
 
   function fitResidualModel(rows, opts = {}) {
+    const featureMode = opts.residualFeatureMode === "lean" ? "lean" : "full";
+    const featureNames = featureMode === "lean" ? LEAN_RESIDUAL_FEATURE_NAMES : RESIDUAL_FEATURE_NAMES;
     const allData = [];
     const sharpData = [];
     for (const r of rows) {
       const pM = priorForRow(r);
-      const f = residualFeatures(r);
+      const f = residualFeatures(r, featureMode);
       if (pM === null || f === null) continue;
       const point = { zM: logit(pM), f, y: r.homeWon };
       allData.push(point);
@@ -206,8 +236,8 @@
     // Anchor residual training on Pinnacle no-vig closes when enough sharp
     // pairs exist; fall back to the best available market prior otherwise.
     const data = sharpData.length >= 12 ? sharpData : allData;
-    const weights = new Array(1 + RESIDUAL_FEATURE_NAMES.length).fill(0);
-    if (data.length < 12) return { weights, featureNames: [...RESIDUAL_FEATURE_NAMES], fitSamples: data.length, fitted: false, l2: 0 };
+    const weights = new Array(1 + featureNames.length).fill(0);
+    if (data.length < 12) return { weights, featureNames: [...featureNames], fitSamples: data.length, fitted: false, l2: 0 };
     const l2 = Math.max(0, finite(opts.residualL2) ?? 0.08);
     const iterations = Math.max(60, Math.min(400, Math.floor(finite(opts.residualIterations) ?? 220)));
     const lr = 0.2;
@@ -228,7 +258,8 @@
     }
     return {
       weights: weights.map(w => Number(w.toFixed(6))),
-      featureNames: [...RESIDUAL_FEATURE_NAMES],
+      featureNames: [...featureNames],
+      featureMode,
       fitSamples: data.length, fitted: true, l2
     };
   }
@@ -237,7 +268,8 @@
     const pM = priorForRow(row);
     if (pM === null) return null;
     let score = logit(pM);
-    const f = residualFeatures(row);
+    const featureMode = model && model.featureMode === "lean" ? "lean" : "full";
+    const f = residualFeatures(row, featureMode);
     if (!model || !model.fitted || !f) return score;
     score += model.weights[0] || 0;
     for (let j = 0; j < f.length; j++) score += (model.weights[j + 1] || 0) * f[j];
@@ -318,13 +350,14 @@
 
   function evaluateCandidate(rows, cand, opts = {}) {
     const split = opts.split || splitChronological(rows, opts.trainFraction);
-    const isResidual = cand.mode === "residual";
+    const isLean = cand.mode === "residual_lean";
+    const isResidual = cand.mode === "residual" || isLean;
     let cal;
     let predict;
     if (isResidual) {
-      const residualModel = fitResidualModel(split.train, opts);
+      const residualModel = fitResidualModel(split.train, { ...opts, residualFeatureMode: isLean ? "lean" : "full" });
       const platt = fitPlattByGroup(split.train, residualModel, opts);
-      cal = { type: "residual-market-prior", residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
+      cal = { type: isLean ? "lean-pinnacle-residual" : "residual-market-prior", residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
       predict = (row) => applyPlattGroup(residualBaseLogit(row, residualModel), row, platt);
     } else if (cand.calibration === "platt_hier") {
       // Hierarchical L2-regularized temperature scaling: per-sport T is shrunk
@@ -749,6 +782,55 @@
       note
     };
   }
+  function gbdtOffProb(row) {
+    if (!row || typeof row !== "object") return null;
+    const direct = nf(row.eloOnlyHomeProb ?? row.gbdtOffHomeProb ?? row.gbdtOffProb);
+    if (direct !== null) return direct;
+    const g = nf(row.glicko2HomeProb), m = nf(row.movEloHomeProb);
+    if (g !== null && m !== null) return sigmoid((logit(g) + logit(m)) / 2);
+    return g !== null ? g : m;
+  }
+
+  /**
+   * Read-only shadow comparison of the GBDT model against a Glicko-2 + MOV-Elo
+   * only model on the same chronological split. Nothing is promoted.
+   */
+  function evaluateGbdtOffShadow(input, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const rows = normalizeRows(input);
+    const pairedRows = [];
+    for (const r of rows) {
+      const off = gbdtOffProb(r);
+      if (off !== null && r.marketHomeProb !== null && r.modelHomeProb !== null) pairedRows.push({ full: r, off });
+    }
+    if (pairedRows.length < 2) {
+      return { schema: "gbdt-off-shadow-v1", generatedAt: Date.now(), available: false, readOnly: true, autoPromote: false, rows: pairedRows.length, note: "No rows with a Glicko-2/MOV-Elo only probability." };
+    }
+    const fullRows = pairedRows.map(p => p.full);
+    const offRows = pairedRows.map(p => ({ ...p.full, modelHomeProb: p.off }));
+    const split = splitChronological(fullRows, o.trainFraction);
+    const evalOpts = { ...o, split };
+    const incumbentCand = Object.assign({}, DEFAULT_INCUMBENT, { id: "incumbent", label: "Incumbent (15% model)" });
+    const offCand = { id: "gbdt_off", label: "GBDT-off (Glicko-2 + MOV-Elo only)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" };
+    const inc = evaluateCandidate(fullRows, incumbentCand, evalOpts);
+    const off = evaluateCandidate(offRows, offCand, evalOpts);
+    const paired = pairedStats(inc._holdout, off._holdout);
+    const delta = (a, b) => (a === null || a === undefined || b === null || b === undefined) ? null : Number((a - b).toFixed(4));
+    return {
+      schema: "gbdt-off-shadow-v1", generatedAt: Date.now(), available: true, readOnly: true, autoPromote: false,
+      rows: pairedRows.length, trainRows: split.train.length, holdoutRows: split.holdout.length,
+      incumbent: { id: inc.id, label: inc.label, metrics: inc.metrics },
+      gbdtOff: { id: off.id, label: off.label, metrics: off.metrics },
+      paired,
+      deltas: {
+        logLoss: delta(off.metrics.logLoss, inc.metrics.logLoss),
+        ece: delta(off.metrics.ece, inc.metrics.ece),
+        brier: delta(off.metrics.brier, inc.metrics.brier)
+      },
+      note: "Read-only shadow comparison on the same chronological split. Negative log-loss/ece delta means dropping GBDT helps. No automatic promotion."
+    };
+  }
+
   /**
    * Read-only benchmark rows for external models/datasets and the hierarchical
    * temperature challenger. Nothing is promoted; rows only report orthogonal
@@ -802,14 +884,28 @@
       dvSamples.push({ y: hs > as ? 1 : 0, p: pHome });
     }
     const rows = [];
-    const hier = input.shadowResult && Array.isArray(input.shadowResult.candidates)
-      ? input.shadowResult.candidates.find(c => c.id === "hier_temp_15") : null;
-    if (hier && hier.metrics) {
+    const shadowCandidates = input.shadowResult && Array.isArray(input.shadowResult.candidates) ? input.shadowResult.candidates : [];
+    const shadowRow = (c, label) => {
+      if (!c || !c.metrics) return;
       rows.push({
-        id: "hier_temp_15", label: "Hierarchical L2 temperature (shadow)",
-        sampleCount: hier.metrics.holdoutRows ?? null, accuracy: null,
-        brier: hier.metrics.brier ?? null, logLoss: hier.metrics.logLoss ?? null,
-        note: `b=${hier.metrics.calibration && Number.isFinite(Number(hier.metrics.calibration.bias)) ? Number(hier.metrics.calibration.bias).toFixed(4) : "—"}`
+        id: c.id, label,
+        sampleCount: c.metrics.holdoutRows ?? null, accuracy: null,
+        brier: c.metrics.brier ?? null, logLoss: c.metrics.logLoss ?? null,
+        ece: c.metrics.ece ?? null,
+        note: c.metrics.calibration && Number.isFinite(Number(c.metrics.calibration.bias)) ? `b=${Number(c.metrics.calibration.bias).toFixed(4)}` : ""
+      });
+    };
+    shadowRow(shadowCandidates.find(c => c.id === "market_anchor"), "Market Anchor (10% model) benchmark");
+    shadowRow(shadowCandidates.find(c => c.id === "hier_temp_15"), "Hierarchical L2 temperature (shadow)");
+    shadowRow(shadowCandidates.find(c => c.id === "lean_pinnacle_residual"), "Lean Pinnacle-prior residual (rest/B2B + steam)");
+    const gbdtOff = input.gbdtOffShadow && input.gbdtOffShadow.available ? input.gbdtOffShadow : null;
+    if (gbdtOff && gbdtOff.gbdtOff && gbdtOff.gbdtOff.metrics) {
+      const gm = gbdtOff.gbdtOff.metrics;
+      rows.push({
+        id: "gbdt_off", label: "GBDT-off (Glicko-2 + MOV-Elo only)",
+        sampleCount: gm.holdoutRows ?? gbdtOff.rows ?? null, accuracy: null,
+        brier: gm.brier ?? null, logLoss: gm.logLoss ?? null, ece: gm.ece ?? null,
+        note: `ΔLL ${gbdtOff.deltas && gbdtOff.deltas.logLoss !== null ? gbdtOff.deltas.logLoss : "—"} · ΔECE ${gbdtOff.deltas && gbdtOff.deltas.ece !== null ? gbdtOff.deltas.ece : "—"}`
       });
     }
     rows.push(_metricRow("betbetter", "BetBetter predictions", bbSamples, "settled predictions linked to final scores"));
@@ -834,6 +930,7 @@
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,
     RESIDUAL_CANDIDATE,
+    LEAN_RESIDUAL_FEATURE_NAMES,
     DEFAULT_MODEL_WEIGHT: 0.15,
     normalizeRows,
     normalizeRowsDetailed,
@@ -843,6 +940,7 @@
     pairedStats,
     bhAdjust,
     fitResidualModel,
+    evaluateGbdtOffShadow,
     residualBaseLogit,
     fitPlattByGroup,
     applyPlattGroup,

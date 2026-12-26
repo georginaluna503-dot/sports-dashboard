@@ -633,6 +633,33 @@
     return null;
   }
 
+  const TTK_BUCKETS = Object.freeze([">24h", "6-24h", "2-6h", "<2h"]);
+  function timeToKickoffBucket(ms) {
+    const n = SU.finite(ms);
+    if (n === null) return "<2h";
+    if (n > 24 * 3600000) return ">24h";
+    if (n >= 6 * 3600000) return "6-24h";
+    if (n >= 2 * 3600000) return "2-6h";
+    return "<2h";
+  }
+  function _diagAcc(map, key) {
+    if (!map.has(key)) map.set(key, { key, n: 0, clvSum: 0, clvN: 0, llEdgeSum: 0, llEdgeN: 0, beatCloseSum: 0, beatCloseN: 0, modelLlSum: 0, marketLlSum: 0 });
+    return map.get(key);
+  }
+  function _diagFinalize(map, order = null) {
+    const list = order ? order.map(k => map.get(k)).filter(Boolean) : [...map.values()].sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
+    if (order) for (const k of map.keys()) if (!order.includes(k)) list.push(map.get(k));
+    return list.map(a => ({
+      key: a.key, n: a.n,
+      meanSharpClvPct: a.clvN ? roundOrNull(a.clvSum / a.clvN, 4) : null,
+      meanLogLossEdge: a.llEdgeN ? roundOrNull(a.llEdgeSum / a.llEdgeN, 4) : null,
+      beatClosePct: a.beatCloseN ? roundOrNull((a.beatCloseSum / a.beatCloseN) * 100, 2) : null,
+      modelLogLoss: a.n ? roundOrNull(a.modelLlSum / a.n, 4) : null,
+      marketLogLoss: a.n ? roundOrNull(a.marketLlSum / a.n, 4) : null,
+      clvN: a.clvN
+    }));
+  }
+
   function evaluateLog(log, games, opts = {}) {
     const list = Array.isArray(games) ? games : [];
     const byId = new Map();
@@ -670,6 +697,7 @@
       if (typeof pinnacleCloses.get === "function") return pinnacleCloses.get(key) || null;
       return pinnacleCloses[key] || null;
     };
+    const diagBuckets = new Map(), diagLeagues = new Map();
     let modelBrier = 0, marketBrier = 0, modelLogLoss = 0, marketLogLoss = 0;
     let n = 0;
     let wins = 0, losses = 0, pricedBets = 0, flatProfitUnits = 0;
@@ -696,6 +724,16 @@
       const pinCloseProb = sharpCloseProb(pinClose, side);
       const takenP = takenOdds !== null && SU.validAmericanOdds(takenOdds) ? SU.impliedProb(takenOdds) : null;
       const freshExecutable = r.quoteTimeVerified === true && takenP !== null;
+      const diagKeys = [timeToKickoffBucket(Number(r.kickoffAt) - Number(r.predictionAt)), String(r.league || "UNKNOWN").toUpperCase()];
+      const diagCloseProb = pinCloseProb !== null ? pinCloseProb : SU.impliedProb(closingOddsForSide(s.game, side));
+      const sharpClvRow = diagCloseProb !== null && takenP !== null ? (diagCloseProb - takenP) * 100 : null;
+      const beatCloseRow = diagCloseProb !== null ? SU.logLoss(y, diagCloseProb) - SU.logLoss(y, mp) : null;
+      for (const [map, key] of [[diagBuckets, diagKeys[0]], [diagLeagues, diagKeys[1]]]) {
+        const acc = _diagAcc(map, key);
+        acc.n++; acc.modelLlSum += SU.logLoss(y, mp); acc.marketLlSum += SU.logLoss(y, marketP);
+        if (sharpClvRow !== null) { acc.clvSum += sharpClvRow; acc.clvN++; }
+        if (beatCloseRow !== null) { acc.llEdgeSum += beatCloseRow; acc.llEdgeN++; if (beatCloseRow > 0) acc.beatCloseSum++; acc.beatCloseN++; }
+      }
       let roiReturn = null;
       if (takenOdds !== null && SU.validAmericanOdds(takenOdds)) {
         pricedBets += 1;
@@ -809,6 +847,11 @@
         slippagePct: slipPct
       },
       gates: og.gates,
+      diagnostics: {
+        readOnly: true,
+        byTimeToKickoff: _diagFinalize(diagBuckets, TTK_BUCKETS),
+        byLeague: _diagFinalize(diagLeagues)
+      },
       stakePolicy: og.gates.stakePolicy,
       slices: gatesOut.slices,
       powerGate: SU.powerGate({ n, sd: brierSd, targetEffect: SU.finite(opts.targetBrierEffect) ?? 0.005, minN: 30 }),
@@ -939,7 +982,7 @@
     GATE_CLV_MIN_BETS, GATE_LOG_LOSS_MIN_BETS, GATE_ROI_MIN_BETS, GATE_SLIPPAGE_PCT, GATE_FDR_ALPHA, GATE_DSR_THRESHOLD,
     freezeParams, hashParams, hashParamsLegacy, createLog, createFreeze, appendPrediction, appendCandidates,
     verifyLog, evaluateLog, buildAuditBundle, loadLog, saveLog, classifyEvidence, classifyThreeGates, closingOddsForSide,
-    sharpCloseProb, bhAdjust, calculateDeflatedSharpe, evaluateGatesForRows,
+    sharpCloseProb, bhAdjust, calculateDeflatedSharpe, evaluateGatesForRows, timeToKickoffBucket,
     candidatesFromEvaluated, outcomeForRecord, refreshChain
   });
 });

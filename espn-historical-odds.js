@@ -2760,7 +2760,11 @@
         openMarketHomeProb: openMarketProb,
         marketSource: sharpHomeProb !== null ? "pinnacle-close" : (openMarketProb !== null ? "pregame-open" : null),
         sharpHomeProb,
-        sharpClvPct
+        sharpClvPct,
+        glicko2HomeProb: glickoProbH,
+        eloHomeProb: eloProbH,
+        // Glicko-2 + MOV-Elo only shadow signal (no GBDT / no Pythagorean).
+        eloOnlyHomeProb: clampProb(1 / (1 + Math.exp(-(0.5 * safeLogit(eloProbH) + 0.5 * safeLogit(glickoProbH)))))
       });
       separateRows.push({
         league: leagueLabel, sport, ts: g.startTimestamp || 0, outcome: actualH,
