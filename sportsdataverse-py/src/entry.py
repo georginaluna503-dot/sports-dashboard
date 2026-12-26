@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for sportsdataverse-py."""
 
+import hashlib
 import json
 from urllib.parse import urlparse
 
@@ -45,15 +46,18 @@ class Default(WorkerEntrypoint):
             status, payload = 500, {"error": "Internal server error"}
         headers = {"content-type": "application/json; charset=utf-8"}
         headers.update(service.cors_headers())
-        if url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot"):
+        is_snapshot = url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot")
+        body = "" if payload is None else json.dumps(payload, separators=(",", ":"))
+        if is_snapshot:
             headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
+            if body:
+                etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] + '"'
+                headers["etag"] = etag
+                if str(request.headers.get("if-none-match") or "") == etag:
+                    return Response("", status=304, headers=headers)
         if payload is None:
             return Response("", status=status, headers=headers)
-        return Response(
-            json.dumps(payload, separators=(",", ":")),
-            status=status,
-            headers=headers,
-        )
+        return Response(body, status=status, headers=headers)
 
     async def scheduled(self, controller, env, ctx):
         # The runtime can pass an empty env here; the entrypoint binding on

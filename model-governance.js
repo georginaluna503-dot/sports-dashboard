@@ -192,13 +192,19 @@
   }
 
   function fitResidualModel(rows, opts = {}) {
-    const data = [];
+    const allData = [];
+    const sharpData = [];
     for (const r of rows) {
       const pM = priorForRow(r);
       const f = residualFeatures(r);
       if (pM === null || f === null) continue;
-      data.push({ zM: logit(pM), f, y: r.homeWon });
+      const point = { zM: logit(pM), f, y: r.homeWon };
+      allData.push(point);
+      if (r.sharpHomeProb !== null && r.sharpHomeProb !== undefined) sharpData.push(point);
     }
+    // Anchor residual training on Pinnacle no-vig closes when enough sharp
+    // pairs exist; fall back to the best available market prior otherwise.
+    const data = sharpData.length >= 12 ? sharpData : allData;
     const weights = new Array(1 + RESIDUAL_FEATURE_NAMES.length).fill(0);
     if (data.length < 12) return { weights, featureNames: [...RESIDUAL_FEATURE_NAMES], fitSamples: data.length, fitted: false, l2: 0 };
     const l2 = Math.max(0, finite(opts.residualL2) ?? 0.08);
@@ -277,7 +283,9 @@
     for (const [key, list] of groupsFor(d => d.sport)) {
       if (list.length < minGroup) continue;
       const own = fitSubset(list);
-      const alpha = list.length / (list.length + fullLeagueN);
+      // Strong shrinkage toward global (T,b): with ~340 games, free per-sport
+      // fits overfit badly. A sport needs ~2x fullLeagueN rows to move freely.
+      const alpha = list.length / (list.length + 2 * fullLeagueN);
       sports[key] = shrink(own, global, alpha);
     }
     const leagues = {};

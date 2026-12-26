@@ -124,7 +124,15 @@
     if (cE.count < 3 || cG.count < 3 || cL.count < 3) return { wElo: 0.30, wGlicko: 0.38, wLgb: 0.32, sampleCount: Math.min(cE.count, cG.count, cL.count) };
     const temp = 0.5, sE = Math.exp(-(cE.logLossSum / cE.count) / temp), sG = Math.exp(-(cG.logLossSum / cG.count) / temp), sL = Math.exp(-(cL.logLossSum / cL.count) / temp);
     const sum = sE + sG + sL;
-    return { wElo: sE / sum, wGlicko: sG / sum, wLgb: sL / sum, sampleCount: cE.count };
+    const raw = [sE / sum, sG / sum, sL / sum];
+    const losses = [cE.logLossSum / cE.count, cG.logLossSum / cG.count, cL.logLossSum / cL.count];
+    let best = 0;
+    for (let i = 1; i < losses.length; i++) if (losses[i] < losses[best]) best = i;
+    // Strong L2 shrinkage toward the best single model stops small-sample
+    // noise from spreading weight near-equally across three models.
+    const shrink = 0.5;
+    const w = raw.map((v, i) => v * (1 - shrink) + (i === best ? shrink : 0));
+    return { wElo: w[0], wGlicko: w[1], wLgb: w[2], sampleCount: cE.count, bestSingle: ["elo", "glicko2", "lightgbm"][best] };
   }
 
   const SPORT_AVG_SCORE = { basketball: 113.5, football: 22.8, baseball: 4.45, hockey: 3.05, soccer: 1.35, tennis: 1.5, mma: 28.5, boxing: 115.0, golf: 70.3, racing: 10.0, esports: 1.5, other: 10.5 };

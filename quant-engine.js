@@ -598,7 +598,8 @@
       const eloA = getEloState(aKey), eloH = getEloState(hKey), gA = getGlicko2State(aKey), gH = getGlicko2State(hKey);
       const lowerWins = g.sport === "golf" || g.sport === "racing";
       const actualH = lowerWins ? (hNum < aNum ? 1 : (hNum > aNum ? 0 : 0.5)) : (hNum > aNum ? 1 : (hNum < aNum ? 0 : 0.5));
-      const expH = clampProb(1 / (1 + Math.pow(10, (eloA - (eloH + getSportHfa(g.sport))) / 400)));
+      const sportHfa = g.neutralSite ? 0 : getSportHfa(g.sport);
+      const expH = clampProb(1 / (1 + Math.pow(10, (eloA - (eloH + sportHfa)) / 400)));
       const SCALE = 173.7178, phiA = gA.rd / SCALE, phiH = gH.rd / SCALE;
       const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
       const glickoExpH = clampProb(1 / (1 + Math.exp(-gPhi * (((gH.r - gA.r) / SCALE) + 0.14))));

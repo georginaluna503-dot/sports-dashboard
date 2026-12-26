@@ -181,7 +181,7 @@
     if (edgeBanner) {
       const strongEdgeCount = rows.filter(m => Number(m.bestEdgePct) >= 2).length;
       const showBanner = rows.length > 0 && strongEdgeCount === 0 && Number(state.settings && state.settings.minEdge) < 2;
-      edgeBanner.textContent = showBanner ? `0 Strong Edge plays right now — showing all ${rows.length} matchups` : "";
+      edgeBanner.textContent = showBanner ? "0 games ≥ 2% edge — showing all matchups." : "";
       if (edgeBanner.classList) edgeBanner.classList.toggle("hidden", !showBanner);
     }
     const tbody = document.getElementById("marketsTableBody");

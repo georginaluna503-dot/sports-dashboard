@@ -2531,10 +2531,12 @@
       const hSt = wfStats.get(hKey) || { pf: 0, pa: 0, n: 0 };
       const aSt = wfStats.get(aKey) || { pf: 0, pa: 0, n: 0 };
 
-      const eloProbH = clampProb(1 / (1 + Math.pow(10, -((eloH + getSportHfa(sport)) - eloA) / 400)));
+      // Neutral-site games (bowls, cups, tournaments) must not get home-field advantage.
+      const sportHfa = g.neutralSite ? 0 : getSportHfa(sport);
+      const eloProbH = clampProb(1 / (1 + Math.pow(10, -((eloH + sportHfa) - eloA) / 400)));
       const SCALE = 173.7178, phiA = gA.rd / SCALE, phiH = gH.rd / SCALE;
       const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
-      const gHfa = getSportHfa(sport) * 0.005756;
+      const gHfa = sportHfa * 0.005756;
       const glickoProbH = clampProb(1 / (1 + Math.exp(-gPhi * (((gH.r - gA.r) / SCALE) + gHfa))));
       const gamma = SPORT_PYTH_EXP[sport] || 2.0;
       const pythH = hSt.n > 0 ? Math.pow(Math.max(1, hSt.pf), gamma) / (Math.pow(Math.max(1, hSt.pf), gamma) + Math.pow(Math.max(1, hSt.pa), gamma)) : 0.5;

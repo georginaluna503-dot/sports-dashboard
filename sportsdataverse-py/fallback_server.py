@@ -8,6 +8,7 @@ the dashboard when the primary Worker or its D1 database is unavailable.
 
 import asyncio
 import gzip
+import hashlib
 import json
 import os
 import sys
@@ -73,11 +74,16 @@ async def handle_request(method, path, query, headers, body, env):
     )
     response_headers = {"content-type": "application/json; charset=utf-8"}
     response_headers.update(service.cors_headers())
-    if str(path or "").rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot"):
-        response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
+    is_snapshot = str(path or "").rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot")
     if payload is None:
         return status, b"", response_headers
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if is_snapshot:
+        response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
+        etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+        response_headers["etag"] = etag
+        if str(headers.get("if-none-match") or "") == etag:
+            return 304, b"", response_headers
     accept = str(headers.get("accept-encoding") or "").lower()
     if "gzip" in accept and len(body) >= 512:
         body = gzip.compress(body, compresslevel=6)

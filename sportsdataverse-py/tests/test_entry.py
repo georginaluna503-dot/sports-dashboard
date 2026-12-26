@@ -118,6 +118,17 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(response.body)
         self.assertEqual(payload["schema"], "sportsdataverse-snapshot-v1")
         self.assertEqual(payload["count"], 0)
+        etag = response.headers["etag"]
+        self.assertTrue(etag.startswith('"') and etag.endswith('"'))
+        cached = await self.worker.fetch(
+            FakeRequest(
+                "https://sportsdataverse-py.example.workers.dev/api/snapshot",
+                headers={"if-none-match": etag},
+            )
+        )
+        self.assertEqual(cached.status, 304)
+        self.assertEqual(cached.headers["etag"], etag)
+        self.assertEqual(json.loads(response.body), json.loads(json.dumps(payload)))
 
     async def test_fetch_post_edge_and_options(self):
         response = await self.worker.fetch(

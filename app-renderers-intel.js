@@ -134,7 +134,24 @@
     const MG = g("ModelGovernance");
     const U = g("Uncertainty");
     if (!MG) { setHtml("intelShadowBox", card("Champion / Challenger Shadow Testing", "", `<div class="text-xs text-amber-300">model-governance.js is not loaded.</div>`)); return; }
-    const bt = state.backtestResults;
+    let bt = state.backtestResults;
+    const EHO = g("EspnHistoricalOdds");
+    const sigNow = typeof core.getCurrentBacktestSignature === "function" ? core.getCurrentBacktestSignature() : null;
+    const btStale = Boolean(
+      !bt || !Array.isArray(bt.evaluatedGames) ||
+      (bt.datasetSource === "state.scores" && (!bt.datasetSignature || (sigNow && bt.datasetSignature !== sigNow)))
+    );
+    if (btStale && EHO && typeof EHO.runEspnWalkForwardBacktest === "function" && Array.isArray(state.scores) && state.scores.length) {
+      try {
+        const minEdgeEl = typeof document !== "undefined" ? document.getElementById("selectBacktestMinEdge") : null;
+        const minEdge = Number(minEdgeEl && minEdgeEl.value !== "" ? minEdgeEl.value : 2);
+        const fresh = EHO.runEspnWalkForwardBacktest(state.scores, Number.isFinite(minEdge) ? minEdge : 2);
+        if (fresh && fresh.totalGames > 0) {
+          state.backtestResults = fresh;
+          bt = fresh;
+        }
+      } catch (_) {}
+    }
     const btRows = typeof MG.rowsFromBacktest === "function" ? MG.rowsFromBacktest(bt) : [];
     let rows = btRows;
     let rowSource = "backtest";
