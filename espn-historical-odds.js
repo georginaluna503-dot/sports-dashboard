@@ -1858,8 +1858,12 @@
     steve: "steven", stephen: "steven", greg: "gregory", pat: "patrick",
     ben: "benjamin", sam: "samuel"
   });
+  const PROP_MARKET_SUFFIX_RE = /\s+(Total\s+Field|Field\s+Goals|Passing\s+Yards|Rushing\s+Yards|Receiving\s+Yards|Points|Rebounds|Assists).*$/i;
+  function cleanPlayerLookupName(name = "") {
+    return String(name || "").replace(/\s*\(combo\)\s*/gi, "").replace(PROP_MARKET_SUFFIX_RE, "").trim();
+  }
   function playerNameSearchVariants(name = "") {
-    const clean = String(name || "").replace(/\s*\(combo\)\s*/gi, "").trim();
+    const clean = cleanPlayerLookupName(name);
     const stripSuffix = (s) => s.replace(/\b(jr|sr|ii|iii|iv)\b\.?/gi, " ")
       .replace(/[^a-zA-Z0-9'\- ]/g, " ").replace(/\s+/g, " ").trim();
     const plain = stripSuffix(clean);
@@ -2055,13 +2059,13 @@
   }
 
   async function refreshEspnSinglePlayer(playerName, sportCat, leagueCode, teamHint = "", espnAthleteIdHint = null) {
-    const cleanName = String(playerName || "").replace(/\s*\(combo\)\s*/gi, "").trim();
+    const cleanName = cleanPlayerLookupName(playerName);
     if (!cleanName || cleanName.includes("+") || cleanName === "Unknown Player") return false;
     if (/^(esports|boxing)$/i.test(String(sportCat || ""))) return false;
 
     await hydrateAthleteIdCache();
     const perReqTimeout = Math.max(4000, Math.min(20000, Number(state.dataSettings?.requestTimeoutMs) || 12000));
-    const pk = canonicalPlayerKey(playerName), known = KNOWN_ESPN_ATHLETE_IDS[pk];
+    const pk = canonicalPlayerKey(cleanName), known = KNOWN_ESPN_ATHLETE_IDS[pk];
     const teamKey = canonicalTeamKey(teamHint || "");
     let athId = espnAthleteIdHint || ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId || ratingStore.playerStats.get(pk)?.espnAthleteId || known?.id || getCachedAthleteId(pk, teamHint);
     const norm = normalizeEspnLeagueSlug(leagueCode, sportCat);
@@ -2144,23 +2148,23 @@
       : await settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog?season=${prevYr}`, perReqTimeout));
 
     if (prevGlRes.status === "fulfilled" && prevGlRes.value) {
-      const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, playerName, sp, lg.toUpperCase(), athId, "prev");
+      const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "prev");
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${prevSeason.label || prevYr} GL): ${imported} stats, GP=${gpCount}`); }
     }
     if (curGlRes.status === "fulfilled" && curGlRes.value) {
-      const { imported, gpCount } = parseEspnGameLogJson(curGlRes.value, playerName, sp, lg.toUpperCase(), athId, "cur");
+      const { imported, gpCount } = parseEspnGameLogJson(curGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "cur");
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${lg.toUpperCase()} Current GL): ${imported} stats, GP=${gpCount}`); }
     }
     const [mainStatsRes, overviewRes] = await Promise.all([mainStatsPromise, overviewPromise]);
     if (mainStatsRes.status === "fulfilled" && mainStatsRes.value) {
-      const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, playerName, sp, lg.toUpperCase(), athId, false);
+      const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, cleanName, sp, lg.toUpperCase(), athId, false);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} Season & Last-Season Avgs: ${imported} metrics${gp ? `, GP=${gp}` : ""}`); }
     } else {
       // Explicit fallback for current + previous season stats
       for (const yr of [prevYr, curSeasonYr].filter((v, i, a) => v !== null && a.indexOf(v) === i)) {
         try {
           const stJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, perReqTimeout);
-          const { imported } = parseEspnAthleteStatsJson(stJson, playerName, sp, lg.toUpperCase(), athId, yr === prevYr);
+          const { imported } = parseEspnAthleteStatsJson(stJson, cleanName, sp, lg.toUpperCase(), athId, yr === prevYr);
           if (imported > 0) resolvedAny = true;
         } catch (_) {}
       }
@@ -2168,11 +2172,11 @@
     if (overviewRes.status === "fulfilled" && overviewRes.value) {
       const ov = overviewRes.value;
       if (ov.statistics) {
-        const { imported } = parseEspnAthleteStatsJson({ categories: [ov.statistics] }, playerName, sp, lg.toUpperCase(), athId, false);
+        const { imported } = parseEspnAthleteStatsJson({ categories: [ov.statistics] }, cleanName, sp, lg.toUpperCase(), athId, false);
         if (imported > 0) resolvedAny = true;
       }
       if (ov.gameLog) {
-        const { imported } = parseEspnGameLogJson(ov.gameLog, playerName, sp, lg.toUpperCase(), athId, "cur");
+        const { imported } = parseEspnGameLogJson(ov.gameLog, cleanName, sp, lg.toUpperCase(), athId, "cur");
         if (imported > 0) resolvedAny = true;
       }
     }
@@ -2180,7 +2184,7 @@
       try {
         const coreV3 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout);
         if (coreV3?.statistics) {
-          const { imported } = parseEspnAthleteStatsJson(coreV3, playerName, sp, lg.toUpperCase(), athId, false);
+          const { imported } = parseEspnAthleteStatsJson(coreV3, cleanName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
         }
       } catch (_) {}
@@ -2189,7 +2193,7 @@
       try {
         const coreV2 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, perReqTimeout);
         if (coreV2?.splits) {
-          const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, playerName, sp, lg.toUpperCase(), athId, false);
+          const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
         }
       } catch (_) {}
@@ -2203,7 +2207,7 @@
           if (!statRef) continue;
           const refJson = await fetchJsonWithTimeout(toHttpsUrl(statRef), perReqTimeout).catch(() => null);
           if (refJson?.splits) {
-            const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, playerName, sp, lg.toUpperCase(), athId, false);
+            const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
             if (imported > 0) resolvedAny = true;
           }
         }
@@ -2245,7 +2249,7 @@
       for (const p of targets) {
         if (!p || !p.player || p.player === "Unknown Player" || p.player.includes("+")) continue;
         if (/^esports$/i.test(String(p.sport || ""))) continue;
-        const pk = canonicalPlayerKey(p.player);
+        const pk = canonicalPlayerKey(cleanPlayerLookupName(p.player));
         if (seen.has(pk)) continue;
         const existing = ratingStore.playerStats.get(pk);
         if (!forceAll && existing && existing.espnResolved) continue;
@@ -3356,7 +3360,7 @@
     parseEspnLeagueInjuriesJson,
     normalizeEspnLeagueSlug,
     extractEspnAthleteId,
-    playerNameSearchVariants,
+    playerNameSearchVariants, cleanPlayerLookupName,
     hydrateAthleteIdCache,
     getCachedAthleteId,
     rememberAthleteId,

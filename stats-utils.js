@@ -421,6 +421,9 @@
     const visible = Array.isArray(rows)
       ? rows.filter(Boolean)
       : (Array.isArray(st._lastFilteredProps) ? st._lastFilteredProps.filter(Boolean) : props);
+    // Count playable/paper/blocked from the full evaluated pool so the KPI card
+    // and terminal agree even when the visible table is filtered or capped.
+    const pool = (props.length || bb.length) ? [...props, ...bb].filter(Boolean) : visible;
     const toCount = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null);
     const fromSync = (() => {
       const detail = String(st.providerSync?.espnCore?.detail || "");
@@ -431,13 +434,13 @@
     const activeEvaluated = toCount(pipe.active) ?? (props.length + bb.length);
     const workerFetched = toCount(pipe.fetched) ?? activeEvaluated;
     const cachedCap = toCount(pipe.cap) || 3000;
-    const playableOver = visible.filter(p => p && p.signal === "OVER").length;
-    const playableUnder = visible.filter(p => p && p.signal === "UNDER").length;
-    const paperOver = visible.filter(p => propPaperLean(p) === "OVER").length;
-    const paperUnder = visible.filter(p => propPaperLean(p) === "UNDER").length;
+    const playableOver = pool.filter(p => p && p.signal === "OVER").length;
+    const playableUnder = pool.filter(p => p && p.signal === "UNDER").length;
+    const paperOver = pool.filter(p => propPaperLean(p) === "OVER").length;
+    const paperUnder = pool.filter(p => propPaperLean(p) === "UNDER").length;
     let blocked = 0;
     const reasons = new Map();
-    for (const p of visible) {
+    for (const p of pool) {
       // Playable OVER/UNDER rows are not blocked even when they carry weak
       // flags; blocked counts rows that stay in paper/research state.
       if (p && (p.signal === "OVER" || p.signal === "UNDER")) continue;

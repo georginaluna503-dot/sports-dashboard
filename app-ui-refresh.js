@@ -157,12 +157,12 @@
         const tEval = nowMs();
         if (typeof logTerminal === "function") {
           const evalRows = propsStore.getProps();
-          const modelBacked = evalRows.filter(p => p && !p.missingModelData && !p.marketPrior && !p.isOut).length;
-          const marketPrior = evalRows.filter(p => p && p.marketPrior === true).length;
-          const missingModel = evalRows.filter(p => p && p.missingModelData === true).length;
-          const playable = evalRows.filter(p => p && (p.signal === "OVER" || p.signal === "UNDER")).length;
+          const modelBacked = evalRows.filter(p => p && !p.missingModelData && !p.marketPrior && !p.isOut).length; const marketPrior = evalRows.filter(p => p && p.marketPrior === true).length; const missingModel = evalRows.filter(p => p && p.missingModelData === true).length;
+          const SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || null;
+          const propSummary = SU && typeof SU.buildPropsSummary === "function" ? SU.buildPropsSummary(state, evalRows) : (state.propsSummary || null); if (state && propSummary) state.propsSummary = propSummary;
+          const playable = propSummary ? (Number(propSummary.playableOver) || 0) + (Number(propSummary.playableUnder) || 0) : evalRows.filter(p => p && (p.signal === "OVER" || p.signal === "UNDER")).length;
           logTerminal("MODEL", `Prop model: ${modelBacked} model-backed, ${marketPrior} market prior, ${missingModel} missing model data (${evalRows.length} rows, ${playable} playable). Distribution ${evalSource === "worker" ? "Cloudflare Worker" : "local browser fallback"} · MC ${Math.round(Number(settingsStore.getDataSettings().mcTrials) || 0)} trials.`);
-          logTerminal("DATA", `Data: ${scoresStore.getScores().length} games, ${evalRows.length} props, ${(state.providers || []).length} books, ${(state.futures || []).length} futures · ${evalRows.reduce((n, p) => n + (p && (p.signal === "OVER" || p.signal === "UNDER") ? 1 : 0), 0)} playable signals.`);
+          logTerminal("DATA", `Data: ${scoresStore.getScores().length} games, ${evalRows.length} props, ${(state.providers || []).length} books, ${(state.futures || []).length} futures · ${playable} playable signals.`);
           logTerminal("DB", `Database: IndexedDB cache will save ${Math.min(3000, evalRows.length)} capped props (${evalRows.length} active) · player profiles ${(state._playerProfileCount ?? evalRows.filter(p => p && p.espnResolved).length)} resolved rows.`);
         }
         setSyncStatus("syncing", "Saving & rendering...", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · saving cache`);

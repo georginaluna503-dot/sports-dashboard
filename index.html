@@ -318,7 +318,10 @@
     :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
     /* Navigation & Intelligence polish */
     .nav-tab { min-height: 36px; letter-spacing: 0.005em; padding-left: 0.5rem; padding-right: 0.5rem; font-size: 11px; }
-    @media (min-width: 1024px) { .nav-tab { padding-left: 0.35rem; padding-right: 0.35rem; font-size: 10.5px; } }
+    @media (min-width: 1024px) {
+      .nav-tab { padding-left: 0.25rem !important; padding-right: 0.25rem !important; font-size: 10px !important; letter-spacing: 0 !important; }
+      #mainNavTabs { gap: 0.125rem !important; }
+    }
     .nav-tab:hover { background-color: rgba(51, 65, 85, 0.55); }
     .intel-subtab { min-height: 32px; }
     #mobileBottomNav { display: none; }
@@ -542,7 +545,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           <button type="button" data-sport="esports" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Esports</button>
         </div>
 
-        <nav role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
+        <nav id="mainNavTabs" role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
           <button type="button" role="tab" aria-selected="false" data-tab="live" id="navTab-live" aria-controls="tab-live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
           <button type="button" role="tab" aria-selected="false" data-tab="markets" id="navTab-markets" aria-controls="tab-markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
           <button type="button" role="tab" aria-selected="false" data-tab="props" id="navTab-props" aria-controls="tab-props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
@@ -2068,11 +2071,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=73e4dc7ac989"></script>
+<script defer src="./app.bundle.js?v=f993d1bd38cf"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=73e4dc7ac989").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=f993d1bd38cf").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

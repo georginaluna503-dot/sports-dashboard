@@ -1515,7 +1515,10 @@
       const rawKelly = numOrNull(state.settings.kellyMult);
       state.settings.kellyMult = rawKelly !== null ? clamp(rawKelly, 0, 1) : 0.25;
       const rawMinEdge = numOrNull(state.settings.minEdge);
-      state.settings.minEdge = rawMinEdge !== null ? clamp(rawMinEdge, -100, 25) : -100;
+      // Older builds persisted the old 2% Strong Edge default in local cache.
+      // Keep the UI landing default on All Matchups (-100); backtest and
+      // Forward Test keep their own frozen 2% floor.
+      state.settings.minEdge = (rawMinEdge === null || rawMinEdge === 2) ? -100 : clamp(rawMinEdge, -100, 25);
     }
     if (parsed.dataSettings && typeof parsed.dataSettings === "object") {
       adoptLegacyTokens(parsed.dataSettings);
