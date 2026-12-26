@@ -835,7 +835,7 @@ export function createD1Store(db) {
       const cols = ["position_key", "event_id", "event_key", "sport", "league", "away", "home", "start_ms",
         "normalized_player", "player", "market_key", "market", "line", "open_prob", "open_over_odds", "open_under_odds", "open_at",
         "take_side", "take_prob", "take_odds", "take_at", "take_source", "close_prob", "close_over_odds", "close_under_odds", "close_at",
-        "book_count", "books", "actual", "outcome", "settled_at", "clv_pct", "updated_at"];
+        "prop_close_prob", "prop_close_at", "close_anchor", "book_count", "books", "actual", "outcome", "settled_at", "clv_pct", "updated_at"];
       const sql = `INSERT INTO prop_clv_positions (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
         ON CONFLICT(position_key) DO UPDATE SET
         ${cols.filter(c => c !== "position_key").map(c => `${c} = excluded.${c}`).join(", ")}`;
@@ -849,7 +849,8 @@ export function createD1Store(db) {
           String(r.marketKey || ""), r.market ?? null, r.line ?? null, r.openProb ?? null, r.openOverOdds ?? null,
           r.openUnderOdds ?? null, r.openAt ?? null, r.takeSide ?? null, r.takeProb ?? null, r.takeOdds ?? null,
           r.takeAt ?? null, r.takeSource ?? null, r.closeProb ?? null, r.closeOverOdds ?? null, r.closeUnderOdds ?? null,
-          r.closeAt ?? null, Number(r.bookCount) || 0, books, r.actual ?? null, r.outcome ?? null, r.settledAt ?? null,
+          r.closeAt ?? null, r.propCloseProb ?? r.closeProb ?? null, r.propCloseAt ?? r.closeAt ?? null, r.closeAnchor ?? null,
+          Number(r.bookCount) || 0, books, r.actual ?? null, r.outcome ?? null, r.settledAt ?? null,
           r.clvPct ?? null, Number(r.updatedAt) || Date.now()
         ).run();
         n++;
@@ -876,6 +877,7 @@ export function createD1Store(db) {
           openUnderOdds: r.open_under_odds, openAt: r.open_at, takeSide: r.take_side, takeProb: r.take_prob,
           takeOdds: r.take_odds, takeAt: r.take_at, takeSource: r.take_source, closeProb: r.close_prob,
           closeOverOdds: r.close_over_odds, closeUnderOdds: r.close_under_odds, closeAt: r.close_at,
+          propCloseProb: r.prop_close_prob ?? r.close_prob, propCloseAt: r.prop_close_at ?? r.close_at, closeAnchor: r.close_anchor ?? null,
           bookCount: Number(r.book_count) || 0, books, actual: r.actual, outcome: r.outcome,
           settledAt: r.settled_at, clvPct: r.clv_pct, updatedAt: r.updated_at
         };

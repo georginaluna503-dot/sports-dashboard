@@ -875,6 +875,10 @@ table.mobile-cards td[data-label]::before{white-space:normal}
                   <option value="OVER">OVER Recommendations</option>
                   <option value="UNDER">UNDER Recommendations</option>
                 </select>
+                <select id="filterPropQueue" aria-label="Filter player props by queue" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
+                  <option value="PLAYABLE" selected>Queue: Playable (two-sided lines)</option>
+                  <option value="MILESTONES">Queue: Milestones (one-sided lines)</option>
+                </select>
                 <select id="filterPropBook" aria-label="Filter player props by sportsbook" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
                   <option value="ALL">All Sportsbooks</option>
                   <option value="DraftKings">DraftKings</option>
@@ -2062,11 +2066,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=d08de50006a9"></script>
+<script defer src="./app.bundle.js?v=3c622e86b1ce"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=d08de50006a9").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=3c622e86b1ce").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

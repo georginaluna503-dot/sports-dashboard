@@ -167,6 +167,10 @@ export function buildPropConsensus(props, { nowMs = Date.now() } = {}) {
     // must never move the frozen close line.
     if (startMs !== null && startMs > 0 && ts > 0 && ts > startMs) { counts.liveGame++; continue; }
     if (startMs !== null && startMs > 0 && startMs < nowMs - 10 * 3600000) { counts.liveGame++; continue; }
+    // Snapshot only two-sided props starting within the next 24 hours.
+    if (startMs !== null && startMs > 0 && startMs > nowMs + 24 * 3600000) { counts.outsideWindow++; continue; }
+    // One-sided lines cannot be de-vigged or priced into consensus CLV.
+    if (!validOdds(row.overOdds ?? row.overPrice) || !validOdds(row.underOdds ?? row.underPrice)) { counts.excluded++; continue; }
     // eventKey first: CLV signals and stored SBR/sharp prop rows share it, so
     // takes and consensus quotes land on the same position key.
     const eventId = firstText(row.eventKey, row.eventId, row.eid, row.event_id, row.gameId);
@@ -193,6 +197,13 @@ export function buildPropConsensus(props, { nowMs = Date.now() } = {}) {
     if (!bookRows.length) continue;
     const probs = bookRows.map(r => r.prob).filter(Number.isFinite);
     if (!probs.length) continue;
+    // Anchor first on Pinnacle player props when present; otherwise use the
+    // de-vigged median across the retail books.
+    const pinProbs = bookRows
+      .filter(r => /pinnacle/i.test(String(r.sportsbook || r.provider || r.book || "")))
+      .map(r => r.prob).filter(Number.isFinite);
+    const anchorProbs = pinProbs.length ? pinProbs : probs;
+    const anchorBook = pinProbs.length ? "pinnacle" : "consensus";
     const latest = bookRows.reduce((a, b) => (b.ts >= a.ts ? b : a), bookRows[0]);
     const startMs = median(bookRows.map(r => r.startMs).filter(Number.isFinite));
     const observedAt = bookRows.reduce((mx, r) => Math.max(mx, r.ts), 0) || nowMs;
@@ -211,7 +222,9 @@ export function buildPropConsensus(props, { nowMs = Date.now() } = {}) {
       marketKey: group.marketKey,
       market: String(latest.market || latest.stat || group.marketKey),
       line: group.line,
-      consensusOverProb: round4(median(probs)),
+      consensusOverProb: round4(median(anchorProbs)),
+      propCloseProb: round4(median(anchorProbs)),
+      anchorBook,
       overOdds: median(bookRows.map(r => finiteNum(r.overOdds ?? r.overPrice)).filter(v => v !== null)),
       underOdds: median(bookRows.map(r => finiteNum(r.underOdds ?? r.underPrice)).filter(v => v !== null)),
       bookCount: bookRows.length,
@@ -275,13 +288,18 @@ export async function ingestPropConsensus(store, props, { nowMs = Date.now() } =
       base.openUnderOdds = entry.underOdds;
       base.openAt = entry.observedAt;
     }
-    // Close: last pregame consensus, frozen at kickoff.
+    // Close: last pregame consensus, frozen at kickoff as prop_close. Once the
+    // event starts, no later quote can move propCloseProb.
     const started = base.startMs !== null && base.startMs !== undefined && nowMs >= Number(base.startMs);
-    if (entry.pregame && !started && (finiteNum(base.closeProb) === null || !base.closeAt || entry.observedAt >= Number(base.closeAt))) {
+    if (base.propCloseProb === undefined || base.propCloseProb === null) base.propCloseProb = base.closeProb ?? null;
+    if (entry.pregame && !started && (finiteNum(base.propCloseProb) === null || !base.propCloseAt || entry.observedAt >= Number(base.propCloseAt))) {
       base.closeProb = entry.consensusOverProb;
+      base.propCloseProb = entry.consensusOverProb;
       base.closeOverOdds = entry.overOdds;
       base.closeUnderOdds = entry.underOdds;
       base.closeAt = entry.observedAt;
+      base.propCloseAt = entry.observedAt;
+      base.closeAnchor = entry.anchorBook;
     }
     base.bookCount = Math.max(Number(base.bookCount) || 0, entry.bookCount);
     base.books = JSON.stringify(entry.books);
@@ -551,14 +569,86 @@ export async function gradeSettledPropPositions(store, { fetchImpl = fetch, env 
   return { checked, settled, unmatched };
 }
 
+function propCloseOf(row) {
+  const v = finiteNum(row?.propCloseProb ?? row?.closeProb);
+  return v !== null && v > 0 && v < 1 ? v : null;
+}
+
+/** Score calibration and CLV separately for each league + market family. */
+export function summarizePropClvByMarket(positions) {
+  const list = Array.isArray(positions) ? positions : [];
+  const groups = new Map();
+  for (const p of list) {
+    const league = String(p.league || p.sport || "unknown").trim().toUpperCase();
+    const marketKey = String(p.marketKey || p.market || "unknown").trim().toLowerCase();
+    const family = `${league}:${marketKey}`;
+    if (!groups.has(family)) groups.set(family, { family, league, marketKey, rows: [] });
+    groups.get(family).rows.push(p);
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const rows = g.rows;
+    const settledRows = rows.filter(r => r.settledAt && Number.isFinite(Number(r.settledAt)));
+    let brierSum = 0, logLossSum = 0, scoredN = 0;
+    const bins = Array.from({ length: 10 }, () => ({ n: 0, pSum: 0, ySum: 0 }));
+    for (const r of settledRows) {
+      const outcome = String(r.outcome || "").toUpperCase();
+      const closeP = propCloseOf(r);
+      if ((outcome !== "OVER" && outcome !== "UNDER") || closeP === null) continue;
+      const y = outcome === "OVER" ? 1 : 0;
+      const p = Math.min(1 - 1e-6, Math.max(1e-6, closeP));
+      brierSum += (p - y) * (p - y);
+      logLossSum += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+      const bi = Math.min(9, Math.max(0, Math.floor(p * 10)));
+      bins[bi].n++; bins[bi].pSum += p; bins[bi].ySum += y;
+      scoredN++;
+    }
+    let ece = null;
+    if (scoredN > 0) {
+      let acc = 0;
+      for (const b of bins) if (b.n > 0) acc += (b.n / scoredN) * Math.abs(b.pSum / b.n - b.ySum / b.n);
+      ece = Number(acc.toFixed(4));
+    }
+    const clvVals = [];
+    for (const r of rows) {
+      const takeProb = finiteNum(r.takeProb), closeP = propCloseOf(r);
+      if (takeProb === null || !(takeProb > 0 && takeProb < 1) || closeP === null) continue;
+      const side = String(r.takeSide || "over").toLowerCase();
+      const closeSide = side === "under" ? 1 - closeP : closeP;
+      clvVals.push((closeSide - takeProb) * 100);
+    }
+    const meanClv = clvVals.length ? round2(clvVals.reduce((a, b) => a + b, 0) / clvVals.length) : null;
+    out.push({
+      family: g.family, league: g.league, marketKey: g.marketKey,
+      n: rows.length, settled: settledRows.length, scored: scoredN, clvN: clvVals.length,
+      meanClvPct: meanClv,
+      positivePct: clvVals.length ? round2(100 * clvVals.filter(v => v > 0).length / clvVals.length) : null,
+      brier: scoredN ? Number((brierSum / scoredN).toFixed(4)) : null,
+      logLoss: scoredN ? Number((logLossSum / scoredN).toFixed(4)) : null,
+      ece
+    });
+  }
+  return out.sort((a, b) => b.n - a.n || a.family.localeCompare(b.family));
+}
+
 /** Player props consensus CLV summary, merged into /v1/clv/summary. */
 export function summarizePropClvPositions(positions, nowMs = Date.now()) {
   const list = Array.isArray(positions) ? positions : [];
   const settled = list.filter(p => p.settledAt && Number.isFinite(Number(p.settledAt)));
   const opened = list.filter(p => Number.isFinite(Number(p.openProb)) && Number(p.openProb) > 0);
   const taken = list.filter(p => Number.isFinite(Number(p.takeProb)) && Number(p.takeProb) > 0);
-  const closedWithTake = settled.filter(p => Number.isFinite(Number(p.clvPct)));
-  const vals = closedWithTake.map(p => Number(p.clvPct));
+  // Real CLV needs a frozen pregame prop_close and a take; it no longer waits
+  // for the box-score settlement step.
+  const closedWithTake = list.filter(p => {
+    const takeProb = finiteNum(p.takeProb);
+    return takeProb !== null && takeProb > 0 && takeProb < 1 && propCloseOf(p) !== null;
+  });
+  const vals = closedWithTake.map(p => {
+    const takeProb = Number(p.takeProb), closeP = propCloseOf(p);
+    const side = String(p.takeSide || "over").toLowerCase();
+    const closeSide = side === "under" ? 1 - closeP : closeP;
+    return (closeSide - takeProb) * 100;
+  });
   const mean = vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
   const positive = vals.length ? round2(100 * vals.filter(v => v > 0).length / vals.length) : null;
   let wins = 0, losses = 0, pushes = 0;
@@ -571,13 +661,15 @@ export function summarizePropClvPositions(positions, nowMs = Date.now()) {
   }
   return {
     scope: "player_props_consensus",
-    note: "Retail player props consensus CLV: open = earliest pregame de-vig consensus, close = last pre-kickoff consensus (live quotes and one-sided milestones excluded), graded from ESPN box scores.",
+    note: "Retail player props consensus CLV: open = earliest pregame de-vig consensus, prop_close = last pre-kickoff quote frozen at kickoff (Pinnacle anchored when present; live quotes and one-sided milestones excluded), graded from ESPN box scores.",
     targetGames: PROP_CLV_TARGET, target: PROP_CLV_TARGET,
-    opened: opened.length, taken: taken.length, closed: settled.length, n: settled.length,
+    opened: opened.length, taken: taken.length, closed: closedWithTake.length, n: closedWithTake.length,
+    settled: settled.length,
     open: Math.max(0, list.length - settled.length),
     meanPct: mean, positivePct: positive,
     wins, losses, pushes,
     positions: list.length, clvClosed: closedWithTake.length,
+    marketFamilies: summarizePropClvByMarket(list),
     generatedAt: new Date(nowMs).toISOString()
   };
 }
