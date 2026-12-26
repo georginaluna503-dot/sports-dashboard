@@ -856,6 +856,7 @@
    * ─────────────────────────────────────────────────────────────── */
   const IDB_NAME = "SportsAnalyticsDB";
   const IDB_STORE = "cacheStore";
+  const IDB_PLAYER_GAME_LOG_STORE = "playerGameLogs";
   const IDB_KEY = "dashboard_state_v1";
 
   let _idbConn = null;
@@ -867,10 +868,12 @@
     if (_idbConn) return Promise.resolve(_idbConn);
     return new Promise((resolve, reject) => {
       if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
-      const req = indexedDB.open(IDB_NAME, 2);
+      const req = indexedDB.open(IDB_NAME, 3);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+        // Player game-log cache shared with ESPN stat hydration (6-hour TTL).
+        if (!db.objectStoreNames.contains(IDB_PLAYER_GAME_LOG_STORE)) db.createObjectStore(IDB_PLAYER_GAME_LOG_STORE, { keyPath: "playerKey" });
       };
       req.onblocked = () => {
         if (_idbConn) { try { _idbConn.close(); } catch (_) {} _idbConn = null; }

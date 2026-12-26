@@ -295,5 +295,5 @@
   window.AppUiResearch?.init({ renderAll, logTerminal, downloadJsonFile, saveDataCache });
   window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });
   window.QuantWorkerClient?.init({ getQE: () => QE, getEHO: () => EHO }); window.QuantWorker?.request?.("ping").catch(() => {});
-  initDashboardData(false);
+  initDashboardData(false).then(() => refreshTools?.schedulePropStatsHydration?.(0)).catch(() => {});
 })();

@@ -26,13 +26,28 @@
       seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
     } = ctx;
     let isRefreshing = false;
+    let propsHydrationTimer = null;
+    let propsHydrationStarted = false;
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
+    // ESPN Common v3 game-log hydration runs AFTER first paint (or when the
+    // Player Props tab opens); it never blocks boot. Only active two-sided
+    // props are passed; refreshAllTrackedPlayers dedupes normalized player keys.
+    const propHydrationAllowed = () => Boolean(state && typeof refreshAllTrackedPlayers === "function" && !(typeof settingsStore?.getDataSettings === "function" && settingsStore.getDataSettings().enableEspnStats === false));
+    function schedulePropStatsHydration(delayMs = 0, opts = {}) {
+      if (propsHydrationTimer || (propsHydrationStarted && !(opts && opts.force))) return;
+      const run = () => {
+        propsHydrationTimer = null; propsHydrationStarted = true;
+        try { if (propHydrationAllowed()) void Promise.resolve(refreshAllTrackedPlayers(propsStore.getProps(), 24, false, { twoSidedOnly: true })).catch(() => {}); } catch (_) {}
+      };
+      if (typeof setTimeout === "function") propsHydrationTimer = setTimeout(run, Math.max(0, Number(delayMs) || 0)); else run();
+    }
+    function ensurePropsHydrated() { if (propHydrationAllowed()) schedulePropStatsHydration(0); }
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
     const persistRefreshCache = () => { if (typeof saveDataCache !== "function") return; try { saveDataCache(); } catch (_) {} };
     const prewarmDixonColesModels = () => {
       if (hydrateTools && typeof hydrateTools.prewarmDixonColesModels === "function") return hydrateTools.prewarmDixonColesModels();
       const hydrate = (typeof globalThis !== "undefined" && globalThis.AppUiHydrate) || (typeof require === "function" ? require("./app-ui-hydrate.js") : null);
-      return hydrate && typeof hydrate.prewarmDixonColesModelsForScores === "function" ? hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores()) : null;
+      return hydrate?.prewarmDixonColesModelsForScores ? hydrate.prewarmDixonColesModelsForScores(scoresStore.getScores()) : null;
     };
     const fmtMs = (ms) => `${Math.max(0, Math.round(Number(ms) || 0))} ms`;
     const propsLabel = (source, requests) => (source === "worker" ? `Worker${requests ? `, ${requests} req` : ""}` : "local fallback");
@@ -50,11 +65,9 @@
     };
     async function evaluatePropsForRefresh() { if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync(); evaluateAllProps(); return null; }
     const mergeSharpProps = () => {
-      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed);
-      const feed = state && state.sharpFeed;
+      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed), feed = state && state.sharpFeed;
       if (!sf || typeof sf.buildPinnaclePropRows !== "function" || !feed) return;
-      const current = propsStore.getProps();
-      const sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores());
+      const current = propsStore.getProps(), sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores());
       const kept = current.filter(p => p && p.sportsbook !== "Pinnacle Odds");
       if (sharpRows.length || kept.length !== current.length) propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
     };
@@ -142,8 +155,8 @@
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         mergeSharpProps();
         const tTrackedStart = nowMs();
-        setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Updating tracked player stats");
-        if (settingsStore.getDataSettings().enableEspnStats) await refreshAllTrackedPlayers(propsStore.getProps(), 8, false, { skipPostSync: true });
+        setSyncStatus("syncing", "Syncing ESPN: player stats...", "Stage 4/6 · Player stat hydration deferred until after paint");
+        propsHydrationStarted = false;
         const tTracked = nowMs();
         releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
@@ -179,15 +192,12 @@
         if (state) state.isRefreshing = false;
         setIsRefreshing(false); saveDataCache();
         renderAll();
+        if (settingsStore.getDataSettings().enableEspnStats) schedulePropStatsHydration(0);
         const tFinal = nowMs();
         const r = (v) => Math.round(v);
         const timings = {
-          fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart),
-          oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
-          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages),
-          setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart),
-          evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart),
-          propsSource: evalSource || "local", propsRequests: evalRequests
+          fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart), oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
+          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests
         };
         if (state) state.lastSyncTimings = timings;
         const propsTxt = timings.propsSource === "worker" ? `Worker, ${timings.propsRequests} request${timings.propsRequests === 1 ? "" : "s"}` : "local fallback";
@@ -201,12 +211,7 @@
       } catch (err) {
         persistRefreshCache();
         logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
-        try {
-          const ps = providersStore.getProviderSync();
-          let changed = false;
-          for (const key of ["espnSite", "espnCore", "espnStats", "propsEval"]) if (ps && ps[key] && ps[key].status === "syncing") { ps[key] = { status: "warn", detail: "Sync interrupted" }; changed = true; }
-          if (changed) renderProviderSyncBadge();
-        } catch (_) {}
+        try { const ps = providersStore.getProviderSync(); let changed = false; for (const key of ["espnSite", "espnCore", "espnStats", "propsEval"]) if (ps && ps[key] && ps[key].status === "syncing") { ps[key] = { status: "warn", detail: "Sync interrupted" }; changed = true; } if (changed) renderProviderSyncBadge(); } catch (_) {}
         const failSummary = `Last sync failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
         if (state) state.lastSyncSummary = failSummary;
         setSyncStatus("warn", "Sync Error", failSummary);
@@ -214,9 +219,7 @@
       } finally {
         releaseFeedBackground();
         const updatingPill = typeof document !== "undefined" ? document.getElementById("cacheUpdatingPill") : null; if (updatingPill && updatingPill.classList) updatingPill.classList.add("hidden");
-        if (btn) btn.disabled = false;
-        if (icon) icon.classList.remove("animate-spin");
-        if (txt) txt.textContent = "Refresh ESPN";
+        if (btn) btn.disabled = false; if (icon) icon.classList.remove("animate-spin"); if (txt) txt.textContent = "Refresh ESPN";
         if (state) state.isRefreshing = false;
         setIsRefreshing(false);
       }
@@ -287,12 +290,8 @@
       return hydrateTools.initDashboardData(forceRefresh, refreshFromEspn);
     }
     return Object.freeze({
-      refreshFromEspn,
-      refreshOddsOnly,
-      initDashboardData,
-      getIsRefreshing,
-      ensurePropsEvaluated,
-      mergeRefreshedProps
+      refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing,
+      ensurePropsEvaluated, ensurePropsHydrated, schedulePropStatsHydration, mergeRefreshedProps
     });
   }
   return Object.freeze({ createRefreshTools });

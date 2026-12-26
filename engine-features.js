@@ -232,7 +232,7 @@
     const raw = String(name || "");
     const hit = playerKeyCache.get(raw);
     if (hit !== undefined) return hit;
-    const tokens = raw.toLowerCase()
+    const tokens = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
       .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, " ")
       .replace(/[^a-z0-9]/g, " ")
       .split(/\s+/)

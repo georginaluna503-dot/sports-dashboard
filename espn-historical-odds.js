@@ -1889,9 +1889,129 @@
     steve: "steven", stephen: "steven", greg: "gregory", pat: "patrick",
     ben: "benjamin", sam: "samuel"
   });
-  const PROP_MARKET_SUFFIX_RE = /\s+(Total\s+Field|Field\s+Goals|Passing\s+Yards|Rushing\s+Yards|Receiving\s+Yards|Points|Rebounds|Assists).*$/i;
+  const PROP_MARKET_SUFFIX_RE = /\s+(Total\s+Field|Field\s+Goals|Passing\s+Yards|Rushing\s+Yards|Receiving\s+Yards|Shots?\s+on\s+Goal|Shots?|Threes?|3-?Point(?:ers?)?|Points|Rebounds|Assists|PRA|Receptions|Saves|Goals|Steals|Blocks|Turnovers).*$/i;
   function cleanPlayerLookupName(name = "") {
-    return String(name || "").replace(/\s*\(combo\)\s*/gi, "").replace(PROP_MARKET_SUFFIX_RE, "").trim();
+    return String(name || "")
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s*\(combo\)\s*/gi, "")
+      .replace(/\b(jr|sr|ii|iii|iv)\b\.?/gi, " ")
+      .replace(/[^a-zA-Z0-9'\-. ]/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(PROP_MARKET_SUFFIX_RE, "")
+      .trim();
+  }
+  // Game-log cache in SportsAnalyticsDB: 6-hour TTL, invalidated early only
+  // when the player's team has finished a game after the cached fetch.
+  const GAME_LOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  const GAME_LOG_CACHE_DB = "SportsAnalyticsDB";
+  const GAME_LOG_CACHE_STORE = "playerGameLogs";
+  const GAME_LOG_CACHE_VERSION = 3;
+  function _openGameLogCacheDb() {
+    return new Promise(resolve => {
+      if (typeof indexedDB === "undefined" || !indexedDB) { resolve(null); return; }
+      try {
+        const req = indexedDB.open(GAME_LOG_CACHE_DB, GAME_LOG_CACHE_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (db && db.objectStoreNames && !db.objectStoreNames.contains("cacheStore")) db.createObjectStore("cacheStore");
+          if (db && db.objectStoreNames && !db.objectStoreNames.contains(GAME_LOG_CACHE_STORE)) db.createObjectStore(GAME_LOG_CACHE_STORE, { keyPath: "playerKey" });
+        };
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) { resolve(null); }
+    });
+  }
+  async function readGameLogCache(playerKey) {
+    if (!playerKey) return null;
+    const db = await _openGameLogCacheDb();
+    if (!db) return null;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(GAME_LOG_CACHE_STORE, "readonly");
+        const req = tx.objectStore(GAME_LOG_CACHE_STORE).get(playerKey);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) { resolve(null); }
+    });
+  }
+  async function writeGameLogCache(record) {
+    if (!record || !record.playerKey) return false;
+    const db = await _openGameLogCacheDb();
+    if (!db) return false;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(GAME_LOG_CACHE_STORE, "readwrite");
+        tx.objectStore(GAME_LOG_CACHE_STORE).put(record);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) { resolve(false); }
+    });
+  }
+  function teamFinishedGameAfter(teamHint, fetchedAt, scores) {
+    if (!(Number(fetchedAt) > 0)) return false;
+    const tk = canonicalTeamKey(teamHint || "");
+    if (!tk) return false;
+    for (const g of (Array.isArray(scores) ? scores : [])) {
+      if (!g || typeof g !== "object") continue;
+      const done = g.completed === true || /post|final|completed|full time/i.test(String(g.statusState || g.status || ""));
+      if (!done) continue;
+      const end = Number(g.endTimestamp || g.completedAt || g.endTime || (Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) + 3 * 3600 * 1000 : 0));
+      if (!(end > Number(fetchedAt))) continue;
+      const names = [g.homeFull, g.home, g.homeTeam?.displayName, g.homeTeam?.name, g.awayFull, g.away, g.awayTeam?.displayName, g.awayTeam?.name]
+        .map(v => canonicalTeamKey(v || "")).filter(Boolean);
+      if (names.some(n => n === tk || n.includes(tk) || tk.includes(n))) return true;
+    }
+    return false;
+  }
+  function isGameLogCacheFresh(record, opts = {}) {
+    if (!record || !record.playerKey) return { fresh: false, reason: "missing" };
+    const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    const ttlMs = Number.isFinite(Number(opts.ttlMs)) ? Number(opts.ttlMs) : GAME_LOG_CACHE_TTL_MS;
+    const fetchedAt = Number(record.fetchedAt) || 0;
+    const age = nowMs - fetchedAt;
+    if (!(fetchedAt > 0) || age < 0 || age > ttlMs) return { fresh: false, reason: "ttl" };
+    if (teamFinishedGameAfter(opts.teamHint || record.team || "", fetchedAt, opts.scores || state.scores || [])) {
+      return { fresh: false, reason: "team-game-finished" };
+    }
+    return { fresh: true, reason: "cached", ageMs: age };
+  }
+  function hasTwoSidedPropPrice(p) {
+    const has = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0;
+    return has(p && p.overOdds) && has(p && p.underOdds);
+  }
+  function isActiveTwoSidedProp(p) {
+    if (!p || typeof p !== "object") return false;
+    if (p.skippedOneSided || p.skippedOneSidedAlt || p.isOut === true) return false;
+    const label = String(p.lineDisplay || "");
+    if (/\+$/.test(label) || /milestone/i.test(String(p.market || ""))) return false;
+    const oddsType = String(p.oddsType || "").toLowerCase();
+    if (oddsType === "goblin" || oddsType === "demon") return false;
+    return hasTwoSidedPropPrice(p);
+  }
+  function selectPropHydrationTargets(propsList, opts = {}) {
+    const maxPlayers = Math.max(0, Math.floor(Number(opts.maxPlayers) || 24));
+    const forceAll = opts.forceAll === true;
+    const sportCat = String(opts.sportCat || (opts.state && opts.state.sportCat) || "all").toLowerCase();
+    const store = opts.ratingStore || ratingStore;
+    const seen = new Set();
+    const out = [];
+    for (const p of (Array.isArray(propsList) ? propsList : [])) {
+      if (!isActiveTwoSidedProp(p)) continue;
+      if (sportCat && sportCat !== "all" && String(p.sport || "").toLowerCase() !== sportCat) continue;
+      if (/^(esports|boxing)$/i.test(String(p.sport || ""))) continue;
+      const clean = cleanPlayerLookupName(p.player || "");
+      if (!clean || clean.includes("+") || /^unknown player$/i.test(clean)) continue;
+      const pk = canonicalPlayerKey(clean);
+      if (!pk || seen.has(pk)) continue;
+      if (!forceAll && store && typeof store.playerStats?.get === "function") {
+        const existing = store.playerStats.get(pk);
+        if (existing && existing.espnResolved) continue;
+      }
+      seen.add(pk);
+      out.push({ ...p, playerKey: pk, cleanPlayer: clean });
+      if (out.length >= maxPlayers) break;
+    }
+    return out;
   }
   function playerNameSearchVariants(name = "") {
     const clean = cleanPlayerLookupName(name);
@@ -2000,7 +2120,8 @@
     return rec;
   }
 
-  function parseEspnAthleteStatsJson(json, playerNameFallback, sportCat, league, athId, isPrevSeason = false) {
+  function parseEspnAthleteStatsJson(json, playerNameFallback, sportCat, league, athId, isPrevSeason = false, collector = null) {
+    const emit = typeof collector === "function" ? collector : recordPlayerStatSample;
     let imported = 0, gp = null;
     const cats = Array.isArray(json?.categories) ? json.categories : [];
     const avgCats = cats.filter(c => /avg|average|per\s*game/i.test(String(c?.name || c?.displayName || "")));
@@ -2022,7 +2143,7 @@
         labels.forEach((lbl, idx) => {
           const num = parseStatNumericValue(vals[idx]);
           if (Number.isFinite(num)) {
-            recordPlayerStatSample({
+            emit({
               player: playerNameFallback, sport: sportCat, league, marketKey: lbl, value: num,
               source: prevFlag ? "ESPN Last Season" : "ESPN Season Avg",
               isSeasonAvg: true, isPrevSeason: prevFlag, gamesPlayed: rowGp,
@@ -2046,7 +2167,8 @@
     return { imported, gp };
   }
 
-  function parseEspnGameLogJson(json, playerNameFallback = "ESPN Athlete", sportCat = "basketball", league = "NBA", athId = null, seasonTag = "cur") {
+  function parseEspnGameLogJson(json, playerNameFallback = "ESPN Athlete", sportCat = "basketball", league = "NBA", athId = null, seasonTag = "cur", collector = null) {
+    const emit = typeof collector === "function" ? collector : recordPlayerStatSample;
     let imported = 0, gpCount = 0;
     const isPrev = seasonTag === "prev";
     const playerName = json?.athlete?.displayName || playerNameFallback, teamName = json?.athlete?.team?.displayName || "";
@@ -2067,7 +2189,7 @@
         lbls.forEach((lbl, idx) => {
           const num = parseStatNumericValue(vals[idx]);
           if (Number.isFinite(num)) {
-            recordPlayerStatSample({
+            emit({
               player: playerName, team: teamName, sport: sportCat, league, marketKey: lbl, value: num,
               source: isPrev ? "ESPN Last Season GL" : "ESPN GameLog",
               isPrevSeason: isPrev, gamesPlayed: gpCount, espnAthleteId: athId, espnResolved: true,
@@ -2089,7 +2211,7 @@
     return { imported, playerName, gpCount };
   }
 
-  async function refreshEspnSinglePlayer(playerName, sportCat, leagueCode, teamHint = "", espnAthleteIdHint = null) {
+  async function refreshEspnSinglePlayer(playerName, sportCat, leagueCode, teamHint = "", espnAthleteIdHint = null, options = {}) {
     const cleanName = cleanPlayerLookupName(playerName);
     if (!cleanName || cleanName.includes("+") || cleanName === "Unknown Player") return false;
     if (/^(esports|boxing)$/i.test(String(sportCat || ""))) return false;
@@ -2098,9 +2220,22 @@
     const perReqTimeout = Math.max(4000, Math.min(20000, Number(state.dataSettings?.requestTimeoutMs) || 12000));
     const pk = canonicalPlayerKey(cleanName), known = KNOWN_ESPN_ATHLETE_IDS[pk];
     const teamKey = canonicalTeamKey(teamHint || "");
+    if (!options.skipCache) {
+      const cached = await readGameLogCache(pk);
+      if (cached) {
+        const freshness = isGameLogCacheFresh(cached, { teamHint, nowMs: options.nowMs, scores: options.scores || state.scores || [] });
+        if (freshness.fresh && Array.isArray(cached.samples) && cached.samples.length) {
+          for (const sample of cached.samples) recordPlayerStatSample(sample);
+          logTerminal("CACHE", `ESPN game log cache hit for ${cleanName} (${cached.samples.length} samples, age ${Math.round((freshness.ageMs || 0) / 60000)}m).`);
+          return true;
+        }
+      }
+    }
     let athId = espnAthleteIdHint || ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId || ratingStore.playerStats.get(pk)?.espnAthleteId || known?.id || getCachedAthleteId(pk, teamHint);
     const norm = normalizeEspnLeagueSlug(leagueCode, sportCat);
     const sp = known?.sport || norm.sport, lg = known?.league || norm.league;
+    const collectedSamples = [];
+    const collector = (payload) => { collectedSamples.push(payload); recordPlayerStatSample(payload); };
 
     if (!athId) {
       try {
@@ -2179,23 +2314,23 @@
       : await settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/gamelog?season=${prevYr}`, perReqTimeout, { label: `${sp}/${lg} prior gamelog` }));
 
     if (prevGlRes.status === "fulfilled" && prevGlRes.value) {
-      const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "prev");
+      const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "prev", collector);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${prevSeason.label || prevYr} GL): ${imported} stats, GP=${gpCount}`); }
     }
     if (curGlRes.status === "fulfilled" && curGlRes.value) {
-      const { imported, gpCount } = parseEspnGameLogJson(curGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "cur");
+      const { imported, gpCount } = parseEspnGameLogJson(curGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "cur", collector);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${lg.toUpperCase()} Current GL): ${imported} stats, GP=${gpCount}`); }
     }
     const [mainStatsRes, overviewRes] = await Promise.all([mainStatsPromise, overviewPromise]);
     if (mainStatsRes.status === "fulfilled" && mainStatsRes.value) {
-      const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, cleanName, sp, lg.toUpperCase(), athId, false);
+      const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, cleanName, sp, lg.toUpperCase(), athId, false, collector);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} Season & Last-Season Avgs: ${imported} metrics${gp ? `, GP=${gp}` : ""}`); }
     } else {
       // Explicit fallback for current + previous season stats
       for (const yr of [prevYr, curSeasonYr].filter((v, i, a) => v !== null && a.indexOf(v) === i)) {
         try {
           const stJson = await fetchJsonWithRetry(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, perReqTimeout, { label: `${sp}/${lg} season stats` });
-          const { imported } = parseEspnAthleteStatsJson(stJson, cleanName, sp, lg.toUpperCase(), athId, yr === prevYr);
+          const { imported } = parseEspnAthleteStatsJson(stJson, cleanName, sp, lg.toUpperCase(), athId, yr === prevYr, collector);
           if (imported > 0) resolvedAny = true;
         } catch (_) {}
       }
@@ -2203,11 +2338,11 @@
     if (overviewRes.status === "fulfilled" && overviewRes.value) {
       const ov = overviewRes.value;
       if (ov.statistics) {
-        const { imported } = parseEspnAthleteStatsJson({ categories: [ov.statistics] }, cleanName, sp, lg.toUpperCase(), athId, false);
+        const { imported } = parseEspnAthleteStatsJson({ categories: [ov.statistics] }, cleanName, sp, lg.toUpperCase(), athId, false, collector);
         if (imported > 0) resolvedAny = true;
       }
       if (ov.gameLog) {
-        const { imported } = parseEspnGameLogJson(ov.gameLog, cleanName, sp, lg.toUpperCase(), athId, "cur");
+        const { imported } = parseEspnGameLogJson(ov.gameLog, cleanName, sp, lg.toUpperCase(), athId, "cur", collector);
         if (imported > 0) resolvedAny = true;
       }
     }
@@ -2215,7 +2350,7 @@
       try {
         const coreV3 = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout, { label: `${sp}/${lg} core v3` });
         if (coreV3?.statistics) {
-          const { imported } = parseEspnAthleteStatsJson(coreV3, cleanName, sp, lg.toUpperCase(), athId, false);
+          const { imported } = parseEspnAthleteStatsJson(coreV3, cleanName, sp, lg.toUpperCase(), athId, false, collector);
           if (imported > 0) resolvedAny = true;
         }
       } catch (_) {}
@@ -2224,7 +2359,7 @@
       try {
         const coreV2 = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, perReqTimeout, { label: `${sp}/${lg} core v2` });
         if (coreV2?.splits) {
-          const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
+          const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, cleanName, sp, lg.toUpperCase(), athId, false, collector);
           if (imported > 0) resolvedAny = true;
         }
       } catch (_) {}
@@ -2238,11 +2373,20 @@
           if (!statRef) continue;
           const refJson = await fetchJsonWithRetry(toHttpsUrl(statRef), perReqTimeout, { label: `${sp}/${lg} stat ref` }).catch(() => null);
           if (refJson?.splits) {
-            const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
+            const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, cleanName, sp, lg.toUpperCase(), athId, false, collector);
             if (imported > 0) resolvedAny = true;
           }
         }
       } catch (_) {}
+    }
+    if (resolvedAny && collectedSamples.length) {
+      const record = {
+        playerKey: pk, player: cleanName, team: teamHint || ratingStore.playerStats.get(pk)?.team || "",
+        sport: sportCat || "", league: leagueCode || "", athleteId: athId || null,
+        fetchedAt: Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now(),
+        samples: collectedSamples
+      };
+      await writeGameLogCache(record);
     }
     return resolvedAny;
   }
@@ -2275,31 +2419,23 @@
         } catch (_) {}
       }
       const combined = [...(Array.isArray(propsList) ? propsList : []), ...(Array.isArray(state.betBetterProps) ? state.betBetterProps : [])];
-      const targets = state.sportCat === "all" ? combined : combined.filter(p => p.sport === state.sportCat);
-      const uniquePlayers = [], seen = new Set();
-      for (const p of targets) {
-        if (!p || !p.player || p.player === "Unknown Player" || p.player.includes("+")) continue;
-        if (/^esports$/i.test(String(p.sport || ""))) continue;
-        const pk = canonicalPlayerKey(cleanPlayerLookupName(p.player));
-        if (seen.has(pk)) continue;
-        const existing = ratingStore.playerStats.get(pk);
-        if (!forceAll && existing && existing.espnResolved) continue;
-        seen.add(pk);
-        uniquePlayers.push(p);
-        if (uniquePlayers.length >= maxPlayers) break;
-      }
+      // Hydrate ONLY unique normalized player_key values from active TWO-SIDED
+      // props. One-sided alt/milestone rows have no game-log model and are skipped.
+      const uniquePlayers = selectPropHydrationTargets(combined, {
+        maxPlayers, forceAll, sportCat: state.sportCat, state, ratingStore
+      });
       if (!uniquePlayers.length) {
         logTerminal("ENGINE", "No additional ESPN-supported athletes queued for sync in current view.");
         return;
       }
       const syncConc = Math.max(2, Math.min(6, Number(state.dataSettings && state.dataSettings.maxConcurrency) || 6));
-      logTerminal("ENGINE", `Syncing ESPN player stats for ${uniquePlayers.length} athletes (concurrency=${syncConc})...`);
+      logTerminal("ENGINE", `Syncing ESPN player stats for ${uniquePlayers.length} athletes (two-sided player keys, concurrency=${syncConc})...`);
       let resolvedCount = 0, cursor = 0;
       const workers = Array.from({ length: Math.min(syncConc, uniquePlayers.length) }, async () => {
         while (cursor < uniquePlayers.length) {
           const idx = cursor++;
           const p = uniquePlayers[idx];
-          if (await refreshEspnSinglePlayer(p.player, p.sport, p.league, p.team, p.espnAthleteId)) resolvedCount++;
+          if (await refreshEspnSinglePlayer(p.cleanPlayer || p.player, p.sport, p.league, p.team, p.espnAthleteId, { skipCache: forceAll })) resolvedCount++;
         }
       });
       await Promise.all(workers);
@@ -3400,6 +3536,11 @@
     parseEspnGameLogJson,
     refreshEspnSinglePlayer,
     refreshAllTrackedPlayers,
+    selectPropHydrationTargets,
+    isActiveTwoSidedProp,
+    isGameLogCacheFresh,
+    teamFinishedGameAfter,
+    GAME_LOG_CACHE_TTL_MS,
     runEspnWalkForwardBacktest,
     fetchEspnHistoricalBacktest,
     fetchEspnScoreboardWithFallback,
