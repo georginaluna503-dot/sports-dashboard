@@ -79,7 +79,7 @@ async def handle_request(method, path, query, headers, body, env):
         return status, b"", response_headers
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     if is_snapshot:
-        response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
+        response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=120"
         etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
         response_headers["etag"] = etag
         if str(headers.get("if-none-match") or "") == etag:

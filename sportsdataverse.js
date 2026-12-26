@@ -18,6 +18,7 @@
 
   const SOURCE = "sportsdataverse-py (ESPN retail open/close)";
   const TARGET_GAMES = 7500;
+  const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
   const EDGE_GATE = "NO PROVEN EDGE";
   const SIDES = ["home", "away", "draw"];
 
@@ -93,6 +94,21 @@
     const n = finiteNum(rawMs);
     return Math.max(2000, Math.min(15000, n === null ? fallback : n));
   }
+  function snapshotGeneratedMs(payload) {
+    const raw = payload && (payload.generatedAt ?? payload.generated_at ?? payload.time ?? payload.generated);
+    const n = finiteNum(raw);
+    if (n !== null) return n < 1e12 ? n * 1000 : n;
+    if (typeof raw === "string" && raw.trim()) { const ms = Date.parse(raw); return Number.isFinite(ms) ? ms : null; }
+    return null;
+  }
+  function isSnapshotStale(payload, nowMs = Date.now(), maxAgeMs = SNAPSHOT_MAX_AGE_MS) {
+    if (!payload || typeof payload !== "object") return true;
+    const generated = snapshotGeneratedMs(payload);
+    if (generated === null) return false;
+    const maxAge = finiteNum(maxAgeMs);
+    const limit = maxAge !== null && maxAge >= 0 ? maxAge : SNAPSHOT_MAX_AGE_MS;
+    return nowMs - generated > limit;
+  }
 
   async function fetchOneModelingData(url, options, fetchImpl, timeoutMs) {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -108,6 +124,10 @@
         throw new Error("Sportsdataverse feed returned an invalid payload");
       }
       const snapshotUsed = /\/(?:api\/snapshot|(?:v1\/)?snapshot\.json)(?:\?|$)/i.test(url);
+      const nowMs = finiteNum(options && options.nowMs) ?? Date.now();
+      if (snapshotUsed && isSnapshotStale(json, nowMs, options && options.snapshotMaxAgeMs)) {
+        throw new Error(`Sportsdataverse snapshot stale (>${Math.round((finiteNum(options && options.snapshotMaxAgeMs) ?? SNAPSHOT_MAX_AGE_MS) / 60000)}m)`);
+      }
       return { ...json, fetchedAt: Date.now(), sourceUrl: url, snapshotUsed };
     } catch (err) {
       if (err && err.name === "AbortError") throw new Error(`Sportsdataverse feed timeout after ${timeoutMs}ms`);
@@ -462,7 +482,8 @@
   }
 
   return Object.freeze({
-    SOURCE, TARGET_GAMES, EDGE_GATE,
+    SOURCE, TARGET_GAMES, EDGE_GATE, SNAPSHOT_MAX_AGE_MS,
+    isSnapshotStale, snapshotGeneratedMs,
     buildSnapshotUrl, buildModelingDataUrl, buildClearUrl, fetchModelingData, clearDatabase,
     normalizeLineTick, normalizeMarketGame, applyDataverseBenchmarkToGames, buildRetailClvRows, evaluateRetailClv,
     mergeModelingData

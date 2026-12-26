@@ -448,3 +448,24 @@ test("dashboard backups strip the Sportsdataverse collector token", async () => 
   assert.equal(state.dataSettings.sbrProxyUrl, "https://sbr.example/sbr");
   assert.equal(state.dataSettings.sbrProxyToken, "sbr-secret");
 });
+
+test("snapshot freshness enforces the 10 minute limit and stale snapshots fall back", async () => {
+  const now = Date.UTC(2026, 11, 21, 19, 0, 0);
+  assert.equal(SD.SNAPSHOT_MAX_AGE_MS, 10 * 60 * 1000);
+  assert.equal(SD.isSnapshotStale({ generatedAt: now - 600001 }, now), true);
+  assert.equal(SD.isSnapshotStale({ generatedAt: now - 599999 }, now), false);
+  assert.equal(SD.isSnapshotStale({}, now), false, "missing generatedAt is not treated as stale");
+  const seen = [];
+  const payload = await SD.fetchModelingData({
+    url: "https://dv.example", timeoutMs: 4000, nowMs: now,
+    fetchImpl: async (url) => {
+      seen.push(url);
+      if (url.endsWith("/api/snapshot")) {
+        return { ok: true, status: 200, json: async () => ({ schema: "sportsdataverse-snapshot-v1", generatedAt: now - 700000, games: [dbRow()] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ count: 1, snapshots: [], games: [dbRow()] }) };
+    }
+  });
+  assert.deepEqual(seen, ["https://dv.example/api/snapshot", "https://dv.example/v1/modeling-data?limit=500"]);
+  assert.equal(payload.snapshotUsed, false, "stale snapshot must fall back to legacy/direct data");
+});

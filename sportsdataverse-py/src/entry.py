@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for sportsdataverse-py."""
 
+import gzip
 import hashlib
 import json
 from urllib.parse import urlparse
@@ -49,7 +50,7 @@ class Default(WorkerEntrypoint):
         is_snapshot = url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot")
         body = "" if payload is None else json.dumps(payload, separators=(",", ":"))
         if is_snapshot:
-            headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
+            headers["cache-control"] = "public, max-age=30, stale-while-revalidate=120"
             if body:
                 etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] + '"'
                 headers["etag"] = etag
@@ -57,6 +58,11 @@ class Default(WorkerEntrypoint):
                     return Response("", status=304, headers=headers)
         if payload is None:
             return Response("", status=status, headers=headers)
+        accept = str(request.headers.get("accept-encoding") or "").lower()
+        if is_snapshot and "gzip" in accept and len(body) >= 512:
+            headers["content-encoding"] = "gzip"
+            headers["vary"] = "Accept-Encoding"
+            return Response(gzip.compress(body.encode("utf-8"), compresslevel=6), status=status, headers=headers)
         return Response(body, status=status, headers=headers)
 
     async def scheduled(self, controller, env, ctx):
