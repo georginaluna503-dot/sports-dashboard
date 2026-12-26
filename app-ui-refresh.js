@@ -149,8 +149,11 @@
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
         setSyncStatus("syncing", "Evaluating player props...", `Stage 5/6 · ${propsStore.getProps().length} props · Cloudflare Worker path when configured`);
         setTerminalProgress(90, "Evaluating player props...", true);
-        const propsEvalResult = await evaluatePropsForRefresh();
-        const { source: evalSource, requests: evalRequests } = publishPropsEval(propsEvalResult);
+        const deferProps = Boolean(state && state.activeTab && state.activeTab !== "props");
+        let propsEvalResult = null;
+        if (deferProps) { state.propsEvalDeferred = true; providersStore.setProviderSyncEntry("propsEval", { status: "idle", detail: "Deferred · open Player Props" }); renderProviderSyncBadge(); }
+        else { state.propsEvalDeferred = false; propsEvalResult = await evaluatePropsForRefresh(); }
+        const { source: evalSource, requests: evalRequests } = propsEvalResult ? publishPropsEval(propsEvalResult) : { source: "deferred", requests: 0 };
         const tEval = nowMs();
         if (typeof logTerminal === "function") {
           const evalRows = propsStore.getProps();
@@ -210,6 +213,7 @@
         setTerminalProgress(100, "Sync interrupted", true);
       } finally {
         releaseFeedBackground();
+        const updatingPill = typeof document !== "undefined" ? document.getElementById("cacheUpdatingPill") : null; if (updatingPill && updatingPill.classList) updatingPill.classList.add("hidden");
         if (btn) btn.disabled = false;
         if (icon) icon.classList.remove("animate-spin");
         if (txt) txt.textContent = "Refresh ESPN";
@@ -253,8 +257,7 @@
         if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         renderProviderSyncBadge();
         if (state) state.isRefreshing = false;
-        setIsRefreshing(false); saveDataCache();
-        renderAll();
+        setIsRefreshing(false); saveDataCache(); renderAll();
         const summary = `Last odds refresh ${fmtMs(nowMs() - tStart)} · ${liveHits} feeds · ${updatedBooks} games · props (${propsLabel(evalSource, evalRequests)})`;
         if (state) state.lastSyncSummary = summary;
         setTerminalProgress(100, `ML & Odds refreshed (${liveHits} feeds · ${updatedBooks} games)`, true);
@@ -274,6 +277,12 @@
         setIsRefreshing(false);
       }
     }
+    async function ensurePropsEvaluated() {
+      if (!state || !state.propsEvalDeferred || getIsRefreshing()) return;
+      state.propsEvalDeferred = false;
+      if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Evaluating player props...", "Player Props opened · evaluating props");
+      try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Props evaluated (${propsLabel(source, requests)})`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
+    }
     function initDashboardData(forceRefresh = false) {
       return hydrateTools.initDashboardData(forceRefresh, refreshFromEspn);
     }
@@ -282,6 +291,7 @@
       refreshOddsOnly,
       initDashboardData,
       getIsRefreshing,
+      ensurePropsEvaluated,
       mergeRefreshedProps
     });
   }

@@ -151,7 +151,7 @@
   }));
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
-    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, evaluateAllProps, evaluateAllPropsAsync, loadDurableLedger,
+    buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, loadDurableLedger,
     cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSecureSecrets, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, idbWritePayload, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     stripEspnLeaderSamplesFromPlayerStats,

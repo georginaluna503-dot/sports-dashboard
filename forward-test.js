@@ -69,7 +69,8 @@
       belowZeroText: "model trails the market: paired Brier improvement 95% CI is entirely below zero"
     });
     if (brierReason) reasons.push(brierReason);
-    if (!clv || clvN <= 0) reasons.push("CLV 95% CI unavailable");
+    const clvCiAvailable = clvLowRaw !== null && clvHighRaw !== null;
+    if (!clvCiAvailable) reasons.push("CLV 95% CI unavailable");
     else {
       const clvReason = gateReason("CLV", clvLowRaw, clvHighRaw, clvMean, {
         allowMissingMean: true,

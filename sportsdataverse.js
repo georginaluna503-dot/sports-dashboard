@@ -67,13 +67,13 @@
       throw new Error("Sportsdataverse URL must start with http(s)://");
     }
     cleaned = cleaned.replace(/\/v1\/(modeling-data|edge|clear|health|snapshot\.json|ticks)$/i, "");
-    cleaned = cleaned.replace(/\/snapshot\.json$/i, "");
+    cleaned = cleaned.replace(/\/(?:api\/)?snapshot\.json$|\/api\/snapshot$/i, "");
     cleaned = cleaned.replace(/\/v1$/i, "");
     return cleaned;
   }
   function buildSnapshotUrl(base) {
     const root = cleanBase(base);
-    return root ? `${root}/snapshot.json` : "";
+    return root ? `${root}/api/snapshot` : "";
   }
   function buildModelingDataUrl(base, params = {}) {
     const root = cleanBase(base);
@@ -107,7 +107,7 @@
       if (!json || typeof json !== "object" || !Array.isArray(json.games)) {
         throw new Error("Sportsdataverse feed returned an invalid payload");
       }
-      const snapshotUsed = /\/snapshot\.json(?:\?|$)/i.test(url);
+      const snapshotUsed = /\/(?:api\/snapshot|(?:v1\/)?snapshot\.json)(?:\?|$)/i.test(url);
       return { ...json, fetchedAt: Date.now(), sourceUrl: url, snapshotUsed };
     } catch (err) {
       if (err && err.name === "AbortError") throw new Error(`Sportsdataverse feed timeout after ${timeoutMs}ms`);
@@ -286,6 +286,7 @@
       overUnder: totalLine, overOdds: bench.total.overOdds, underOdds: bench.total.underOdds
     }];
     game.hasRealMl = true;
+    game._dataverseFilled = true;
     game.bookName = bookLabel;
     game.oddsSource = "sportsdataverse-py";
     if (bench.capturedAt !== null) game.sourceQuoteAt = bench.capturedAt;

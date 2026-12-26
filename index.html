@@ -317,7 +317,7 @@
     }
     :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
     /* Navigation & Intelligence polish */
-    .nav-tab { min-height: 36px; letter-spacing: 0.005em; }
+    .nav-tab { min-height: 36px; letter-spacing: 0.005em; padding-left: 0.5rem; padding-right: 0.5rem; font-size: 11px; }
     .nav-tab:hover { background-color: rgba(51, 65, 85, 0.55); }
     .intel-subtab { min-height: 32px; }
     #mobileBottomNav { display: none; }
@@ -541,18 +541,18 @@ table.mobile-cards td[data-label]::before{white-space:normal}
           <button type="button" data-sport="esports" class="sport-pill shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition">Esports</button>
         </div>
 
-        <nav role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
+        <nav role="tablist" aria-label="Dashboard sections" class="flex w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-lg bg-[#282A31] p-1 ring-1 ring-slate-800 sm:w-auto">
           <button type="button" role="tab" aria-selected="false" data-tab="live" id="navTab-live" aria-controls="tab-live" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition inline-flex items-center gap-1.5"><span id="liveNavDot" class="h-2 w-2 rounded-full bg-slate-500"></span>Live Scores <span id="liveTabBadge" class="rounded bg-slate-800 px-1.5 py-0.2 text-[10px] text-slate-300 tabular-nums">0</span></button>
           <button type="button" role="tab" aria-selected="false" data-tab="markets" id="navTab-markets" aria-controls="tab-markets" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Moneylines &amp; Spreads</button>
           <button type="button" role="tab" aria-selected="false" data-tab="props" id="navTab-props" aria-controls="tab-props" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Player Props</button>
           <button type="button" role="tab" aria-selected="false" data-tab="betbetter" data-advanced-tab="true" id="navTab-betbetter" aria-controls="tab-betbetter" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">BetBetter</button>
           <button type="button" role="tab" aria-selected="false" data-tab="calendar" data-advanced-tab="true" id="navTab-calendar" aria-controls="tab-calendar" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Calendar</button>
           <button type="button" role="tab" aria-selected="false" data-tab="recap" data-advanced-tab="true" id="navTab-recap" aria-controls="tab-recap" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Recap &amp; Standings</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="futures" data-advanced-tab="true" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds, Futures &amp; Books</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="futures" data-advanced-tab="true" id="navTab-futures" aria-controls="tab-futures" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Odds &amp; Futures</button>
           <button type="button" role="tab" aria-selected="false" data-tab="lab" data-advanced-tab="true" id="navTab-lab" aria-controls="tab-lab" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Modeling Lab &amp; Cache</button>
           <button type="button" role="tab" aria-selected="false" data-tab="intel" data-advanced-tab="true" id="navTab-intel" aria-controls="tab-intel" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Intelligence</button>
           <button type="button" role="tab" aria-selected="false" data-tab="ledger" id="navTab-ledger" aria-controls="tab-ledger" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Bet Ledger</button>
-          <button type="button" role="tab" aria-selected="false" data-tab="sources" data-advanced-tab="true" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Data Providers</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="sources" data-advanced-tab="true" id="navTab-sources" aria-controls="tab-sources" class="nav-tab shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition">Providers</button>
         </nav>
       </div>
 
@@ -577,6 +577,7 @@ table.mobile-cards td[data-label]::before{white-space:normal}
         <span id="retailStatusLine" role="status" aria-live="polite" class="basis-full text-[11px] text-sky-200/90 sm:basis-auto"></span>
       </div>
       <div class="flex items-center gap-3 text-[11px] text-slate-400 tabular-nums">
+        <span id="cacheUpdatingPill" class="hidden rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">Updating…</span>
         <span id="cacheStatusText">Cache: —</span>
         <button id="btnClearCache" type="button" class="text-rose-400 hover:text-rose-300 hover:underline">Clear Cache</button>
       </div>
@@ -2066,11 +2067,11 @@ table.mobile-cards td[data-label]::before{white-space:normal}
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=3c622e86b1ce"></script>
+<script defer src="./app.bundle.js?v=08b4cbe81979"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=3c622e86b1ce").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=08b4cbe81979").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

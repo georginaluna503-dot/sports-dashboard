@@ -7,6 +7,7 @@ the dashboard when the primary Worker or its D1 database is unavailable.
 """
 
 import asyncio
+import gzip
 import json
 import os
 import sys
@@ -76,7 +77,13 @@ async def handle_request(method, path, query, headers, body, env):
         response_headers["cache-control"] = "public, max-age=30, stale-while-revalidate=300"
     if payload is None:
         return status, b"", response_headers
-    return status, json.dumps(payload, separators=(",", ":")).encode("utf-8"), response_headers
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    accept = str(headers.get("accept-encoding") or "").lower()
+    if "gzip" in accept and len(body) >= 512:
+        body = gzip.compress(body, compresslevel=6)
+        response_headers["content-encoding"] = "gzip"
+        response_headers["vary"] = "Accept-Encoding"
+    return status, body, response_headers
 
 
 class FallbackHandler(BaseHTTPRequestHandler):

@@ -331,7 +331,9 @@
     const clvTxt = clv.n > 0
       ? `${clv.meanPct >= 0 ? "+" : ""}${num(clv.meanPct, 2)}% (n=${clv.n}${clv.ciLow !== null && clv.ciHigh !== null ? `, 95% CI ${num(clv.ciLow, 2)} to ${num(clv.ciHigh, 2)}` : ""})`
       : "No closing odds matched yet";
-    const evReasons = Array.isArray(evidence.reasons) && evidence.reasons.length ? evidence.reasons.join("; ") : "Sample floor and positive Brier and CLV confidence gates are satisfied.";
+    const clvCi = clv && clv.ciLow !== null && clv.ciLow !== undefined && clv.ciHigh !== null && clv.ciHigh !== undefined;
+    const clvReasons = (Array.isArray(evidence.reasons) ? evidence.reasons : []).filter(r => clvCi || !/^CLV 95% CI unavailable/.test(String(r)));
+    const evReasons = clvReasons.length ? clvReasons.join("; ") : (Array.isArray(evidence.reasons) && evidence.reasons.length ? evidence.reasons.join("; ") : "Sample floor and positive Brier and CLV confidence gates are satisfied.");
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
       <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><div class="flex flex-wrap items-center gap-1.5">${badgeHtml(gateView)}<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div></div>
       <p class="mt-1 text-xs text-slate-400">Frozen params: w=${num(params.bbWeight, 2)}, minEdge ≥ ${num(params.minEdge, 1)}%, kelly=${num(params.kellyMult, 2)}x, cal temp/bias ${num(params.calibrationTemp, 2)}/${num(params.calibrationBias, 2)} (rounded to 2 decimals)${params.engineFingerprint ? ` · engine code ${esc(String(params.engineFingerprint).slice(0, 12))}…` : ""} · paramsHash ${esc(String(log.paramsHash || "").slice(0, 16))}… · records ${log.records.length} · chain head ${esc(String((log.hashChain || {}).headHash || "").slice(0, 16))}…</p>

@@ -29,8 +29,6 @@
       loadDurableLedger,
       dedupeGamesList,
       dedupePropsList,
-      evaluateAllProps,
-      evaluateAllPropsAsync,
       hydrateDataSettingsFromStorage,
       hydrateSecureSecrets,
       hydrateSettingsFromCache,
@@ -179,6 +177,13 @@
         }
         if (!hasCache) hasCache = loadDataCache();
       }
+      if (hasCache) {
+        // Stale-while-revalidate: paint cached rows before any slow network or
+        // worker work. The background refresh then replaces them.
+        renderAll();
+        const updatingPill = typeof document !== "undefined" ? document.getElementById("cacheUpdatingPill") : null;
+        if (updatingPill && updatingPill.classList) updatingPill.classList.remove("hidden");
+      }
       if (typeof hydrateSecureSecrets === "function") await hydrateSecureSecrets();
       if (legacyIdbPayload && typeof idbWritePayload === "function") await idbWritePayload(legacyIdbPayload);
       if (!hasCache) {
@@ -199,13 +204,10 @@
       const evalVersion = (state && state.propsEvalVersion) || "props-eval-v2";
       const cachedEvalVersion = state ? state.cachedPropsEvalVersion : null;
       const needsPropEval = cachedProps.length > 0 && (cachedEvalVersion !== evalVersion || cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined));
-      if (needsPropEval) {
-        if (typeof evaluateAllPropsAsync === "function") await evaluateAllPropsAsync();
-        else evaluateAllProps();
-      }
+      if (needsPropEval && state) state.propsEvalDeferred = true;
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
-      await prewarmDixonColesModels();
+      void Promise.resolve(prewarmDixonColesModels()).catch(() => {});
       runEspnCalibration({ log: false });
       const bookSel = document.getElementById("filterPropBook");
       if (bookSel) {
@@ -221,7 +223,7 @@
       }
       renderAll();
       // Always sync live ESPN APIs at launch after hydrating cache for instant first paint
-      refreshFromEspn();
+      void Promise.resolve(refreshFromEspn()).catch(() => {});
     }
 
     return Object.freeze({ initDashboardData, prewarmDixonColesModels });

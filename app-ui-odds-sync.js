@@ -222,6 +222,7 @@
 
     async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
       const liveProps = [];
+      await mergeSportsdataverse(games);
       const settings = settingsStore.getDataSettings();
       const requested = Number(concurrency ?? settings.maxConcurrency);
       const poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6));
@@ -232,8 +233,9 @@
           label: g.league
         };
         const summaryPromise = loadGameSummary(g, cfg, dsTimeout);
+        const alreadyPriced = Boolean(g && g._dataverseFilled);
         const oddsMeta = { rawCount: 0, parsedCount: 0, failed: false };
-        const bookOdds = await fetchEspnEventOdds(g, cfg, { onMeta: meta => Object.assign(oddsMeta, meta) });
+        const bookOdds = alreadyPriced ? [] : await fetchEspnEventOdds(g, cfg, { onMeta: meta => Object.assign(oddsMeta, meta) });
         const discoveredPids = [], propBetsPids = [];
         let hasPropBetsMeta = false;
         if (bookOdds.length) {
@@ -254,7 +256,7 @@
         // A failed or unparsed odds response must still try the fallback providers.
         const noEventOdds = discoveredUnique.length === 0 && !oddsMeta.failed && Number(oddsMeta.rawCount || 0) === 0 && Number(oddsMeta.parsedCount || 0) === 0;
         const noPropBets = hasPropBetsMeta && propPidOrder.length === 0;
-        const propsRequest = settings.enableEspnCore && !noEventOdds && !noPropBets
+        const propsRequest = settings.enableEspnCore && (alreadyPriced || (!noEventOdds && !noPropBets))
           ? fetchEspnPropBets(g, cfg, propPidOrder.length ? propPidOrder : pidOrder)
           : Promise.resolve([]);
         const [pb] = await Promise.all([
@@ -265,7 +267,6 @@
       });
       await mergeSbrOdds(games);
       await mergeSharpFeed(games);
-      await mergeSportsdataverse(games);
       return liveProps;
     }
 
