@@ -497,7 +497,7 @@
       dropReasons.NO_EDGE_PASS++;
     }
     const fetchedRaw = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? 0;
-    const activeEvaluated = toCount(pipe.active) ?? pool.length;
+    const activeEvaluated = pool.length || (toCount(pipe.active) ?? 0);
     return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, dropReasons };
   }
 
@@ -526,24 +526,22 @@
     const playableUnder = pool.filter(p => p && p.signal === "UNDER").length;
     const paperOver = pool.filter(p => propPaperLean(p) === "OVER").length;
     const paperUnder = pool.filter(p => propPaperLean(p) === "UNDER").length;
-    let blocked = 0;
-    const reasons = new Map();
-    for (const p of pool) {
-      // Playable OVER/UNDER rows are not blocked even when they carry weak
-      // flags; blocked counts rows that stay in paper/research state.
-      if (p && (p.signal === "OVER" || p.signal === "UNDER")) continue;
-      const rs = propBlockReasons(p);
-      if (!rs.length) continue;
-      blocked++;
-      for (const r of rs) reasons.set(r, (reasons.get(r) || 0) + 1);
-    }
-    const topReasons = Array.from(reasons.entries())
+    // One sequential, mutually exclusive blocked count: every active row that
+    // leaves the funnel gets exactly one primary reason (sum = active - playable).
+    const funnel = computePropsFunnel(st, rows);
+    const REASON_LABEL = {
+      ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
+      MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
+      SINGLE_BOOK_LEAN: "Single book lean", STALE_QUOTE: "Stale quote", NO_EDGE_PASS: "No edge pass"
+    };
+    const blocked = PROP_FUNNEL_BLOCK_ORDER.reduce((sum, key) => sum + (Number(funnel.dropReasons[key]) || 0), 0);
+    const topReasons = Object.entries(funnel.dropReasons)
+      .filter(([, count]) => Number(count) > 0)
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, 4)
-      .map(([reason, count]) => ({ reason, count }));
-    const funnel = computePropsFunnel(st, rows);
+      .map(([reason, count]) => ({ reason: REASON_LABEL[reason] || reason, count }));
     return {
-      rawCoreV2, workerFetched, activeEvaluated, uiVisible: visible.length, cachedCap,
+      rawCoreV2, workerFetched, activeEvaluated: funnel.activeEvaluated, uiVisible: visible.length, cachedCap,
       playableOver, playableUnder, paperOver, paperUnder, blocked, topReasons,
       primaryBlockReasonCounts: funnel.dropReasons, funnel,
       paperMode: Boolean(st.filters && st.filters.propPaperMode !== false)

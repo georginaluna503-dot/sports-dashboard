@@ -124,3 +124,39 @@ test("bias diagnostic reports mean(model - fair) for all, OVER leans and UNDER l
   assert.equal(points.n, 5);
   assert.ok(res.flagged.some(f => f.family === "points"));
 });
+
+test("frozen prop closes count as consensus CLV samples without waiting for takes", () => {
+  const positions = [
+    { positionKey: "k1", openProb: 0.5, propCloseProb: 0.56, takeProb: null, marketKey: "points", league: "NBA" },
+    { positionKey: "k2", openProb: 0.5, propCloseProb: 0.48, takeProb: null, marketKey: "points", league: "NBA" },
+    { positionKey: "k3", openProb: 0.52, propCloseProb: 0.52, takeProb: 0.54, takeSide: "over", marketKey: "assists", league: "NBA" }
+  ];
+  const summary = PC.summarizePropClvPositions(positions, 1796167800000);
+  assert.equal(summary.n, 3, "open-to-close rows must move the counter off 0/7500");
+  assert.equal(summary.taken, 1);
+  assert.ok(summary.meanPct > 0 && summary.meanPct < 10);
+  const byMarket = PC.summarizePropClvByMarket(positions);
+  assert.equal(byMarket.find(r => r.marketKey === "points").clvN, 2);
+  assert.equal(byMarket.find(r => r.marketKey === "assists").clvN, 1);
+});
+
+test("props summary blocked count is sequential and mutually exclusive", () => {
+  const props = [
+    { id: "one", overOdds: 620, underOdds: null, lineDisplay: "25+", market: "Points Milestones", missingModelData: true },
+    { id: "noprice", overOdds: -110, underOdds: null, market: "Points" },
+    { id: "missing", overOdds: -110, underOdds: -110, market: "Points", missingModelData: true },
+    { id: "low", overOdds: -110, underOdds: -110, market: "Points", lowSample: true },
+    { id: "single", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 1, weakSingleBook: true },
+    { id: "stale", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, weakStaleQuote: true },
+    { id: "noedge", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, signal: "PASS" },
+    { id: "play", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, signal: "OVER" }
+  ];
+  const state = { props, propsPipeline: { rawCoreV2: 100, active: 8 } };
+  const summary = SU.buildPropsSummary(state, props);
+  assert.equal(summary.blocked, 7, "blocked must equal active minus playable, not overlapping reasons");
+  assert.equal(summary.activeEvaluated, 8);
+  assert.equal(summary.blocked, Object.values(summary.primaryBlockReasonCounts).reduce((a, b) => a + b, 0));
+  assert.ok(summary.blocked <= summary.activeEvaluated);
+  assert.equal(summary.primaryBlockReasonCounts.SINGLE_BOOK_LEAN, 1);
+  assert.equal(summary.primaryBlockReasonCounts.ONE_SIDED_MILESTONE, 1);
+});

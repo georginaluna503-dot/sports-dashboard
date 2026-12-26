@@ -396,14 +396,21 @@ export function buildPropConsensus(props, { nowMs = Date.now() } = {}) {
   return { entries, counts };
 }
 
+function entryOfRow(row) {
+  const take = finiteNum(row.takeProb);
+  if (take !== null && take > 0 && take < 1) return { prob: take, side: String(row.takeSide || "over").toLowerCase(), source: "take" };
+  const open = finiteNum(row.openProb);
+  if (open !== null && open > 0 && open < 1) return { prob: open, side: "over", source: "open" };
+  return null;
+}
+
 function clvFromRow(row) {
-  const take = finiteNum(row.takeProb), close = finiteNum(row.closeProb);
-  if (take === null || close === null || take <= 0 || close <= 0) return null;
-  // closeProb is the consensus OVER probability. A take on UNDER must be
+  const entry = entryOfRow(row), close = finiteNum(row.closeProb ?? row.propCloseProb);
+  if (!entry || close === null || close <= 0 || close >= 1) return null;
+  // closeProb is the consensus OVER probability. An UNDER entry must be
   // compared with the UNDER close probability (1 - closeProb).
-  const side = String(row.takeSide || "over").toLowerCase();
-  const closeSide = side === "under" ? 1 - close : close;
-  return round2((closeSide - take) * 100);
+  const closeSide = entry.side === "under" ? 1 - close : close;
+  return round2((closeSide - entry.prob) * 100);
 }
 
 /**
@@ -770,11 +777,10 @@ export function summarizePropClvByMarket(positions) {
     }
     const clvVals = [];
     for (const r of rows) {
-      const takeProb = finiteNum(r.takeProb), closeP = propCloseOf(r);
-      if (takeProb === null || !(takeProb > 0 && takeProb < 1) || closeP === null) continue;
-      const side = String(r.takeSide || "over").toLowerCase();
-      const closeSide = side === "under" ? 1 - closeP : closeP;
-      clvVals.push((closeSide - takeProb) * 100);
+      const entry = entryOfRow(r), closeP = propCloseOf(r);
+      if (!entry || closeP === null) continue;
+      const closeSide = entry.side === "under" ? 1 - closeP : closeP;
+      clvVals.push((closeSide - entry.prob) * 100);
     }
     const meanClv = clvVals.length ? round2(clvVals.reduce((a, b) => a + b, 0) / clvVals.length) : null;
     out.push({
@@ -798,15 +804,14 @@ export function summarizePropClvPositions(positions, nowMs = Date.now()) {
   const taken = list.filter(p => Number.isFinite(Number(p.takeProb)) && Number(p.takeProb) > 0);
   // Real CLV needs a frozen pregame prop_close and a take; it no longer waits
   // for the box-score settlement step.
-  const closedWithTake = list.filter(p => {
-    const takeProb = finiteNum(p.takeProb);
-    return takeProb !== null && takeProb > 0 && takeProb < 1 && propCloseOf(p) !== null;
-  });
+  // Frozen prop_close plus an entry price (real take, else earliest pregame
+  // open) is a complete CLV sample. This lets the counter move as soon as a
+  // game starts and its pregame close is frozen, without waiting for takes.
+  const closedWithTake = list.filter(p => entryOfRow(p) !== null && propCloseOf(p) !== null);
   const vals = closedWithTake.map(p => {
-    const takeProb = Number(p.takeProb), closeP = propCloseOf(p);
-    const side = String(p.takeSide || "over").toLowerCase();
-    const closeSide = side === "under" ? 1 - closeP : closeP;
-    return (closeSide - takeProb) * 100;
+    const entry = entryOfRow(p), closeP = propCloseOf(p);
+    const closeSide = entry.side === "under" ? 1 - closeP : closeP;
+    return (closeSide - entry.prob) * 100;
   });
   const mean = vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
   const positive = vals.length ? round2(100 * vals.filter(v => v > 0).length / vals.length) : null;
@@ -820,7 +825,7 @@ export function summarizePropClvPositions(positions, nowMs = Date.now()) {
   }
   return {
     scope: "player_props_consensus",
-    note: "Retail player props consensus CLV: open = earliest pregame de-vig consensus, prop_close = last pre-kickoff quote frozen at kickoff (Pinnacle anchored when present; live quotes and one-sided milestones excluded), graded from ESPN box scores.",
+    note: "Retail player props consensus CLV: open = earliest pregame de-vig consensus, prop_close = last pre-kickoff quote frozen at kickoff (Pinnacle anchored when present; live quotes and one-sided milestones excluded). CLV uses the recorded take, or the earliest pregame open when no take exists, so frozen closes count immediately.",
     targetGames: PROP_CLV_TARGET, target: PROP_CLV_TARGET,
     opened: opened.length, taken: taken.length, closed: closedWithTake.length, n: closedWithTake.length,
     settled: settled.length,
