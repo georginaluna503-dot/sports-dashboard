@@ -393,13 +393,14 @@
         }
         lastWave.ts = cur.ts; lastWave.dir = dir; lastWave.moved = movedSet;
       }
-      // Open → close agreement.
-      for (const entries of ev.closes) {
-        const significant = entries.filter(e => Math.abs(e.delta) >= moveThresholdProb);
-        // Agreement against a multi-book median is only meaningful with ≥2 books
-        // moving; a single book merely agrees with itself.
-        if (significant.length < 2) continue;
-        openCloseEvents++;
+      // Open → close movement. Count an event once when any attributed pregame
+      // book moved from open to close; multi-book agreement below still needs
+      // at least two moving books (a single book merely agrees with itself).
+      const closeEntries = ev.closes.flat();
+      const significant = closeEntries.filter(e => Math.abs(e.delta) >= moveThresholdProb);
+      if (!significant.length) continue;
+      openCloseEvents++;
+      if (significant.length >= 2) {
         const med = median(significant.map(e => e.delta));
         const sortedAbs = significant.slice().sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
         const leaderKey = sortedAbs[0].key;

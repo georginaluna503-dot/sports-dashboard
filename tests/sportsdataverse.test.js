@@ -59,9 +59,9 @@ test("SportsDataverse URL builders normalize base URLs and reject bad ones", () 
   assert.equal(SD.buildModelingDataUrl("https://dv.example/", { league: "nba", limit: 99999 }), "https://dv.example/v1/modeling-data?league=nba&limit=5000");
   assert.equal(SD.buildModelingDataUrl("https://dv.example/v1/health", { limit: 10 }), "https://dv.example/v1/modeling-data?limit=10");
   assert.equal(SD.buildModelingDataUrl("", { limit: 10 }), "");
-  assert.equal(SD.buildSnapshotUrl("https://dv.example"), "https://dv.example/snapshot.json");
-  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/health"), "https://dv.example/snapshot.json");
-  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/snapshot.json"), "https://dv.example/snapshot.json");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example"), "https://dv.example/api/snapshot");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/health"), "https://dv.example/api/snapshot");
+  assert.equal(SD.buildSnapshotUrl("https://dv.example/v1/snapshot.json"), "https://dv.example/api/snapshot");
   assert.equal(SD.buildSnapshotUrl(""), "");
   assert.equal(SD.buildClearUrl("https://dv.example/v1/"), "https://dv.example/v1/clear");
   assert.equal(SD.buildClearUrl("https://dv.example/v1/clear"), "https://dv.example/v1/clear");
@@ -80,7 +80,7 @@ test("fetchModelingData prefers snapshot.json and falls back to legacy modeling-
       return { ok: true, status: 200, json: async () => ({ schema: "sportsdataverse-snapshot-v1", count: 1, snapshots: [{}], games: [dbRow()] }) };
     }
   });
-  assert.equal(seen.url, "https://dv.example/snapshot.json");
+  assert.equal(seen.url, "https://dv.example/api/snapshot");
   assert.equal(seen.init.method, "GET");
   assert.equal(seen.init.cache, "no-store");
   assert.equal(payload.games.length, 1);
@@ -93,11 +93,11 @@ test("fetchModelingData prefers snapshot.json and falls back to legacy modeling-
     limit: 25,
     fetchImpl: async (url) => {
       legacySeen.push(url);
-      if (url.endsWith("/snapshot.json")) return { ok: false, status: 404, json: async () => ({}) };
+      if (url.endsWith("/api/snapshot")) return { ok: false, status: 404, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => ({ count: 1, games: [dbRow()] }) };
     }
   });
-  assert.deepEqual(legacySeen, ["https://dv.example/snapshot.json", "https://dv.example/v1/modeling-data?limit=25"]);
+  assert.deepEqual(legacySeen, ["https://dv.example/api/snapshot", "https://dv.example/v1/modeling-data?limit=25"]);
   assert.equal(legacy.snapshotUsed, false);
 
   await assert.rejects(() => SD.fetchModelingData({ url: "https://dv.example", fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }), /HTTP 503/);
@@ -119,12 +119,12 @@ test("fetchModelingData retries the fallback Worker or Fly URL after a primary f
     }
   });
   assert.deepEqual(seen, [
-    "https://primary.example/snapshot.json",
+    "https://primary.example/api/snapshot",
     "https://primary.example/v1/modeling-data?limit=25",
-    "https://fallback.example/snapshot.json"
+    "https://fallback.example/api/snapshot"
   ]);
   assert.equal(payload.fallbackUsed, true);
-  assert.equal(payload.sourceUrl, "https://fallback.example/snapshot.json");
+  assert.equal(payload.sourceUrl, "https://fallback.example/api/snapshot");
   assert.equal(payload.snapshotUsed, true);
   assert.equal(payload.games.length, 1);
 
@@ -318,9 +318,9 @@ test("odds sync uses the fallback Worker or Fly URL when the primary fails", asy
   });
   await w.tools.enrichGamesOddsOnly([dashboardGame()]);
   assert.equal(seen.length, 3);
-  assert.equal(seen[0], "https://primary.example/snapshot.json");
+  assert.equal(seen[0], "https://primary.example/api/snapshot");
   assert.equal(seen[1], "https://primary.example/v1/modeling-data?limit=5000");
-  assert.equal(seen[2], "https://fallback.example/snapshot.json");
+  assert.equal(seen[2], "https://fallback.example/api/snapshot");
   assert.equal(w.entries.sportsdataverse.status, "ok");
   assert.match(w.entries.sportsdataverse.detail, /fallback Worker/);
   assert.match(w.entries.sportsdataverse.detail, /snapshot/);

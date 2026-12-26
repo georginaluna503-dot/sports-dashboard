@@ -59,7 +59,7 @@
         state.leagueFilter = btn.dataset.league;
         renderAll();
       });
-      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; renderAll(); }));
+      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") window.AppUiRefresh?.ensurePropsEvaluated?.(); renderAll(); }));
       document.getElementById("calendarSearchInput")?.addEventListener("input", (e) => { state.calendarSearch = e.target.value; renderCalendarTab(); });
       document.getElementById("calendarDateSelect")?.addEventListener("change", (e) => { state.calendarDateFilter = e.target.value; renderCalendarTab(); });
       document.getElementById("calendarStatusSelect")?.addEventListener("change", (e) => { state.calendarStatusFilter = e.target.value; renderCalendarTab(); });
