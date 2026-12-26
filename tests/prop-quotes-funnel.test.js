@@ -1,0 +1,126 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const { createMemoryStore } = require("../sportsdata-worker/store.mjs");
+const PC = require("../sportsdata-worker/prop-clv.mjs");
+const SU = require("../stats-utils.js");
+
+test("prop_quotes and prop_closes migration defines both tables and lookup index", () => {
+  const sql = fs.readFileSync(path.join(__dirname, "../sportsdata-worker/migrations/0016_prop_quotes_closes.sql"), "utf8");
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS prop_quotes/);
+  assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_prop_quotes_lookup/);
+  assert.match(sql, /ON prop_quotes\(event_id, player_key, market, line, quoted_ts\)/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS prop_closes/);
+  assert.match(sql, /PRIMARY KEY \(event_id, player_key, market, line, book\)/);
+});
+
+test("Power and Shin de-vig remove the overround and agree near even prices", () => {
+  const power = PC.powerNoVigOver(-110, -110);
+  const shin = PC.shinNoVigOver(-110, -110);
+  assert.ok(Math.abs(power - 0.5) < 1e-6);
+  assert.ok(Math.abs(shin - 0.5) < 1e-4);
+  const fair = PC.fairCloseOverProb(-150, 130);
+  assert.ok(fair > 0.55 && fair < 0.65, `expected fair over in 0.55-0.65, got ${fair}`);
+  const fairUnder = 1 - fair;
+  assert.ok(Math.abs(fair + fairUnder - 1) < 1e-9);
+});
+
+test("snapshotPropQuotes keeps two-sided props within 24h and puts Pinnacle first", () => {
+  const now = 1_800_000_000_000;
+  const props = [
+    { eventId: "e1", player: "Jayson Tatum Jr.", market: "3PTM", line: 2.5, overOdds: -110, underOdds: -110, sportsbook: "DraftKings", startMs: now + 3600000, quoteTs: now - 60000 },
+    { eventId: "e1", player: "Jayson Tatum Jr.", market: "3PTM", line: 2.5, overOdds: -105, underOdds: -115, sportsbook: "Pinnacle", startMs: now + 3600000, quoteTs: now - 60000 },
+    { eventId: "e1", player: "One Sided", market: "Points", line: 20.5, overOdds: -110, underOdds: null, sportsbook: "DraftKings", startMs: now + 3600000, quoteTs: now - 60000 },
+    { eventId: "e2", player: "Too Late", market: "Points", line: 20.5, overOdds: -110, underOdds: -110, sportsbook: "DraftKings", startMs: now + 30 * 3600000, quoteTs: now - 60000 }
+  ];
+  const { rows, counts } = PC.snapshotPropQuotes(props, { nowMs: now });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].book, "pinnacle");
+  assert.equal(rows[0].playerKey, "jayson tatum");
+  assert.equal(rows[0].market, "threes");
+  assert.equal(counts.accepted, 2);
+});
+
+test("freezePropClosesFromQuotes stores the last pregame quote immutably and matches CLV", async () => {
+  const now = 1_800_000_000_000;
+  const start = now - 60000;
+  const store = createMemoryStore();
+  await store.savePropQuotes([
+    { eventId: "evt1", playerKey: "jayson tatum", market: "points", line: 27.5, book: "pinnacle", overOdds: -140, underOdds: 120, startTs: start, quotedTs: start - 3600000 },
+    { eventId: "evt1", playerKey: "jayson tatum", market: "points", line: 27.5, book: "pinnacle", overOdds: -115, underOdds: -105, startTs: start, quotedTs: start - 60000 }
+  ]);
+  const frozen = await PC.freezePropClosesFromQuotes(store, { nowMs: now });
+  assert.equal(frozen.frozen, 1);
+  const closes = await store.getPropCloses();
+  assert.equal(closes.length, 1);
+  assert.ok(Math.abs(closes[0].fairOver + closes[0].fairUnder - 1) < 1e-6);
+  assert.equal(closes[0].overOdds, -115, "must freeze the latest pregame quote");
+  assert.equal(closes[0].closedTs, start);
+  // Closing a started game again must not overwrite the frozen row.
+  const again = await PC.freezePropClosesFromQuotes(store, { nowMs: now + 600000 });
+  assert.equal(again.frozen, 0);
+  assert.equal(await store.countPropClosesByMarket().then(r => r[0].count), 1);
+
+  await store.savePropClvPositions([{
+    positionKey: "evt1|jayson tatum|points|27.5", eventId: "evt1", normalizedPlayer: "jayson tatum",
+    marketKey: "points", line: 27.5, takeSide: "over", takeProb: 0.5
+  }]);
+  const applied = await PC.applyFrozenPropCloses(store, { nowMs: now });
+  assert.equal(applied.applied, 1);
+  const [pos] = await store.getPropClvPositions();
+  assert.ok(Math.abs(pos.propCloseProb - closes[0].fairOver) < 1e-9);
+  assert.equal(pos.closeAnchor, "pinnacle");
+});
+
+test("props funnel is sequential and assigns one primary block reason per dropped row", () => {
+  const state = {
+    props: [
+      { id: "one", overOdds: 620, underOdds: null, lineDisplay: "25+", market: "Points Milestones", missingModelData: true },
+      { id: "noprice", overOdds: -110, underOdds: null, market: "Points" },
+      { id: "missing", overOdds: -110, underOdds: -110, market: "Points", missingModelData: true },
+      { id: "low", overOdds: -110, underOdds: -110, market: "Points", lowSample: true },
+      { id: "single", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 1, weakSingleBook: true },
+      { id: "stale", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, weakStaleQuote: true },
+      { id: "noedge", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, signal: "PASS" },
+      { id: "play", overOdds: -110, underOdds: -110, market: "Points", propBookCount: 2, signal: "OVER" }
+    ],
+    propsPipeline: { rawCoreV2: 100, active: 8 }
+  };
+  const funnel = SU.computePropsFunnel(state);
+  assert.equal(funnel.fetchedRaw, 100);
+  assert.equal(funnel.activeEvaluated, 8);
+  assert.equal(funnel.twoSided, 6);
+  assert.equal(funnel.modeled, 5);
+  assert.equal(funnel.multiBook, 3);
+  assert.equal(funnel.playable, 1);
+  assert.deepEqual(funnel.dropReasons, {
+    ONE_SIDED_MILESTONE: 1, NO_TWO_SIDED_PRICE: 1, MISSING_MODEL_DATA: 1, LOW_SAMPLE: 1,
+    SINGLE_BOOK_LEAN: 1, STALE_QUOTE: 1, NO_EDGE_PASS: 1
+  });
+  for (const key of SU.PROP_FUNNEL_BLOCK_ORDER) {
+    assert.equal(typeof SU.primaryPropBlockReason({ overOdds: -110, underOdds: -110 }), "string");
+    assert.ok(SU.PROP_FUNNEL_BLOCK_ORDER.includes(key));
+  }
+});
+
+test("bias diagnostic reports mean(model - fair) for all, OVER leans and UNDER leans", () => {
+  const rows = [
+    { market: "Points", sideLean: "OVER", modelRawProb: 0.62, marketFairProb: 0.50 },
+    { market: "Points", sideLean: "OVER", modelRawProb: 0.64, marketFairProb: 0.50 },
+    { market: "Points", sideLean: "OVER", modelRawProb: 0.63, marketFairProb: 0.50 },
+    { market: "Points", sideLean: "UNDER", modelRawProb: 0.40, marketFairProb: 0.50 },
+    { market: "Points", sideLean: "OVER", modelRawProb: 0.61, marketFairProb: 0.50 },
+    { market: "Rebounds", sideLean: "UNDER", modelRawProb: 0.48, marketFairProb: 0.50 }
+  ];
+  const res = SU.computePropBiasDiagnostic(rows);
+  assert.equal(res.rows, 6);
+  const points = res.families.find(f => f.family === "points");
+  assert.ok(Math.abs(points.over.meanDiff - 0.125) < 0.001);
+  assert.ok(Math.abs(points.under.meanDiff - -0.10) < 0.001);
+  assert.equal(points.n, 5);
+  assert.ok(res.flagged.some(f => f.family === "points"));
+});

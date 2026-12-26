@@ -509,6 +509,7 @@
       missingModelData: false,
       evPct: null,
       propKelly: 0,
+      primaryBlockReason: "ONE_SIDED_MILESTONE",
       skippedOneSided: true,
       hasSharpAnchor: false,
       blockReasons: ["One-sided alt/milestone (no milestone model)"],
@@ -657,11 +658,25 @@
       if (adjustedKelly < propKelly) propKelly = adjustedKelly;
     }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; }
+    // Below 5 historical games the projection is not trustworthy: tag LOW
+    // SAMPLE and never emit an OVER/UNDER signal.
+    if (row.lowSample) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "LOW SAMPLE (n<5)"; propKelly = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const hasMarketPrior = row.marketPrior === true;
     const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior;
     if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
     const lowSampleFlag = Boolean(row.lowSample || row.marketPrior || missingModelData);
+    // One mutually exclusive primary block reason per dropped row, in the
+    // fixed funnel priority order (see stats-utils.js PROP_FUNNEL_BLOCK_ORDER).
+    let primaryBlockReason = null;
+    if (signal !== "OVER" && signal !== "UNDER") {
+      if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
+      else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
+      else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
+      else if (row.weakSingleBook) primaryBlockReason = "SINGLE_BOOK_LEAN";
+      else if (row.weakStaleQuote) primaryBlockReason = "STALE_QUOTE";
+      else primaryBlockReason = "NO_EDGE_PASS";
+    }
     const propStatusBadge = row.isOut ? "OUT"
       : (row.weakSingleBook ? "LEAN (SINGLE BOOK)"
         : (row.weakStaleQuote ? "STALE"
@@ -723,7 +738,7 @@
       mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
       nvOver, marketFairProb: hasModelData ? Number(marketFairProb.toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
-      propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
+      propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), primaryBlockReason, blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
       contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || []
     };
   }

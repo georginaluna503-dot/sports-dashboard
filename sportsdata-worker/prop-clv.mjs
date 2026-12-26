@@ -87,7 +87,7 @@ export function canonicalPropMarket(raw) {
   if (hasPts && hasReb) return "pts_reb";
   if (hasPts && hasAst) return "pts_ast";
   if (hasReb && hasAst) return "reb_ast";
-  if (/\b(3 pt|3pt|3 pointer|3 pointers|three|threes|three pointers?)\b/.test(m)) return "threes";
+  if (/^\s*(3ptm|3pm)\s*$/.test(m) || /\b(3 pt|3pt|3 pointer|3 pointers|three|threes|three pointers?)\b/.test(m)) return "threes";
   if (hasPts) return "points";
   if (hasReb) return "rebounds";
   if (hasAst) return "assists";
@@ -141,6 +141,165 @@ export function noVigOverProb(overOdds, underOdds) {
   const po = implied(overOdds), pu = implied(underOdds);
   if (po === null || pu === null || po + pu <= 0) return null;
   return po / (po + pu);
+}
+
+/** Power-method de-vig for a two-way quote (solves sum(p^k) = 1). */
+export function powerNoVigOver(overOdds, underOdds) {
+  const po = implied(overOdds), pu = implied(underOdds);
+  if (po === null || pu === null || po <= 0 || pu <= 0) return null;
+  const booksum = po + pu;
+  if (booksum <= 1) return po / booksum;
+  let lo = 0.2, hi = 8;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    const f = Math.pow(po, mid) + Math.pow(pu, mid) - 1;
+    if (f > 0) lo = mid; else hi = mid;
+  }
+  const k = (lo + hi) / 2;
+  const pOk = Math.pow(po, k), pUk = Math.pow(pu, k);
+  return pOk + pUk > 0 ? pOk / (pOk + pUk) : null;
+}
+
+/** Shin-method de-vig for a two-way quote (removes insider-trading overround). */
+export function shinNoVigOver(overOdds, underOdds) {
+  const p1 = implied(overOdds), p2 = implied(underOdds);
+  if (p1 === null || p2 === null || p1 <= 0 || p2 <= 0) return null;
+  const B = p1 + p2;
+  if (B <= 1) return p1 / B;
+  const shinAt = (z) => {
+    const a = Math.sqrt(z * z + 4 * (1 - z) * p1 * p1 / B);
+    const b = Math.sqrt(z * z + 4 * (1 - z) * p2 * p2 / B);
+    return (a + b - 2 * z) / (2 * (1 - z)) - 1;
+  };
+  let lo = 0, hi = 0.999999;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (shinAt(mid) > 0) lo = mid; else hi = mid;
+  }
+  const z = (lo + hi) / 2;
+  const out = (Math.sqrt(z * z + 4 * (1 - z) * p1 * p1 / B) - z) / (2 * (1 - z));
+  return out > 0 && out < 1 ? out : null;
+}
+
+/** Power/Shin average fair Over probability used for frozen prop closes. */
+export function fairCloseOverProb(overOdds, underOdds) {
+  const power = powerNoVigOver(overOdds, underOdds);
+  const shin = shinNoVigOver(overOdds, underOdds);
+  if (power !== null && shin !== null) return round4((power + shin) / 2);
+  return power !== null ? round4(power) : (shin !== null ? round4(shin) : null);
+}
+
+/**
+ * Snapshot only two-sided props starting within the next 24 hours.
+ * Pinnacle quotes sort first so the sharp benchmark is always captured.
+ */
+export function snapshotPropQuotes(props, { nowMs = Date.now(), maxRows = 25000 } = {}) {
+  const source = Array.isArray(props) ? props : [];
+  const out = [];
+  const counts = { total: source.length, excluded: 0, outsideWindow: 0, accepted: 0 };
+  for (const row of source) {
+    if (!row || typeof row !== "object") { counts.excluded++; continue; }
+    if (isLiveBookName(row.sportsbook, row.provider, row.book, row.bookName)) { counts.excluded++; continue; }
+    if (row.isLive === true || LIVE_STATE_RE.test(String(row.gameState || row.status || row.state || ""))) { counts.excluded++; continue; }
+    const startMsRaw = finiteNum(row.startMs ?? row.startTime ?? row.commenceTime);
+    const startTsSec = finiteNum(row.startTimestamp);
+    const startMs = startMsRaw !== null ? startMsRaw : (startTsSec && startTsSec > 0 ? startTsSec * 1000 : null);
+    if (startMs === null || startMs <= 0) { counts.excluded++; continue; }
+    if (startMs > nowMs + 24 * 3600000) { counts.outsideWindow++; continue; }
+    if (startMs <= nowMs) { counts.outsideWindow++; continue; }
+    const overOdds = finiteNum(row.overOdds ?? row.overPrice);
+    const underOdds = finiteNum(row.underOdds ?? row.underPrice);
+    if (!validOdds(overOdds) || !validOdds(underOdds)) { counts.excluded++; continue; }
+    const line = finiteNum(row.line);
+    const eventId = firstText(row.eventKey, row.eventId, row.eid, row.event_id, row.gameId);
+    const playerKey = normalizePropPlayer(row.player);
+    const market = canonicalPropMarket(row.market || row.stat);
+    const qTs = rowTimestamp(row);
+    const quotedTs = qTs > 0 ? qTs : nowMs;
+    if (quotedTs > startMs) { counts.excluded++; continue; }
+    if (!eventId || !playerKey || !market || line === null) { counts.excluded++; continue; }
+    out.push({
+      eventId, playerKey, market, line,
+      book: String(row.sportsbook || row.provider || row.book || "consensus").trim().toLowerCase(),
+      overOdds: Math.round(overOdds), underOdds: Math.round(underOdds),
+      startTs: Math.round(startMs), quotedTs: Math.round(quotedTs)
+    });
+    counts.accepted++;
+  }
+  out.sort((a, b) => (a.book === "pinnacle" ? 0 : 1) - (b.book === "pinnacle" ? 0 : 1));
+  return { rows: out.slice(0, Math.max(1, Number(maxRows) || 25000)), counts };
+}
+
+/**
+ * Freeze prop_close for every started event: latest pregame quote per
+ * (event, player, market, line, book), de-vigged with Power + Shin.
+ * INSERT OR IGNORE keeps closes immutable once frozen.
+ */
+export async function freezePropClosesFromQuotes(store, { nowMs = Date.now(), limit = 5000 } = {}) {
+  if (!store || typeof store.getDuePropQuoteCloses !== "function" || typeof store.savePropCloses !== "function") {
+    return { due: 0, frozen: 0 };
+  }
+  const dueRows = await store.getDuePropQuoteCloses(nowMs, limit);
+  const closes = [];
+  for (const q of Array.isArray(dueRows) ? dueRows : []) {
+    const fairOver = fairCloseOverProb(q.overOdds, q.underOdds);
+    if (fairOver === null) continue;
+    closes.push({
+      eventId: q.eventId, playerKey: q.playerKey, market: q.market, line: q.line, book: q.book,
+      overOdds: q.overOdds, underOdds: q.underOdds,
+      fairOver, fairUnder: round4(1 - fairOver), closedTs: Number(q.startTs) || nowMs
+    });
+  }
+  const frozen = closes.length ? await store.savePropCloses(closes) : 0;
+  return { due: closes.length, frozen: Number(frozen) || 0 };
+}
+
+/** Copy frozen prop_close fair probabilities onto matching CLV positions. */
+export async function applyFrozenPropCloses(store, { nowMs = Date.now() } = {}) {
+  if (!store || typeof store.getPropCloses !== "function" || typeof store.getPropClvPositions !== "function" || typeof store.savePropClvPositions !== "function") {
+    return { applied: 0 };
+  }
+  const closes = await store.getPropCloses({ limit: 100000 });
+  if (!Array.isArray(closes) || !closes.length) return { applied: 0 };
+  const positions = await store.getPropClvPositions({ limit: 100000 });
+  const byKey = new Map();
+  for (const c of closes) {
+    const key = positionKey(c.eventId, c.playerKey, c.market, c.line);
+    const prev = byKey.get(key);
+    // Prefer Pinnacle as the sharp anchor when multiple books froze a close.
+    if (!prev || String(c.book) === "pinnacle") byKey.set(key, c);
+  }
+  const changed = [];
+  for (const p of Array.isArray(positions) ? positions : []) {
+    const key = positionKey(String(p.eventId || p.eventKey || ""), String(p.normalizedPlayer || ""), String(p.marketKey || ""), p.line);
+    const close = byKey.get(key);
+    if (!close) continue;
+    if (finiteNum(p.propCloseProb) === Number(close.fairOver)) continue;
+    changed.push({
+      ...p,
+      propCloseProb: Number(close.fairOver),
+      propCloseAt: Number(close.closedTs) || Number(p.propCloseAt) || nowMs,
+      closeAnchor: String(close.book || p.closeAnchor || "consensus"),
+      updatedAt: nowMs
+    });
+  }
+  if (changed.length) await store.savePropClvPositions(changed);
+  return { applied: changed.length };
+}
+
+/** Count frozen prop closes by market family. */
+export function summarizePropCloseRows(closes) {
+  const rows = Array.isArray(closes) ? closes : [];
+  const byMarket = new Map();
+  const byBook = new Map();
+  for (const c of rows) {
+    const market = String(c.market || "unknown");
+    const book = String(c.book || "unknown");
+    byMarket.set(market, (byMarket.get(market) || 0) + 1);
+    byBook.set(book, (byBook.get(book) || 0) + 1);
+  }
+  const toSorted = (m) => Array.from(m.entries()).map(([key, count]) => ({ [m === byMarket ? "market" : "book"]: key, count })).sort((a, b) => b.count - a.count);
+  return { count: rows.length, byMarketFamily: toSorted(byMarket), byBook: toSorted(byBook) };
 }
 
 function positionKey(eventId, playerKey, marketKey, line) {

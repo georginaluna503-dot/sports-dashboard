@@ -334,6 +334,11 @@
     const sharpClvCi = Boolean(sharpClv && sharpClv.ciLow !== null && sharpClv.ciLow !== undefined && sharpClv.ciHigh !== null && sharpClv.ciHigh !== undefined);
     const clvCi = Boolean(sharpClvCi || (clv && clv.ciLow !== null && clv.ciLow !== undefined && clv.ciHigh !== null && clv.ciHigh !== undefined));
     const clvReasons = (Array.isArray(evidence.reasons) ? evidence.reasons : []).filter(r => !(clvCi && /^CLV 95% CI unavailable/.test(String(r))));
+    const propClosesInfo = (state.syncHealth?.fly && state.syncHealth.fly.propCloses) || (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
+    const propClosesFamilies = Array.isArray(propClosesInfo?.byMarketFamily) ? propClosesInfo.byMarketFamily.slice(0, 5).map(f => `${f.market}: ${Number(f.count) || 0}`).join(", ") : "";
+    const propClosesHtml = propClosesInfo
+      ? `<div class="mt-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] tabular-nums text-indigo-100"><strong>PLAYER PROP CLOSES</strong> · frozen pregame closes ${Number(propClosesInfo.count) || 0}${propClosesFamilies ? ` · ${esc(propClosesFamilies)}` : ""}</div>`
+      : "";
     const evReasons = clvReasons.length ? clvReasons.join("; ") : "Sample floor and positive Brier and CLV confidence gates are satisfied.";
     host.innerHTML = `<div class="rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4">
       <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-white">Forward Test — Frozen Pregame Log</h3><div class="flex flex-wrap items-center gap-1.5">${badgeHtml(gateView)}<span class="rounded px-2 py-0.5 text-[10px] font-semibold ${verify.valid ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${verify.valid ? "CHAIN VALID" : "CHAIN INVALID"}</span></div></div>
@@ -346,6 +351,7 @@
         <div class="rounded-lg bg-slate-950/60 p-2"><div class="text-[10px] uppercase text-slate-400">Sample progress</div><div class="font-bold text-white">${sample.pairedGames}/${sample.minGames} paired games</div><div class="text-[10px] text-slate-400">${sample.remaining > 0 ? `${sample.remaining} more needed` : "Sample floor met"}</div></div>
       </div>
       <div class="mt-2 rounded-lg border ${evidence.proven ? "border-emerald-500/30 bg-emerald-500/10" : "border-amber-500/30 bg-amber-500/10"} px-3 py-2 text-[11px] ${evidence.proven ? "text-emerald-200" : "text-amber-200"} tabular-nums"><strong>${esc(evidence.status || "NO PROVEN EDGE")}</strong> · Brier improvement ${num(evidence.brierImprovementMean)} (95% CI ${num(evidence.brierImprovementCiLow)} to ${num(evidence.brierImprovementCiHigh)}) · ${useSharpClv ? "Sharp CLV" : "CLV"} 95% CI ${num(clv.ciLow)} to ${num(clv.ciHigh)} · ${esc(evReasons)}. No proven edge is claimed until the ${EVIDENCE_FLOOR}-game floor and positive Brier and CLV confidence gates all pass.</div>` : `<p class="mt-2 text-xs text-slate-400">No settled forward predictions yet (${log.records.length} logged). Pregame entries stay frozen; outcomes join automatically when the game finishes.</p><div class="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 tabular-nums"><strong>NO PROVEN EDGE</strong> · 0/${sample.minGames} paired games. ${esc(evReasons)}</div>`}
+      ${propClosesHtml}
       ${gateHtml}
       ${growthHint}
       <div class="mt-2 overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Logged (UTC)</th><th class="px-2 py-1">Game</th><th class="px-2 py-1 text-right">Model P</th><th class="px-2 py-1 text-right">Market P</th><th class="px-2 py-1 text-right">Kickoff (UTC)</th></tr></thead><tbody>${rows}</tbody></table></div>

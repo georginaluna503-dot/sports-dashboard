@@ -270,6 +270,11 @@ export function createMemoryStore(seed = {}) {
   for (const s of Array.isArray(seed.clvSignals) ? seed.clvSignals : []) clvSignals.set(clvKey(s), { ...s });
   const propClvPositions = new Map();
   for (const p of Array.isArray(seed.propClvPositions) ? seed.propClvPositions : []) propClvPositions.set(String(p.positionKey), { ...p });
+  const propQuotes = Array.isArray(seed.propQuotes) ? seed.propQuotes.map(r => ({ ...r })) : [];
+  const propCloses = new Map();
+  const propCloseKey = (r) => `${r.eventId || r.event_id}|${r.playerKey || r.player_key}|${r.market}|${Number(r.line)}|${r.book}`;
+  for (const c of Array.isArray(seed.propCloses) ? seed.propCloses : []) propCloses.set(propCloseKey(c), { ...c });
+  let propQuoteSeq = propQuotes.length;
   const playerBaselines = new Map();
   for (const b of Array.isArray(seed.playerBaselines) ? seed.playerBaselines : []) playerBaselines.set(String(b.baselineKey), { ...b });
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
@@ -505,9 +510,57 @@ export function createMemoryStore(seed = {}) {
         (!sport || String(b.sport || "").toLowerCase() === sport)
       ).slice(0, limit).map(b => ({ ...b }));
     },
+    async savePropQuotes(rows) {
+      let n = 0;
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || !row.eventId || !row.playerKey || !row.market) continue;
+        propQuotes.push({ ...row, id: ++propQuoteSeq });
+        n++;
+      }
+      return n;
+    },
+    async getDuePropQuoteCloses(nowMs, limit = 5000) {
+      const due = propQuotes.filter(q => Number(q.startTs) > 0 && Number(q.startTs) <= Number(nowMs) && Number(q.quotedTs) <= Number(q.startTs));
+      const latest = new Map();
+      for (const q of due) {
+        const key = `${q.eventId}|${q.playerKey}|${q.market}|${Number(q.line)}|${q.book}`;
+        const prev = latest.get(key);
+        if (!prev || Number(q.quotedTs) > Number(prev.quotedTs) || (Number(q.quotedTs) === Number(prev.quotedTs) && Number(q.id || 0) >= Number(prev.id || 0))) latest.set(key, q);
+      }
+      return Array.from(latest.values()).slice(0, Math.max(1, Number(limit) || 5000)).map(q => ({ ...q }));
+    },
+    async savePropCloses(rows) {
+      let n = 0;
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || !row.eventId || !row.playerKey || !row.market) continue;
+        const key = propCloseKey(row);
+        if (propCloses.has(key)) continue;
+        propCloses.set(key, { ...row });
+        n++;
+      }
+      return n;
+    },
+    async getPropCloses(filter = {}) {
+      const limit = Math.max(1, Math.min(100000, Number(filter.limit) || 100000));
+      return Array.from(propCloses.values()).filter(c =>
+        (!filter.eventId || String(c.eventId) === String(filter.eventId)) &&
+        (!filter.market || String(c.market) === String(filter.market))
+      ).slice(0, limit).map(c => ({ ...c }));
+    },
+    async countPropQuotes() {
+      return propQuotes.length;
+    },
+    async countPropClosesByMarket() {
+      const counts = new Map();
+      for (const c of propCloses.values()) counts.set(c.market, (counts.get(c.market) || 0) + 1);
+      return Array.from(counts.entries()).map(([market, count]) => ({ market, count })).sort((a, b) => b.count - a.count);
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
+      for (let i = propQuotes.length - 1; i >= 0; i--) {
+        if (Number(propQuotes[i].quotedTs) < cutoff) { propQuotes.splice(i, 1); removed++; }
+      }
       for (let i = sharp.length - 1; i >= 0; i--) {
         if (Number(sharp[i].capturedAt) < cutoff) {
           sharpKeys.delete(`${sharp[i].provider}|${sharp[i].eventKey}|${sharp[i].capturedAt}`);
@@ -928,10 +981,73 @@ export function createD1Store(db) {
         };
       });
     },
+    async savePropQuotes(rows) {
+      const sql = `INSERT INTO prop_quotes
+        (event_id, player_key, market, line, book, over_odds, under_odds, start_ts, quoted_ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      let n = 0;
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || !r.eventId || !r.playerKey || !r.market) continue;
+        await db.prepare(sql).bind(
+          String(r.eventId), String(r.playerKey), String(r.market), Number(r.line), String(r.book),
+          Math.round(Number(r.overOdds)), Math.round(Number(r.underOdds)), Number(r.startTs), Number(r.quotedTs)
+        ).run();
+        n++;
+      }
+      return n;
+    },
+    async getDuePropQuoteCloses(nowMs, limit = 5000) {
+      const res = await db.prepare(`SELECT event_id, player_key, market, line, book, over_odds, under_odds, start_ts, quoted_ts FROM (
+        SELECT id, event_id, player_key, market, line, book, over_odds, under_odds, start_ts, quoted_ts,
+          ROW_NUMBER() OVER (PARTITION BY event_id, player_key, market, line, book ORDER BY quoted_ts DESC, id DESC) AS rn
+        FROM prop_quotes WHERE quoted_ts <= start_ts AND start_ts <= ?
+      ) WHERE rn = 1 LIMIT ?`).bind(Number(nowMs), Math.max(1, Number(limit) || 5000)).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({
+        eventId: r.event_id, playerKey: r.player_key, market: r.market, line: r.line, book: r.book,
+        overOdds: r.over_odds, underOdds: r.under_odds, startTs: r.start_ts, quotedTs: r.quoted_ts
+      }));
+    },
+    async savePropCloses(rows) {
+      const sql = `INSERT OR IGNORE INTO prop_closes
+        (event_id, player_key, market, line, book, over_odds, under_odds, fair_over, fair_under, closed_ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      let n = 0;
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || !r.eventId || !r.playerKey || !r.market) continue;
+        const res = await db.prepare(sql).bind(
+          String(r.eventId), String(r.playerKey), String(r.market), Number(r.line), String(r.book),
+          Math.round(Number(r.overOdds)), Math.round(Number(r.underOdds)), Number(r.fairOver), Number(r.fairUnder), Number(r.closedTs)
+        ).run();
+        n += Number(res?.meta?.changes || 0);
+      }
+      return n;
+    },
+    async getPropCloses(filter = {}) {
+      const where = [];
+      const args = [];
+      if (filter.eventId) { where.push("event_id = ?"); args.push(String(filter.eventId)); }
+      if (filter.market) { where.push("market = ?"); args.push(String(filter.market)); }
+      const limit = Math.max(1, Math.min(100000, Number(filter.limit) || 100000));
+      args.push(limit);
+      const res = await db.prepare(`SELECT * FROM prop_closes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY closed_ts DESC LIMIT ?`).bind(...args).all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({
+        eventId: r.event_id, playerKey: r.player_key, market: r.market, line: r.line, book: r.book,
+        overOdds: r.over_odds, underOdds: r.under_odds, fairOver: r.fair_over, fairUnder: r.fair_under, closedTs: r.closed_ts
+      }));
+    },
+    async countPropQuotes() {
+      const row = await db.prepare("SELECT COUNT(*) AS n FROM prop_quotes").first();
+      return Number(row?.n || 0);
+    },
+    async countPropClosesByMarket() {
+      const res = await db.prepare("SELECT market, COUNT(*) AS n FROM prop_closes GROUP BY market ORDER BY n DESC").all();
+      return (Array.isArray(res?.results) ? res.results : []).map(r => ({ market: r.market, count: Number(r.n) || 0 }));
+    },
     async prune(cutoffMs) {
       const cutoff = Number(cutoffMs) || 0;
       let removed = 0;
       for (const sql of [
+        "DELETE FROM prop_quotes WHERE quoted_ts < ?",
         "DELETE FROM sharp_snapshots WHERE captured_at < ?",
         "DELETE FROM odds_snapshots WHERE captured_at < ?",
         "DELETE FROM quote_state WHERE updated_at < ?",
@@ -960,7 +1076,8 @@ export function createFailoverStore(primary, secondary) {
     "saveSharpProps", "getSharpProps",
     "getSharpFeedRows", "getOddsFeedRows", "recordRun", "getLatestRun", "prune",
     "saveClvSignal", "getClvSignals", "saveForwardPick", "getForwardPicks",
-    "savePropClvPositions", "getPropClvPositions", "savePlayerBaselines", "getPlayerBaselines"
+    "savePropClvPositions", "getPropClvPositions", "savePlayerBaselines", "getPlayerBaselines",
+    "savePropQuotes", "getDuePropQuoteCloses", "savePropCloses", "getPropCloses", "countPropQuotes", "countPropClosesByMarket"
   ];
   const store = {
     kind: primary.kind === "d1" ? "d1-failover" : `${primary.kind}-failover`,

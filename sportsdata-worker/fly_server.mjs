@@ -20,7 +20,10 @@ import {
 } from "./providers.mjs";
 import { createD1Store } from "./store.mjs";
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
-import { gradeSettledPropPositions, ingestPropConsensus, recordPropTake, summarizePropClvPositions } from "./prop-clv.mjs";
+import {
+  applyFrozenPropCloses, freezePropClosesFromQuotes, gradeSettledPropPositions, ingestPropConsensus,
+  recordPropTake, snapshotPropQuotes, summarizePropClvPositions, summarizePropCloseRows
+} from "./prop-clv.mjs";
 import { getForwardPicks, recordForwardPicks } from "./forward-picks.mjs";
 import { collectSbrData, resolveSbrConfig } from "./sbr-client.mjs";
 import { handleSbrProxy } from "./sbr-proxy.mjs";
@@ -48,8 +51,14 @@ const MIGRATIONS = [
   "0012_forward_predictions.sql",
   "0013_prop_clv_positions.sql",
   "0014_player_baselines.sql",
-  "0015_prop_close_alias.sql"
+  "0015_prop_close_alias.sql",
+  "0016_prop_quotes_closes.sql"
 ];
+
+// Snapshot two-sided pregame prop quotes every 5 minutes. Closes are frozen
+// on every collector tick because games start continuously.
+export const PROP_QUOTE_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
+let lastPropQuoteSnapshotBucket = -1;
 
 const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
@@ -91,6 +100,12 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
   if (store && typeof store.getPropClvPositions === "function") {
     try { propClv = summarizePropClvPositions(await store.getPropClvPositions({ limit: 100000 }), nowMs); } catch (_) { propClv = null; }
   }
+  let propQuoteCount = null;
+  let propCloses = null;
+  try {
+    if (store && typeof store.countPropQuotes === "function") propQuoteCount = await store.countPropQuotes();
+    if (store && typeof store.getPropCloses === "function") propCloses = summarizePropCloseRows(await store.getPropCloses({ limit: 100000 }));
+  } catch (_) { /* prop quote tables may be missing on older databases */ }
   return {
     ok: lastRun ? lastRun.ok !== false : true,
     service: FLY_SERVICE_NAME,
@@ -122,6 +137,8 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
       ...(sbrStatus || {})
     },
     propClv,
+    propQuotes: propQuoteCount,
+    propCloses,
     endpoints: [
       "/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
       "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect",
@@ -204,18 +221,23 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     const limit = clampInt(url.searchParams.get("limit"), 1, 5000, 500);
     const eventId = String(url.searchParams.get("eventId") || url.searchParams.get("eventKey") || "").trim();
     const settledOnly = String(url.searchParams.get("settled") || "") === "1" || String(url.searchParams.get("settled") || "").toLowerCase() === "true";
-    const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
-    const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
-    return {
-      status: 200,
-      body: {
-        schema: "sports-prop-clv-positions-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        count: positions.length,
-        summary: summarizePropClvPositions(all, nowMs),
-        positions
-      }
-    };
+          const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
+      const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
+      let propCloses = null;
+      try {
+        if (typeof store.getPropCloses === "function") propCloses = summarizePropCloseRows(await store.getPropCloses({ limit: 100000 }));
+      } catch (_) { propCloses = null; }
+      return {
+        status: 200,
+        body: {
+          schema: "sports-prop-clv-positions-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          count: positions.length,
+          summary: summarizePropClvPositions(all, nowMs),
+          propCloses,
+          positions
+        }
+      };
   }
 
   if (path === "/v1/player-baselines") {
@@ -480,11 +502,36 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
         } catch (err) { warnings.push(`prop clv sharp read: ${err?.message || err}`); }
       }
       propClv = await ingestPropConsensus(store, props, { nowMs });
+      // Freeze real pregame closing lines in prop_quotes/prop_closes so props
+      // can be graded on CLV instead of sitting at 0/7500.
+      const intervalMs = Math.max(60000, clampInt(env?.PROP_QUOTE_SNAPSHOT_INTERVAL_MS, 60000, 3600000, PROP_QUOTE_SNAPSHOT_INTERVAL_MS));
+      const bucket = Math.floor(nowMs / intervalMs);
+      let snap = null;
+      if (bucket !== lastPropQuoteSnapshotBucket && typeof store.savePropQuotes === "function") {
+        lastPropQuoteSnapshotBucket = bucket;
+        snap = snapshotPropQuotes(props, { nowMs });
+        if (snap.rows.length) await store.savePropQuotes(snap.rows);
+      }
+      const frozen = await freezePropClosesFromQuotes(store, { nowMs });
+      if (frozen.frozen > 0) await applyFrozenPropCloses(store, { nowMs });
+      if (propClv) {
+        propClv.quotes = snap ? snap.counts : undefined;
+        propClv.propCloses = frozen;
+      }
       const maxEvents = clampInt(env?.PROP_CLV_GRADE_EVENTS, 0, 20, 4);
       if (maxEvents > 0) propGraded = await gradeSettledPropPositions(store, { fetchImpl, env, nowMs, maxEvents });
     } catch (err) {
       warnings.push(`prop clv: ${err?.message || err}`);
     }
+  }
+
+  // Freeze closes even when no new retail quotes are present so a started
+  // game always closes on the last pregame snapshot.
+  let propFrozen = null;
+  try {
+    propFrozen = await freezePropClosesFromQuotes(store, { nowMs });
+  } catch (err) {
+    warnings.push(`prop close: ${err?.message || err}`);
   }
 
   if (Math.floor(nowMs / 60000) % pruneEveryMin === 0) {
@@ -521,6 +568,7 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
     sbrLineCount: sbrSummary ? Number(sbrSummary.lines) || 0 : 0,
     clvClosed,
     propClv,
+    propFrozen,
     propGraded,
     sbr: sbrSummary,
     errors: errors.slice(0, 12),

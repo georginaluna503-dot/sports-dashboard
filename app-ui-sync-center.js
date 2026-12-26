@@ -19,6 +19,7 @@
   "use strict";
 
   const SBR_PASS_TIMEOUT_MS = 15000;
+  const HEALTH_RETRY_DELAY_MS = 2000;
 
   function createSyncCenter(ctx) {
     const {
@@ -51,6 +52,23 @@
       }
     }
 
+    // Retry a failed health ping once after 2s so a transient timeout does not
+    // flip the mirror to WARN while the next collector tick is healthy.
+    async function getJsonWithRetry(url, key, errors, timeoutMs = 5000) {
+      try {
+        return await getJson(url, timeoutMs);
+      } catch (firstErr) {
+        await new Promise(resolve => setTimeout(resolve, HEALTH_RETRY_DELAY_MS));
+        try {
+          return await getJson(url, timeoutMs);
+        } catch (secondErr) {
+          const msg = secondErr && secondErr.message ? secondErr.message : String(secondErr);
+          errors.push(`${key}: ${msg}`);
+          return null;
+        }
+      }
+    }
+
     async function refreshSyncHealth() {
       const settings = state.dataSettings || {};
       const workerBase = serviceRoot(settings.sharpFeedUrl);
@@ -61,8 +79,7 @@
       const errors = [];
       const grab = async (base, key) => {
         if (!base) return null;
-        try { return await getJson(`${base}/v1/health`); }
-        catch (err) { errors.push(`${key}: ${err && err.message ? err.message : String(err)}`); return null; }
+        return getJsonWithRetry(`${base}/v1/health`, key, errors);
       };
       const [worker, flyDirect, dv] = await Promise.all([
         grab(workerBase, "sharp worker"),
@@ -256,7 +273,7 @@
       if (sourcesTab) sourcesTab.addEventListener("click", () => { void refreshSyncHealth(); });
     }
 
-    return Object.freeze({ refreshSyncHealth, syncSbrNow, bindSyncCenter });
+    return Object.freeze({ refreshSyncHealth, syncSbrNow, bindSyncCenter, HEALTH_RETRY_DELAY_MS });
   }
 
   return Object.freeze({ createSyncCenter, SBR_PASS_TIMEOUT_MS });

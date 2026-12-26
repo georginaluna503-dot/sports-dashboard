@@ -9,6 +9,7 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import QE from "../quant-engine.js";
+import SU from "../stats-utils.js";
 
 export const PROPS_EVAL_SCHEMA = "sports-props-eval-v1";
 export const PROPS_EVAL_MAX_PROPS = 5000;
@@ -201,12 +202,24 @@ export async function evaluatePropsPayload(payload, deps = {}) {
     }
     const props = Array.isArray(hostState.props) ? hostState.props : [];
     const betBetterProps = Array.isArray(hostState.betBetterProps) ? hostState.betBetterProps : [];
+    // Bias diagnostic: mean(model_prob - market_fair_prob) separately for all
+    // rows, OVER leans and UNDER leans, grouped by market family.
+    let biasDiagnostic = null;
+    try {
+      biasDiagnostic = SU && typeof SU.computePropBiasDiagnostic === "function"
+        ? SU.computePropBiasDiagnostic([...props, ...betBetterProps])
+        : null;
+      if (biasDiagnostic && biasDiagnostic.flagged && biasDiagnostic.flagged.length) {
+        console.warn("prop bias diagnostic flagged:", JSON.stringify(biasDiagnostic.flagged));
+      }
+    } catch (_) { biasDiagnostic = null; }
     return {
       schema: PROPS_EVAL_SCHEMA,
       source: "cloudflare-worker",
       generatedAt: new Date().toISOString(),
       durationMs: Date.now() - startedAt,
       counts: { props: props.length, betBetterProps: betBetterProps.length },
+      biasDiagnostic,
       props,
       betBetterProps,
       sgpCopulaByGame: hostState.sgpCopulaByGame && typeof hostState.sgpCopulaByGame === "object" ? hostState.sgpCopulaByGame : null

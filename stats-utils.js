@@ -413,6 +413,94 @@
     if (p.signal === "OVER" || p.signal === "UNDER" || hasNum(p.chosenProb) || hasNum(p.blendedOver)) return lean;
     return null;
   }
+  // ── Props bias diagnostic: mean(model - market fair) by market family ──
+  function computePropBiasDiagnostic(rows) {
+    const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+    const groups = new Map();
+    let allN = 0, allSum = 0;
+    for (const p of list) {
+      const modelP = Number(p.modelRawProb), fairP = Number(p.marketFairProb);
+      if (!Number.isFinite(modelP) || !Number.isFinite(fairP)) continue;
+      const diff = modelP - fairP;
+      const family = String(p.marketKey || p.market || "unknown").trim().toLowerCase() || "unknown";
+      if (!groups.has(family)) {
+        groups.set(family, { family, n: 0, sum: 0, overN: 0, overSum: 0, underN: 0, underSum: 0 });
+      }
+      const g = groups.get(family);
+      g.n++; g.sum += diff; allN++; allSum += diff;
+      const lean = String(p.sideLean || "").toUpperCase();
+      if (lean === "OVER") { g.overN++; g.overSum += diff; }
+      else if (lean === "UNDER") { g.underN++; g.underSum += diff; }
+    }
+    const round4 = (v) => (Number.isFinite(v) ? Number(v.toFixed(4)) : null);
+    const families = Array.from(groups.values()).map(g => ({
+      family: g.family, n: g.n, meanDiff: round4(g.sum / g.n),
+      over: { n: g.overN, meanDiff: g.overN ? round4(g.overSum / g.overN) : null },
+      under: { n: g.underN, meanDiff: g.underN ? round4(g.underSum / g.underN) : null }
+    })).sort((a, b) => b.n - a.n || a.family.localeCompare(b.family));
+    const threshold = 0.02;
+    const flagged = families.filter(f => Math.abs(f.meanDiff) > threshold && f.n >= 5);
+    return { rows: allN, meanDiff: allN ? round4(allSum / allN) : null, threshold, families, flagged };
+  }
+
+  // ── Mutually exclusive sequential props funnel ────────────────────────
+  const PROP_FUNNEL_BLOCK_ORDER = Object.freeze([
+    "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_MODEL_DATA", "LOW_SAMPLE",
+    "SINGLE_BOOK_LEAN", "STALE_QUOTE", "NO_EDGE_PASS"
+  ]);
+  function primaryPropBlockReason(p) {
+    if (!p || typeof p !== "object") return null;
+    if (PROP_FUNNEL_BLOCK_ORDER.includes(p.primaryBlockReason)) return p.primaryBlockReason;
+    const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
+    const label = String(p.lineDisplay || "").trim();
+    if (p.skippedOneSided || p.skippedOneSidedAlt || hasO !== hasU || /milestone/i.test(String(p.market || "")) || /\+$/.test(label)) {
+      return "ONE_SIDED_MILESTONE";
+    }
+    if (!hasO || !hasU) return "NO_TWO_SIDED_PRICE";
+    if (p.missingModelData === true) return "MISSING_MODEL_DATA";
+    if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") return "LOW_SAMPLE";
+    const books = Number(p.propBookCount || 0);
+    if (p.weakSingleBook === true || (books > 0 && books < 2 && p.hasSharpAnchor !== true)) return "SINGLE_BOOK_LEAN";
+    const qLabel = String(p.evQualityLabel || "");
+    if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) return "STALE_QUOTE";
+    return "NO_EDGE_PASS";
+  }
+  function computePropsFunnel(state, rows) {
+    const st = state && typeof state === "object" ? state : {};
+    const props = Array.isArray(st.props) ? st.props : [];
+    const bb = Array.isArray(st.betBetterProps) ? st.betBetterProps : [];
+    const pipe = st.propsPipeline && typeof st.propsPipeline === "object" ? st.propsPipeline : {};
+    const visible = Array.isArray(rows) ? rows.filter(Boolean) : (Array.isArray(st._lastFilteredProps) ? st._lastFilteredProps.filter(Boolean) : props);
+    const pool = (props.length || bb.length) ? [...props, ...bb].filter(Boolean) : visible;
+    const toCount = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null);
+    const dropReasons = {};
+    for (const reason of PROP_FUNNEL_BLOCK_ORDER) dropReasons[reason] = 0;
+    let twoSided = 0, modeled = 0, multiBook = 0, playable = 0;
+    for (const p of pool) {
+      if (!p) continue;
+      const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
+      const label = String(p.lineDisplay || "").trim();
+      const milestone = p.skippedOneSided || p.skippedOneSidedAlt || /milestone/i.test(String(p.market || "")) || /\+$/.test(label);
+      if (milestone) { dropReasons.ONE_SIDED_MILESTONE++; continue; }
+      if (!hasO || !hasU) { dropReasons.NO_TWO_SIDED_PRICE++; continue; }
+      twoSided++;
+      if (p.missingModelData === true) { dropReasons.MISSING_MODEL_DATA++; continue; }
+      modeled++;
+      if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") { dropReasons.LOW_SAMPLE++; continue; }
+      const books = Number(p.propBookCount || 0);
+      const singleBook = p.weakSingleBook === true || (books > 0 && books < 2 && p.hasSharpAnchor !== true);
+      if (singleBook) { dropReasons.SINGLE_BOOK_LEAN++; continue; }
+      multiBook++;
+      const qLabel = String(p.evQualityLabel || "");
+      if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_QUOTE++; continue; }
+      if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) { playable++; continue; }
+      dropReasons.NO_EDGE_PASS++;
+    }
+    const fetchedRaw = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? 0;
+    const activeEvaluated = toCount(pipe.active) ?? pool.length;
+    return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, dropReasons };
+  }
+
   function buildPropsSummary(state, rows) {
     const st = state && typeof state === "object" ? state : {};
     const props = Array.isArray(st.props) ? st.props : [];
@@ -453,9 +541,11 @@
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, 4)
       .map(([reason, count]) => ({ reason, count }));
+    const funnel = computePropsFunnel(st, rows);
     return {
       rawCoreV2, workerFetched, activeEvaluated, uiVisible: visible.length, cachedCap,
       playableOver, playableUnder, paperOver, paperUnder, blocked, topReasons,
+      primaryBlockReasonCounts: funnel.dropReasons, funnel,
       paperMode: Boolean(st.filters && st.filters.propPaperMode !== false)
     };
   }
@@ -469,6 +559,11 @@
     const usePaper = paperMode === undefined ? s.paperMode !== false : Boolean(paperMode);
     if (usePaper) return `${fmt(s.paperOver)} OVER lean / ${fmt(s.paperUnder)} UNDER lean · ${fmt(blocked)} blocked${reasons}`;
     return `${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER · ${fmt(blocked)} blocked${reasons}`;
+  }
+  function formatPropsFunnelLine(summary) {
+    const f = (summary && summary.funnel) || {};
+    const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
+    return `${fmt(f.fetchedRaw)} fetched -> ${fmt(f.activeEvaluated)} evaluated -> ${fmt(f.twoSided)} two-sided -> ${fmt(f.modeled)} modeled -> ${fmt(f.multiBook)} multi-book -> ${fmt(f.playable)} playable`;
   }
   function formatPropsSummaryLine(summary) {
     const s = summary || {};
@@ -493,6 +588,7 @@
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine,
+    computePropBiasDiagnostic, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, PROP_FUNNEL_BLOCK_ORDER,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

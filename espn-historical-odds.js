@@ -337,6 +337,37 @@
     return p;
   }
 
+  // ESPN Common v3 loader retry: 2 retries with exponential backoff (500ms,
+  // 1500ms) on transient timeouts, HTTP 429 and 5xx. On the final failure log
+  // the exact URL and league slug so the broken shard is easy to find.
+  const ESPN_COMMON_RETRY_DELAYS_MS = Object.freeze([500, 1500]);
+  async function fetchJsonWithRetry(url, timeoutMs = Number(state.dataSettings?.requestTimeoutMs) || 8000, options = {}) {
+    const retries = Number.isFinite(Number(options.retries)) ? Math.max(0, Math.min(4, Math.floor(Number(options.retries)))) : 2;
+    const delays = Array.isArray(options.delays) && options.delays.length ? options.delays : ESPN_COMMON_RETRY_DELAYS_MS;
+    const label = String(options.label || "");
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await fetchJsonWithTimeout(url, timeoutMs, false);
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || "");
+        const status = Number(err?.httpStatus) || 0;
+        const transient = err?.name === "AbortError" || /timeout|timed out|aborted|Failed to fetch|NetworkError|Load failed/i.test(msg) || status === 429 || status >= 500;
+        if (!transient || attempt >= retries) break;
+        await sleepMs(delays[Math.min(attempt, delays.length - 1)]);
+      }
+    }
+    let slug = "";
+    try {
+      const u = new URL(url);
+      const m = u.pathname.match(/\/sports\/([^/]+)\/([^/]+)/);
+      slug = m ? `${m[1]}/${m[2]}` : u.hostname;
+    } catch (_) {}
+    logTerminal("WARN", `ESPN Common v3 request failed${label ? ` (${label})` : ""}: ${url}${slug ? ` [${slug}]` : ""} — ${String(lastErr?.message || lastErr)}`, "warn");
+    throw lastErr;
+  }
+
   async function mapWithConcurrency(items, concurrency, fn) {
     const arr = Array.isArray(items) ? items : [];
     if (!arr.length) return [];
@@ -2088,7 +2119,7 @@
         };
         let hit = null;
         for (const query of playerNameSearchVariants(cleanName)) {
-          const searchJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(query)}&limit=25&type=player`, perReqTimeout);
+          const searchJson = await fetchJsonWithRetry(`https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(query)}&limit=25&type=player`, perReqTimeout, { label: `${sp}/${lg} search` });
           const candidates = [
             ...(Array.isArray(searchJson?.items) ? searchJson.items : []),
             ...(Array.isArray(searchJson?.results) ? searchJson.results.flatMap(r => r.contents || []) : [])
@@ -2126,9 +2157,9 @@
       reason => ({ status: "rejected", value: undefined, reason })
     );
     const baseAthleteUrl = `https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}`;
-    const curGlPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog`, perReqTimeout));
-    const mainStatsPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/stats`, perReqTimeout));
-    const overviewPromise = settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/overview`, perReqTimeout));
+    const curGlPromise = settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/gamelog`, perReqTimeout, { label: `${sp}/${lg} gamelog` }));
+    const mainStatsPromise = settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/stats`, perReqTimeout, { label: `${sp}/${lg} stats` }));
+    const overviewPromise = settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/overview`, perReqTimeout, { label: `${sp}/${lg} overview` }));
     const curGlRes = await curGlPromise;
     // Read the season list from the current game log so winter leagues (NBA/NHL)
     // request the real prior season and players without one skip the request.
@@ -2145,7 +2176,7 @@
     const curSeasonYr = Number.isFinite(currentSeasonValue) ? currentSeasonValue : curYr;
     const prevGlRes = prevYr === null
       ? { status: "fulfilled", value: null }
-      : await settleFetch(fetchJsonWithTimeout(`${baseAthleteUrl}/gamelog?season=${prevYr}`, perReqTimeout));
+      : await settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/gamelog?season=${prevYr}`, perReqTimeout, { label: `${sp}/${lg} prior gamelog` }));
 
     if (prevGlRes.status === "fulfilled" && prevGlRes.value) {
       const { imported, gpCount } = parseEspnGameLogJson(prevGlRes.value, cleanName, sp, lg.toUpperCase(), athId, "prev");
@@ -2163,7 +2194,7 @@
       // Explicit fallback for current + previous season stats
       for (const yr of [prevYr, curSeasonYr].filter((v, i, a) => v !== null && a.indexOf(v) === i)) {
         try {
-          const stJson = await fetchJsonWithTimeout(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, perReqTimeout);
+          const stJson = await fetchJsonWithRetry(`https://site.web.api.espn.com/apis/common/v3/sports/${sp}/${lg}/athletes/${athId}/stats?season=${yr}`, perReqTimeout, { label: `${sp}/${lg} season stats` });
           const { imported } = parseEspnAthleteStatsJson(stJson, cleanName, sp, lg.toUpperCase(), athId, yr === prevYr);
           if (imported > 0) resolvedAny = true;
         } catch (_) {}
@@ -2182,7 +2213,7 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const coreV3 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout);
+        const coreV3 = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout, { label: `${sp}/${lg} core v3` });
         if (coreV3?.statistics) {
           const { imported } = parseEspnAthleteStatsJson(coreV3, cleanName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
@@ -2191,7 +2222,7 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const coreV2 = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, perReqTimeout);
+        const coreV2 = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statistics`, perReqTimeout, { label: `${sp}/${lg} core v2` });
         if (coreV2?.splits) {
           const { imported } = parseEspnAthleteStatsJson({ categories: [coreV2.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
           if (imported > 0) resolvedAny = true;
@@ -2200,12 +2231,12 @@
     }
     if (!resolvedAny && athId) {
       try {
-        const statLog = await fetchJsonWithTimeout(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statisticslog`, perReqTimeout);
+        const statLog = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v2/sports/${sp}/leagues/${lg}/athletes/${athId}/statisticslog`, perReqTimeout, { label: `${sp}/${lg} statlog` });
         const entries = Array.isArray(statLog?.entries) ? statLog.entries.slice(0, 3) : [];
         for (const ent of entries) {
           const statRef = ent?.statistics?.[0]?.statistics?.$ref || ent?.statistics?.$ref;
           if (!statRef) continue;
-          const refJson = await fetchJsonWithTimeout(toHttpsUrl(statRef), perReqTimeout).catch(() => null);
+          const refJson = await fetchJsonWithRetry(toHttpsUrl(statRef), perReqTimeout, { label: `${sp}/${lg} stat ref` }).catch(() => null);
           if (refJson?.splits) {
             const { imported } = parseEspnAthleteStatsJson({ categories: [refJson.splits] }, cleanName, sp, lg.toUpperCase(), athId, false);
             if (imported > 0) resolvedAny = true;
@@ -3377,6 +3408,7 @@
     fetchEspnTeams,
     fetchEspnTeamHistory,
     fetchEspnLeagueStatistics,
+    fetchJsonWithRetry,
     fetchEspnLeaders,
     fetchEspnNowNews
   });

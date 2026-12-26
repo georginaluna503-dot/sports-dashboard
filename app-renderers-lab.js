@@ -90,9 +90,12 @@
     const sharpDetailRaw = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
     const sharpDetail = /sharp CLV \d+\/\d+/.test(sharpDetailRaw) ? sharpDetailRaw.replace(/sharp CLV \d+\/\d+/, `sharp CLV ${sharpClvProgress}`) : sharpDetailRaw;
     const playerClvText = serverPlayerClv ? ` · player props consensus CLV ${Number(serverPlayerClv.n) || 0}/${Number(serverPlayerClv.targetGames) || 7500}` : "";
+    const propCloseInfo = (state.syncHealth?.fly && state.syncHealth.fly.propCloses) || (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
+    const propCloseFamilies = Array.isArray(propCloseInfo?.byMarketFamily) ? propCloseInfo.byMarketFamily.slice(0, 4).map(f => `${f.market}: ${fmtN(f.count)}`).join(", ") : "";
+    const propCloseText = propCloseInfo ? ` · prop closes ${fmtN(propCloseInfo.count)}${propCloseFamilies ? ` (${propCloseFamilies})` : ""}` : "";
     const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
-      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText;
+      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText + propCloseText;
     const propsUrl = String(state.dataSettings?.propsWorkerUrl || state.dataSettings?.sharpFeedUrl || "").trim();
     const propsSync = ps.propsEval || {};
     const propsDetail = propsUrl ? (propsSync.detail || "Idle") : "Local fallback";
@@ -205,7 +208,7 @@
       const sharpFresh = sharpHealth.freshCount;
       const sharpPanelStatus = !sharpEnabled ? "idle" : (sharpBase === "syncing" ? "idle" : sharpHealth.status);
       const sharpMatched = Number(state.sharpFeed?.matched);
-      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions${Number.isFinite(sharpMatched) ? ` · ${sharpMatched} matched` : ""} · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · sharp CLV ${sharpClvProgress}${playerClvText}`;
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions${Number.isFinite(sharpMatched) ? ` · ${sharpMatched} matched` : ""} · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · sharp CLV ${sharpClvProgress}${playerClvText}${propCloseText}`;
       const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
       const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
       const warningCount = (w) => Array.isArray(w) ? w.length : String(w || "").split(";").map(s => s.trim()).filter(Boolean).length;

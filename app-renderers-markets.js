@@ -527,6 +527,15 @@
       const hasAvg = p.seasonAvg !== null && p.seasonAvg !== undefined && p.seasonAvg !== "" && Number.isFinite(Number(p.seasonAvg));
       const sdLabel = (p.sd !== null && p.sd !== undefined && p.sd !== "" && Number.isFinite(Number(p.sd))) ? String(p.sd) : "—";
       const propBookSummaryHtml = buildPropBookSummaryHtml(p, propLookup);
+      const recentAll = Array.isArray(p.recentVals) ? p.recentVals.map(Number).filter(Number.isFinite) : [];
+      const last10 = recentAll.slice(-10);
+      const last10OverHits = hasLineNum ? last10.filter(v => v > lineNum).length : null;
+      const last10HitText = hasLineNum && last10.length ? `${last10OverHits}/${last10.length}` : "—";
+      const last10SampleBadge = last10.length >= 10 ? `n=${last10.length}` : "LOW SAMPLE";
+      const last10StripHtml = last10.map(v => {
+        const cls = !hasLineNum ? "bg-slate-600" : (v > lineNum ? "bg-emerald-400" : (v < lineNum ? "bg-slate-600" : "bg-slate-400"));
+        return `<span class="inline-block w-1.5 rounded-sm ${cls}" style="height:10px" title="${escapeHtml(String(v))}"></span>`;
+      }).join("");
 
       return `
         <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
@@ -541,7 +550,12 @@
           <td class="px-3 py-3 tabular-nums" data-label="Stats">
             ${p.gamesPlayed > 0 || p.recentVals?.length ? `
               <div class="text-[11px] font-semibold text-slate-200">Avg ${hasAvg ? Number(p.seasonAvg).toFixed(1) : "—"} <span class="text-slate-400 font-normal">| sd ${escapeHtml(sdLabel)} | ${p.gamesPlayed ?? 0} GP</span></div>
-              <div class="mt-0.5 flex flex-wrap gap-1">${(p.recentVals || []).slice(-5).map(v => { const vn = Number(v); const cls = !hasLineNum || !Number.isFinite(vn) ? "bg-slate-800 text-slate-300" : (vn > lineNum ? "bg-emerald-500/20 text-emerald-300" : (vn < lineNum ? "bg-rose-500/20 text-rose-300" : "bg-slate-800 text-slate-300")); return `<span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(String(v))}</span>`; }).join("")}</div>
+              <div class="mt-0.5 flex items-center gap-1.5 flex-wrap" data-prop-last10="1">
+                <div class="flex items-end gap-0.5">${last10StripHtml}</div>
+                <span class="rounded bg-slate-800 px-1 py-0.5 text-[10px] font-bold text-slate-200 tabular-nums" title="Games over the line in the last 10">${escapeHtml(last10HitText)}</span>
+                <span class="rounded ${last10.length >= 10 ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30" : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"} px-1 py-0.5 text-[9px] font-bold">${escapeHtml(last10SampleBadge)}</span>
+              </div>
+              <div class="mt-0.5 text-[9px] text-slate-500">Last 10 games vs. line — history, not a prediction</div>
             ` : `<span class="text-[11px] text-slate-500">Click Sync ESPN</span>`}
           </td>
           <td class="px-3 py-3" data-label="Market &amp; Line">
