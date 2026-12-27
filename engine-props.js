@@ -500,15 +500,22 @@
   // One-sided alt/milestone lines (for example 25+ Points) are not evaluated
   // because no dedicated milestone model exists; they also trigger false
   // cross-book duplicate warnings. Two-sided lines stay in scope.
+  // Milestone/alt markers (25+ Points, Points Milestones, goblin/demon) are
+  // skipped before the Props Worker plan and in local evaluation, even when
+  // a feed happens to include both prices.
+  function isMilestoneProp(p) {
+    if (!p || typeof p !== "object") return false;
+    const label = String(p.lineDisplay || "");
+    const market = String(p.market || "");
+    const oddsType = String(p.oddsType || "").toLowerCase();
+    return /\+$/.test(label) || /milestone/i.test(market) || oddsType === "goblin" || oddsType === "demon";
+  }
   function isSkippedOneSidedAlt(p) {
     if (!p || typeof p !== "object") return false;
     const hasO = hasValidPropPrice(p.overOdds);
     const hasU = hasValidPropPrice(p.underOdds);
     if (hasO === hasU) return false;
-    const label = String(p.lineDisplay || "");
-    const market = String(p.market || "");
-    const oddsType = String(p.oddsType || "").toLowerCase();
-    return /\+$/.test(label) || /milestone/i.test(market) || oddsType === "goblin" || oddsType === "demon";
+    return isMilestoneProp(p);
   }
   function skippedOneSidedRow(p) {
     return {
@@ -992,7 +999,7 @@
     const evaluated = new Array(list.length);
     let sliceStart = now();
     for (let i = 0; i < list.length; i++) {
-      evaluated[i] = isSkippedOneSidedAlt(list[i]) ? skippedOneSidedRow(list[i]) : evaluateSingleProp(list[i], env);
+      evaluated[i] = isMilestoneProp(list[i]) ? skippedOneSidedRow(list[i]) : evaluateSingleProp(list[i], env);
       if (now() - sliceStart >= sliceBudgetMs) {
         await _MATH.yieldToMain();
         if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
@@ -1294,7 +1301,7 @@
       const posterior = workerPropPosteriorCost(p);
       return 1 + Math.max(model ? PROPS_WORKER_MODEL_EXTRA_COST : 0, posterior);
     };
-    const propsEntries = workerValidEntries(propsRaw).filter(e => !isSkippedOneSidedAlt(e.p)).map(e => {
+    const propsEntries = workerValidEntries(propsRaw).filter(e => !isMilestoneProp(e.p)).map(e => {
       const p = slimPropForWorker(e.p);
       return {
         idx: e.idx, p, bytes: JSON.stringify(p).length + 1,
@@ -1302,7 +1309,7 @@
         group: propGameIdentity(e.p) || `p|${e.idx}`
       };
     });
-    const bbEntries = workerValidEntries(bbRaw).filter(e => !isSkippedOneSidedAlt(e.p)).map(e => {
+    const bbEntries = workerValidEntries(bbRaw).filter(e => !isMilestoneProp(e.p)).map(e => {
       const p = slimPropForWorker(e.p);
       return { idx: e.idx, p, bytes: JSON.stringify(p).length + 1, cost: workerCost(e.p) };
     });
@@ -1578,8 +1585,8 @@
           requests: Number(workerRes.workerRequests) || 0, ms: Number(workerRes.workerMs) || 0
         };
       }
-      workerRes.props = workerRes.props.map(p => (isSkippedOneSidedAlt(p) ? skippedOneSidedRow(p) : p));
-      workerRes.betBetterProps = workerRes.betBetterProps.map(p => (isSkippedOneSidedAlt(p) ? skippedOneSidedRow(p) : p));
+      workerRes.props = workerRes.props.map(p => (isMilestoneProp(p) ? skippedOneSidedRow(p) : p));
+      workerRes.betBetterProps = workerRes.betBetterProps.map(p => (isMilestoneProp(p) ? skippedOneSidedRow(p) : p));
       if (!workerRes.appliedPortfolio) {
         const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
         await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);

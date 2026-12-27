@@ -592,6 +592,47 @@ describe("Cloudflare Worker props path", () => {
     assert.ok(state.props.every(p => Number.isFinite(Number(p.projection))));
   });
 
+  it("filters one-sided milestones before Worker dispatch and keeps them as skipped rows", async () => {
+    const { QE, state, sandbox } = loadQuantEngine();
+    sandbox.fetch = null;
+    const game = nbaState()[0];
+    state.scores = [game];
+    state.dataSettings = { ...state.dataSettings, propsWorkerUrl: "https://worker.test" };
+    const regular = [0, 1].map(i => ({
+      id: `reg_${i}`, player: `Regular Player ${i}`, team: "Boston Celtics", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: "Points", line: 20.5, lineDisplay: "20.5",
+      overOdds: -110, underOdds: -110, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    const milestones = Array.from({ length: 140 }, (_, i) => ({
+      id: `ms_${i}`, player: `Milestone Player ${i}`, team: "Boston Celtics", sport: "basketball", league: "NBA",
+      gameId: "g1", matchup: "BOS @ LAL", market: i % 2 ? "Points Milestones" : "Points", line: 24.5,
+      lineDisplay: i % 2 ? "25+" : "25+", overOdds: 620, underOdds: null, sportsbook: "ESPN BET", quoteTs: Date.now()
+    }));
+    state.props = [...regular, ...milestones];
+    const bodies = [];
+    sandbox.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          schema: "sports-props-eval-v1",
+          props: body.props.map(p => ({ ...p, projection: 20, chosenProb: 0.5, sideLean: "OVER", signal: "PASS", playRec: "SKIP", evPct: 0, propKelly: 0 })),
+          betBetterProps: [], sgpCopulaByGame: null
+        })
+      };
+    };
+    const res = await QE.evaluateAllPropsAsync({ copulaTrials: 200 });
+    assert.equal(res.source, "worker");
+    assert.equal(bodies.length, 1, "140 milestones must be dropped before chunk planning, not sent as extra requests");
+    assert.equal(bodies[0].props.length, 2, "only the two regular props go to the Worker");
+    assert.ok(bodies[0].props.every(p => !/milestone/i.test(p.market) && !/\+$/.test(String(p.lineDisplay || ""))));
+    assert.equal(state.props.length, 142);
+    const skipped = state.props.filter(p => p.id && p.id.startsWith("ms_"));
+    assert.equal(skipped.length, 140);
+    assert.ok(skipped.every(p => p.skippedOneSided === true && p.primaryBlockReason === "ONE_SIDED_MILESTONE"));
+  });
+
   it("skips Worker requests when there are no valid props", async () => {
     const { QE, state, sandbox } = loadQuantEngine();
     sandbox.fetch = null;
