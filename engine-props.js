@@ -92,6 +92,35 @@
     state
   } = ctx;
   const logProps = typeof logMath === "function" ? logMath : () => {};
+  function recordPropDropFunnel(source, rawCount, rows) {
+    const list = Array.isArray(rows) ? rows : [];
+    const counts = { source: String(source || "local"), workerFetched: Math.max(0, Number(rawCount) || 0), normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, activeEvaluated: 0, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {} };
+    for (const p of list) {
+      if (!p || typeof p !== "object") continue;
+      counts.normalized++;
+      if (p.eventId || p.gameId || p.espnEventId || p.canonicalKey) counts.eventMatched++;
+      if (p.tierHidden === true) { counts.hiddenPinnacle++; continue; }
+      counts.activeEvaluated++;
+      if (p.tierPlayable === true && p.propTier) {
+        counts.priced++;
+        if (counts.tierCounts[p.propTier] !== undefined) counts.tierCounts[p.propTier]++;
+        const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
+        if (side === "OVER") counts.playableOver++; else if (side === "UNDER") counts.playableUnder++;
+        if (side && p.signal !== side) { if (side === "OVER") counts.leansOver++; else counts.leansUnder++; }
+      } else if (p.tierBlocked === true) {
+        counts.blocked++;
+        const reason = p.tierBlockReason || "NO_TWO_SIDED_PRICE";
+        counts.blockedByReason[reason] = (counts.blockedByReason[reason] || 0) + 1;
+      }
+    }
+    if (state) state._propDropFunnel = counts;
+    const tc = counts.tierCounts;
+    const br = Object.entries(counts.blockedByReason).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+    const msg = `Prop drop funnel (${counts.source}): workerFetched ${counts.workerFetched} → normalized ${counts.normalized} → eventMatched ${counts.eventMatched} → priced ${counts.priced} (Direct ${tc.DIRECT_2SIDED}, Sharp ${tc.SHARP_ANCHORED}, Synthetic ${tc.SYNTHETIC_2SIDED}, Ladder ${tc.LADDER_MODEL}) → blocked ${counts.blocked} (${br}) → activeEvaluated ${counts.activeEvaluated} (OVER ${counts.playableOver} / UNDER ${counts.playableUnder}, leans ${counts.leansOver}/${counts.leansUnder}, hiddenPinnacle ${counts.hiddenPinnacle})`;
+    try { logProps(msg, "info"); } catch (_) {}
+    try { if (typeof console !== "undefined" && typeof console.info === "function") console.info("[PropFunnel]", msg); } catch (_) {}
+    return counts;
+  }
 
   function propGameIdentity(p) {
     if (!p) return "";
@@ -992,7 +1021,9 @@
     logUnmappedMarketDiagnostics(evaluated);
     attachSameGameCopulaSync(evaluated);
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
-    applyTierPricing(evaluated, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
+    const tierDiag = {};
+    applyTierPricing(evaluated, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now(), diagnostics: tierDiag });
+    recordPropDropFunnel("local", rawProps.length, evaluated);
     return evaluated;
   }
 
@@ -1018,7 +1049,9 @@
     logUnmappedMarketDiagnostics(evaluated);
     if (options.skipCopula !== true) await attachSameGameCopula(evaluated, options);
     if (options.skipPortfolio !== true) await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
-    applyTierPricing(evaluated, { hidePinnacle: Boolean(options.hidePinnacle || state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
+    const tierDiag = {};
+    applyTierPricing(evaluated, { hidePinnacle: Boolean(options.hidePinnacle || state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now(), diagnostics: tierDiag });
+    recordPropDropFunnel(options.workerChunk ? "worker-chunk" : "local", rawProps.length, evaluated);
     return evaluated;
   }
 
@@ -1602,6 +1635,7 @@
       }
       applyTierPricing(workerRes.props, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
       applyTierPricing(workerRes.betBetterProps, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
+      recordPropDropFunnel("worker", propsRaw.length + bbRaw.length, [...workerRes.props, ...workerRes.betBetterProps]);
       state.props = workerRes.props;
       state.betBetterProps = workerRes.betBetterProps;
       state.sgpCopulaByGame = workerRes.sgpCopulaByGame && typeof workerRes.sgpCopulaByGame === "object"

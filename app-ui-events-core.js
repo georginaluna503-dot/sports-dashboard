@@ -59,7 +59,7 @@
         state.leagueFilter = btn.dataset.league;
         renderAll();
       });
-      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") { window.AppUI?.ensurePropsEvaluated?.(); window.AppUI?.ensurePropsHydrated?.(); } renderAll(); }));
+      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") { if (typeof window.AppUI?.ensurePropsLoaded === "function") window.AppUI.ensurePropsLoaded(); else window.AppUI?.ensurePropsEvaluated?.(); window.AppUI?.ensurePropsHydrated?.(); } renderAll(); }));
       const debouncedCalendarSearch = debounce(() => renderCalendarTab(), 150);
       document.getElementById("calendarSearchInput")?.addEventListener("input", (e) => { state.calendarSearch = e.target.value; debouncedCalendarSearch(); });
       document.getElementById("calendarDateSelect")?.addEventListener("change", (e) => { state.calendarDateFilter = e.target.value; renderCalendarTab(); });
@@ -227,6 +227,7 @@
         hidePinnacleChk.addEventListener("change", e => {
           state.hidePinnacleOdds = Boolean(e.target && e.target.checked);
           try { localStorage.setItem("sa_hide_pinnacle_odds", state.hidePinnacleOdds ? "1" : "0"); } catch (_) {}
+          try { const P = window.EnginePropPricing; if (P && typeof P.priceTieredProps === "function") { const opts = { hidePinnacle: state.hidePinnacleOdds, minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }; P.priceTieredProps(state.props || [], opts); P.priceTieredProps(state.betBetterProps || [], opts); } } catch (_) {}
           syncPinnacleOptions();
           renderAll();
         });

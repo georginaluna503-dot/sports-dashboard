@@ -17,14 +17,7 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
   function createRefreshTools(ctx) {
-    const {
-      autoGradeBetLedger, buildTeamAndPropFeatureStore, commitSnapshot, dedupeFuturesList, dedupePropsList, dedupeProvidersList,
-      evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats,
-      hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore,
-      providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge,
-      resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore,
-      seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state, waitForKpiStable
-    } = ctx;
+    const { autoGradeBetLedger, buildTeamAndPropFeatureStore, commitSnapshot, dedupeFuturesList, dedupePropsList, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge, resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore, seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state, waitForKpiStable } = ctx;
     const phase = (p) => { try { if (typeof setSyncPhase === "function") setSyncPhase(p); else if (state) state.syncPhase = String(p || "IDLE").toUpperCase(); } catch (_) {} };
     let isRefreshing = false, propsHydrationTimer = null, propsHydrationStarted = false; const canDeferProps = Boolean(oddsSyncTools && typeof oddsSyncTools.fetchPropsForGames === "function");
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
@@ -162,18 +155,20 @@
           logTerminal("MODEL", `Prop model: ${modelBacked} model-backed, ${marketPrior} market prior, ${missingModel} missing model data (${evalRows.length} rows, ${playable} playable). Distribution ${evalSource === "worker" ? "Cloudflare Worker" : "local browser fallback"} · MC ${Math.round(Number(settingsStore.getDataSettings().mcTrials) || 0)} trials.`);
           logTerminal("DATA", `Data: ${scoresStore.getScores().length} games, ${evalRows.length} props, ${(state.providers || []).length} books, ${(state.futures || []).length} futures · ${playable} playable signals.`);
           logTerminal("DB", `Database: IndexedDB cache will save ${Math.min(3000, evalRows.length)} capped props (${evalRows.length} active) · player profiles ${(state._playerProfileCount ?? evalRows.filter(p => p && p.espnResolved).length)} resolved rows.`);
+          const df = state._propDropFunnel; if (df && typeof df === "object") logTerminal("MODEL", `Prop funnel: workerFetched ${df.workerFetched} → normalized ${df.normalized} → eventMatched ${df.eventMatched} → priced ${df.priced} → blocked ${df.blocked} → activeEvaluated ${df.activeEvaluated} · hiddenPinnacle ${df.hiddenPinnacle}`);
         }
         setSyncStatus("syncing", "Finalizing KPIs…", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · finalizing KPIs`); setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
         buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); scoresStore.setLastUpdated(Date.now()); seedRatingsFromGames(scoresStore.getScores());
         if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } if (state) state.isRefreshing = false; setIsRefreshing(false); saveDataCache();
-        const tHydrateStart = nowMs(); try { renderAll(); } catch (_) {}
-        if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
+        const tHydrateStart = nowMs(); try { renderAll(); } catch (_) {} if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
         const tHydrated = nowMs(); setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
         await prewarmDixonColesModels(); runEspnCalibration({ log: true }); recordClientOddsSnapshots(scoresStore.getScores());
         const clvSum = getClientClvSummary(); if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`); if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         const tFinalizeStart = nowMs();
-        if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(6000); } catch (_) {} } else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 10) await new Promise(resolve => setTimeout(resolve, 20)); }
-        if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0)); try { renderAll(); } catch (_) {} saveDataCache(); const tFinal = nowMs();
+        // Finish Moneylines & Spreads probabilities before flipping to Synced so
+        // GAMES ANALYZED, CLEAR FAVORITES and CALIBRATION commit together.
+        const finishKpiPass = async () => { if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(30000); } catch (_) {} } else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 1500) await new Promise(resolve => setTimeout(resolve, 20)); } if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0)); try { renderAll(); } catch (_) {} };
+        await finishKpiPass(); await finishKpiPass(); saveDataCache(); const tFinal = nowMs();
         const r = (v) => Math.round(v);
         const timings = {
           fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart), oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
@@ -262,7 +257,7 @@
       if (!state || !state.propsEvalDeferred || getIsRefreshing()) return;
       state.propsEvalDeferred = false;
       if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Evaluating player props...", "Player Props opened · evaluating props");
-      try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Props evaluated (${propsLabel(source, requests)})`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
+      try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: workerUrlOf(), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Props evaluated (${propsLabel(source, requests)})`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
     }
     async function ensurePropsLoaded() {
       if (!state || getIsRefreshing() || !canDeferProps || state._propsLazyLoading) return state && state._propsLazyLoadPromise;

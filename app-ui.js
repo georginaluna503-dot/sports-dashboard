@@ -157,7 +157,7 @@
     renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state
   }));
 
-  const waitForKpiStable = async (ms = 6000) => { try { if (QE && typeof QE.whenMatchupsEvalIdle === "function") await Promise.race([QE.whenMatchupsEvalIdle(), new Promise(r => setTimeout(r, ms))]); } catch (_) {} };
+  const waitForKpiStable = async (ms = 30000) => { try { if (QE && typeof QE.whenMatchupsEvalIdle === "function") await Promise.race([QE.whenMatchupsEvalIdle(), new Promise(r => setTimeout(r, ms))]); } catch (_) {} };
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, dedupeFuturesList, dedupePropsList,
     dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,

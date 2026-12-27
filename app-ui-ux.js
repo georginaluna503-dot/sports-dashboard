@@ -303,8 +303,44 @@
     ];
   }
 
-  function renderSearchResults(query) {
+  function ensureSearchPortal() {
     const host = _el("globalSearchResults");
+    const d = _doc();
+    if (host && d && d.body && host.parentElement !== d.body && typeof d.body.appendChild === "function") {
+      try { d.body.appendChild(host); } catch (_) {}
+    }
+    return host;
+  }
+
+  function positionSearchResults() {
+    const host = ensureSearchPortal();
+    const input = _el("globalSearchInput");
+    if (!host || !input) return;
+    let r = null;
+    try { if (typeof input.getBoundingClientRect === "function") r = input.getBoundingClientRect(); } catch (_) { r = null; }
+    if (!r || !host.style) return;
+    const vw = (typeof window !== "undefined" && Number(window.innerWidth)) || 1024;
+    const vh = (typeof window !== "undefined" && Number(window.innerHeight)) || 768;
+    const margin = 8;
+    const width = Math.max(220, Math.min(Math.max(r.width, 320), vw - margin * 2));
+    const left = Math.min(Math.max(margin, r.left), Math.max(margin, vw - width - margin));
+    const top = Math.round(r.bottom + 6);
+    host.style.position = "fixed";
+    host.style.zIndex = "9999";
+    host.style.top = `${top}px`;
+    host.style.left = `${Math.round(left)}px`;
+    host.style.right = "auto";
+    host.style.width = `${Math.round(width)}px`;
+    host.style.maxHeight = `${Math.max(160, Math.min(vh - top - 12, Math.round(vh * 0.7)))}px`;
+  }
+
+  function hideSearchResults() {
+    const host = _el("globalSearchResults");
+    if (host && host.classList) host.classList.add("hidden");
+  }
+
+  function renderSearchResults(query) {
+    const host = ensureSearchPortal();
     if (!host) return [];
     const q = String(query || "").trim();
     const inputEl = _el("globalSearchInput");
@@ -321,6 +357,7 @@
     if (!flat.length) {
       host.innerHTML = `<div class="px-3 py-4 text-xs text-slate-400">No matches for "${_esc(q)}". Try a team, player, market like PTS, league or sportsbook.</div>`;
       host.classList.remove("hidden");
+      positionSearchResults();
       _activeIndex = -1;
       return [];
     }
@@ -343,6 +380,7 @@
     }
     host.innerHTML = groups.join("");
     host.classList.remove("hidden");
+    positionSearchResults();
     _flatCache = flat;
     return flat;
   }
@@ -783,7 +821,8 @@
       if (!val.trim()) { timer = null; input.setAttribute?.("aria-expanded", "false"); renderSearchResults(""); return; }
       // Open the dropdown immediately on typing; results fill after the debounce.
       input.setAttribute?.("aria-expanded", "true");
-      const host = _el("globalSearchResults"); if (host && host.classList) host.classList.remove("hidden");
+      const host = ensureSearchPortal(); if (host && host.classList) host.classList.remove("hidden");
+      positionSearchResults();
       timer = setTimeout(run, 150);
     });
     input.addEventListener("focus", () => { if (input.value && input.value.trim()) { if (timer) clearTimeout(timer); run(); } });
@@ -915,6 +954,21 @@
     if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !window.__uxResizeBound) {
       window.__uxResizeBound = true;
       window.addEventListener("resize", () => updateLeagueScrollUi());
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !window.__uxSearchViewportBound) {
+      window.__uxSearchViewportBound = true;
+      const keepSearchInView = () => {
+        const host = _el("globalSearchResults");
+        if (!host || !host.classList || host.classList.contains("hidden")) return;
+        const input = _el("globalSearchInput");
+        let r = null;
+        try { if (input && typeof input.getBoundingClientRect === "function") r = input.getBoundingClientRect(); } catch (_) { r = null; }
+        const vh = Number(window.innerHeight) || 768;
+        if (r && (r.bottom < 0 || r.top > vh)) { hideSearchResults(); input?.setAttribute?.("aria-expanded", "false"); return; }
+        positionSearchResults();
+      };
+      window.addEventListener("resize", keepSearchInView);
+      window.addEventListener("scroll", keepSearchInView, true);
     }
   }
 

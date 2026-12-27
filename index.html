@@ -506,7 +506,7 @@ body.simple-view #statusBanner { display: block !important; }
             <input id="globalSearchInput" type="search" autocomplete="off" placeholder="Search games, players, props, books…" aria-label="Global search" aria-controls="globalSearchResults" aria-expanded="false" class="min-w-0 flex-1 bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none" />
             <kbd class="hidden shrink-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">Ctrl K</kbd>
           </div>
-          <div id="globalSearchResults" role="listbox" aria-label="Search results" class="absolute left-0 right-0 top-full z-50 mt-1 hidden max-h-[70vh] overflow-y-auto rounded-xl border border-slate-700 bg-[#14151A] py-1 shadow-2xl"></div>
+          <div id="globalSearchResults" role="listbox" aria-label="Search results" class="fixed z-[9999] mt-1 hidden max-h-[70vh] overflow-y-auto rounded-xl border border-slate-700 bg-[#14151A] py-1 shadow-2xl"></div>
         </div>
 
         <button id="btnHeaderMenu" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="headerActions" class="inline-flex items-center gap-1.5 rounded-full border border-[#44474E] bg-[#282A31] px-3.5 py-1.5 text-xs font-semibold text-slate-200">Menu</button>
@@ -1970,7 +1970,7 @@ body.simple-view #statusBanner { display: block !important; }
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.8.0-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.8.1-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2163,11 +2163,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=2df48bc80176"></script>
+<script defer src="./app.bundle.js?v=a69116aa6540"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=2df48bc80176").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=a69116aa6540").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

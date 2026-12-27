@@ -117,6 +117,7 @@
     return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
   }
   function isSharpBook(book) { return /pinnacle|sharp/i.test(String(book || "")); }
+  function isPinnacleBook(book) { return /pinnacle/i.test(String(book || "")); }
   function shortBook(book) { const b = String(book || ""); if (/pinnacle/i.test(b)) return "Pin"; if (/draftkings/i.test(b)) return "DK"; if (/fanduel/i.test(b)) return "FD"; if (/caesars/i.test(b)) return "CZR"; if (/espn/i.test(b)) return "ESPN"; return b.slice(0, 8); }
   function rowBook(row) { return String(row && (row.sportsbook || row.book || row.source) || "ESPN BET"); }
   function rowQuotedAt(row) {
@@ -204,6 +205,8 @@
     const hidePinnacle = options.hidePinnacle === true || options.hidePinnacleOdds === true;
     const nowMs = Number(options.nowMs) || Date.now();
     const minEv = Number.isFinite(Number(options.minEvPct)) ? Number(options.minEvPct) : 1.5;
+    const diag = options.diagnostics && typeof options.diagnostics === "object" ? options.diagnostics : null;
+    const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0 };
 
     // Build canonical groups from every row quote.
     const groups = new Map();
@@ -214,8 +217,11 @@
     };
     for (const row of list) {
       if (!row || typeof row !== "object") continue;
+      stats.normalized++;
+      if (eventIdOf(row)) stats.eventMatched++;
       const book = rowBook(row);
-      if (hidePinnacle && isSharpBook(book)) continue;
+      // Hide Pinnacle removes only Pinnacle legs/quotes. Other books stay priced from retail quotes.
+      if (hidePinnacle && isPinnacleBook(book)) continue;
       const k = canonicalKeyOf(row);
       if (!k.canonicalKey.startsWith("|") && !k.eventId && !normalizeAthlete(row.player)) continue;
       if (!groups.has(k.canonicalKey)) groups.set(k.canonicalKey, { key: k.canonicalKey, rows: [], over: [], under: [], meta: k });
@@ -342,14 +348,21 @@
         isSharp: isSharpBook(book), quotedAt: rowQuotedAt(row), book
       });
       if (!row.quotedAt) row.quoteTimestampMissing = true;
-      if (hidePinnacle && isSharpBook(book)) { row.propTier = null; row.tierHidden = true; continue; }
+      if (hidePinnacle && isPinnacleBook(book)) {
+        row.propTier = null; row.tierHidden = true; row.tierPlayable = false; row.tierBlocked = false; row.tierBlockReason = null;
+        stats.hiddenPinnacle++;
+        continue;
+      }
+      row.tierHidden = false;
       if (!gp || !gp.tier) {
-        row.propTier = row.isMilestone ? null : null;
+        row.propTier = null;
         row.tierPlayable = false;
         row.tierBlocked = true;
         if (row.isMilestone) row.tierBlockReason = "ONE_SIDED_MILESTONE";
         else if (!validPrice(row.overOdds) || !validPrice(row.underOdds)) row.tierBlockReason = "NO_TWO_SIDED_PRICE";
         else row.tierBlockReason = row.missingModelData ? "MISSING_MODEL_DATA" : "NO_EDGE_PASS";
+        stats.blocked++;
+        stats.blockedByReason[row.tierBlockReason] = (stats.blockedByReason[row.tierBlockReason] || 0) + 1;
         continue;
       }
       const plan = gp.plan;
@@ -368,20 +381,21 @@
       else if (hasU) side = "UNDER";
       const sideFair = side === "UNDER" ? plan.fairUnder : plan.fairOver;
       const sideEv = side === "OVER" ? evOver : (side === "UNDER" ? evUnder : null);
+      stats.priced++;
+      if (stats.tierCounts[tier] !== undefined) stats.tierCounts[tier]++;
       Object.assign(row, {
-        propTier: tier, tierPlayable: true, tierBlocked: false, tierBlockReason: null,
+        propTier: tier, tierPlayable: true, tierBlocked: false, tierHidden: false, tierBlockReason: null,
         tierFairOverProb: plan.fairOver, tierFairUnderProb: plan.fairUnder, tierHoldPct: Number(((Number(plan.hold) || 1) * 100).toFixed(1)),
         tierLegs: plan.legs, tierAnchorSource: plan.anchorSource || (plan.sourceBooks && plan.sourceBooks[0]) || null,
         tierSampleN: plan.sampleN || 0, tierSide: side, tierFairProb: sideFair, tierEvPct: Number.isFinite(sideEv) ? Number(sideEv.toFixed(2)) : null,
         tierMu: plan.mu ?? null, tierSigma: plan.sigma ?? null, fairOverProb: plan.fairOver, fairUnderProb: plan.fairUnder
       });
       if (plan.hold !== undefined) row.tierHoldPct = Number((plan.hold * 100).toFixed(1));
-      // Market-consensus fallback for missing model rows.
-      if (row.missingModelData === true && side && Number.isFinite(sideFair)) {
+      // Market-consensus fallback for props with no separate model projection.
+      const needsBenchmark = row.missingModelData === true || row.marketPrior === true || row.modelSource === "NONE" || row.modelSource === "MARKET_PRIOR" || row.baselineSource === "MARKET_PRIOR" || row.hasModelProjection === false;
+      if (needsBenchmark && side && Number.isFinite(sideFair)) {
         row.missingModelData = false;
         row.hasModelProjection = true;
-        row.modelSource = "MARKET_CONSENSUS";
-        row.baselineSource = tier === "LADDER_MODEL" ? "LADDER_MODEL" : "MARKET_CONSENSUS";
         row.benchmarkTag = tier === "LADDER_MODEL" ? `LADDER: ${plan.legs}` : "BENCHMARK: market-consensus";
         row.chosenProb = Number(sideFair.toFixed(4));
         row.blendedOver = Number(plan.fairOver.toFixed(4));
@@ -411,7 +425,10 @@
         if (!row.paperLean) row.paperLean = side;
       }
       row.playable = Boolean(row.tierPlayable || row.signal === "OVER" || row.signal === "UNDER");
+      if (side === "OVER") stats.playableOver++; else if (side === "UNDER") stats.playableUnder++;
+      if (side === "OVER" && row.signal !== "OVER") stats.leansOver++; else if (side === "UNDER" && row.signal !== "UNDER") stats.leansUnder++;
     }
+    if (diag) Object.assign(diag, stats);
     return list;
   }
 

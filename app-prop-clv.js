@@ -153,7 +153,7 @@
     const byKey = new Map();
     for (const r of src) {
       if (!r || typeof r !== "object" || r.isOut === true) continue;
-      if (r.skippedOneSided || r.tierBlocked === true) continue;
+      if (r.skippedOneSided || r.tierBlocked === true || r.tierHidden === true) continue;
       const ev = eventIdOf(r);
       if (!ev) continue;
       if (onlyEvents && !onlyEvents.has(ev)) continue;
