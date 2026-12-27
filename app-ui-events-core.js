@@ -60,12 +60,15 @@
         renderAll();
       });
       document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") { window.AppUiRefresh?.ensurePropsEvaluated?.(); window.AppUiRefresh?.ensurePropsHydrated?.(); } renderAll(); }));
-      document.getElementById("calendarSearchInput")?.addEventListener("input", (e) => { state.calendarSearch = e.target.value; renderCalendarTab(); });
+      const debouncedCalendarSearch = debounce(() => renderCalendarTab(), 150);
+      document.getElementById("calendarSearchInput")?.addEventListener("input", (e) => { state.calendarSearch = e.target.value; debouncedCalendarSearch(); });
       document.getElementById("calendarDateSelect")?.addEventListener("change", (e) => { state.calendarDateFilter = e.target.value; renderCalendarTab(); });
       document.getElementById("calendarStatusSelect")?.addEventListener("change", (e) => { state.calendarStatusFilter = e.target.value; renderCalendarTab(); });
-      document.getElementById("recapSearchInput")?.addEventListener("input", (e) => { state.recapSearch = e.target.value; renderRecapAndStandingsTab(); });
+      const debouncedRecapSearch = debounce(() => renderRecapAndStandingsTab(), 150);
+      document.getElementById("recapSearchInput")?.addEventListener("input", (e) => { state.recapSearch = e.target.value; debouncedRecapSearch(); });
       document.getElementById("standingsLeagueSelect")?.addEventListener("change", (e) => { state.standingsLeagueFilter = e.target.value; renderRecapAndStandingsTab(); });
-      document.getElementById("golfSearchInput")?.addEventListener("input", (e) => { state.golfSearch = e.target.value; renderGolfTab(); });
+      const debouncedGolfSearch = debounce(() => renderGolfTab(), 150);
+      document.getElementById("golfSearchInput")?.addEventListener("input", (e) => { state.golfSearch = e.target.value; debouncedGolfSearch(); });
       document.getElementById("golfSortSelect")?.addEventListener("change", (e) => { state.golfSort = e.target.value; renderGolfTab(); });
       document.getElementById("golfTournamentPills")?.addEventListener("click", (e) => {
         const btn = e.target.closest(".golf-tour-pill");
@@ -149,7 +152,7 @@
         const clr = document.getElementById("btnClearSearchMarkets");
         if (clr && inp) clr.classList.toggle("hidden", !inp.value.length);
       };
-      const debouncedMarketSearch = debounce(() => renderAll(), 120);
+      const debouncedMarketSearch = debounce(() => renderAll(), 150);
       document.getElementById("searchMarkets")?.addEventListener("input", e => {
         state.filters.marketSearch = e.target.value;
         syncSearchMarketsClearBtn();
@@ -170,7 +173,7 @@
         syncSearchMarketsClearBtn();
         renderAll();
       });
-      const debouncedPropSearch = debounce(() => renderAll(), 120);
+      const debouncedPropSearch = debounce(() => renderAll(), 150);
       document.getElementById("searchProps").addEventListener("input", e => { state.filters.propSearch = e.target.value; state.propsPage = 1; debouncedPropSearch(); });
       document.getElementById("filterPropSignal").addEventListener("change", e => { state.filters.propSignal = e.target.value; state.propsPage = 1; renderAll(); });
       document.getElementById("filterPropQueue")?.addEventListener("change", e => { state.filters.propQueue = e.target.value || "PLAYABLE"; state.propsPage = 1; renderAll(); });

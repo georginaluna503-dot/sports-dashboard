@@ -370,7 +370,10 @@
     if (opts.checkEmpty !== false && events.length === 0) reasons.push("0 events");
     if (fresh === 0) reasons.push("0 fresh quotes");
     const status = feedStatus === "error" ? "error" : (reasons.length ? "warn" : "ok");
-    return { status, code: status.toUpperCase(), freshCount: fresh, eventCount: events.length, transitions, reasons };
+    // One clean degraded-mode label for the badge; keep the full list in details.
+    const details = reasons.slice();
+    const cleanReasons = reasons.length ? [`Sharp feed degraded${fresh === 0 ? " · no fresh quotes" : ""}`] : [];
+    return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, transitions, reasons: cleanReasons, details };
   }
 
   // ── Shared player props summary ───────────────────────────────────────
@@ -625,8 +628,10 @@
       ? ` (${s.topReasons.slice(0, 3).map(r => `${r.reason}: ${fmt(r.count)}`).join(", ")})`
       : "";
     const usePaper = paperMode === undefined ? s.paperMode !== false : Boolean(paperMode);
-    if (usePaper) return `${fmt(s.paperOver)} OVER lean / ${fmt(s.paperUnder)} UNDER lean · ${fmt(blocked)} blocked${reasons}`;
-    return `${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER · ${fmt(blocked)} blocked${reasons}`;
+    // Canonical accounting: blocked + playableOver + playableUnder = active evaluated.
+    // Paper leans are a separate informational count and never replace the playable split.
+    if (usePaper) return `${fmt(s.paperOver)} OVER lean / ${fmt(s.paperUnder)} UNDER lean (info) · ${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(blocked)} blocked${reasons}`;
+    return `${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(blocked)} blocked${reasons}`;
   }
   function formatPropsFunnelLine(summary) {
     const f = (summary && summary.funnel) || {};

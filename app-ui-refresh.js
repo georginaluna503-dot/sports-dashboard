@@ -23,21 +23,18 @@
       hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore,
       providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge,
       resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore,
-      seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
+      seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state
     } = ctx;
-    let isRefreshing = false;
-    let propsHydrationTimer = null;
-    let propsHydrationStarted = false;
+    const phase = (p) => { try { if (typeof setSyncPhase === "function") setSyncPhase(p); else if (state) state.syncPhase = String(p || "IDLE").toUpperCase(); } catch (_) {} };
+    let isRefreshing = false, propsHydrationTimer = null, propsHydrationStarted = false;
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
-    // ESPN Common v3 game-log hydration runs AFTER first paint (or when the
-    // Player Props tab opens); it never blocks boot. Only active two-sided
-    // props are passed; refreshAllTrackedPlayers dedupes normalized player keys.
+    // Common v3 game-log hydration runs AFTER first paint or when Player Props opens; it never blocks boot.
     const propHydrationAllowed = () => Boolean(state && typeof refreshAllTrackedPlayers === "function" && !(typeof settingsStore?.getDataSettings === "function" && settingsStore.getDataSettings().enableEspnStats === false));
     function schedulePropStatsHydration(delayMs = 0, opts = {}) {
       if (propsHydrationTimer || (propsHydrationStarted && !(opts && opts.force))) return;
       const run = () => {
         propsHydrationTimer = null; propsHydrationStarted = true;
-        try { if (propHydrationAllowed()) void Promise.resolve(refreshAllTrackedPlayers(propsStore.getProps(), 24, false, { twoSidedOnly: true })).catch(() => {}); } catch (_) {}
+        try { if (propHydrationAllowed()) { phase("ENRICHING_PROFILES"); void Promise.resolve(refreshAllTrackedPlayers(propsStore.getProps(), 24, false, { twoSidedOnly: true })).catch(() => {}).finally(() => { if (state && state.isRefreshing) return; phase("READY"); try { renderAll(); } catch (_) {} }); } } catch (_) { phase("READY"); }
       };
       if (typeof setTimeout === "function") propsHydrationTimer = setTimeout(run, Math.max(0, Number(delayMs) || 0)); else run();
     }
@@ -88,6 +85,7 @@
       if (getIsRefreshing()) return;
       setIsRefreshing(true);
       if (state) state.isRefreshing = true;
+      phase("SYNCING_CORE");
       const btn = document.getElementById("btnRefreshData"), icon = document.getElementById("refreshIcon"), txt = document.getElementById("refreshBtnText");
       if (btn) btn.disabled = true;
       if (icon) icon.classList.add("animate-spin");
@@ -208,6 +206,7 @@
         }
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
+        phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
       } catch (err) {
         persistRefreshCache();
         logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
@@ -215,6 +214,7 @@
         const failSummary = `Last sync failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
         if (state) state.lastSyncSummary = failSummary;
         setSyncStatus("warn", "Sync Error", failSummary);
+        phase("ERROR");
         setTerminalProgress(100, "Sync interrupted", true);
       } finally {
         releaseFeedBackground();

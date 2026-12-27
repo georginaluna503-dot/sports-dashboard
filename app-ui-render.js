@@ -139,6 +139,7 @@
       if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
       if (state.filters.playingSoonOnly && !isGamePlayingSoon(m, 3) && !isGameLive(m)) return false;
       if (m.bestEdgePct < state.settings.minEdge) return false;
+      if (Number(state.filters.minWinProb) > 0 && Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) < Number(state.filters.minWinProb)) return false;
       const ouF = state.filters.teamOu || "ALL";
       if (ouF === "TEAM_REC" && Math.max(m.homeOuProb, m.awayOuProb) < 0.55) return false;
       if (ouF === "TEAM_OVER" && m.homeOuSide !== "OVER" && m.awayOuSide !== "OVER") return false;
@@ -262,9 +263,7 @@
     document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
     document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
     renderProviderSyncBadge();
-
     renderCalibrationKpis();
-
     // Update Live tab nav badge cheaply; only render full DOM for the active tab
     const liveNavCount = (state.scores || []).filter(g => isGameLive(g)).length;
     const liveBadgeEl = document.getElementById("liveTabBadge");
@@ -287,6 +286,7 @@
     updateCacheUi();
     window.ComplianceCredits?.renderFooterBanner(document.getElementById("dashboardComplianceFooter"));
     try { window.AppUiSimple?.render?.(); } catch (_) {}
+    try { window.AppUiUx?.onRender?.(); } catch (_) {}
     applyDashboardLanguage(state.lang);
   }
   return Object.freeze({

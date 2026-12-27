@@ -411,7 +411,7 @@
                 <tr>
                   <th class="px-3 py-1.5">#</th>
                   <th class="px-2 py-1.5">Team</th>
-                  <th class="px-2 py-1.5 text-right">W-L</th>
+                  <th class="px-2 py-1.5 whitespace-nowrap text-right">W-L</th>
                   <th class="px-2 py-1.5 text-right">Win%</th>
                   <th class="px-2 py-1.5 text-right">Diff</th>
                   <th class="px-3 py-1.5 text-right">Elo</th>
@@ -427,7 +427,7 @@
                     <tr class="hover:bg-slate-800/30">
                       <td class="px-3 py-1.5 text-slate-400 tabular-nums">${idx + 1}</td>
                       <td class="px-2 py-1.5 font-medium text-slate-200">${escapeHtml(r.teamFull || r.team)}</td>
-                      <td class="px-2 py-1.5 text-right tabular-nums text-slate-300">${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}</td>
+                      <td class="px-2 py-1.5 whitespace-nowrap text-right tabular-nums text-slate-300">${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums text-slate-300">${pctDisp}%</td>
                       <td class="px-2 py-1.5 text-right tabular-nums ${diffVal >= 0 ? "text-emerald-400" : "text-rose-400"}">${diffVal >= 0 ? `+${diffVal}` : diffVal}</td>
                       <td class="px-3 py-1.5 text-right tabular-nums font-semibold text-sky-300">${elo}</td>
@@ -624,7 +624,7 @@
     }
     const provSel = document.getElementById("filterOddsProvider");
     const curProv = provSel.value || "ALL";
-    const sortedProvs = Array.from(provNames).sort();
+    const sortedProvs = Array.from(provNames).filter(p => !(hidePinnacle && /pinnacle/i.test(String(p || "")))).sort();
     provSel.innerHTML = `<option value="ALL">All Providers</option>` + sortedProvs.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
     provSel.value = sortedProvs.includes(curProv) ? curProv : "ALL";
 
@@ -705,7 +705,10 @@
     const chosenFuts = sel.value === "ALL" ? futs : futs.filter(f => f.marketName === sel.value);
     const rows = [];
     for (const f of chosenFuts) {
-      for (const e of f.entries) rows.push({ league: f.league, marketName: f.marketName, ...e });
+      for (const e of f.entries) {
+        if (hidePinnacle && /pinnacle/i.test(String(e && (e.sportsbook || e.book) || ""))) continue;
+        rows.push({ league: f.league, marketName: f.marketName, ...e });
+      }
     }
     const fs = state.tableSort.futures, fDir = fs.dir === "asc" ? 1 : -1;
     rows.sort((a, b) => {

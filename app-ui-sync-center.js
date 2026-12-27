@@ -69,7 +69,15 @@
       }
     }
 
+    // Circuit breaker: backoff 30s -> 5min for offline optional mirrors; reset on healthy check.
+    let healthFailures = 0;
+    let healthBackoffUntil = 0;
+    let lastHealthLogSig = "";
     async function refreshSyncHealth() {
+      const nowCheck = Date.now();
+      if (healthBackoffUntil > nowCheck && state.syncHealth && state.syncHealth.checkedAt) {
+        return state.syncHealth;
+      }
       const settings = state.dataSettings || {};
       const workerBase = serviceRoot(settings.sharpFeedUrl);
       const feedSource = serviceRoot(state.sharpFeed && state.sharpFeed.source);
@@ -98,16 +106,24 @@
       const sharpHealth = (typeof globalThis !== "undefined" && globalThis.StatsUtils && typeof globalThis.StatsUtils.computeSharpHealth === "function")
         ? globalThis.StatsUtils.computeSharpHealth({ fly, worker, events: sharpEvents, freshCount: Number.isFinite(feedFresh) ? feedFresh : undefined, transitionCount: Number.isFinite(feedTransitions) ? feedTransitions : undefined, feedStatus: state.providerSync?.sharpFeed?.status || "", nowMs: Date.now() })
         : { status: (flyLastRunOk && sharpEvents.length) ? "ok" : "warn", code: (flyLastRunOk && sharpEvents.length) ? "OK" : "WARN", freshCount: sharpEvents.length, eventCount: sharpEvents.length, transitions: 0, reasons: sharpEvents.length ? [] : ["0 fresh quotes"] };
-      state.syncHealth = { ...prev, checkedAt: Date.now(), worker, fly, dataverse: dv, errors, sharp: sharpHealth };
+      const degraded = !worker || !flyLastRunOk || errors.length > 0 || sharpHealth.status !== "ok";
+      if (degraded) { healthFailures += 1; healthBackoffUntil = Date.now() + Math.min(5 * 60 * 1000, 30 * 1000 * Math.pow(2, Math.min(6, healthFailures - 1))); }
+      else { healthFailures = 0; healthBackoffUntil = 0; }
+      state.syncHealth = { ...prev, checkedAt: Date.now(), worker, fly, dataverse: dv, errors, sharp: sharpHealth, degraded, backoffUntil: healthBackoffUntil };
       const sharpOk = sharpHealth.status === "ok";
-      logTerminal(errors.length || !sharpOk || (fly && !flyLastRunOk) ? "WARN" : "SYNC",
-        `Sync health: worker ${worker ? "ok" : "unavailable"}, sharp mirror ${sharpHealth.code}${sharpHealth.reasons.length ? ` (${sharpHealth.reasons.join("; ")})` : ""}, sportsdataverse ${dv ? "ok" : "unavailable"}.${fly && !flyLastRunOk ? " Fly last run failed." : ""}`,
-        errors.length || !sharpOk || (fly && !flyLastRunOk) ? "warn" : "info");
+      const logSig = `${degraded ? "warn" : "ok"}|${worker ? "w" : "-"}|${flyLastRunOk ? "f" : "-"}|${dv ? "d" : "-"}|${sharpHealth.code}|${healthFailures}`;
+      if (logSig !== lastHealthLogSig || !degraded) {
+        lastHealthLogSig = logSig;
+        logTerminal(errors.length || !sharpOk || (fly && !flyLastRunOk) ? "WARN" : "SYNC",
+          degraded
+            ? `Sharp sources degraded${worker ? "" : " · Worker unavailable"}${flyLastRunOk ? "" : " · Fly mirror unavailable"}; using local CLV & odds archive + ESPN consensus fallback. Next health check in ${Math.round((healthBackoffUntil - Date.now()) / 1000)}s.`
+            : `Sync health OK: worker ok, sharp mirror ${sharpHealth.code}, sportsdataverse ${dv ? "ok" : "unavailable"}.`,
+          degraded ? "warn" : "info");
+      }
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       if (typeof renderDataSourcesTab === "function") renderDataSourcesTab();
       return state.syncHealth;
     }
-
     let activePrompt = null;
     let sbrSyncBusy = false;
     function promptForSbrPassphrase() {

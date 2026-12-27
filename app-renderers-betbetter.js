@@ -723,7 +723,7 @@
           <td class="px-3 py-2 text-slate-300 tabular-nums">${escapeHtml(r.record)}</td>
           <td class="px-3 py-2 text-right font-semibold ${r.rating >= 0 ? "text-emerald-400" : "text-rose-400"} tabular-nums">${r.rating > 0 ? "+" : ""}${r.rating.toFixed(2)}</td>
           <td class="px-4 py-2 text-right text-slate-400 tabular-nums">${escapeHtml(String(r.pf))} / ${escapeHtml(String(r.pa))}</td>
-        </tr>`).join("") : `<tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No SRS power rankings available for this filter. The BetBetter feed returned 0 SRS teams; set a CORS Proxy URL for full data.</td></tr>`;
+        </tr>`).join("") : `<tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No SRS power rankings available for this filter. The BetBetter feed returned 0 SRS teams, so ratings fall back to the dashboard Elo from Recap & Standings. Set a CORS Proxy URL for full SRS data.</td></tr>`;
     }
   }
 

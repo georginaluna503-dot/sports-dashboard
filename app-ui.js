@@ -33,7 +33,7 @@
   const statusTools = window.AppUiStatus.createStatusTools(wire({
     state, ALL_ESPN_LEAGUES, escapeHtml
   }));
-  const { logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus } = statusTools;
+  const { logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus, setSyncPhase } = statusTools;
 
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;
@@ -163,7 +163,7 @@
     dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
     renderAll, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools,
-    scoresStore, seedRatingsFromGames, setSyncStatus, setTerminalProgress, settingsStore, state
+    scoresStore, seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state
   }));
   const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;
 

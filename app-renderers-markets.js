@@ -188,8 +188,11 @@
     const mlTopEl = document.getElementById("topProbableMoneylinesBody");
     const spTopEl = document.getElementById("topProbableSpreadsBody");
     if (!rows.length) {
-      const emptyMsg = state.marketsEvaluating ? "Updating matchup models..." : "No matchups match the current sport or edge filter.";
-      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">${emptyMsg}</td></tr>`;
+      const activeChips = (() => { try { return window.AppUiUx && typeof window.AppUiUx.activeFilters === "function" ? window.AppUiUx.activeFilters() : []; } catch (_) { return []; } })();
+      const chipText = activeChips.length ? ` Active: ${activeChips.map(c => escapeHtml(c.label)).join(", ")}.` : "";
+      const emptyMsg = state.marketsEvaluating ? "Updating matchup models..." : `No matchups match the current sport or edge filter.${chipText}`;
+      const clearBtn = state.marketsEvaluating ? "" : ` <button id="btnClearMarketFilters" type="button" class="ml-2 rounded-full bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-500/30">Clear Filters</button>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">${emptyMsg}${clearBtn}</td></tr>`;
       if (mlTopEl) mlTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active matchups available.</div>`;
       if (spTopEl) spTopEl.innerHTML = `<div class="text-slate-400 py-3 text-center">No active spread lines available.</div>`;
       return;
@@ -441,8 +444,10 @@
       if (btnPrev) btnPrev.disabled = true;
       if (btnNext) btnNext.disabled = true;
       const hasAnyProps = state.props.length > 0;
+      const activeChips = (() => { try { return window.AppUiUx && typeof window.AppUiUx.activeFilters === "function" ? window.AppUiUx.activeFilters() : []; } catch (_) { return []; } })();
+      const chipText = activeChips.length ? ` Active: ${activeChips.map(c => escapeHtml(c.label)).join(", ")}.` : "";
       const msg = hasAnyProps
-        ? `No player props match the current filters (Book: ${escapeHtml(state.filters.propBook)}, Sport: ${escapeHtml(state.sportCat)}, Market: ${escapeHtml(state.filters.propMarket)}).`
+        ? `No player props match the current filters (Book: ${escapeHtml(state.filters.propBook)}, Sport: ${escapeHtml(state.sportCat)}, Market: ${escapeHtml(state.filters.propMarket)}).${chipText}`
         : "No player props loaded yet. Click Refresh ESPN or Import PrizePicks JSON.";
       tbody.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">${msg}${hasAnyProps ? ` <button id="btnResetPropFilters" type="button" class="ml-2 rounded-full bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300 hover:bg-sky-500/30">Reset Prop Filters</button>` : ""}</td></tr>`;
       return;

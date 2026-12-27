@@ -9,7 +9,7 @@
 
   let _initialized = false;
   const VIEW_KEY = "sa_view_mode";
-  const ADVANCED_TABS = new Set(["betbetter", "calendar", "recap", "golf", "futures", "lab", "intel", "sources"]);
+  const ADVANCED_TABS = new Set(["betbetter", "futures", "lab", "intel", "sources", "golf"]);
   const STYLE_ID = "simpleViewStyles";
   const STYLE_TEXT = [
     "body.simple-view [data-simple-hide=\"true\"],",
@@ -356,6 +356,15 @@
         btn.setAttribute("title", simple ? "Simple view is on. Switch to Pro view." : "Pro view is on. Switch to Simple view.");
       }
     }
+    const bS = el("btnModeSimple"), bP = el("btnModePro");
+    const seg = (node, on) => {
+      if (!node) return;
+      if (node.setAttribute) node.setAttribute("aria-pressed", on ? "true" : "false");
+      node.className = on
+        ? "rounded-full bg-[#A8C7FA] px-3 py-1 text-[11px] font-semibold text-[#062E6F] shadow-sm transition"
+        : "rounded-full px-3 py-1 text-[11px] font-semibold text-slate-300 transition hover:text-white";
+    };
+    seg(bS, simple); seg(bP, !simple);
   }
 
   function ensureStyle() {
@@ -419,6 +428,8 @@
       setViewMode(getViewMode() === "simple" ? "pro" : "simple");
       return;
     }
+    if (target.closest("#btnModeSimple")) { setViewMode("simple"); return; }
+    if (target.closest("#btnModePro")) { setViewMode("pro"); return; }
     if (target.closest("#btnOpenHelp")) { setHelpOpen(true); return; }
     if (target.closest("#btnCloseHelp") || (e.target && e.target.id === "helpPanel")) { setHelpOpen(false); return; }
     if (target.closest("[data-help-toggle-view]")) { setViewMode(getViewMode() === "simple" ? "pro" : "simple"); return; }

@@ -71,6 +71,20 @@
       el.textContent = String(text || "");
     }
 
+    // Explicit sync lifecycle: IDLE, SYNCING_CORE, ENRICHING_PROFILES, READY, DEGRADED, ERROR.
+    // The enrichment phase keeps a subtle pill visible while background ESPN Core
+    // player-profile requests still run after the first render.
+    function setSyncPhase(phase) {
+      const next = String(phase || "IDLE").toUpperCase();
+      if (state) state.syncPhase = next;
+      const pill = document.getElementById("syncEnrichPill");
+      if (pill && pill.classList) {
+        pill.classList.toggle("hidden", next !== "ENRICHING_PROFILES");
+        if (next === "ENRICHING_PROFILES") pill.textContent = "Refreshing player profiles…";
+      }
+      return next;
+    }
+
     function setSyncStatus(mode, text, detail) {
       if (detail !== undefined) setSyncDetail(detail);
       const dot = document.getElementById("syncStatusDot");
@@ -158,7 +172,8 @@
       renderTerminal,
       renderProviderSyncBadge,
       setSyncStatus,
-      setSyncDetail
+      setSyncDetail,
+      setSyncPhase
     });
   }
 

@@ -208,7 +208,7 @@
 
   function pickSportsbookLineForGame(g) {
     const rawBooks = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds : [];
-    const pregameBooks = rawBooks.filter(bk => bk && !isLiveBookRow(bk));
+    const pregameBooks = rawBooks.filter(bk => bk && !isLiveBookRow(bk) && !(state.hidePinnacleOdds && /^pinnacle(\s+odds)?$/i.test(String(bk.providerName || bk.book || "").trim())));
     const books = pregameBooks.length ? pregameBooks : rawBooks;
     const sel = state.filters.sportsbook || "PRIMARY";
     const agg = resolveGameOddsConsensus(g, books);
