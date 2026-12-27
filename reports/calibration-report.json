@@ -1933,6 +1933,78 @@
         }
       },
       {
+        "id": "calibrated_05",
+        "label": "Calibrated 5% (Platt on train)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1862,
+          "logLoss": 0.542,
+          "ece": 0.0195
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00032,
+          "se": 0.00053,
+          "tStat": -0.592,
+          "pValue": 0.55423,
+          "ci95": [
+            -0.00136,
+            0.00073
+          ]
+        },
+        "qValue": 0.83595,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.83595 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "calibrated_10",
+        "label": "Calibrated 10% (Platt on train)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1862,
+          "logLoss": 0.5419,
+          "ece": 0.0194
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00023,
+          "se": 0.00046,
+          "tStat": -0.506,
+          "pValue": 0.61296,
+          "ci95": [
+            -0.00112,
+            0.00066
+          ]
+        },
+        "qValue": 0.83595,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.83595 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
         "id": "calibrated_15",
         "label": "Calibrated 15% (Platt on train)",
         "metrics": {
@@ -1953,7 +2025,7 @@
             0.0007
           ]
         },
-        "qValue": 0.92821,
+        "qValue": 0.83595,
         "gate": {
           "passed": false,
           "minTotal": 200,
@@ -1963,7 +2035,151 @@
           "reasons": [
             "holdout log-loss did not beat incumbent",
             "paired log-loss improvement is not positive",
-            "FDR q=0.92821 > 0.1"
+            "FDR q=0.83595 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "calibrated_15_cv",
+        "label": "Calibrated 15% (expanding-window CV Platt)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1862,
+          "logLoss": 0.5416,
+          "ece": 0.0231
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": 0,
+          "se": 0,
+          "tStat": null,
+          "pValue": null,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "qValue": null,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=n/a > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "tail_temper_15",
+        "label": "Tail-Tempered 15% (T=1.2 on probs >0.75 or <0.25)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1866,
+          "logLoss": 0.5446,
+          "ece": 0.0282
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00294,
+          "se": 0.00147,
+          "tStat": -2.002,
+          "pValue": 0.04518,
+          "ci95": [
+            -0.00583,
+            -0.00006
+          ]
+        },
+        "qValue": 0.16196,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.16196 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "hier_temp_15",
+        "label": "Hierarchical L2 Temperature (15% model, sport T shrunk to global)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1876,
+          "logLoss": 0.5454,
+          "ece": 0.0207
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00375,
+          "se": 0.00228,
+          "tStat": -1.647,
+          "pValue": 0.09967,
+          "ci95": [
+            -0.00821,
+            0.00071
+          ]
+        },
+        "qValue": 0.18273,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.18273 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "lean_pinnacle_residual",
+        "label": "Lean Pinnacle-prior residual (rest/B2B + steam only)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1878,
+          "logLoss": 0.5459,
+          "ece": 0.0272
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00427,
+          "se": 0.00238,
+          "tStat": -1.794,
+          "pValue": 0.07284,
+          "ci95": [
+            -0.00893,
+            0.00039
+          ]
+        },
+        "qValue": 0.16196,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.16196 > 0.1"
           ],
           "samplesPassed": true
         }
@@ -1989,7 +2205,7 @@
             0.0004
           ]
         },
-        "qValue": 0.29448,
+        "qValue": 0.16196,
         "gate": {
           "passed": false,
           "minTotal": 200,
@@ -1999,7 +2215,79 @@
           "reasons": [
             "holdout log-loss did not beat incumbent",
             "paired log-loss improvement is not positive",
-            "FDR q=0.29448 > 0.1"
+            "FDR q=0.16196 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "residual_retail",
+        "label": "Residual on ESPN retail close only (shadow)",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1878,
+          "logLoss": 0.5459,
+          "ece": 0.0274
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00425,
+          "se": 0.00237,
+          "tStat": -1.79,
+          "pValue": 0.07362,
+          "ci95": [
+            -0.0089,
+            0.0004
+          ]
+        },
+        "qValue": 0.16196,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.16196 > 0.1"
+          ],
+          "samplesPassed": true
+        }
+      },
+      {
+        "id": "residual_realworld",
+        "label": "Residual Pinnacle prior + rest/B2B, starter/injury OUT, steam",
+        "metrics": {
+          "trainRows": 2634,
+          "holdoutRows": 1129,
+          "brier": 0.1878,
+          "logLoss": 0.5459,
+          "ece": 0.0272
+        },
+        "paired": {
+          "n": 1129,
+          "meanImprovement": -0.00427,
+          "se": 0.00238,
+          "tStat": -1.794,
+          "pValue": 0.07284,
+          "ci95": [
+            -0.00893,
+            0.00039
+          ]
+        },
+        "qValue": 0.16196,
+        "gate": {
+          "passed": false,
+          "minTotal": 200,
+          "minHoldout": 60,
+          "totalRows": 3763,
+          "holdoutRows": 1129,
+          "reasons": [
+            "holdout log-loss did not beat incumbent",
+            "paired log-loss improvement is not positive",
+            "FDR q=0.16196 > 0.1"
           ],
           "samplesPassed": true
         }
@@ -2031,10 +2319,344 @@
         "ciHighPct": null
       },
       "reasons": [
-        "holdout log-loss did not beat incumbent; paired log-loss improvement is not positive; FDR q=0.29448 > 0.1",
+        "holdout log-loss did not beat incumbent; paired log-loss improvement is not positive; FDR q=0.16196 > 0.1",
         "out-of-sample log-loss improvement 95% CI is not strictly above zero",
         "sharp CLV sample is empty"
       ]
+    },
+    "biasAudit": {
+      "overall": {
+        "n": 3763,
+        "mean": 0.00741
+      },
+      "byOutcome": {
+        "homeWin": {
+          "n": 2124,
+          "mean": -0.34117
+        },
+        "awayWin": {
+          "n": 1639,
+          "mean": 0.45915
+        }
+      },
+      "byVenue": {
+        "homeAway": {
+          "n": 3763,
+          "mean": 0.00741
+        },
+        "neutral": {
+          "n": 0,
+          "mean": null
+        }
+      },
+      "bySport": {
+        "baseball": {
+          "overall": {
+            "n": 465,
+            "mean": -0.00278
+          },
+          "byOutcome": {
+            "homeWin": {
+              "n": 247,
+              "mean": -0.45153
+            },
+            "awayWin": {
+              "n": 218,
+              "mean": 0.50567
+            }
+          },
+          "byVenue": {
+            "homeAway": {
+              "n": 465,
+              "mean": -0.00278
+            },
+            "neutral": {
+              "n": 0,
+              "mean": null
+            }
+          }
+        },
+        "football": {
+          "overall": {
+            "n": 1716,
+            "mean": 0.00147
+          },
+          "byOutcome": {
+            "homeWin": {
+              "n": 993,
+              "mean": -0.31699
+            },
+            "awayWin": {
+              "n": 723,
+              "mean": 0.43886
+            }
+          },
+          "byVenue": {
+            "homeAway": {
+              "n": 1716,
+              "mean": 0.00147
+            },
+            "neutral": {
+              "n": 0,
+              "mean": null
+            }
+          }
+        },
+        "basketball": {
+          "overall": {
+            "n": 982,
+            "mean": 0.01389
+          },
+          "byOutcome": {
+            "homeWin": {
+              "n": 572,
+              "mean": -0.28481
+            },
+            "awayWin": {
+              "n": 410,
+              "mean": 0.43062
+            }
+          },
+          "byVenue": {
+            "homeAway": {
+              "n": 982,
+              "mean": 0.01389
+            },
+            "neutral": {
+              "n": 0,
+              "mean": null
+            }
+          }
+        },
+        "hockey": {
+          "overall": {
+            "n": 600,
+            "mean": 0.0217
+          },
+          "byOutcome": {
+            "homeWin": {
+              "n": 312,
+              "mean": -0.4341
+            },
+            "awayWin": {
+              "n": 288,
+              "mean": 0.51548
+            }
+          },
+          "byVenue": {
+            "homeAway": {
+              "n": 600,
+              "mean": 0.0217
+            },
+            "neutral": {
+              "n": 0,
+              "mean": null
+            }
+          }
+        }
+      },
+      "note": "Raw pre-calibration mean(modelHomeProb - homeWon) before any calibration or blending. Positive means the model over-predicts the home side."
+    },
+    "residualPriorComparison": {
+      "schema": "residual-prior-comparison-v1",
+      "generatedAt": 1798350714575,
+      "readOnly": true,
+      "autoPromote": false,
+      "allPaired": {
+        "label": "All paired games (ESPN retail close)",
+        "n": 3763,
+        "trainRows": 2634,
+        "holdoutRows": 1129,
+        "incumbent": {
+          "brier": 0.1862,
+          "logLoss": 0.5416,
+          "ece": 0.0231,
+          "holdoutRows": 1129,
+          "calibration": {
+            "temp": 1,
+            "bias": 0,
+            "fitSamples": 0,
+            "fitted": false
+          }
+        },
+        "residual": {
+          "brier": 0.1878,
+          "logLoss": 0.5459,
+          "ece": 0.0274,
+          "holdoutRows": 1129,
+          "calibration": {
+            "type": "retail-close-residual",
+            "residualModel": {
+              "fitted": true,
+              "fitSamples": 2634,
+              "weights": [
+                -0.020786,
+                0.009832,
+                0.049321,
+                -0.014914,
+                0,
+                0,
+                0
+              ],
+              "featureNames": [
+                "modelLogitDiff",
+                "restEdgeNorm",
+                "b2bDiff",
+                "travelNorm",
+                "lineupDiff",
+                "scratchDiff"
+              ],
+              "featureMode": "full",
+              "prior": "retail-close"
+            },
+            "platt": {
+              "global": {
+                "temp": 0.9575,
+                "bias": 0.007,
+                "fitSamples": 2634,
+                "fitted": true
+              },
+              "leagues": {
+                "MLB": {
+                  "temp": 1.2033,
+                  "bias": -0.0112,
+                  "fitSamples": 465,
+                  "fitted": true,
+                  "rawTemp": 1.2033,
+                  "rawBias": -0.0112,
+                  "shrinkAlpha": 1,
+                  "parent": "sport"
+                },
+                "NCAAF": {
+                  "temp": 0.8742,
+                  "bias": 0.0556,
+                  "fitSamples": 1232,
+                  "fitted": true,
+                  "rawTemp": 0.8742,
+                  "rawBias": 0.0556,
+                  "shrinkAlpha": 1,
+                  "parent": "sport"
+                },
+                "NFL": {
+                  "temp": 1.1056,
+                  "bias": -0.3121,
+                  "fitSamples": 164,
+                  "fitted": true,
+                  "rawTemp": 1.1056,
+                  "rawBias": -0.3121,
+                  "shrinkAlpha": 1,
+                  "parent": "sport"
+                },
+                "WNBA": {
+                  "temp": 0.9992,
+                  "bias": 0.1464,
+                  "fitSamples": 65,
+                  "fitted": true,
+                  "rawTemp": 0.9495,
+                  "rawBias": 0.3232,
+                  "shrinkAlpha": 0.423,
+                  "parent": "sport"
+                },
+                "NHL": {
+                  "temp": 1.2969,
+                  "bias": -0.0204,
+                  "fitSamples": 332,
+                  "fitted": true,
+                  "rawTemp": 1.2969,
+                  "rawBias": -0.0204,
+                  "shrinkAlpha": 1,
+                  "parent": "sport"
+                },
+                "NBA": {
+                  "temp": 1.2067,
+                  "bias": -0.091,
+                  "fitSamples": 268,
+                  "fitted": true,
+                  "rawTemp": 1.2067,
+                  "rawBias": -0.091,
+                  "shrinkAlpha": 1,
+                  "parent": "sport"
+                },
+                "NCAAB": {
+                  "temp": 1.0435,
+                  "bias": 0.0214,
+                  "fitSamples": 72,
+                  "fitted": true,
+                  "rawTemp": 1.0508,
+                  "rawBias": 0.0254,
+                  "shrinkAlpha": 0.518,
+                  "parent": "sport"
+                }
+              },
+              "sports": {
+                "baseball": {
+                  "temp": 1.1294,
+                  "bias": -0.0057,
+                  "fitSamples": 465,
+                  "fitted": true,
+                  "rawTemp": 1.2033,
+                  "rawBias": -0.0112,
+                  "shrinkAlpha": 0.699,
+                  "parent": "global"
+                },
+                "football": {
+                  "temp": 0.8988,
+                  "bias": 0.0067,
+                  "fitSamples": 1396,
+                  "fitted": true,
+                  "rawTemp": 0.8904,
+                  "rawBias": 0.0067,
+                  "shrinkAlpha": 0.875,
+                  "parent": "global"
+                },
+                "basketball": {
+                  "temp": 1.0356,
+                  "bias": 0.017,
+                  "fitSamples": 441,
+                  "fitted": true,
+                  "rawTemp": 1.071,
+                  "rawBias": 0.0215,
+                  "shrinkAlpha": 0.688,
+                  "parent": "global"
+                },
+                "hockey": {
+                  "temp": 1.1693,
+                  "bias": -0.0101,
+                  "fitSamples": 332,
+                  "fitted": true,
+                  "rawTemp": 1.2969,
+                  "rawBias": -0.0204,
+                  "shrinkAlpha": 0.624,
+                  "parent": "global"
+                }
+              },
+              "minGroup": 40,
+              "fullLeagueN": 100,
+              "fitSamples": 2634
+            },
+            "temp": 0.9575,
+            "bias": 0.007
+          }
+        },
+        "market": {
+          "brier": 0.1863,
+          "logLoss": 0.5419
+        },
+        "deltaVsMarket": {
+          "brier": 0.0015,
+          "logLoss": 0.004
+        }
+      },
+      "pinnaclePaired": {
+        "label": "Pinnacle-close paired games (Power/Shin no-vig)",
+        "n": 0,
+        "trainRows": 0,
+        "holdoutRows": 0,
+        "incumbent": null,
+        "residual": null,
+        "deltaVsMarket": null
+      },
+      "note": "Read-only shadow comparison. All-paired trains on the ESPN retail close prior; Pinnacle-paired trains only on games with a Pinnacle no-vig close prior (Power/Shin average). Nothing is promoted."
     },
     "note": "Shadow only. The residual model adds a regularized logit adjustment on top of the market prior and is never promoted automatically."
   },
