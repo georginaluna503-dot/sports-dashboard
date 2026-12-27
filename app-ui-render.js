@@ -253,7 +253,7 @@
     });
 
     const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
-    const kpiGamesCount = filteredMarkets.length || (state.marketsEvaluating ? (Number(state._lastKpiGames) || 0) : 0); if (filteredMarkets.length) state._lastKpiGames = filteredMarkets.length; document.getElementById("kpiGames").textContent = String(kpiGamesCount);
+    const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length); }
     document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
     const topWinProb = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);
     document.getElementById("kpiTopEdge").textContent = topWinProb > 0 ? `Top Win Prob: ${(topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —";

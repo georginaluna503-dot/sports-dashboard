@@ -522,6 +522,27 @@
     };
   }
 
+  function recordMarketDiscrepancies(games, previous, opts = {}) {
+    const found = scanMarketDiscrepancies(games, opts);
+    const prev = Array.isArray(previous) ? previous : [];
+    const seen = new Set(prev.map(x => x && x.id));
+    const added = (found.opportunities || []).filter(x => x && x.id && !seen.has(x.id));
+    const opportunities = [...prev, ...added].slice(-500);
+    return { opportunities, added: added.length, summary: scoreDiscrepancyClv(opportunities, games) };
+  }
+
+  function applyMarketDiscrepancies(state, games, opts = {}) {
+    if (!state || typeof state !== "object") return null;
+    const out = recordMarketDiscrepancies(games, state.marketDiscrepancies, opts);
+    state.marketDiscrepancies = out.opportunities;
+    state.marketDiscrepancyClv = out.summary;
+    try {
+      const ls = typeof localStorage !== "undefined" ? localStorage : (typeof globalThis !== "undefined" ? globalThis.localStorage : null);
+      if (ls) ls.setItem("sa_market_discrepancies_v1", JSON.stringify({ opportunities: out.opportunities, summary: out.summary, savedAt: Date.now() }));
+    } catch (_) {}
+    return out;
+  }
+
   function normTeam(v) {
     return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "").trim();
   }
@@ -654,6 +675,7 @@
     calculateLatencyHaircut, observedConsensus, priorHistory,
     selectBestExecutableLine, validateMarketCoherence,
     devigPair, softBookLagForGame, contextSignalsForGame,
-    findMarketDiscrepancyForGame, scanMarketDiscrepancies, scoreDiscrepancyClv
+    findMarketDiscrepancyForGame, scanMarketDiscrepancies, scoreDiscrepancyClv,
+    recordMarketDiscrepancies, applyMarketDiscrepancies
   });
 });

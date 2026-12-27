@@ -431,3 +431,33 @@ describe("App UI integration (DOM stub)", () => {
     assert.ok(!html.includes("ESPN CLV Record"));
   });
 });
+
+describe("KPI flicker", () => {
+  it("does not flash a partial KPI count while the progressive slate expands", async () => {
+  const partialRows = Array.from({ length: 101 }, (_, i) => ({
+    id: `partial-${i}`, sport: "basketball", league: "NBA", away: "A", home: "B",
+    bestEdgePct: 5, mlHomeProb: 0.6, mlAwayProb: 0.4, startTimestamp: Date.now() + 3600000
+  }));
+  const harness = loadAppUi({
+    beforeAppUi(sandbox) {
+      const real = sandbox.window.QuantEngine;
+      const stub = Object.create(real);
+      Object.defineProperty(stub, "evaluateAllMatchupsProgressive", { value: () => ({ ready: false, pending: true, rows: partialRows }), enumerable: true });
+      sandbox.window.QuantEngine = stub;
+    }
+  });
+  assert.equal(await waitReady(harness), true);
+  const { sandbox, getEl } = harness;
+  const state = sandbox.window.__QUANT_STATE__;
+  state.activeTab = "sources";
+  state.sportCat = "all";
+  state.leagueFilter = "ALL";
+  state.settings.minEdge = -100;
+  state._lastKpiGames = 0;
+  state._lastEvaluatedMarkets = [];
+  state.scores = Array.from({ length: 604 }, (_, i) => ({ id: `slate-${i}`, sport: "basketball", league: "NBA", statusState: "pre", startTimestamp: Date.now() + 3600000 }));
+  sandbox.window.renderAll();
+  assert.equal(state.marketsEvaluating, true);
+  assert.equal(getEl("kpiGames").textContent, "604", "KPI must show the full slate, not the partial 101 rows");
+});
+});

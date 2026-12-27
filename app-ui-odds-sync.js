@@ -148,24 +148,7 @@
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
         const feed = await sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500, fallbackUrl: /fly\.dev/i.test(url) ? "https://sportsdata-sharp-feed.georginaluna503.workers.dev" : "" });
         const stats = sharpFeed.applySharpBenchmarkToGames(targetGames, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
-        // Read-only top-down soft-line scanner: log timestamped discrepancies and
-        // score them only against Pinnacle closing lines, separate from the model.
-        try {
-          const MI = (typeof window !== "undefined" && window.MarketIntegrity) || (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null;
-          if (MI && typeof MI.scanMarketDiscrepancies === "function") {
-            const st = typeof getState === "function" ? getState() : null;
-            const found = MI.scanMarketDiscrepancies(targetGames, { nowMs: Date.now() });
-            const prev = st && Array.isArray(st.marketDiscrepancies) ? st.marketDiscrepancies : [];
-            const seen = new Set(prev.map(o => o && o.id));
-            const merged = [...prev, ...((found && found.opportunities) || []).filter(o => o && o.id && !seen.has(o.id))].slice(-500);
-            if (st) st.marketDiscrepancies = merged;
-            const summary = typeof MI.scoreDiscrepancyClv === "function" ? MI.scoreDiscrepancyClv(merged, targetGames) : null;
-            if (st) st.marketDiscrepancyClv = summary;
-            try {
-              if (typeof localStorage !== "undefined" && localStorage) localStorage.setItem("sa_market_discrepancies_v1", JSON.stringify({ opportunities: merged, summary, savedAt: Date.now() }));
-            } catch (_) {}
-          }
-        } catch (_) {}
+        try { const MI = (typeof window !== "undefined" && window.MarketIntegrity) || (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null; if (MI && typeof MI.applyMarketDiscrepancies === "function") MI.applyMarketDiscrepancies(typeof getState === "function" ? getState() : null, targetGames, { nowMs: Date.now() }); } catch (_) {}
         // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.
         if (cacheStore && typeof cacheStore.setSharpFeed === "function") {
           cacheStore.setSharpFeed({ events: Array.isArray(feed?.events) ? feed.events : [], generatedAt: feed?.generatedAt || null, receivedAt: Date.now(), source: String(feed?.fallbackSource || feed?.source || "sportsdata-sharp-feed"), fallback: Boolean(feed?.fallback), provider: String(stats?.provider || "Pinnacle"), clv: feed?.clv || null, freshCount: Number.isFinite(Number(feed?.freshCount)) ? Number(feed.freshCount) : null, transitionCount: Number.isFinite(Number(feed?.transitionCount)) ? Number(feed.transitionCount) : null, snapshotCount: Number.isFinite(Number(feed?.snapshotCount)) ? Number(feed.snapshotCount) : null, matched: Number(stats?.matched) || 0, applied: Number(stats?.applied) || 0 });
