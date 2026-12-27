@@ -231,6 +231,11 @@
       const rejectedHtml = rejectedSamples.length
         ? `<div class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"><span class="font-semibold">Dropped row reasons (first ${rejectedSamples.length}):</span> ${rejectedSamples.map(s => `row #${s.index}${s.id ? ` (${esc(s.id)})` : ""}: ${esc(s.reason)}`).join(" · ")}</div>`
         : "";
+      const bias = res.biasAudit || null;
+      const fmtBias = (b) => (b && b.n ? `${Number(b.mean) >= 0 ? "+" : ""}${Number(b.mean).toFixed(4)} (n=${b.n})` : "—");
+      const biasHtml = bias
+        ? `<div class="mb-2 text-[11px] text-slate-400" data-bias-audit="1">Raw pre-calibration mean(p_model − y): overall ${fmtBias(bias.overall)} · home win ${fmtBias(bias.byOutcome && bias.byOutcome.homeWin)} · away win ${fmtBias(bias.byOutcome && bias.byOutcome.awayWin)} · neutral-site ${fmtBias(bias.byVenue && bias.byVenue.neutral)} · home/away venue ${fmtBias(bias.byVenue && bias.byVenue.homeAway)}. By sport: ${Object.entries(bias.bySport || {}).map(([sp, b]) => `${esc(sp)} ${fmtBias(b.overall)}`).join(" · ") || "—"}.</div>`
+        : "";
       const sharpPairedGames = bt && Number.isFinite(Number(bt.sharpPairedGames)) ? Number(bt.sharpPairedGames) : null;
       const sharpCi = bt && Array.isArray(bt.sharpPairedBrierCi95) ? bt.sharpPairedBrierCi95 : null;
       const sharpBackfill = sharpPairedGames !== null
@@ -238,6 +243,7 @@
         : "";
       shadowHtml = `<div class="mb-2 text-[11px] text-slate-400">Labeled rows source: <span class="font-semibold text-slate-300">${rowSource === "backtest" ? "ESPN backtest" : "completed live/recap + odds-archive snapshots"}</span> · ${pairedShown} paired games${sharpBackfill}${res.skippedUnpairedRows ? ` · ${res.skippedUnpairedRows} unpaired skipped` : ""}${res.skippedRejectedRows ? ` · ${res.skippedRejectedRows} dropped before pairing` : ""}${rowSource === "backtest" && bt && Number.isFinite(Number(bt.totalGames)) ? ` · ${bt.totalGames} completed games` : ""}.</div>
         ${rejectedHtml}
+        ${biasHtml}
         <div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
         ${paperTxt}
         ${table(["Candidate", "Δ Log-Loss vs Inc.", "p", "FDR q", "Holdout LL", "Brier", "ECE", "Gate"], allRows, "", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}

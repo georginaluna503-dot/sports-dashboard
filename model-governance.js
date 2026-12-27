@@ -35,10 +35,17 @@
     { id: "market_anchor", label: "Market Anchor (10% model)", blendWeight: 0.10, shrinkToMarket: 0, calibration: "none" },
     { id: "market_anchor_15", label: "Market Anchor (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" },
     { id: "balanced_shrunk", label: "Balanced Shrunk (15% model, 10% shrink)", blendWeight: 0.15, shrinkToMarket: 0.10, calibration: "none" },
+    { id: "calibrated_05", label: "Calibrated 5% (Platt on train)", blendWeight: 0.05, shrinkToMarket: 0, calibration: "fit" },
+    { id: "calibrated_10", label: "Calibrated 10% (Platt on train)", blendWeight: 0.10, shrinkToMarket: 0, calibration: "fit" },
     { id: "calibrated_15", label: "Calibrated 15% (Platt on train)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "fit" },
+    { id: "calibrated_15_cv", label: "Calibrated 15% (expanding-window CV Platt)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "fit_cv" },
+    { id: "tail_temper_15", label: "Tail-Tempered 15% (T=1.2 on probs >0.75 or <0.25)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "tail_temper", tailThreshold: 0.75, tailTemp: 1.2 },
     { id: "hier_temp_15", label: "Hierarchical L2 Temperature (15% model, sport T shrunk to global)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "platt_hier" },
     { id: "lean_pinnacle_residual", label: "Lean Pinnacle-prior residual (rest/B2B + steam only)", mode: "residual_lean", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" },
-    { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
+    { id: "residual_prior", label: "Residual on sharp prior + league Platt", mode: "residual", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" },
+    { id: "residual_retail", label: "Residual on ESPN retail close only (shadow)", mode: "residual_retail", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" },
+    { id: "residual_pinnacle", label: "Residual on Pinnacle no-vig close only (Power/Shin prior)", mode: "residual_pinnacle", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" },
+    { id: "residual_realworld", label: "Residual Pinnacle prior + rest/B2B, starter/injury OUT, steam", mode: "residual_realworld", blendWeight: 0, shrinkToMarket: 0, calibration: "platt_league" }
   ]);
   const DEFAULT_INCUMBENT = Object.freeze({ id: "incumbent", label: "Incumbent (15% model)", blendWeight: 0.15, shrinkToMarket: 0, calibration: "none" });
   const RESIDUAL_CANDIDATE = DEFAULT_CANDIDATES.find(c => c.id === "residual_prior") || DEFAULT_CANDIDATES[DEFAULT_CANDIDATES.length - 1];
@@ -48,6 +55,65 @@
   const LEAN_RESIDUAL_FEATURE_NAMES = Object.freeze([
     "restEdgeNorm", "b2bDiff", "steamLogitShift"
   ]);
+  const RESIDUAL_REALWORLD_FEATURE_NAMES = Object.freeze([
+    "restEdgeNorm", "b2bDiff", "injuryOutDiff", "steamLogitShift"
+  ]);
+
+  // ── Power / Shin no-vig for Pinnacle close pairs ──────────────────────
+  function impliedFromAmerican(odds) {
+    const n = finite(odds);
+    if (n === null || n === 0 || Math.abs(n) < 100) return null;
+    return n > 0 ? 100 / (n + 100) : Math.abs(n) / (Math.abs(n) + 100);
+  }
+  function powerNoVigTwoWay(oddsArr) {
+    const imp = (Array.isArray(oddsArr) ? oddsArr : []).map(p => finite(p));
+    if (imp.length < 2 || imp.some(p => p === null || !(p > 0 && p < 1))) return null;
+    const f = (k) => imp.reduce((s, p) => s + Math.pow(p, k), 0) - 1;
+    if (f(1) <= 0) return imp.map(p => p / imp.reduce((a, b) => a + b, 0));
+    let lo = 1, hi = 8;
+    for (let i = 0; i < 45; i++) { const mid = (lo + hi) / 2; if (f(mid) > 0) lo = mid; else hi = mid; }
+    const k = (lo + hi) / 2;
+    const powered = imp.map(p => Math.pow(p, k));
+    const sum = powered.reduce((a, b) => a + b, 0);
+    return powered.map(v => v / sum);
+  }
+  function shinNoVigTwoWay(oddsArr) {
+    const imp = (Array.isArray(oddsArr) ? oddsArr : []).map(p => finite(p));
+    if (imp.length < 2 || imp.some(p => p === null || !(p > 0 && p < 1))) return null;
+    const sumImp = imp.reduce((a, b) => a + b, 0);
+    if (sumImp <= 1.0001) return imp.map(p => p / sumImp);
+    const f = (z) => imp.reduce((s, p) => s + (Math.sqrt(Math.max(1e-12, z * z + 4 * (1 - z) * (p * p / sumImp))) - z) / (2 * (1 - z)), 0) - 1;
+    let lo = 0, hi = 0.95;
+    for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (f(mid) > 0) lo = mid; else hi = mid; }
+    const z = (lo + hi) / 2;
+    const raw = imp.map(p => Math.max(1e-6, (Math.sqrt(Math.max(1e-12, z * z + 4 * (1 - z) * (p * p / sumImp))) - z) / (2 * (1 - z))));
+    const tot = raw.reduce((a, b) => a + b, 0);
+    return raw.map(v => v / tot);
+  }
+  // Pinnacle close no-vig home probability from American decimal prices:
+  // average of the Power and Shin de-vig methods. Returns { power, shin, average }.
+  function pinnacleNoVigHomeProb(homeOdds, awayOdds) {
+    const homeImp = impliedFromAmerican(homeOdds), awayImp = impliedFromAmerican(awayOdds);
+    if (homeImp === null || awayImp === null) return null;
+    const pair = [awayImp, homeImp];
+    const power = powerNoVigTwoWay(pair);
+    const shin = shinNoVigTwoWay(pair);
+    if (!power || !shin) return null;
+    return {
+      home: Number(homeImp.toFixed(6)), away: Number(awayImp.toFixed(6)),
+      power: Number(power[1].toFixed(6)), shin: Number(shin[1].toFixed(6)),
+      average: Number(((power[1] + shin[1]) / 2).toFixed(6))
+    };
+  }
+  // Mild tail tempering: for extreme probabilities > threshold or < 1-threshold,
+  // divide the logit by tailTemp (>1), pulling blowups toward 0.5.
+  function applyTailTempering(p, cfg = {}) {
+    const c = clampProb(p);
+    const th = clampNum(finite(cfg.tailThreshold) ?? 0.75, 0.5, 0.99);
+    const t = clampNum(finite(cfg.tailTemp) ?? 1.2, 1, 3);
+    if (c > th || c < 1 - th) return clampProb(sigmoid(logit(c) / t));
+    return c;
+  }
 
   // Accept 0-1 probabilities plus 0-100 percentage values and numeric strings.
   function normProb(v) {
@@ -104,9 +170,21 @@
         homeWon: y,
         marketHomeProb: pMarket,
         modelHomeProb: pModel,
-        sharpHomeProb: nf(r.sharpHomeProb ?? r.sharpProb ?? r.sharpNoVigHomeProb),
+        sharpHomeProb: nf(r.sharpHomeProb ?? r.sharpProb ?? r.sharpNoVigHomeProb)
+          ?? (nf(r.pinnacleCloseNoVigHomeProb) ?? (() => {
+            const pn = pinnacleNoVigHomeProb(r.pinnacleCloseHomeMl ?? r.pinCloseHomeMl, r.pinnacleCloseAwayMl ?? r.pinCloseAwayMl);
+            return pn ? pn.average : null;
+          })()),
+        pinnacleCloseNoVigHomeProb: nf(r.pinnacleCloseNoVigHomeProb) ?? (() => {
+          const pn = pinnacleNoVigHomeProb(r.pinnacleCloseHomeMl ?? r.pinCloseHomeMl, r.pinnacleCloseAwayMl ?? r.pinCloseAwayMl);
+          return pn ? pn.average : null;
+        })(),
+        neutralSite: Boolean(r.neutralSite ?? r.neutral_site ?? r.neutral),
         sharpClvPct: finite(r.sharpClvPct ?? r.clvPct),
         source: String(r.source || ""),
+        marketSource: String(r.marketSource || ""),
+        starterOutDiff: finite(r.starterOutDiff ?? r.injuryOutDiff ?? r.context?.injuries?.starterOutDiff),
+        steamQuotedTs: finite(r.steamQuotedTs ?? r.pinnacleSteam?.quotedTs),
         restEdgeHours: finite(r.restEdgeHours ?? r.context?.rest?.edgeHours),
         b2bDiff: finite(r.b2bDiff ?? r.backToBackDiff),
         pinnacleSteamLogit: finite(r.pinnacleSteamLogit ?? r.steamLogitShift ?? r.pinnacleSteam?.logitShift),
@@ -177,11 +255,16 @@
   }
 
   // ── Residual model on top of the de-vigged sharp prior ──────────────────
-  function priorForRow(row) {
+  function priorForRow(row, requireSharp = false) {
+    if (requireSharp) return row.sharpHomeProb;
     return row.sharpHomeProb !== null ? row.sharpHomeProb : row.marketHomeProb;
   }
 
   function steamLogitShift(row) {
+    // Pregame only: ignore any steam snapshot quoted after the decision time.
+    const qTs = finite(row.steamQuotedTs ?? row.quotedTs ?? row.pinnacleSteam?.quotedTs);
+    const betTs = finite(row.startTimestamp ?? row.betTs ?? row.decisionTs);
+    if (qTs !== null && betTs !== null && qTs > betTs) return 0;
     const direct = finite(row.pinnacleSteamLogit ?? row.steamLogitShift);
     if (direct !== null) return clampNum(direct, -1.5, 1.5);
     const delta = finite(row.pinnacleSteamDelta ?? row.steamDeltaProb ?? row.steamDelta);
@@ -193,9 +276,10 @@
     return 0;
   }
 
-  function residualFeatures(row, mode = "full") {
-    const pM = priorForRow(row), pMod = row.modelHomeProb;
-    if (pM === null || (mode !== "lean" && pMod === null)) return null;
+  function residualFeatures(row, mode = "full", requireSharp = false, marketOnly = false) {
+    const pM = marketOnly ? row.marketHomeProb : priorForRow(row, requireSharp);
+    const pMod = row.modelHomeProb;
+    if (pM === null || ((mode === "full") && pMod === null)) return null;
     const ctx = row.contextSignals && typeof row.contextSignals === "object" ? row.contextSignals : {};
     const restEdge = finite(ctx.rest?.edgeHours ?? row.restEdgeHours);
     const b2b = (ctx.rest?.homeBackToBack ? 1 : 0) - (ctx.rest?.awayBackToBack ? 1 : 0);
@@ -204,6 +288,15 @@
       return [
         clampNum((restEdge ?? 0) / 72, -1.5, 1.5),
         clampNum(b2bDiff ?? 0, -1, 1),
+        steamLogitShift(row)
+      ];
+    }
+    const injuryOut = finite(row.starterOutDiff ?? ctx.injuries?.starterOutDiff ?? ctx.injuries?.starterOutEdge);
+    if (mode === "realworld") {
+      return [
+        clampNum((restEdge ?? 0) / 72, -1.5, 1.5),
+        clampNum(b2bDiff ?? 0, -1, 1),
+        clampNum(injuryOut ?? 0, -3, 3),
         steamLogitShift(row)
       ];
     }
@@ -221,23 +314,28 @@
   }
 
   function fitResidualModel(rows, opts = {}) {
-    const featureMode = opts.residualFeatureMode === "lean" ? "lean" : "full";
-    const featureNames = featureMode === "lean" ? LEAN_RESIDUAL_FEATURE_NAMES : RESIDUAL_FEATURE_NAMES;
+    const featureMode = opts.residualFeatureMode === "lean" ? "lean" : (opts.residualFeatureMode === "realworld" ? "realworld" : "full");
+    const featureNames = featureMode === "lean" ? LEAN_RESIDUAL_FEATURE_NAMES
+      : (featureMode === "realworld" ? RESIDUAL_REALWORLD_FEATURE_NAMES : RESIDUAL_FEATURE_NAMES);
+    const requireSharp = Boolean(opts.requireSharpPrior);
+    const marketOnly = Boolean(opts.marketOnlyPrior);
     const allData = [];
     const sharpData = [];
     for (const r of rows) {
-      const pM = priorForRow(r);
-      const f = residualFeatures(r, featureMode);
+      if (requireSharp && r.sharpHomeProb === null) continue;
+      const pM = marketOnly ? r.marketHomeProb : priorForRow(r, requireSharp);
+      const f = residualFeatures(r, featureMode, requireSharp, marketOnly);
       if (pM === null || f === null) continue;
       const point = { zM: logit(pM), f, y: r.homeWon };
       allData.push(point);
       if (r.sharpHomeProb !== null && r.sharpHomeProb !== undefined) sharpData.push(point);
     }
     // Anchor residual training on Pinnacle no-vig closes when enough sharp
-    // pairs exist; fall back to the best available market prior otherwise.
-    const data = sharpData.length >= 12 ? sharpData : allData;
+    // pairs exist; fall back to the best available market prior otherwise,
+    // unless the candidate explicitly asks for sharp-only or retail-only.
+    const data = requireSharp || marketOnly ? allData : (sharpData.length >= 12 ? sharpData : allData);
     const weights = new Array(1 + featureNames.length).fill(0);
-    if (data.length < 12) return { weights, featureNames: [...featureNames], fitSamples: data.length, fitted: false, l2: 0 };
+    if (data.length < 12) return { weights, featureNames: [...featureNames], featureMode, fitSamples: data.length, fitted: false, l2: 0, prior: requireSharp ? "pinnacle-close" : (marketOnly ? "retail-close" : "auto") };
     const l2 = Math.max(0, finite(opts.residualL2) ?? 0.08);
     const iterations = Math.max(60, Math.min(400, Math.floor(finite(opts.residualIterations) ?? 220)));
     const lr = 0.2;
@@ -260,16 +358,20 @@
       weights: weights.map(w => Number(w.toFixed(6))),
       featureNames: [...featureNames],
       featureMode,
+      prior: requireSharp ? "pinnacle-close" : (marketOnly ? "retail-close" : "auto"),
       fitSamples: data.length, fitted: true, l2
     };
   }
 
-  function residualBaseLogit(row, model) {
-    const pM = priorForRow(row);
+  function residualBaseLogit(row, model, opts = {}) {
+    const requireSharp = Boolean(opts.requireSharpPrior);
+    const marketOnly = Boolean(opts.marketOnlyPrior);
+    if (requireSharp && row.sharpHomeProb === null) return null;
+    const pM = marketOnly ? row.marketHomeProb : priorForRow(row, requireSharp);
     if (pM === null) return null;
     let score = logit(pM);
-    const featureMode = model && model.featureMode === "lean" ? "lean" : "full";
-    const f = residualFeatures(row, featureMode);
+    const featureMode = model && model.featureMode === "lean" ? "lean" : (model && model.featureMode === "realworld" ? "realworld" : "full");
+    const f = residualFeatures(row, featureMode, requireSharp, marketOnly);
     if (!model || !model.fitted || !f) return score;
     score += model.weights[0] || 0;
     for (let j = 0; j < f.length; j++) score += (model.weights[j + 1] || 0) * f[j];
@@ -340,6 +442,52 @@
     };
   }
 
+  // Nested expanding-window CV inside the training split: fit Platt on each
+  // earlier prefix and score the next block, so the final temperature/bias
+  // cannot overfit the train window. Falls back to identity when CV shows no
+  // out-of-sample log-loss gain.
+  function fitPlattExpandingCv(rows, cand, opts = {}) {
+    const data = [];
+    for (const r of (Array.isArray(rows) ? rows : [])) {
+      const z = baseLogit(r, cand);
+      if (z !== null) data.push({ z, y: r.homeWon });
+    }
+    const folds = Math.max(2, Math.min(5, Math.floor(finite(opts.cvFolds) ?? 3)));
+    if (data.length < 12) {
+      return { ...fitPlattData(data, opts), cv: { folds: 0, usable: false, oofLogLoss: null, rawOofLogLoss: null, foldParams: [] } };
+    }
+    const minTrain = Math.max(12, Math.floor(data.length * (finite(opts.cvMinTrainFraction) ?? 0.4)));
+    const foldParams = [], oofPreds = [], rawPreds = [], oofYs = [];
+    for (let k = 1; k <= folds; k++) {
+      const start = Math.floor(data.length * (k / (folds + 1)));
+      const end = Math.floor(data.length * ((k + 1) / (folds + 1)));
+      if (start < minTrain || end <= start) continue;
+      const fit = fitPlattData(data.slice(0, start), opts);
+      const val = data.slice(start, end);
+      foldParams.push({ trainEnd: start, valRows: val.length, temp: fit.temp, bias: fit.bias });
+      for (const d of val) {
+        oofPreds.push(sigmoid(fit.temp * d.z + fit.bias));
+        rawPreds.push(sigmoid(d.z));
+        oofYs.push(d.y);
+      }
+    }
+    const mean = (arr) => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
+    const oofLogLoss = oofPreds.length ? oofPreds.reduce((s, p, i) => s + logLoss(oofYs[i], p), 0) / oofPreds.length : null;
+    const rawOofLogLoss = rawPreds.length ? rawPreds.reduce((s, p, i) => s + logLoss(oofYs[i], p), 0) / rawPreds.length : null;
+    const useCv = foldParams.length > 0 && oofLogLoss !== null && rawOofLogLoss !== null && oofLogLoss <= rawOofLogLoss;
+    const temp = useCv ? mean(foldParams.map(f => f.temp)) : 1;
+    const bias = useCv ? mean(foldParams.map(f => f.bias)) : 0;
+    return {
+      temp: Number(temp.toFixed(4)), bias: Number(bias.toFixed(4)), fitSamples: data.length, fitted: true,
+      cv: {
+        folds: foldParams.length, usable: useCv,
+        oofLogLoss: oofLogLoss === null ? null : Number(oofLogLoss.toFixed(5)),
+        rawOofLogLoss: rawOofLogLoss === null ? null : Number(rawOofLogLoss.toFixed(5)),
+        foldParams
+      }
+    };
+  }
+
   function applyPlattGroup(z, row, cal) {
     if (z === null) return null;
     const lg = cal && cal.leagues ? cal.leagues[row.league] : null;
@@ -351,14 +499,24 @@
   function evaluateCandidate(rows, cand, opts = {}) {
     const split = opts.split || splitChronological(rows, opts.trainFraction);
     const isLean = cand.mode === "residual_lean";
-    const isResidual = cand.mode === "residual" || isLean;
+    const isRealWorld = cand.mode === "residual_realworld";
+    const isPinnacleResidual = cand.mode === "residual_pinnacle";
+    const isRetailResidual = cand.mode === "residual_retail";
+    const isResidual = cand.mode === "residual" || isLean || isRealWorld || isPinnacleResidual || isRetailResidual;
     let cal;
     let predict;
     if (isResidual) {
-      const residualModel = fitResidualModel(split.train, { ...opts, residualFeatureMode: isLean ? "lean" : "full" });
-      const platt = fitPlattByGroup(split.train, residualModel, opts);
-      cal = { type: isLean ? "lean-pinnacle-residual" : "residual-market-prior", residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
-      predict = (row) => applyPlattGroup(residualBaseLogit(row, residualModel), row, platt);
+      const featureMode = isLean ? "lean" : (isRealWorld ? "realworld" : "full");
+      const fitOpts = { ...opts, residualFeatureMode: featureMode, requireSharpPrior: isPinnacleResidual, marketOnlyPrior: isRetailResidual };
+      const trainForFit = isPinnacleResidual ? split.train.filter(r => r.sharpHomeProb !== null) : split.train;
+      const residualModel = fitResidualModel(trainForFit, fitOpts);
+      const baseFn = (r) => residualBaseLogit(r, residualModel, fitOpts);
+      const platt = fitPlattByGroup(trainForFit, residualModel, opts, baseFn);
+      const calType = isLean ? "lean-pinnacle-residual"
+        : (isRealWorld ? "realworld-pinnacle-residual"
+          : (isPinnacleResidual ? "pinnacle-close-residual" : (isRetailResidual ? "retail-close-residual" : "residual-market-prior")));
+      cal = { type: calType, residualModel, platt, temp: platt.global.temp, bias: platt.global.bias };
+      predict = (row) => applyPlattGroup(baseFn(row), row, platt);
     } else if (cand.calibration === "platt_hier") {
       // Hierarchical L2-regularized temperature scaling: per-sport T is shrunk
       // toward the global T. Nothing is written back to production calibration.
@@ -366,6 +524,23 @@
       const platt = fitPlattByGroup(split.train, null, opts, baseFn);
       cal = { type: "hierarchical-temperature", platt, temp: platt.global.temp, bias: platt.global.bias };
       predict = (row) => applyPlattGroup(baseFn(row), row, platt);
+    } else if (cand.calibration === "fit_cv" || (opts.plattCv === true && cand.calibration === "fit")) {
+      cal = { ...fitPlattExpandingCv(split.train, cand, opts), type: "fit_cv" };
+      predict = (row) => {
+        const z = baseLogit(row, cand);
+        if (z === null) return null;
+        return sigmoid(cal.temp * z + cal.bias);
+      };
+    } else if (cand.calibration === "tail_temper") {
+      cal = {
+        type: "tail-tempering", tailThreshold: finite(cand.tailThreshold) ?? 0.75, tailTemp: finite(cand.tailTemp) ?? 1.2,
+        temp: finite(cand.tailTemp) ?? 1.2, bias: 0, fitSamples: split.train.length, fitted: true
+      };
+      predict = (row) => {
+        const z = baseLogit(row, cand);
+        if (z === null) return null;
+        return applyTailTempering(sigmoid(z), cal);
+      };
     } else {
       cal = cand.calibration === "fit" ? fitPlatt(split.train, cand, opts) : { temp: 1, bias: 0, fitSamples: 0, fitted: false };
       predict = (row) => {
@@ -391,7 +566,7 @@
       logLoss: n ? Number((holdout.reduce((s, h) => s + logLoss(h.row.homeWon, h.p), 0) / n).toFixed(4)) : null,
       ece: ece(preds, ys, 10),
       calibration: isResidual
-        ? { ...cal, residualModel: { fitted: cal.residualModel.fitted, fitSamples: cal.residualModel.fitSamples, weights: cal.residualModel.weights, featureNames: cal.residualModel.featureNames } }
+        ? { ...cal, residualModel: { fitted: cal.residualModel.fitted, fitSamples: cal.residualModel.fitSamples, weights: cal.residualModel.weights, featureNames: cal.residualModel.featureNames, featureMode: cal.residualModel.featureMode, prior: cal.residualModel.prior } }
         : { ...cal }
     };
     const gate = {
@@ -489,7 +664,12 @@
   function runShadowNormalized(rows, opts = {}, includeSegments = true) {
     const alpha = Number.isFinite(Number(opts.alpha)) ? Math.min(0.5, Math.max(0.001, Number(opts.alpha))) : 0.10;
     const eceMax = Number.isFinite(Number(opts.eceMax)) ? Number(opts.eceMax) : 0.06;
-    const candidates = Array.isArray(opts.candidates) && opts.candidates.length ? opts.candidates : DEFAULT_CANDIDATES;
+    const candidatesAll = Array.isArray(opts.candidates) && opts.candidates.length ? opts.candidates : DEFAULT_CANDIDATES;
+    // A Pinnacle-close-only challenger has no holdout rows without sharp priors.
+    const sharpRows = rows.filter(r => r.sharpHomeProb !== null && r.sharpHomeProb !== undefined).length;
+    const candidates = (!Array.isArray(opts.candidates) || !opts.candidates.length) && sharpRows < 24
+      ? candidatesAll.filter(c => c.id !== "residual_pinnacle")
+      : candidatesAll;
     const incumbent = Object.assign({}, DEFAULT_INCUMBENT, opts.incumbent || {});
     const split = splitChronological(rows, opts.trainFraction);
     const evalOpts = { ...opts, split };
@@ -543,6 +723,7 @@
       eceMax,
       incumbent: strip(incumbentRes),
       candidates: results.map(strip),
+      biasAudit: auditPreCalibrationBias(rows),
       promotion,
       paperGate: buildPaperGate(residual, rows),
       segments,
@@ -651,6 +832,90 @@
         return res.candidates[0] || null;
       })(), rows),
       note: "Each league/market is evaluated separately. Paper mode stays locked unless out-of-sample log-loss and sharp-CLV 95% CIs are both strictly above zero."
+    };
+  }
+
+  // ── Raw pre-calibration bias audit by venue / outcome / sport ──────────
+  function _bucket() { return { n: 0, sum: 0 }; }
+  function _addBucket(b, diff) { b.n++; b.sum += diff; }
+  function _finishBucket(b) { return { n: b.n, mean: b.n ? Number((b.sum / b.n).toFixed(5)) : null }; }
+  function auditPreCalibrationBias(input) {
+    const rows = Array.isArray(input) ? normalizeRows(input) : normalizeRows(input);
+    const overall = _bucket();
+    const byOutcome = { homeWin: _bucket(), awayWin: _bucket() };
+    const byVenue = { homeAway: _bucket(), neutral: _bucket() };
+    const bySport = {};
+    for (const r of rows) {
+      if (r.modelHomeProb === null) continue;
+      const diff = r.modelHomeProb - r.homeWon;
+      _addBucket(overall, diff);
+      _addBucket(r.homeWon === 1 ? byOutcome.homeWin : byOutcome.awayWin, diff);
+      _addBucket(r.neutralSite ? byVenue.neutral : byVenue.homeAway, diff);
+      const sk = String(r.sport || "unknown").toLowerCase();
+      if (!bySport[sk]) {
+        bySport[sk] = { overall: _bucket(), homeWin: _bucket(), awayWin: _bucket(), homeAway: _bucket(), neutral: _bucket() };
+      }
+      const sb = bySport[sk];
+      _addBucket(sb.overall, diff);
+      _addBucket(r.homeWon === 1 ? sb.homeWin : sb.awayWin, diff);
+      _addBucket(r.neutralSite ? sb.neutral : sb.homeAway, diff);
+    }
+    const outBySport = {};
+    for (const [sk, sb] of Object.entries(bySport)) {
+      outBySport[sk] = {
+        overall: _finishBucket(sb.overall),
+        byOutcome: { homeWin: _finishBucket(sb.homeWin), awayWin: _finishBucket(sb.awayWin) },
+        byVenue: { homeAway: _finishBucket(sb.homeAway), neutral: _finishBucket(sb.neutral) }
+      };
+    }
+    return {
+      overall: _finishBucket(overall),
+      byOutcome: { homeWin: _finishBucket(byOutcome.homeWin), awayWin: _finishBucket(byOutcome.awayWin) },
+      byVenue: { homeAway: _finishBucket(byVenue.homeAway), neutral: _finishBucket(byVenue.neutral) },
+      bySport: outBySport,
+      note: "Raw pre-calibration mean(modelHomeProb - homeWon) before any calibration or blending. Positive means the model over-predicts the home side."
+    };
+  }
+
+  // Side-by-side residual comparison: (a) all paired games with ESPN retail
+  // close as prior, (b) Pinnacle no-vig close paired games only. Read-only.
+  function compareResidualPriors(input, opts = {}) {
+    const rows = Array.isArray(input) ? normalizeRows(input) : normalizeRows(input);
+    const paired = rows.filter(r => r.marketHomeProb !== null && r.modelHomeProb !== null);
+    const sharpPaired = paired.filter(r => r.sharpHomeProb !== null);
+    const candidate = (id) => DEFAULT_CANDIDATES.find(c => c.id === id);
+    const runSet = (setRows, residualId, marketPriorOf, label) => {
+      if (!setRows.length) return { label, n: 0, trainRows: 0, holdoutRows: 0, incumbent: null, residual: null, deltaVsMarket: null };
+      const split = splitChronological(setRows, opts.trainFraction);
+      const evalOpts = { ...opts, split };
+      const inc = evaluateCandidate(setRows, DEFAULT_INCUMBENT, evalOpts);
+      const res = evaluateCandidate(setRows, candidate(residualId), evalOpts);
+      const compact = (ev) => ({ brier: ev.metrics.brier, logLoss: ev.metrics.logLoss, ece: ev.metrics.ece, holdoutRows: ev.metrics.holdoutRows, calibration: ev.metrics.calibration });
+      const mBriers = [], mLLs = [];
+      for (const h of res._holdout) {
+        const pM = marketPriorOf(h.row);
+        if (pM === null) continue;
+        mBriers.push(brier(h.row.homeWon, pM));
+        mLLs.push(logLoss(h.row.homeWon, pM));
+      }
+      const mean = (arr) => arr.length ? Number((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(4)) : null;
+      const marketBrier = mean(mBriers), marketLogLoss = mean(mLLs);
+      const delta = (a, b) => (a === null || b === null ? null : Number((a - b).toFixed(4)));
+      return {
+        label, n: setRows.length, trainRows: split.train.length, holdoutRows: res.metrics.holdoutRows,
+        incumbent: compact(inc), residual: compact(res),
+        market: { brier: marketBrier, logLoss: marketLogLoss },
+        deltaVsMarket: {
+          brier: delta(res.metrics.brier, marketBrier),
+          logLoss: delta(res.metrics.logLoss, marketLogLoss)
+        }
+      };
+    };
+    return {
+      schema: "residual-prior-comparison-v1", generatedAt: Date.now(), readOnly: true, autoPromote: false,
+      allPaired: runSet(paired, "residual_retail", r => r.marketHomeProb, "All paired games (ESPN retail close)"),
+      pinnaclePaired: runSet(sharpPaired, "residual_pinnacle", r => r.sharpHomeProb, "Pinnacle-close paired games (Power/Shin no-vig)"),
+      note: "Read-only shadow comparison. All-paired trains on the ESPN retail close prior; Pinnacle-paired trains only on games with a Pinnacle no-vig close prior (Power/Shin average). Nothing is promoted."
     };
   }
 
@@ -926,6 +1191,14 @@
   }
 
   return Object.freeze({
+    auditPreCalibrationBias,
+    compareResidualPriors,
+    applyTailTempering,
+    fitPlattExpandingCv,
+    pinnacleNoVigHomeProb,
+    powerNoVigTwoWay,
+    shinNoVigTwoWay,
+    RESIDUAL_REALWORLD_FEATURE_NAMES,
     benchmarkExternalModels,
     DEFAULT_CANDIDATES,
     DEFAULT_INCUMBENT,

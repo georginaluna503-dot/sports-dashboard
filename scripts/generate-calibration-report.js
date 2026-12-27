@@ -256,6 +256,8 @@ function buildReport() {
     candidates: shadow.candidates.map(compactCandidate),
     promotion: shadow.promotion,
     paperGate: shadow.paperGate,
+    biasAudit: shadow.biasAudit || null,
+    residualPriorComparison: MG.compareResidualPriors(metaRows),
     note: "Shadow only. The residual model adds a regularized logit adjustment on top of the market prior and is never promoted automatically."
   };
 
