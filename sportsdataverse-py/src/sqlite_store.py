@@ -69,6 +69,7 @@ class SqliteDB:
         self.connection.row_factory = sqlite3.Row
         with self.lock:
             self.connection.execute("PRAGMA journal_mode=WAL")
+            self.connection.execute("PRAGMA busy_timeout=5000")
             self.connection.execute("PRAGMA synchronous=NORMAL")
             self.connection.commit()
 

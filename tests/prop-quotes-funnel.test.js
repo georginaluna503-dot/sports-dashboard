@@ -160,3 +160,31 @@ test("props summary blocked count is sequential and mutually exclusive", () => {
   assert.equal(summary.primaryBlockReasonCounts.SINGLE_BOOK_LEAN, 1);
   assert.equal(summary.primaryBlockReasonCounts.ONE_SIDED_MILESTONE, 1);
 });
+
+test("prop_closes ignores post-start quotes and stays immutable on refreeze", async () => {
+  const start = 1_800_000_000_000;
+  const store = createMemoryStore();
+  await store.savePropQuotes([
+    { eventId: "evt-late", playerKey: "luka doncic", market: "points", line: 30.5, book: "pinnacle", overOdds: -120, underOdds: 100, startTs: start, quotedTs: start - 300000 },
+    { eventId: "evt-late", playerKey: "luka doncic", market: "points", line: 30.5, book: "pinnacle", overOdds: -200, underOdds: 170, startTs: start, quotedTs: start + 1000 }
+  ]);
+  const frozen = await PC.freezePropClosesFromQuotes(store, { nowMs: start + 60000 });
+  assert.equal(frozen.frozen, 1);
+  const closes = await store.getPropCloses();
+  assert.equal(closes[0].overOdds, -120, "a quote after start_ts must never become prop_close");
+  await store.savePropQuotes([
+    { eventId: "evt-late", playerKey: "luka doncic", market: "points", line: 30.5, book: "pinnacle", overOdds: -110, underOdds: -110, startTs: start, quotedTs: start - 1000 }
+  ]);
+  const again = await PC.freezePropClosesFromQuotes(store, { nowMs: start + 120000 });
+  assert.equal(again.frozen, 0);
+  assert.equal((await store.getPropCloses())[0].overOdds, -120, "prop_closes INSERT OR IGNORE must keep the first frozen row");
+});
+
+test("Fly and Python SQLite stores enable WAL and a 5000ms busy timeout", () => {
+  const fly = fs.readFileSync(path.join(__dirname, "../sportsdata-worker/fly_sqlite.mjs"), "utf8");
+  const py = fs.readFileSync(path.join(__dirname, "../sportsdataverse-py/src/sqlite_store.py"), "utf8");
+  assert.match(fly, /PRAGMA journal_mode = WAL/);
+  assert.match(fly, /PRAGMA busy_timeout = 5000/);
+  assert.match(py, /PRAGMA journal_mode=WAL/);
+  assert.match(py, /PRAGMA busy_timeout=5000/);
+});
