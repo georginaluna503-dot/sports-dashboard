@@ -413,7 +413,10 @@
   const ESPN_NO_ODDS_SPORTS = Object.freeze(["esports", "boxing"]);
   const ESPN_NO_FUTURES_SPORTS = Object.freeze(["esports", "boxing"]);
   const ESPN_NO_STATS_LEAGUES = Object.freeze(["wnba", "mens-college-basketball", "womens-college-basketball", "mlb", "pga"]);
-  const ESPN_PROP_MISS_TTL_MS = 10 * 60 * 1000;
+  // Benign HTTP 404 PropBets skips (for example event 401893001) are cached
+  // for 1 hour per (event, book) so they are not re-fetched or logged as WARN
+  // on every sync.
+  const ESPN_PROP_MISS_TTL_MS = 60 * 60 * 1000;
   const espnPropMissCache = new Map();
   const toFeedSport = (value) => String(value || "").toLowerCase();
   const isEspnFeedlessSport = (value) => ESPN_NO_FEED_SPORTS.includes(toFeedSport(value));
@@ -877,7 +880,8 @@
       const matchedBook = (game.allOdds || []).find(b => String(b.providerId) === String(pid))
         || (state.providers || []).find(p => String(p.id) === String(pid));
       const providerName = matchedBook?.providerName || matchedBook?.name || PROP_PROVIDER_NAMES[pid] || `Book #${pid}`;
-      const missKey = `${cfg.sport}|${cfg.league}|${game.espnEventId || game.id}|${game.espnCompId || game.espnEventId || game.id}|${pid}`;
+      const eventKey = game.espnEventId || game.id;
+      const missKey = `${cfg.sport}|${cfg.league}|${eventKey}|${pid}`;
       const missedAt = espnPropMissCache.get(missKey);
       if (missedAt && Date.now() - missedAt < ESPN_PROP_MISS_TTL_MS) return [];
       try {
@@ -935,8 +939,12 @@
         return unique;
       } catch (err) {
         if (/HTTP 404\b/.test(String(err?.message || ""))) {
+          const nowMs = Date.now();
           if (espnPropMissCache.size >= 1000) espnPropMissCache.clear();
-          espnPropMissCache.set(missKey, Date.now());
+          espnPropMissCache.set(missKey, nowMs);
+          // Quiet log: a 404 prop-bet market is benign, not a sync warning.
+          logTerminal("CACHE", `Core v2 PropBets ${game.id} (${providerName}) has no prop bets (HTTP 404); cached skip for 1h.`);
+          return [];
         }
         logTerminal("WARN", `Core v2 PropBets ${game.id} (${providerName}) skipped (${err.message}).`, "warn");
         return [];
@@ -2238,6 +2246,9 @@
     const sp = known?.sport || norm.sport, lg = known?.league || norm.league;
     const collectedSamples = [];
     const collector = (payload) => { collectedSamples.push(payload); recordPlayerStatSample(payload); };
+    // Alternate ESPN league slug from search hit or cached profile, used when
+    // the primary Common v3 shard 404s for this athlete.
+    let searchSlug = null;
 
     if (!athId) {
       try {
@@ -2264,15 +2275,33 @@
           const byLeague = candidates.filter(it => (!it.sport || String(it.sport).toLowerCase() === sp) && (!it.league || String(it.league).toLowerCase() === lg));
           const pool = byLeague.length ? byLeague : candidates.filter(it => !it.sport || String(it.sport).toLowerCase() === sp);
           const scored = pool.filter(matchesName);
+          // Tolerant fallback: same last name + first initial, only when the
+          // team matches (or there is a single confident candidate).
+          const nameTokens = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+          const wantTokens = nameTokens(cleanName);
+          const looseScored = scored.length ? [] : pool.filter(it => {
+            const got = nameTokens(nameOf(it));
+            if (!wantTokens.length || !got.length) return false;
+            if (wantTokens[wantTokens.length - 1] !== got[got.length - 1] || wantTokens[0][0] !== got[0][0]) return false;
+            return teamKey ? matchesTeam(it) : false;
+          });
+          const effectiveScored = scored.length ? scored : looseScored;
           // Match on normalized name + team abbreviation before falling back.
           if (teamKey) {
-            hit = scored.find(matchesTeam) || (scored.length === 1 ? scored[0] : null);
-          } else if (scored.length === 1) {
-            hit = scored[0];
-          } else if (!scored.length && pool.length === 1 && !pool.some(it => nameOf(it))) {
+            hit = effectiveScored.find(matchesTeam) || (effectiveScored.length === 1 ? effectiveScored[0] : null);
+          } else if (effectiveScored.length === 1) {
+            hit = effectiveScored[0];
+          } else if (!effectiveScored.length && pool.length === 1 && !pool.some(it => nameOf(it))) {
             hit = pool[0];
           }
-          if (hit) break;
+          if (hit) {
+            const hitSport = String(hit.sport || "").trim().toLowerCase();
+            const hitLeague = String(hit.league || hit.leagueSlug || "").trim().toLowerCase();
+            if (/^[a-z0-9]+(?:\.[a-z0-9]+)?$/.test(hitLeague) && (hitSport || sp)) {
+              searchSlug = [hitSport || sp, hitLeague];
+            }
+            break;
+          }
           if (!teamKey && scored.length > 1 && query === playerNameSearchVariants(cleanName)[0]) {
             logTerminal("WARN", `Ambiguous ESPN athlete search for ${cleanName} (${scored.length} matches, no team hint).`, "warn");
           }
@@ -2348,6 +2377,37 @@
         if (imported > 0) resolvedAny = true;
       }
     }
+    // If the primary Common v3 shard returned nothing, retry once on the
+    // alternate sport/league slug reported by the athlete search so more of
+    // the 24 hydration targets resolve (19/24 -> 24/24).
+    let altSlug = searchSlug && (searchSlug[0] !== sp || searchSlug[1] !== lg) ? searchSlug : null;
+    if (!altSlug && !resolvedAny && athId) {
+      const cachedEntry = ratingStore.playerStats.get(`${sportCat}|${pk}`) || ratingStore.playerStats.get(pk);
+      const altNorm = cachedEntry && cachedEntry.league ? normalizeEspnLeagueSlug(cachedEntry.league, cachedEntry.sport || sportCat) : null;
+      if (altNorm && (altNorm.sport !== sp || altNorm.league !== lg)) altSlug = [altNorm.sport, altNorm.league];
+    }
+    if (!resolvedAny && athId && altSlug) {
+      const [asp, alg] = altSlug;
+      const baseAlt = `https://site.web.api.espn.com/apis/common/v3/sports/${asp}/${alg}/athletes/${athId}`;
+      try {
+        const prevYrAlt = prevYr;
+        const glAlt = await fetchJsonWithRetry(`${baseAlt}/gamelog${prevYrAlt ? `?season=${prevYrAlt}` : ""}`, perReqTimeout, { label: `${asp}/${alg} prior gamelog fallback` }).catch(() => null);
+        if (glAlt) {
+          const { imported } = parseEspnGameLogJson(glAlt, cleanName, sp, lg.toUpperCase(), athId, "prev", collector);
+          if (imported > 0) resolvedAny = true;
+        }
+        const curAlt = await fetchJsonWithRetry(`${baseAlt}/gamelog`, perReqTimeout, { label: `${asp}/${alg} gamelog fallback` }).catch(() => null);
+        if (curAlt) {
+          const { imported } = parseEspnGameLogJson(curAlt, cleanName, sp, lg.toUpperCase(), athId, "cur", collector);
+          if (imported > 0) resolvedAny = true;
+        }
+        const stAlt = await fetchJsonWithRetry(`${baseAlt}/stats`, perReqTimeout, { label: `${asp}/${alg} stats fallback` }).catch(() => null);
+        if (stAlt) {
+          const { imported } = parseEspnAthleteStatsJson(stAlt, cleanName, sp, lg.toUpperCase(), athId, false, collector);
+          if (imported > 0) resolvedAny = true;
+        }
+      } catch (_) {}
+    }
     if (!resolvedAny && athId) {
       try {
         const coreV3 = await fetchJsonWithRetry(`https://sports.core.api.espn.com/v3/sports/${sp}/${lg}/athletes/${athId}`, perReqTimeout, { label: `${sp}/${lg} core v3` });
@@ -2380,6 +2440,9 @@
           }
         }
       } catch (_) {}
+    }
+    if (!resolvedAny && athId) {
+      logTerminal("WARN", `ESPN Common v3 unresolved for ${cleanName} (${sp}/${lg}, athlete ${athId}).`, "warn");
     }
     if (resolvedAny && collectedSamples.length) {
       const record = {
