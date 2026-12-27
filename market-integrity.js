@@ -386,6 +386,142 @@
     return best;
   }
 
+  function isPregameGameForDiscrepancy(game, nowMs) {
+    if (!game || typeof game !== "object") return false;
+    const st = String(game.statusState || game.status || "").toLowerCase();
+    if (game.completed === true || game.isLive === true || game.live === true) return false;
+    if (/\b(in|post|final|completed|live|in progress|halftime)\b/.test(st)) return false;
+    const start = timestamp(game.startTimestamp ?? game.startMs ?? game.dateMs);
+    if (start !== null && start <= nowMs) return false;
+    return true;
+  }
+
+  /**
+   * Read-only "Market Discrepancy / Soft Line" check. It needs a confirmed
+   * Pinnacle move (opening fair vs latest fair) and a fresh pregame retail
+   * quote on the moved side that still lags by more than vig + 0.50% slippage.
+   */
+  function findMarketDiscrepancyForGame(game, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
+    const maxAgeMs = Number.isFinite(Number(o.maxAgeMs)) ? Math.max(0, Number(o.maxAgeMs)) : 120000;
+    const slippage = Number.isFinite(Number(o.slippage)) ? Math.max(0, Number(o.slippage)) : 0.005;
+    const minMove = Number.isFinite(Number(o.minMovePct)) ? Math.max(0, Number(o.minMovePct)) : 0.01;
+    if (!isPregameGameForDiscrepancy(game, nowMs)) return null;
+    const sb = game.sharpBenchmark && typeof game.sharpBenchmark === "object" ? game.sharpBenchmark : null;
+    if (!sb) return null;
+    const latestLine = sb.latest && typeof sb.latest === "object" ? sb.latest : sb;
+    const openingLine = sb.opening && typeof sb.opening === "object" ? sb.opening : null;
+    if (!openingLine) return null;
+    const openFair = devigPair(openingLine.homeMl, openingLine.awayMl);
+    const latestFair = devigPair(latestLine.homeMl ?? sb.homeMl, latestLine.awayMl ?? sb.awayMl);
+    if (!openFair || !latestFair) return null;
+    const sharpTs = timestamp(sb.sourceQuoteAt ?? latestLine.sourceQuoteAt ?? sb.capturedAt);
+    if (sharpTs === null || sharpTs > nowMs || nowMs - sharpTs > maxAgeMs) return null;
+    const homeMove = latestFair.home - openFair.home;
+    const awayMove = latestFair.away - openFair.away;
+    const moveSide = homeMove > minMove ? "HOME" : (awayMove > minMove ? "AWAY" : null);
+    if (!moveSide || sb.fresh === false) return null;
+    const sharpBook = String(sb.provider || "Pinnacle");
+    const books = Array.isArray(game.allOdds) ? game.allOdds : [];
+    let best = null;
+    for (const bk of books) {
+      if (!bk || typeof bk !== "object") continue;
+      const name = bookName(bk);
+      if (!name || SHARP_BOOK_RE.test(name) || bk.sharp === true) continue;
+      if (bk.isLive === true || bk.live === true || /\blive\b/i.test(name)) continue;
+      const softTs = timestamp(bk.sourceQuoteAt ?? bk.quoteTs ?? bk.receivedAt ?? null);
+      if (softTs === null || softTs > nowMs || nowMs - softTs > maxAgeMs) continue;
+      const rawHome = oddsProbability(bk.homeMl), rawAway = oddsProbability(bk.awayMl);
+      if (rawHome === null || rawAway === null) continue;
+      const softFair = devigPair(bk.homeMl, bk.awayMl);
+      if (!softFair) continue;
+      const threshold = Math.max(0, rawHome + rawAway - 1) + slippage;
+      const side = moveSide;
+      const rawSide = side === "HOME" ? rawHome : rawAway;
+      const fairSide = side === "HOME" ? latestFair.home : latestFair.away;
+      const lag = fairSide - rawSide;
+      if (!(lag > threshold + 1e-12)) continue;
+      const candidate = {
+        id: `${game.id ?? game.espnEventId ?? sb.eventKey ?? "game"}|${side}|${name.toLowerCase()}`,
+        tag: "Market Discrepancy / Soft Line",
+        readOnly: true,
+        gameId: game.id ?? null,
+        eventId: game.espnEventId ?? game.id ?? null,
+        eventKey: sb.eventKey ?? null,
+        sport: game.sport ?? null,
+        league: game.league ?? game.espnLeague ?? null,
+        matchup: `${game.away || ""} @ ${game.home || ""}`.trim(),
+        startTimestamp: timestamp(game.startTimestamp ?? game.startMs ?? game.dateMs),
+        book: name,
+        side,
+        takenOdds: side === "HOME" ? bk.homeMl : bk.awayMl,
+        takenProb: Number(rawSide.toFixed(6)),
+        softFair: { home: Number(softFair.home.toFixed(6)), away: Number(softFair.away.toFixed(6)) },
+        sharpBook,
+        sharpOpen: { home: Number(openFair.home.toFixed(6)), away: Number(openFair.away.toFixed(6)) },
+        sharpLatest: { home: Number(latestFair.home.toFixed(6)), away: Number(latestFair.away.toFixed(6)) },
+        sharpFairProb: Number(fairSide.toFixed(6)),
+        movePct: Number(((side === "HOME" ? homeMove : awayMove) * 100).toFixed(2)),
+        vigPct: Number(((rawHome + rawAway - 1) * 100).toFixed(2)),
+        thresholdPct: Number((threshold * 100).toFixed(2)),
+        lagPct: Number((lag * 100).toFixed(2)),
+        detectedAt: nowMs,
+        sharpQuoteAt: sharpTs,
+        softQuoteAt: softTs,
+        closing: sb.closing && typeof sb.closing === "object" ? { homeMl: sb.closing.homeMl ?? null, awayMl: sb.closing.awayMl ?? null } : null
+      };
+      if (!best || candidate.lagPct > best.lagPct) best = candidate;
+    }
+    return best;
+  }
+
+  function scanMarketDiscrepancies(games, opts = {}) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
+    const opportunities = [];
+    for (const game of (Array.isArray(games) ? games : [])) {
+      const hit = findMarketDiscrepancyForGame(game, { ...o, nowMs });
+      if (hit) opportunities.push(hit);
+    }
+    return { schema: "market-discrepancy-v1", generatedAt: nowMs, readOnly: true, opportunities };
+  }
+
+  /** Score logged soft-line opportunities against Pinnacle closing lines only. */
+  function scoreDiscrepancyClv(opportunities, games, opts = {}) {
+    const list = Array.isArray(opportunities) ? opportunities : [];
+    const gameList = Array.isArray(games) ? games : [];
+    const rows = [];
+    for (const opp of list) {
+      if (!opp || !opp.side || !Number.isFinite(Number(opp.takenProb))) continue;
+      const game = gameList.find(g => g && (String(g.id) === String(opp.gameId) || String(g.espnEventId) === String(opp.eventId) || (opp.eventKey && g.sharpBenchmark && String(g.sharpBenchmark.eventKey) === String(opp.eventKey))));
+      const sb = game && game.sharpBenchmark && typeof game.sharpBenchmark === "object" ? game.sharpBenchmark : null;
+      const closeLine = (sb && sb.closing && typeof sb.closing === "object") ? sb.closing : (opp.closing && (opp.closing.homeMl !== null || opp.closing.awayMl !== null) ? opp.closing : null);
+      const fallbackClose = game ? { homeMl: game.closeHomeMl ?? game.closingHomeMl ?? null, awayMl: game.closeAwayMl ?? game.closingAwayMl ?? null } : null;
+      const line = closeLine || (fallbackClose && (fallbackClose.homeMl !== null || fallbackClose.awayMl !== null) ? fallbackClose : null);
+      if (!line) continue;
+      const closeFair = devigPair(line.homeMl, line.awayMl);
+      if (!closeFair) continue;
+      const closeProb = opp.side === "HOME" ? closeFair.home : closeFair.away;
+      const clvPct = (closeProb - Number(opp.takenProb)) * 100;
+      rows.push({
+        id: opp.id, book: opp.book, side: opp.side, league: opp.league,
+        takenProb: Number(opp.takenProb), closeProb: Number(closeProb.toFixed(6)),
+        clvPct: Number(clvPct.toFixed(4)), beatClose: clvPct > 0,
+        detectedAt: opp.detectedAt, lagPct: opp.lagPct
+      });
+    }
+    const n = rows.length;
+    const mean = n ? rows.reduce((s, r) => s + r.clvPct, 0) / n : null;
+    const beats = rows.filter(r => r.beatClose).length;
+    return {
+      schema: "market-discrepancy-clv-v1", topDown: true, readOnly: true, separateFromRatingModel: true,
+      n, meanPct: mean === null ? null : Number(mean.toFixed(4)),
+      beatClosePct: n ? Number(((beats / n) * 100).toFixed(2)) : null,
+      rows
+    };
+  }
+
   function normTeam(v) {
     return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "").trim();
   }
@@ -517,6 +653,7 @@
     timestamp, probability, sourceAgeMinutes, sanitizeMarketLines,
     calculateLatencyHaircut, observedConsensus, priorHistory,
     selectBestExecutableLine, validateMarketCoherence,
-    devigPair, softBookLagForGame, contextSignalsForGame
+    devigPair, softBookLagForGame, contextSignalsForGame,
+    findMarketDiscrepancyForGame, scanMarketDiscrepancies, scoreDiscrepancyClv
   });
 });

@@ -263,3 +263,75 @@ describe("League/market shadow evaluation, residual model and live-archive fallb
     assert.ok(arch && arch.league === "EPL" && Math.abs(arch.sharpHomeProb - 0.57) < 1e-9);
   });
 });
+
+describe("Top-down Market Discrepancy / Soft Line scanner", () => {
+  it("tags a retail book that lags a confirmed Pinnacle move and scores top-down CLV vs close", () => {
+    const now = 1797000000000;
+    const start = now + 3600000;
+    const game = {
+      id: "disc-1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL",
+      startTimestamp: start, statusState: "pre",
+      sharpBenchmark: {
+        provider: "Pinnacle", eventKey: "pin:1", fresh: true, sourceQuoteAt: now - 10000,
+        opening: { homeMl: -110, awayMl: -110 },
+        latest: { homeMl: -170, awayMl: 140 },
+        closing: { homeMl: -200, awayMl: 170 }
+      },
+      allOdds: [
+        { providerName: "Pinnacle", sharp: true, homeMl: -170, awayMl: 140, sourceQuoteAt: now - 10000 },
+        { providerName: "DraftKings", homeMl: 100, awayMl: -120, sourceQuoteAt: now - 5000 },
+        { providerName: "FanDuel", homeMl: -165, awayMl: 135, sourceQuoteAt: now - 5000 },
+        { providerName: "DraftKings Live", isLive: true, homeMl: 130, awayMl: -155, sourceQuoteAt: now - 2000 },
+        { providerName: "Caesars", isLive: true, homeMl: 120, awayMl: -145, sourceQuoteAt: now - 2000 }
+      ]
+    };
+    const res = MI.scanMarketDiscrepancies([game], { nowMs: now });
+    assert.equal(res.readOnly, true);
+    assert.equal(res.opportunities.length, 1, "only the fresh pregame retail lag is tagged");
+    const opp = res.opportunities[0];
+    assert.equal(opp.tag, "Market Discrepancy / Soft Line");
+    assert.equal(opp.book, "DraftKings");
+    assert.equal(opp.side, "HOME");
+    assert.ok(opp.movePct > 1, "Pinnacle move must be confirmed");
+    assert.ok(opp.lagPct > opp.thresholdPct, "lag must exceed vig + 0.5% slippage");
+    assert.ok(opp.thresholdPct >= 5 && opp.thresholdPct < 5.5, "threshold includes vig plus 0.5 percentage points");
+    assert.equal(opp.detectedAt, now);
+
+    const score = MI.scoreDiscrepancyClv(res.opportunities, [game]);
+    assert.equal(score.topDown, true);
+    assert.equal(score.separateFromRatingModel, true);
+    assert.equal(score.n, 1);
+    assert.ok(score.meanPct > 0, "soft line taken before Pinnacle close should show positive top-down CLV");
+    assert.equal(score.beatClosePct, 100);
+
+    const liveGame = { ...game, isLive: true };
+    assert.equal(MI.scanMarketDiscrepancies([liveGame], { nowMs: now }).opportunities.length, 0);
+    const finishedGame = { ...game, completed: true, statusState: "post" };
+    assert.equal(MI.scanMarketDiscrepancies([finishedGame], { nowMs: now }).opportunities.length, 0);
+    const noMove = { ...game, sharpBenchmark: { ...game.sharpBenchmark, latest: { homeMl: -112, awayMl: -108 } } };
+    assert.equal(MI.scanMarketDiscrepancies([noMove], { nowMs: now }).opportunities.length, 0, "no confirmed Pinnacle move means no tag");
+  });
+
+  it("evaluated game rows expose a read-only softLineTag", () => {
+    const { QE } = loadEngine();
+    const now = Date.now();
+    const game = {
+      id: "disc-tag-1", sport: "basketball", league: "NBA", home: "BOS", away: "LAL",
+      homeFull: "Boston Celtics", awayFull: "Los Angeles Lakers",
+      startTimestamp: now + 3600000, statusState: "pre", hasRealMl: true, homeMl: -170, awayMl: 140,
+      sharpBenchmark: {
+        provider: "Pinnacle", eventKey: "pin:tag", fresh: true, sourceQuoteAt: now - 5000,
+        opening: { homeMl: -110, awayMl: -110 }, latest: { homeMl: -170, awayMl: 140 }
+      },
+      allOdds: [
+        { providerName: "Pinnacle", sharp: true, homeMl: -170, awayMl: 140, sourceQuoteAt: now - 5000 },
+        { providerName: "DraftKings", homeMl: 100, awayMl: -120, sourceQuoteAt: now - 5000 }
+      ]
+    };
+    const [m] = QE.evaluateAllMatchups([game]);
+    assert.ok(m.softLineTag, "evaluated row must carry the tag");
+    assert.equal(m.softLineTag.tag, "Market Discrepancy / Soft Line");
+    assert.equal(m.softLineTag.book, "DraftKings");
+    assert.equal(m.softLineTag.readOnly, true);
+  });
+});

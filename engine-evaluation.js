@@ -40,6 +40,10 @@
     if (!MI || typeof MI.softBookLagForGame !== "function") return null;
     try { return MI.softBookLagForGame(g, opts); } catch (_) { return null; }
   }
+  function marketDiscrepancyForGame(g, opts) {
+    if (!MI || typeof MI.findMarketDiscrepancyForGame !== "function") return null;
+    try { return MI.findMarketDiscrepancyForGame(g, opts); } catch (_) { return null; }
+  }
   function contextSignalsForGame(g, opts) {
     if (!MI || typeof MI.contextSignalsForGame !== "function") return null;
     try { return MI.contextSignalsForGame(g, opts); } catch (_) { return null; }
@@ -545,6 +549,7 @@
       sourceQuoteAt
     } = resolveMatchupMarketLines(g);
     const sharpSoftLag = softBookLagForGame(g);
+    const softLineTag = marketDiscrepancyForGame(g);
     const sim = runEnsembleSimulationForMatchup({
       awayName: g.awayFull || g.away, homeName: g.homeFull || g.home,
       sportCat: g.sport, leagueCode: g.league, baseProbHome: sharpBaseProbHome, spreadNum: effHomeSpread,
@@ -842,7 +847,7 @@
       steamDetected: Boolean(steamInfo.steamDetected), steamDirection: steamInfo.direction || "NEUTRAL", steamDeltaProb: Number(steamInfo.deltaImpliedProb) || 0, steamBooksMoved: Number(steamInfo.booksMoved) || 0,
       spEvMethod: spQuarterEv ? "asian_quarter" : "standard", spQuarterEv,
       sim, posteriorSd: simPosteriorSd, posteriorSdInput, nvHome, nvAway, effNvHome, effNvAway, mlHomeProb, mlAwayProb, effHomeMl, effAwayMl, drawMlVal, mlRecTeam, mlRecOdds, mlRecProb, mlNoVig, mlEv, mlEdgePct, mlSignal, mlIsUnderdog, mlDrawProb, effNvDraw, devigInfo,
-      softBookLag: sharpSoftLag, sharpValueGate, contextSignals, contextModelLogitAdj: contextAdj,
+      softBookLag: sharpSoftLag, softLineTag, marketDiscrepancy: softLineTag, sharpValueGate, contextSignals, contextModelLogitAdj: contextAdj,
       effHomeSpread, hSpOdds, aSpOdds, spHomeCov, spAwayCov, spModelHomeCov, spModelAwayCov, spMarketHomeCov, spMarketAwayCov, spRecTeam, spRecLine, spRecOdds, spRecProb, spRecNoVig, spEv, spHomeEv, spAwayEv, bestIsSpread,
       impliedHomeTot: totals.impliedHomeTot, impliedAwayTot: totals.impliedAwayTot,
       homeOuSide: totals.homeOuSide, awayOuSide: totals.awayOuSide,
