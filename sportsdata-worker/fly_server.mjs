@@ -530,6 +530,9 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
   let propFrozen = null;
   try {
     propFrozen = await freezePropClosesFromQuotes(store, { nowMs });
+    // A close frozen without fresh retail quotes still has to reach the CLV
+    // positions so the dashboard counter moves off 0/7500.
+    if (propFrozen && propFrozen.frozen > 0) await applyFrozenPropCloses(store, { nowMs });
   } catch (err) {
     warnings.push(`prop close: ${err?.message || err}`);
   }

@@ -413,34 +413,98 @@
     if (p.signal === "OVER" || p.signal === "UNDER" || hasNum(p.chosenProb) || hasNum(p.blendedOver)) return lean;
     return null;
   }
-  // ── Props bias diagnostic: mean(model - market fair) by market family ──
+  // ── Props bias diagnostic: mean(model - market fair) and mean(projection - line) by market family ──
+  function propBiasFamily(marketKey) {
+    const raw = String(marketKey || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!raw) return "unknown";
+    if (/^(pts|points?|player_points)$/.test(raw)) return "points";
+    if (/^(reb|rebs|rebounds?|total_rebounds)$/.test(raw)) return "rebounds";
+    if (/^(ast|assts|assists?)$/.test(raw)) return "assists";
+    if (/^(threes?|3ptm|3pm|3pt|three_pointers?)$/.test(raw)) return "threes";
+    if (/^(sog|shots_on_goal)$/.test(raw)) return "shots_on_goal";
+    if (/^(shots_on_target|sot)$/.test(raw)) return "shots_on_target";
+    if (/^(passing_yards?|pass_yds|passing_yds)$/.test(raw)) return "passing_yards";
+    if (/^(rushing_yards?|rush_yds|rushing_yds)$/.test(raw)) return "rushing_yards";
+    if (/^(receiving_yards?|rec_yds|receiving_yds|yds)$/.test(raw)) return "receiving_yards";
+    if (/^(receptions?|rec)$/.test(raw)) return "receptions";
+    if (/^(strikeouts?|k)$/.test(raw)) return "strikeouts";
+    if (/^(saves?|sv)$/.test(raw)) return "saves";
+    if (/^(goals?|g)$/.test(raw)) return "goals";
+    if (/^(hits)$/.test(raw)) return "hits";
+    return raw;
+  }
   function computePropBiasDiagnostic(rows) {
     const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+    const round4 = (v, digits = 4) => (Number.isFinite(v) ? Number(v.toFixed(digits)) : null);
+    const meanDiffOf = (bucket, digits = 4) => (bucket.n ? round4(bucket.sum / bucket.n, digits) : null);
+    const newStats = () => ({ n: 0, sum: 0, over: { n: 0, sum: 0 }, under: { n: 0, sum: 0 } });
     const groups = new Map();
-    let allN = 0, allSum = 0;
+    const getGroup = (family) => {
+      if (!groups.has(family)) groups.set(family, { family, model: newStats(), proj: newStats() });
+      return groups.get(family);
+    };
+    const allModel = newStats(), allProj = newStats();
+    const priorSeason = { n: 0, diffSum: 0, starters: { n: 0, sum: 0 }, nonStarters: { n: 0, sum: 0 }, seasonVsPriorN: 0, seasonVsPriorSum: 0 };
     for (const p of list) {
+      const family = propBiasFamily(p.marketKey || p.market);
+      const g = getGroup(family);
+      const lean = String(p.sideLean || p.paperLean || "").toUpperCase();
+      const add = (bucket, diff) => {
+        bucket.n++; bucket.sum += diff;
+        if (lean === "OVER") { bucket.over.n++; bucket.over.sum += diff; }
+        else if (lean === "UNDER") { bucket.under.n++; bucket.under.sum += diff; }
+      };
       const modelP = Number(p.modelRawProb), fairP = Number(p.marketFairProb);
-      if (!Number.isFinite(modelP) || !Number.isFinite(fairP)) continue;
-      const diff = modelP - fairP;
-      const family = String(p.marketKey || p.market || "unknown").trim().toLowerCase() || "unknown";
-      if (!groups.has(family)) {
-        groups.set(family, { family, n: 0, sum: 0, overN: 0, overSum: 0, underN: 0, underSum: 0 });
+      if (Number.isFinite(modelP) && Number.isFinite(fairP)) {
+        const diff = modelP - fairP;
+        add(g.model, diff);
+        add(allModel, diff);
       }
-      const g = groups.get(family);
-      g.n++; g.sum += diff; allN++; allSum += diff;
-      const lean = String(p.sideLean || "").toUpperCase();
-      if (lean === "OVER") { g.overN++; g.overSum += diff; }
-      else if (lean === "UNDER") { g.underN++; g.underSum += diff; }
+      const projVal = Number(p.projection), lineVal = Number(p.line ?? p.offeredLine);
+      if (p.projection !== null && p.projection !== undefined && p.projection !== "" && Number.isFinite(projVal)
+        && p.line !== null && p.line !== undefined && p.line !== "" && Number.isFinite(lineVal)) {
+        const diff = projVal - lineVal;
+        add(g.proj, diff);
+        add(allProj, diff);
+      }
+      const prior = Number(p.lastSeasonAvg);
+      if (p.projection !== null && p.projection !== undefined && Number.isFinite(projVal) && Number.isFinite(prior) && prior > 0) {
+        const diff = projVal - prior;
+        const isStarter = (p.lineupBadge && p.lineupBadge.label === "STARTER") || (p.contextMeta && Number(p.contextMeta.starterMult) > 1) || p.isStarter === true;
+        priorSeason.n++; priorSeason.diffSum += diff;
+        if (isStarter) { priorSeason.starters.n++; priorSeason.starters.sum += diff; }
+        else { priorSeason.nonStarters.n++; priorSeason.nonStarters.sum += diff; }
+        const seasonAvg = Number(p.seasonAvg);
+        if (Number.isFinite(seasonAvg)) { priorSeason.seasonVsPriorN++; priorSeason.seasonVsPriorSum += seasonAvg - prior; }
+      }
     }
-    const round4 = (v) => (Number.isFinite(v) ? Number(v.toFixed(4)) : null);
-    const families = Array.from(groups.values()).map(g => ({
-      family: g.family, n: g.n, meanDiff: round4(g.sum / g.n),
-      over: { n: g.overN, meanDiff: g.overN ? round4(g.overSum / g.overN) : null },
-      under: { n: g.underN, meanDiff: g.underN ? round4(g.underSum / g.underN) : null }
-    })).sort((a, b) => b.n - a.n || a.family.localeCompare(b.family));
+    const pack = (s, digits = 4) => ({
+      n: s.n, meanDiff: meanDiffOf(s, digits),
+      over: { n: s.over.n, meanDiff: meanDiffOf(s.over, digits) },
+      under: { n: s.under.n, meanDiff: meanDiffOf(s.under, digits) }
+    });
+    const families = Array.from(groups.values()).map(g => {
+      const model = pack(g.model), proj = pack(g.proj);
+      return {
+        family: g.family, n: model.n, meanDiff: model.meanDiff, over: model.over, under: model.under,
+        projection: proj, meanProjLineDiff: proj.meanDiff,
+        overProjLineDiff: proj.over.meanDiff, underProjLineDiff: proj.under.meanDiff
+      };
+    }).sort((a, b) => (b.n + b.projection.n) - (a.n + a.projection.n) || a.family.localeCompare(b.family));
     const threshold = 0.02;
     const flagged = families.filter(f => Math.abs(f.meanDiff) > threshold && f.n >= 5);
-    return { rows: allN, meanDiff: allN ? round4(allSum / allN) : null, threshold, families, flagged };
+    const projectionFlagged = families.filter(f => f.projection.meanDiff !== null && Math.abs(f.projection.meanDiff) > threshold && f.projection.n >= 5);
+    const priorSeasonAudit = {
+      n: priorSeason.n,
+      meanProjectionMinusPrior: priorSeason.n ? round4(priorSeason.diffSum / priorSeason.n, 3) : null,
+      starters: { n: priorSeason.starters.n, meanProjectionMinusPrior: priorSeason.starters.n ? round4(priorSeason.starters.sum / priorSeason.starters.n, 3) : null },
+      nonStarters: { n: priorSeason.nonStarters.n, meanProjectionMinusPrior: priorSeason.nonStarters.n ? round4(priorSeason.nonStarters.sum / priorSeason.nonStarters.n, 3) : null },
+      meanSeasonMinusPrior: priorSeason.seasonVsPriorN ? round4(priorSeason.seasonVsPriorSum / priorSeason.seasonVsPriorN, 3) : null
+    };
+    return {
+      rows: allModel.n, meanDiff: meanDiffOf(allModel), threshold, families, flagged,
+      projection: pack(allProj), projectionFlagged, priorSeasonShrinkage: priorSeasonAudit
+    };
   }
 
   // ── Mutually exclusive sequential props funnel ────────────────────────
@@ -475,7 +539,7 @@
     const toCount = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null);
     const dropReasons = {};
     for (const reason of PROP_FUNNEL_BLOCK_ORDER) dropReasons[reason] = 0;
-    let twoSided = 0, modeled = 0, multiBook = 0, playable = 0;
+    let twoSided = 0, modeled = 0, multiBook = 0, playable = 0, playableOver = 0, playableUnder = 0;
     for (const p of pool) {
       if (!p) continue;
       const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
@@ -493,12 +557,16 @@
       multiBook++;
       const qLabel = String(p.evQualityLabel || "");
       if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_QUOTE++; continue; }
-      if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) { playable++; continue; }
+      if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) {
+        playable++;
+        if (p.signal === "OVER") playableOver++; else playableUnder++;
+        continue;
+      }
       dropReasons.NO_EDGE_PASS++;
     }
     const fetchedRaw = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? 0;
     const activeEvaluated = pool.length || (toCount(pipe.active) ?? 0);
-    return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, dropReasons };
+    return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, playableOver, playableUnder, dropReasons };
   }
 
   function buildPropsSummary(state, rows) {
@@ -522,13 +590,15 @@
     const activeEvaluated = toCount(pipe.active) ?? (props.length + bb.length);
     const workerFetched = toCount(pipe.fetched) ?? activeEvaluated;
     const cachedCap = toCount(pipe.cap) || 3000;
-    const playableOver = pool.filter(p => p && p.signal === "OVER").length;
-    const playableUnder = pool.filter(p => p && p.signal === "UNDER").length;
-    const paperOver = pool.filter(p => propPaperLean(p) === "OVER").length;
-    const paperUnder = pool.filter(p => propPaperLean(p) === "UNDER").length;
     // One sequential, mutually exclusive blocked count: every active row that
     // leaves the funnel gets exactly one primary reason (sum = active - playable).
     const funnel = computePropsFunnel(st, rows);
+    // Playable counts come from the same funnel pass as blocked, so
+    // blocked + playableOver + playableUnder === activeEvaluated exactly.
+    const playableOver = funnel.playableOver;
+    const playableUnder = funnel.playableUnder;
+    const paperOver = pool.filter(p => propPaperLean(p) === "OVER").length;
+    const paperUnder = pool.filter(p => propPaperLean(p) === "UNDER").length;
     const REASON_LABEL = {
       ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
       MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
@@ -568,6 +638,16 @@
     const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
     return `${fmt(s.uiVisible)} visible · ${fmt(s.activeEvaluated)} active evaluated · ${fmt(s.workerFetched)} Worker fetched · ${fmt(s.rawCoreV2)} Core v2 raw · ${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(s.cachedCap)} cached cap`;
   }
+  // One status-line formatter so the sync badge, Worker card and KPI card read
+  // the same propsSummary numbers.
+  function formatPropsStatusDetail(summary) {
+    const s = summary || {};
+    const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
+    const lean = s.paperMode
+      ? `${fmt(s.paperOver)} OVER lean / ${fmt(s.paperUnder)} UNDER lean`
+      : `${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER`;
+    return `${fmt(s.uiVisible)} visible / ${fmt(s.activeEvaluated)} active · ${lean} · ${fmt(s.blocked)} blocked`;
+  }
 
   function applyPropsSummaryToUi(state, rows, doc) {
     const summary = buildPropsSummary(state, rows);
@@ -585,8 +665,8 @@
 
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
-    validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine,
-    computePropBiasDiagnostic, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, PROP_FUNNEL_BLOCK_ORDER,
+    validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail,
+    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, PROP_FUNNEL_BLOCK_ORDER,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

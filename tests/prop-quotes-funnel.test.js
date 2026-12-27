@@ -180,6 +180,77 @@ test("prop_closes ignores post-start quotes and stays immutable on refreeze", as
   assert.equal((await store.getPropCloses())[0].overOdds, -120, "prop_closes INSERT OR IGNORE must keep the first frozen row");
 });
 
+test("bias diagnostic adds mean(projection - line) by family and a prior-season starter audit", () => {
+  const rows = [
+    { marketKey: "points", sideLean: "OVER", modelRawProb: 0.60, marketFairProb: 0.52, projection: 27.0, line: 24.5, lastSeasonAvg: 30.0, seasonAvg: 28.0, lineupBadge: { label: "STARTER" } },
+    { marketKey: "PTS", sideLean: "OVER", modelRawProb: 0.58, marketFairProb: 0.52, projection: 25.0, line: 24.5, lastSeasonAvg: 28.0, seasonAvg: 26.0, contextMeta: { starterMult: 1.02 } },
+    { marketKey: "rebounds", sideLean: "UNDER", modelRawProb: 0.44, marketFairProb: 0.50, projection: 7.0, line: 8.5, lastSeasonAvg: 9.0, seasonAvg: 8.2 },
+    { marketKey: "threes", sideLean: "UNDER", modelRawProb: 0.47, marketFairProb: 0.50, projection: 2.0, line: 2.5 }
+  ];
+  const res = SU.computePropBiasDiagnostic(rows);
+  const points = res.families.find(f => f.family === "points");
+  assert.equal(res.families.find(f => f.family === "PTS"), undefined, "PTS alias must merge into point family");
+  assert.equal(points.n, 2);
+  assert.ok(Math.abs(points.meanProjLineDiff - 1.5) < 1e-6);
+  assert.ok(Math.abs(points.overProjLineDiff - 1.5) < 1e-6);
+  const threes = res.families.find(f => f.family === "threes");
+  assert.ok(Math.abs(threes.underProjLineDiff - -0.5) < 1e-6);
+  assert.ok(Math.abs(threes.overProjLineDiff) < 1e-9, "OVER projection mean is 0 for an UNDER-only family");
+  assert.equal(res.projection.n, 4);
+  assert.equal(res.priorSeasonShrinkage.n, 3);
+  assert.equal(res.priorSeasonShrinkage.starters.n, 2);
+  assert.ok(res.priorSeasonShrinkage.starters.meanProjectionMinusPrior < 0, "active starters must show prior-season shrinkage");
+  assert.equal(res.priorSeasonShrinkage.nonStarters.n, 1);
+});
+
+test("propsSummary is one consistent object for KPI split, status badge and funnel line", () => {
+  const props = [
+    { id: "play-over", overOdds: -110, underOdds: -110, propBookCount: 2, signal: "OVER", sideLean: "OVER", modelRawProb: 0.58, marketFairProb: 0.5, projection: 25, line: 24.5 },
+    { id: "play-under", overOdds: -110, underOdds: -110, propBookCount: 2, signal: "UNDER", sideLean: "UNDER", modelRawProb: 0.42, marketFairProb: 0.5, projection: 8, line: 8.5 },
+    { id: "one", overOdds: 620, underOdds: null, lineDisplay: "25+", market: "Points Milestones" },
+    { id: "pass", overOdds: -110, underOdds: -110, propBookCount: 2, signal: "PASS", sideLean: "OVER" },
+    { id: "single", overOdds: -110, underOdds: -110, propBookCount: 1, signal: "OVER" }
+  ];
+  const state = { props, propsPipeline: { rawCoreV2: 100, active: 5, fetched: 5 }, filters: { propPaperMode: false } };
+  const summary = SU.buildPropsSummary(state, props);
+  assert.equal(summary.activeEvaluated, 5);
+  assert.equal(summary.playableOver, 1);
+  assert.equal(summary.playableUnder, 1);
+  assert.equal(summary.blocked, 3);
+  assert.equal(summary.blocked + summary.playableOver + summary.playableUnder, summary.activeEvaluated, "blocked plus playable must equal active evaluated");
+  const line = SU.formatPropsSummaryLine(summary);
+  assert.match(line, /5 active evaluated/);
+  assert.match(line, /1 OVER \/ 1 UNDER playable/);
+  const status = SU.formatPropsStatusDetail(summary);
+  assert.match(status, /5 visible \/ 5 active/);
+  assert.match(status, /1 OVER \/ 1 UNDER/);
+  assert.match(status, /3 blocked/);
+  const kpi = SU.formatPropsKpiSplit(summary, false);
+  assert.match(kpi, /1 OVER \/ 1 UNDER/);
+  assert.match(kpi, /3 blocked/);
+  // applyPropsSummaryToUi stores the exact same object and only changes visible rows.
+  const doc = { getElementById: () => null };
+  const applied = SU.applyPropsSummaryToUi(state, props.slice(0, 2), doc);
+  assert.strictEqual(state.propsSummary, applied);
+  assert.equal(applied.activeEvaluated, summary.activeEvaluated);
+  assert.equal(applied.blocked, summary.blocked);
+  assert.equal(applied.uiVisible, 2);
+});
+
+test("prop_closes accepts a quote at start_ts and rejects a quote 1ms after start_ts", async () => {
+  const start = 1_800_000_000_000;
+  const store = createMemoryStore();
+  await store.savePropQuotes([
+    { eventId: "evt-edge", playerKey: "anthony edwards", market: "points", line: 25.5, book: "pinnacle", overOdds: -105, underOdds: -115, startTs: start, quotedTs: start },
+    { eventId: "evt-edge", playerKey: "anthony edwards", market: "points", line: 25.5, book: "pinnacle", overOdds: -300, underOdds: 250, startTs: start, quotedTs: start + 1 }
+  ]);
+  const frozen = await PC.freezePropClosesFromQuotes(store, { nowMs: start + 60000 });
+  assert.equal(frozen.frozen, 1);
+  const [close] = await store.getPropCloses();
+  assert.equal(close.overOdds, -105, "quoted_ts === start_ts is the last valid pregame quote");
+  assert.equal(close.closedTs, start);
+});
+
 test("Fly and Python SQLite stores enable WAL and a 5000ms busy timeout", () => {
   const fly = fs.readFileSync(path.join(__dirname, "../sportsdata-worker/fly_sqlite.mjs"), "utf8");
   const py = fs.readFileSync(path.join(__dirname, "../sportsdataverse-py/src/sqlite_store.py"), "utf8");
