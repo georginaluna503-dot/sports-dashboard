@@ -13,7 +13,7 @@ test("startup bundle is current and index, service worker and build hash agree",
   const out = build.computeOutputs();
   assert.deepEqual(build.checkOutputs().stale, [], "run npm run bundle:build after changing any runtime JS or vendor file");
   assert.match(out.version, /^[a-f0-9]{12}$/);
-  assert.equal(out.scripts.length, 85, "all startup scripts must be bundled");
+  assert.equal(out.scripts.length, 87, "all startup scripts must be bundled");
   assert.equal(out.scripts[0], "kelly-optimizer.js", "worker-safe dependency order must keep KellyOptimizer first");
   assert.equal(out.scripts[out.scripts.length - 1], "app-ui-ux.js", "UI UX layer must stay last");
 
@@ -43,7 +43,7 @@ test("startup bundle is current and index, service worker and build hash agree",
   assert.equal(sw.match(/const DEFAULT_VERSION = "([^"]+)";/)[1], out.version);
   assert.ok(sw.includes("APP_BUNDLE_URL = \"./app.bundle.js?v=\" + SW_VERSION"));
 
-  assert.equal(out.workerScripts.length, 26, "all worker dependencies must be bundled");
+  assert.equal(out.workerScripts.length, 27, "all worker dependencies must be bundled");
   const workerBundle = fs.readFileSync(path.join(root, "quant-worker.bundle.js"), "utf8");
   assert.equal(workerBundle, out.workerBundle);
   new vm.Script(workerBundle, { filename: "quant-worker.bundle.js" });

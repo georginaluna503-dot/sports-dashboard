@@ -59,7 +59,7 @@
         state.leagueFilter = btn.dataset.league;
         renderAll();
       });
-      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") { window.AppUiRefresh?.ensurePropsEvaluated?.(); window.AppUiRefresh?.ensurePropsHydrated?.(); } renderAll(); }));
+      document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => { state.activeTab = btn.dataset.tab; if (btn.dataset.tab === "props") { window.AppUI?.ensurePropsEvaluated?.(); window.AppUI?.ensurePropsHydrated?.(); } renderAll(); }));
       const debouncedCalendarSearch = debounce(() => renderCalendarTab(), 150);
       document.getElementById("calendarSearchInput")?.addEventListener("input", (e) => { state.calendarSearch = e.target.value; debouncedCalendarSearch(); });
       document.getElementById("calendarDateSelect")?.addEventListener("change", (e) => { state.calendarDateFilter = e.target.value; renderCalendarTab(); });
@@ -189,6 +189,7 @@
         state.showAllMarkets = !state.showAllMarkets;
         renderAll();
       });
+      document.getElementById("propTierPills")?.addEventListener("click", e => { const btn = e.target.closest(".prop-tier-pill"); if (!btn) return; state.filters.propTier = btn.dataset.tier || "ALL"; state.propsPage = 1; renderAll(); });
       document.getElementById("filterPropBook").addEventListener("change", e => { state.filters.propBook = e.target.value; state.propsPage = 1; renderAll(); });
       document.getElementById("filterTeamOu")?.addEventListener("change", e => { state.filters.teamOu = e.target.value || "ALL"; renderAll(); });
       document.getElementById("sortMarkets").addEventListener("change", e => {

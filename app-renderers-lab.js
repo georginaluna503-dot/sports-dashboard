@@ -89,7 +89,9 @@
     const sharpClvProgress = `${sharpClvSource ? Number(sharpClvSource.n) || 0 : 0}/${sharpTarget}${sharpClvOpen ? ` (${sharpClvOpen} open)` : ""}`;
     const sharpDetailRaw = !sharpEnabled ? "Disabled" : (sharpUrl ? (ps.sharpFeed?.detail || "Idle") : "Browser fallback");
     const sharpDetail = /sharp CLV \d+\/\d+/.test(sharpDetailRaw) ? sharpDetailRaw.replace(/sharp CLV \d+\/\d+/, `sharp CLV ${sharpClvProgress}`) : sharpDetailRaw;
-    const playerClvText = serverPlayerClv ? ` · player props consensus CLV ${Number(serverPlayerClv.n) || 0}/${Number(serverPlayerClv.targetGames) || 7500}` : "";
+    const localFrozenCount = Math.max(0, Number(state._frozenPropSnapshotCount) || 0);
+    const playerClvN = Math.max(Number(serverPlayerClv && serverPlayerClv.n) || 0, localFrozenCount);
+    const playerClvText = ` · player props consensus CLV ${playerClvN}/${Number(serverPlayerClv && serverPlayerClv.targetGames) || 7500}`;
     const propCloseInfo = (state.syncHealth?.fly && state.syncHealth.fly.propCloses) || (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
     const propCloseFamilies = Array.isArray(propCloseInfo?.byMarketFamily) ? propCloseInfo.byMarketFamily.slice(0, 4).map(f => `${f.market}: ${fmtN(f.count)}`).join(", ") : "";
     const propCloseText = propCloseInfo ? ` · prop closes ${fmtN(propCloseInfo.count)}${propCloseFamilies ? ` (${propCloseFamilies})` : ""}` : "";
@@ -771,7 +773,7 @@
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.7.1-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.8.0-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     renderCalibrationFallback(cal.bins || []);
   }

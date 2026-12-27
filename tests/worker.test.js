@@ -118,7 +118,7 @@ describe("Quant web worker", () => {
       else delete globalThis.location;
     }
     assert.ok(WorkerCore.WORKER_SCRIPTS.includes("./engine-evaluation.js"));
-    assert.equal(WorkerCore.WORKER_SCRIPTS.length, 26);
+    assert.equal(WorkerCore.WORKER_SCRIPTS.length, 27);
     const workerSource = fs.readFileSync(path.join(root, "quant-worker.js"), "utf8");
     assert.ok(workerSource.includes("importScripts(workerScriptUrl(WORKER_BUNDLE));"));
     assert.equal(fs.existsSync(path.join(root, "quant-worker.bundle.js")), true);

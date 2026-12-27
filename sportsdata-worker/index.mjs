@@ -480,7 +480,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           configured: isSbrProxyConfigured(env),
           requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
         },
-        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
+        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "POST /v1/prop-clv/snapshots", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
       });
     }
 
@@ -504,6 +504,33 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const sinceMs = parseSince(url.searchParams.get("since"), 0);
       const baselines = await store.getPlayerBaselines({ limit, player: player || undefined, league: league || undefined, sport: sport || undefined, sinceMs });
       return jsonResponse({ schema: "sports-player-baselines-v1", generatedAt: new Date(nowMs).toISOString(), count: baselines.length, baselines });
+    }
+
+    if (method === "POST" && path === "/v1/prop-clv/snapshots") {
+      let body = null;
+      try { body = await request.json(); } catch (_) { body = null; }
+      const rawList = Array.isArray(body?.snapshots) ? body.snapshots : [];
+      if (!rawList.length) return jsonResponse({ error: "snapshots array is required" }, 400);
+      if (rawList.length > 500) return jsonResponse({ error: "at most 500 snapshots per request" }, 400);
+      if (typeof store.savePropClvPositions !== "function") return jsonResponse({ error: "prop CLV table is unavailable" }, 503);
+      const rows = [];
+      for (const s of rawList) {
+        if (!s || !s.canonicalKey) continue;
+        const parts = String(s.canonicalKey).split("|");
+        rows.push({
+          positionKey: String(s.canonicalKey), eventId: String(s.eventId || parts[0] || ""), eventKey: String(s.eventId || parts[0] || ""),
+          league: s.league || null, startMs: Number.isFinite(Number(s.startMs)) ? Number(s.startMs) : null,
+          normalizedPlayer: String(parts[1] || "").replace(/^name:/, ""), marketKey: String(parts[2] || "").toLowerCase(),
+          line: Number(parts[3]) || 0, openProb: Number(s.fairOverProb), openOverOdds: s.bestOverOdds ?? null, openUnderOdds: s.bestUnderOdds ?? null,
+          openAt: Number(s.quotedAt) || Number(s.frozenAt) || nowMs,
+          closeProb: Number(s.fairOverProb), propCloseProb: Number(s.fairOverProb), closeOverOdds: s.bestOverOdds ?? null, closeUnderOdds: s.bestUnderOdds ?? null,
+          closeAt: Number(s.frozenAt) || nowMs, propCloseAt: Number(s.frozenAt) || nowMs,
+          closeAnchor: String((Array.isArray(s.sourceBooks) && s.sourceBooks[0]) || "consensus"), bookCount: Number(s.bookCount) || 0,
+          books: Array.isArray(s.sourceBooks) ? s.sourceBooks : null, updatedAt: Number(s.frozenAt) || nowMs
+        });
+      }
+      const saved = rows.length ? await store.savePropClvPositions(rows) : 0;
+      return jsonResponse({ ok: true, saved, count: rows.length, clv: await getClvSummary(store, nowMs) });
     }
 
     if (method === "POST" && path === "/v1/prop-clv/takes") {

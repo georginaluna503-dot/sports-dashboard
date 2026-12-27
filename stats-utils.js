@@ -402,6 +402,7 @@
   }
   function propBlockReasons(p) {
     if (!p || typeof p !== "object") return [];
+    if (p.tierPlayable === true && p.tierBlocked === false) return [];
     if (Array.isArray(p.blockReasons) && p.blockReasons.length) return p.blockReasons.map(String).filter(Boolean);
     if (p.skippedOneSided) return ["One-sided alt/milestone (no milestone model)"];
     const out = [];
@@ -563,8 +564,23 @@
     const dropReasons = {};
     for (const reason of PROP_FUNNEL_BLOCK_ORDER) dropReasons[reason] = 0;
     let twoSided = 0, modeled = 0, multiBook = 0, playable = 0, playableOver = 0, playableUnder = 0;
+    const tierCounts = { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 };
     for (const p of pool) {
       if (!p) continue;
+      // v1.8 tier-priced rows bypass the old all-or-nothing block funnel.
+      if (p.tierPlayable === true && p.propTier) {
+        if (tierCounts[p.propTier] !== undefined) tierCounts[p.propTier]++;
+        twoSided++; modeled++; multiBook++;
+        const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
+        if (side === "OVER" || side === "UNDER") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }
+        continue;
+      }
+      if (p.tierBlocked === true) {
+        const reason = p.tierBlockReason || "NO_TWO_SIDED_PRICE";
+        if (dropReasons[reason] !== undefined) dropReasons[reason]++;
+        else dropReasons.NO_TWO_SIDED_PRICE++;
+        continue;
+      }
       const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
       const label = String(p.lineDisplay || "").trim();
       const milestone = p.skippedOneSided || p.skippedOneSidedAlt || /milestone/i.test(String(p.market || "")) || /\+$/.test(label);
@@ -589,7 +605,7 @@
     }
     const fetchedRaw = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? 0;
     const activeEvaluated = pool.length || (toCount(pipe.active) ?? 0);
-    return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, playableOver, playableUnder, dropReasons };
+    return { fetchedRaw, activeEvaluated, twoSided, modeled, multiBook, playable, playableOver, playableUnder, dropReasons, tierCounts };
   }
 
   function buildPropsSummary(state, rows) {
@@ -602,7 +618,9 @@
       : (Array.isArray(st._lastFilteredProps) ? st._lastFilteredProps.filter(Boolean) : props);
     // Count playable/paper/blocked from the full evaluated pool so the KPI card
     // and terminal agree even when the visible table is filtered or capped.
-    const pool = (props.length || bb.length) ? [...props, ...bb].filter(Boolean) : visible;
+    // Explicit queue or tier filters scope every count surface to the same visible selector.
+    const queueScoped = Boolean(st.filters && (st.filters.propQueue || st.filters.propTier));
+    const pool = queueScoped ? visible : ((props.length || bb.length) ? [...props, ...bb].filter(Boolean) : visible);
     const toCount = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : null);
     const fromSync = (() => {
       const detail = String(st.providerSync?.espnCore?.detail || "");
@@ -610,12 +628,12 @@
       return m ? Number(m[1].replace(/,/g, "")) : null;
     })();
     const rawCoreV2 = toCount(pipe.rawCoreV2) ?? toCount(st._lastRawCoreV2Props) ?? fromSync ?? 0;
-    const activeEvaluated = toCount(pipe.active) ?? (props.length + bb.length);
-    const workerFetched = toCount(pipe.fetched) ?? activeEvaluated;
+    const workerFetched = toCount(pipe.fetched) ?? (queueScoped ? pool.length : (props.length + bb.length));
     const cachedCap = toCount(pipe.cap) || 3000;
     // One sequential, mutually exclusive blocked count: every active row that
     // leaves the funnel gets exactly one primary reason (sum = active - playable).
-    const funnel = computePropsFunnel(st, rows);
+    const funnel = computePropsFunnel(queueScoped ? { ...st, props: pool, betBetterProps: [] } : st, rows);
+    const activeEvaluated = queueScoped ? funnel.activeEvaluated : (toCount(pipe.active) ?? (props.length + bb.length));
     // Playable counts come from the same funnel pass as blocked, so
     // blocked + playableOver + playableUnder === activeEvaluated exactly.
     const playableOver = funnel.playableOver;
@@ -636,7 +654,8 @@
     return {
       rawCoreV2, workerFetched, activeEvaluated: funnel.activeEvaluated, uiVisible: visible.length, cachedCap,
       playableOver, playableUnder, paperOver, paperUnder, blocked, topReasons,
-      primaryBlockReasonCounts: funnel.dropReasons, funnel,
+      primaryBlockReasonCounts: funnel.dropReasons, funnel, tierCounts: funnel.tierCounts,
+      propClvCount: Math.max(0, Number(st._frozenPropSnapshotCount) || 0), propClvTarget: 7500,
       paperMode: Boolean(st.filters && st.filters.propPaperMode !== false)
     };
   }

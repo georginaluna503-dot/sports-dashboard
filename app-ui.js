@@ -290,7 +290,7 @@
     window.__QUANT_STATE__ = state;
     window.renderAll = renderAll;
     window.AppUI = window.AppUI || {};
-    window.AppUI.renderKpi = renderCalibrationKpis; window.AppUI.openOddsModal = openOddsModalForGameId; window.AppUI.openPropModal = openPropModalById; window.AppUI.renderAll = renderAll; window.AppUI.ensurePropsLoaded = refreshTools.ensurePropsLoaded; window.AppUI.ensureOddsLoaded = refreshTools.ensureOddsLoaded;
+    window.AppUI.renderKpi = renderCalibrationKpis; window.AppUI.openOddsModal = openOddsModalForGameId; window.AppUI.openPropModal = openPropModalById; window.AppUI.renderAll = renderAll; window.AppUI.ensurePropsLoaded = refreshTools.ensurePropsLoaded; window.AppUI.ensurePropsEvaluated = refreshTools.ensurePropsEvaluated; window.AppUI.ensurePropsHydrated = refreshTools.ensurePropsHydrated; window.AppUI.ensureOddsLoaded = refreshTools.ensureOddsLoaded;
   }
   window.AppUiResearch?.init({ renderAll, logTerminal, downloadJsonFile, saveDataCache });
   window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });

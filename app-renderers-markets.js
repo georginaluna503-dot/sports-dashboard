@@ -422,6 +422,20 @@
     const leanTxt = s && paperMode && leanCount > 0 && !(Number(s.playableOver) || 0) && !(Number(s.playableUnder) || 0) ? ` (${leanCount.toLocaleString()} paper lean${leanCount === 1 ? "" : "s"} only)` : "";
     wrap.innerHTML = `<button type="button" data-market="ALL" class="${pillCls(state.filters.propMarket === "ALL")}">All Markets (${totalCount.toLocaleString()})${playableTxt}${leanTxt}</button>`
       + visible.map(([mkt, cnt]) => `<button type="button" data-market="${escapeHtml(mkt)}" class="${pillCls(state.filters.propMarket === mkt)}">${escapeHtml(mkt)} <span class="opacity-70">(${cnt})</span></button>`).join("");
+    const tierWrap = document.getElementById("propTierPills");
+    if (tierWrap) {
+      const tc = s && s.tierCounts ? s.tierCounts : {};
+      const activeTier = state.filters.propTier || "ALL";
+      const totalPlayable = Math.max(0, Number(s && s.playableOver) || 0) + Math.max(0, Number(s && s.playableUnder) || 0);
+      const defs = [
+        ["ALL", `All Playable (${totalPlayable.toLocaleString()})`],
+        ["DIRECT_2SIDED", `Direct 2-Sided (${Number(tc.DIRECT_2SIDED) || 0})`],
+        ["SYNTHETIC_2SIDED", `Synthetic 2-Sided (${Number(tc.SYNTHETIC_2SIDED) || 0})`],
+        ["SHARP_ANCHORED", `Sharp-Anchored (${Number(tc.SHARP_ANCHORED) || 0})`],
+        ["LADDER_MODEL", `Milestone Ladder (${Number(tc.LADDER_MODEL) || 0})`]
+      ];
+      tierWrap.innerHTML = defs.map(([key, label]) => `<button type="button" data-tier="${key}" aria-pressed="${activeTier === key ? "true" : "false"}" class="prop-tier-pill rounded-full px-3 py-1 text-[11px] ${activeTier === key ? "bg-[#A8C7FA] font-semibold text-[#062E6F]" : "bg-[#282A31] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"} transition">${escapeHtml(label)}</button>`).join("");
+    }
   }
 
 
@@ -513,6 +527,9 @@
       const blockHtml = blockReasons.length
         ? `<div class="mt-1 flex flex-wrap justify-center gap-1">${blockReasons.slice(0, 3).map(r => `<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-300 ring-1 ring-slate-700" title="Exact block reason">${escapeHtml(r)}</span>`).join("")}</div>`
         : "";
+      const tierLabel = p.propTier === "DIRECT_2SIDED" ? "DIRECT 2-SIDED" : (p.propTier === "SYNTHETIC_2SIDED" ? "SYNTHETIC 2-SIDED" : (p.propTier === "SHARP_ANCHORED" ? "SHARP-ANCHORED" : (p.propTier === "LADDER_MODEL" ? "MILESTONE LADDER" : "")));
+      const tierBadge = tierLabel ? `<span class="mt-1 ml-1 inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-[9px] font-bold text-violet-300 ring-1 ring-violet-500/30" data-prop-tier="${escapeHtml(p.propTier)}" title="${escapeHtml(p.tierLegs || "")} · hold ${escapeHtml(String(p.tierHoldPct ?? "—"))}% · fair ${escapeHtml(p.tierFairProb !== undefined && p.tierFairProb !== null ? (Number(p.tierFairProb) * 100).toFixed(1) + "%" : "—")} · tier EV ${escapeHtml(p.tierEvPct !== null && p.tierEvPct !== undefined ? Number(p.tierEvPct).toFixed(1) + "%" : "—")}">${escapeHtml(tierLabel)}</span>` : "";
+      const tierLegsHtml = p.tierLegs || p.benchmarkTag ? `<div class="mt-1 text-[9px] text-slate-400" data-prop-tier-legs="1">${escapeHtml(p.tierLegs || p.benchmarkTag || "")}${p.benchmarkTag ? ` · ${escapeHtml(p.benchmarkTag)}` : ""}</div>` : "";
 
       const statusBtn = p.espnResolved
         ? `<button type="button" data-espn-player="${escapeHtml(p.player)}" data-espn-sport="${escapeHtml(p.sport)}" data-espn-league="${escapeHtml(p.league)}" data-espn-team="${escapeHtml(p.team || "")}" data-espn-athlete-id="${escapeHtml(p.espnAthleteId || "")}" class="btn-espn-status inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 tabular-nums">ESPN (GP ${p.gamesPlayed})</button>`
@@ -620,7 +637,7 @@
             <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
-          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${statusBadgeHtml}${blockHtml}</td>
+          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${tierBadge}${statusBadgeHtml}${blockHtml}${tierLegsHtml}</td>
           <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums" data-label="EV %"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
         </tr>
       `;

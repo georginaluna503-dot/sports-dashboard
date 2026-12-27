@@ -796,6 +796,8 @@
         sourceQuoteAt,
         fairOdds: p.fairOdds ?? null,
         missingModelData: p.missingModelData === true,
+        canonicalKey: p.canonicalKey || null,
+        propTier: p.propTier || null,
         modelProb: (p.chosenProb !== null && p.chosenProb !== undefined && p.chosenProb !== "" && Number.isFinite(Number(p.chosenProb))) ? Number(Number(p.chosenProb).toFixed(4)) : null,
         evPct: (p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct))) ? Number(Number(p.evPct).toFixed(2)) : null,
         stakeUnits: Number.isFinite(stake) ? Number(stake.toFixed(2)) : null,
@@ -827,6 +829,16 @@
       } else {
         setLedgerRiskFeedback("");
       }
+      try {
+        const pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || null;
+        const snap = pc && typeof pc.lookupSnapshot === "function" && ledgerEntry.canonicalKey ? pc.lookupSnapshot(ledgerEntry.canonicalKey) : null;
+        if (snap) {
+          ledgerEntry.closeFairProb = side === "UNDER" ? snap.fairUnderProb : snap.fairOverProb;
+          ledgerEntry.closeFrozenAt = snap.frozenAt;
+          const clv = pc.clvFromPick(side, odds, ledgerEntry.closeFairProb);
+          if (clv !== null) ledgerEntry.clvPct = Number((clv * 100).toFixed(2));
+        }
+      } catch (_) {}
       runLedgerTransaction("bet:append", { entry: ledgerEntry }, () => {
         state.betLedger.push(ledgerEntry);
       });

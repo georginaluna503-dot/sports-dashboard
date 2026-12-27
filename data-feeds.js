@@ -868,12 +868,13 @@
     if (_idbConn) return Promise.resolve(_idbConn);
     return new Promise((resolve, reject) => {
       if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
-      const req = indexedDB.open(IDB_NAME, 3);
+      const req = indexedDB.open(IDB_NAME, 4);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
         // Player game-log cache shared with ESPN stat hydration (6-hour TTL).
         if (!db.objectStoreNames.contains(IDB_PLAYER_GAME_LOG_STORE)) db.createObjectStore(IDB_PLAYER_GAME_LOG_STORE, { keyPath: "playerKey" });
+        if (!db.objectStoreNames.contains("propClvSnapshots")) db.createObjectStore("propClvSnapshots", { keyPath: "canonicalKey" });
       };
       req.onblocked = () => {
         if (_idbConn) { try { _idbConn.close(); } catch (_) {} _idbConn = null; }

@@ -42,6 +42,7 @@
     "./engine-prop-distributions.js",
     "./engine-simulation.js",
     "./engine-golf.js",
+    "./engine-prop-pricing.js",
     "./engine-props.js",
     "./market-integrity.js",
     "./archive-analytics.js",

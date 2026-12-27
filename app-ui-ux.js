@@ -63,6 +63,7 @@
     if (f.propSearch && String(f.propSearch).trim()) add("propSearch", `Props search: "${String(f.propSearch).trim()}"`);
     if (f.propSignal && f.propSignal !== "ALL") add("propSignal", `Signal: ${f.propSignal}`);
     if (f.propQueue && f.propQueue !== "PLAYABLE") add("propQueue", `Queue: ${f.propQueue === "LEANS" ? "Paper Leans (incl. blocked/one-sided)" : f.propQueue}`);
+    if (f.propTier && f.propTier !== "ALL") add("propTier", `Prop tier: ${f.propTier}`);
     if (f.propBook && f.propBook !== "ALL") add("propBook", `Prop book: ${f.propBook}`);
     if (f.propMarket && f.propMarket !== "ALL") add("propMarket", `Market: ${f.propMarket}`);
     if (f.playingSoonOnly) add("playingSoonOnly", "Playing soon (≤3h)");
@@ -97,6 +98,7 @@
       case "propSearch": f.propSearch = ""; setInputValue("searchProps", ""); break;
       case "propSignal": f.propSignal = "ALL"; setInputValue("filterPropSignal", "ALL"); break;
       case "propQueue": f.propQueue = "PLAYABLE"; setInputValue("filterPropQueue", "PLAYABLE"); break;
+      case "propTier": f.propTier = "ALL"; break;
       case "propBook": f.propBook = "ALL"; setInputValue("filterPropBook", "ALL"); break;
       case "propMarket": f.propMarket = "ALL"; break;
       case "playingSoonOnly": f.playingSoonOnly = false; break;
@@ -125,6 +127,7 @@
     // Always reset the common text/tab filters for a clean slate.
     const state = normState(_state());
     state.filters.propQueue = "PLAYABLE";
+    state.filters.propTier = "ALL";
     state.filters.propSignal = "ALL";
     state.filters.propPaperMode = true;
     state.propsPage = 1;
@@ -572,6 +575,7 @@
       if (q) p.set("q", q);
       if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
       if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
+      if (f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
       if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
       if (state.hidePinnacleOdds) p.set("hidePinnacle", "1");
@@ -621,6 +625,8 @@
       if (sig) { state.filters.propSignal = sig; setInputValue("filterPropSignal", sig); changed = true; }
       const pq = sp.get("propQueue");
       if (pq && ["ALL", "PLAYABLE", "MILESTONES", "LEANS"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
+      const pt = sp.get("propTier");
+      if (pt && ["ALL", "PLAYABLE", "DIRECT_2SIDED", "SYNTHETIC_2SIDED", "SHARP_ANCHORED", "LADDER_MODEL"].includes(pt)) { state.filters.propTier = pt; changed = true; }
       const minWin = sp.get("minWinProb");
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");

@@ -88,6 +88,8 @@
     }
     async function refreshFromEspn() {
       if (getIsRefreshing()) return;
+      const propClv = () => (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null, prevScoreStatuses = scoresStore.getScores().map(g => ({ id: g.id, espnEventId: g.espnEventId, status: g.status, statusState: g.statusState })), workerUrlOf = () => String((settingsStore.getDataSettings && settingsStore.getDataSettings().propsWorkerUrl) || (settingsStore.getDataSettings && settingsStore.getDataSettings().sharpFeedUrl) || "");
+      const freezePropsOnTransition = (includeLive) => { const pc = propClv(); if (!pc || typeof pc.observeScores !== "function") return; try { const res = pc.observeScores(prevScoreStatuses, scoresStore.getScores(), propsStore.getProps(), { includeLive, workerUrl: workerUrlOf(), state }); if (res && res.snapshots && res.snapshots.length) pc.applyFrozenToLedger?.(state, res.snapshots); } catch (_) {} };
       setIsRefreshing(true);
       if (state) state.isRefreshing = true;
       phase("SYNCING_CORE");
@@ -103,6 +105,7 @@
       const cachedById = new Map(scoresStore.getScores().map(g => [g.id, g]));
       try {
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
+        freezePropsOnTransition(false);
         const tBoards = nowMs();
         // Paint scoreboards + cached odds snapshot first so Moneylines and KPI cards are usable while odds load.
         for (const g of scoresStore.getScores()) { const c = cachedById.get(g.id); if (!c || (Array.isArray(g.allOdds) && g.allOdds.length)) continue; for (const k of ["allOdds", "oddsConsensus", "homeMl", "awayMl", "drawMl", "homeSpread", "overUnder", "homeSpreadOdds", "awaySpreadOdds", "bookName", "oddsUpdatedAt"]) if (g[k] === undefined || g[k] === null) g[k] = c[k]; }
@@ -271,7 +274,7 @@
         const live = await oddsSyncTools.fetchPropsForGames(games, (settingsStore.getDataSettings().requestTimeoutMs || 12000), (settingsStore.getDataSettings().maxConcurrency || 6));
         if (Array.isArray(live) && live.length) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), live, settingsStore.getSportCat())); mergeSharpProps();
         const res = await evaluatePropsForRefresh(); const pub = res ? publishPropsEval(res) : { source: "local", requests: 0 }; buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
-        if (typeof saveDataCache === "function") saveDataCache(); renderAll(); state.propsEvalDeferred = false;
+        if (typeof saveDataCache === "function") saveDataCache(); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: String((settingsStore.getDataSettings().propsWorkerUrl || settingsStore.getDataSettings().sharpFeedUrl || "")), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } renderAll(); state.propsEvalDeferred = false;
         if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Player Props loaded (${Array.isArray(live) ? live.length : 0} rows, ${propsLabel(pub.source, pub.requests)})`);
         if (settingsStore.getDataSettings().enableEspnStats) { propsHydrationStarted = false; void schedulePropStatsHydration(0, { managed: true }).catch(() => {}); }
       } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Lazy props load failed: ${err.message}`, "warn"); } finally { state._propsLazyLoading = false; } })();

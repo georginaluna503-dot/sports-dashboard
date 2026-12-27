@@ -19,6 +19,12 @@
   "use strict";
   const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
     || (typeof require === "function" ? require("./engine-math.js") : null);
+  const _PRICING = (typeof globalThis !== "undefined" && globalThis.EnginePropPricing)
+    || (typeof require === "function" ? require("./engine-prop-pricing.js") : null);
+  function applyTierPricing(rows, options = {}) {
+    if (!_PRICING || typeof _PRICING.priceTieredProps !== "function") return rows;
+    return _PRICING.priceTieredProps(rows, options);
+  }
 
   function lookupLedgerAdjustment(feedback, sport, marketCandidates) {
     if (!feedback || typeof feedback.getHaircutFor !== "function") return { edgeHaircutProb: 0, kellyMultiplierDampener: 1, status: "default" };
@@ -986,6 +992,7 @@
     logUnmappedMarketDiagnostics(evaluated);
     attachSameGameCopulaSync(evaluated);
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
+    applyTierPricing(evaluated, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
     return evaluated;
   }
 
@@ -1011,6 +1018,7 @@
     logUnmappedMarketDiagnostics(evaluated);
     if (options.skipCopula !== true) await attachSameGameCopula(evaluated, options);
     if (options.skipPortfolio !== true) await applyPropPortfolioAndLineShoppingAsync(evaluated, env.ledgerFeedback);
+    applyTierPricing(evaluated, { hidePinnacle: Boolean(options.hidePinnacle || state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
     return evaluated;
   }
 
@@ -1592,6 +1600,8 @@
         await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);
         await applyPropPortfolioAndLineShoppingAsync(workerRes.betBetterProps, ledgerFeedback);
       }
+      applyTierPricing(workerRes.props, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
+      applyTierPricing(workerRes.betBetterProps, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() });
       state.props = workerRes.props;
       state.betBetterProps = workerRes.betBetterProps;
       state.sgpCopulaByGame = workerRes.sgpCopulaByGame && typeof workerRes.sgpCopulaByGame === "object"
