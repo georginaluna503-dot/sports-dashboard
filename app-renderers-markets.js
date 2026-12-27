@@ -273,7 +273,7 @@
       const bookSource = hidePinnacle && Array.isArray(m.allOdds)
         ? {
           ...m,
-          allOdds: m.allOdds.filter(b => !/^pinnacle(\s+odds)?$/i.test(String(b?.providerName || b?.book || "").trim())),
+          allOdds: m.allOdds.filter(b => !(/pinnacle|sharp\s*feed/i.test(String(b?.providerName || b?.book || "")) || b?.sharp === true || b?.sharpSource === "sportsdata-worker")),
           consensusMeta: stripPinnacleMeta(m.consensusMeta),
           oddsConsensus: stripPinnacleMeta(m.oddsConsensus)
         }
@@ -401,7 +401,7 @@
     }
   }
 
-  function renderPropMarketPills(marketCounts, totalCount) {
+  function renderPropMarketPills(marketCounts, totalCount, summary, paperMode) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     const wrap = document.getElementById("propMarketPills");
     const toggleBtn = document.getElementById("btnToggleAllMarkets");
@@ -416,7 +416,11 @@
     const pillCls = (active) => active
       ? "prop-market-pill rounded-full bg-[#A8C7FA] px-3 py-1 text-[11px] font-semibold text-[#062E6F] transition"
       : "prop-market-pill rounded-full bg-[#282A31] px-3 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-700 hover:text-white";
-    wrap.innerHTML = `<button type="button" data-market="ALL" class="${pillCls(state.filters.propMarket === "ALL")}">All Markets (${totalCount.toLocaleString()})</button>`
+    const s = summary && typeof summary === "object" ? summary : null;
+    const playableTxt = s ? ` · ${Math.max(0, (Number(s.playableOver) || 0) + (Number(s.playableUnder) || 0)).toLocaleString()} playable` : "";
+    const leanCount = s ? Math.max(0, (Number(s.paperOver) || 0) + (Number(s.paperUnder) || 0)) : 0;
+    const leanTxt = s && paperMode && leanCount > 0 && !(Number(s.playableOver) || 0) && !(Number(s.playableUnder) || 0) ? ` (${leanCount.toLocaleString()} paper lean${leanCount === 1 ? "" : "s"} only)` : "";
+    wrap.innerHTML = `<button type="button" data-market="ALL" class="${pillCls(state.filters.propMarket === "ALL")}">All Markets (${totalCount.toLocaleString()})${playableTxt}${leanTxt}</button>`
       + visible.map(([mkt, cnt]) => `<button type="button" data-market="${escapeHtml(mkt)}" class="${pillCls(state.filters.propMarket === mkt)}">${escapeHtml(mkt)} <span class="opacity-70">(${cnt})</span></button>`).join("");
   }
 

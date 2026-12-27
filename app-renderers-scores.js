@@ -539,6 +539,8 @@
     const oddsRows = [];
     const provNames = new Set();
     const hidePinnacle = state.hidePinnacleOdds === true;
+    let hiddenPinnacleRows = 0;
+    const isPinnacleQuote = (obj) => /pinnacle|sharp\s*feed/i.test(`${obj?.providerName || obj?.provider || obj?.book || obj?.bookLabel || obj?.sportsbook || ""}`);
     const displayedSharpEventKeys = new Set();
     const oddsBookLabel = (name) => /^pinnacle$/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
     const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
@@ -554,9 +556,10 @@
       ];
       for (const b of books) {
         const bookLabel = oddsBookLabel(b.providerName);
-        if (hidePinnacle && (bookLabel === "Pinnacle Odds" || /^pinnacle(\s+odds)?$/i.test(String(b.providerName || "").trim()))) continue;
-        provNames.add(bookLabel);
         const isSharpFeedBook = Boolean(b && (b.sharp === true || b.sharpSource === "sportsdata-worker"));
+        // Hide Pinnacle and every Pinnacle-backed Sharp Feed quote/CLOSE row.
+        if (hidePinnacle && (isSharpFeedBook || isPinnacleQuote(b) || bookLabel === "Pinnacle Odds")) { hiddenPinnacleRows++; continue; }
+        provNames.add(bookLabel);
         if (isSharpFeedBook && g.sharpBenchmark && g.sharpBenchmark.eventKey) {
           displayedSharpEventKeys.add(String(g.sharpBenchmark.eventKey));
         }
@@ -587,7 +590,8 @@
     const nowMs = Date.now();
     for (const ev of sharpEvents) {
       if (!ev || typeof ev !== "object") continue;
-      if (hidePinnacle && /pinnacle/i.test(String(ev.provider || "Pinnacle"))) continue;
+      // Standalone sharp feed events are Pinnacle-backed; hide all when Pinnacle is hidden.
+      if (hidePinnacle) { hiddenPinnacleRows++; continue; }
       const eventKey = String(ev.eventKey || "");
       if (eventKey && displayedSharpEventKeys.has(eventKey)) continue;
       const sport = String(ev.sport || "").toLowerCase();
@@ -658,7 +662,8 @@
       if (oSort.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || String(a.matchup).localeCompare(String(b.matchup)) || String(a.providerName).localeCompare(String(b.providerName)));
       return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.matchup).localeCompare(String(b.matchup)) || String(a.providerName).localeCompare(String(b.providerName));
     });
-    document.getElementById("espnOddsCountBadge").textContent = `${filteredOddsRows.length} lines`;
+    if (state) state._hiddenPinnacleQuoteCount = hidePinnacle ? hiddenPinnacleRows : 0;
+    document.getElementById("espnOddsCountBadge").textContent = `${filteredOddsRows.length} lines${hidePinnacle && hiddenPinnacleRows > 0 ? ` · ${hiddenPinnacleRows} Pinnacle hidden` : ""}`;
     const oddsTbody = document.getElementById("espnOddsTableBody");
     if (!filteredOddsRows.length) {
       oddsTbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">No odds lines match the current filter.</td></tr>`;
@@ -706,7 +711,7 @@
     const rows = [];
     for (const f of chosenFuts) {
       for (const e of f.entries) {
-        if (hidePinnacle && /pinnacle/i.test(String(e && (e.sportsbook || e.book) || ""))) continue;
+        if (hidePinnacle && isPinnacleQuote(e)) { hiddenPinnacleRows++; continue; }
         rows.push({ league: f.league, marketName: f.marketName, ...e });
       }
     }

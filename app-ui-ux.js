@@ -69,7 +69,7 @@
     if (f.teamOu && f.teamOu !== "ALL") add("teamOu", `Total O/U: ${f.teamOu}`);
     if (Number(f.minWinProb) > 0) add("minWinProb", `Win prob ≥ ${Math.round(Number(f.minWinProb) * 100)}%`);
     if (Number(state.settings && state.settings.minEdge) > -100) add("minEdge", `Min Edge ≥ ${state.settings.minEdge}%`);
-    if (state.hidePinnacleOdds) add("hidePinnacleOdds", "Pinnacle hidden");
+    if (state.hidePinnacleOdds) { const hiddenPins = Number(state._hiddenPinnacleQuoteCount) || 0; add("hidePinnacleOdds", hiddenPins > 0 ? `Pinnacle hidden (${hiddenPins} rows)` : "Pinnacle hidden"); }
     if (f.bbSearch && String(f.bbSearch).trim()) add("bbSearch", `BetBetter search: "${String(f.bbSearch).trim()}"`);
     if (f.bbSignal && f.bbSignal !== "ALL") add("bbSignal", `BetBetter signal: ${f.bbSignal}`);
     if (f.bbType && f.bbType !== "ALL") add("bbType", `BetBetter type: ${f.bbType}`);
@@ -304,12 +304,15 @@
     const host = _el("globalSearchResults");
     if (!host) return [];
     const q = String(query || "").trim();
+    const inputEl = _el("globalSearchInput");
     if (!q) {
       host.innerHTML = "";
       host.classList.add("hidden");
+      if (inputEl) inputEl.setAttribute?.("aria-expanded", "false");
       _activeIndex = -1;
       return [];
     }
+    if (inputEl) inputEl.setAttribute?.("aria-expanded", "true");
     const res = search(q, { max: 4, fresh: true });
     const flat = _flattenResults(res);
     if (!flat.length) {
@@ -384,7 +387,7 @@
     const f = state.filters;
     const close = () => {
       const res = _el("globalSearchResults"); if (res && res.classList) res.classList.add("hidden");
-      const inp = _el("globalSearchInput"); if (inp) { try { inp.value = ""; } catch (_) {} }
+      const inp = _el("globalSearchInput"); if (inp) { try { inp.value = ""; } catch (_) {} inp.setAttribute?.("aria-expanded", "false"); }
       _activeIndex = -1;
     };
     if (item.type === "game") {
@@ -569,6 +572,8 @@
       const q = String((state.activeTab === "props" ? f.propSearch : f.marketSearch) || "").trim();
       if (q) p.set("q", q);
       if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
+      if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
+      if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
       if (state.hidePinnacleOdds) p.set("hidePinnacle", "1");
       const qs = p.toString();
@@ -615,6 +620,10 @@
       }
       const sig = sp.get("propSignal");
       if (sig) { state.filters.propSignal = sig; setInputValue("filterPropSignal", sig); changed = true; }
+      const pq = sp.get("propQueue");
+      if (pq && ["ALL", "PLAYABLE", "MILESTONES"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
+      const minWin = sp.get("minWinProb");
+      if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
       if (minEdge !== null && Number.isFinite(Number(minEdge))) { state.settings.minEdge = Number(minEdge); setInputValue("selectMinEdge", String(minEdge)); changed = true; }
       if (sp.get("hidePinnacle") === "1") {
@@ -629,7 +638,7 @@
 
   /* ── League bar scrolling ─────────────────────────────── */
   function scrollLeagues(dir) {
-    const bar = _el("leagueFilterBar");
+    const bar = _el("leaguePillsScroll") || _el("leagueFilterBar");
     try {
       if (bar && typeof bar.scrollBy === "function") {
         const amount = Math.max(180, Math.round((bar.clientWidth || 400) * 0.6));
@@ -643,14 +652,15 @@
   function updateLeagueScrollUi() {
     const bar = _el("leagueFilterBar");
     if (!bar) return;
+    const scroller = _el("leaguePillsScroll") || bar;
     const wrap = bar.classList && bar.classList.contains("league-wrap");
-    const max = Number(bar.scrollWidth || 0) - Number(bar.clientWidth || 0);
+    const max = Number(scroller.scrollWidth || 0) - Number(scroller.clientWidth || 0);
     const canScroll = max > 4;
     const left = _el("btnLeagueScrollLeft");
     const right = _el("btnLeagueScrollRight");
     const fadeL = _el("leagueFadeLeft");
     const fadeR = _el("leagueFadeRight");
-    const pos = Number(bar.scrollLeft || 0);
+    const pos = Number(scroller.scrollLeft || 0);
     if (left) { left.disabled = wrap || !canScroll || pos <= 2; left.classList?.toggle?.("opacity-30", left.disabled); }
     if (right) { right.disabled = wrap || !canScroll || pos >= max - 2; right.classList?.toggle?.("opacity-30", right.disabled); }
     const showL = !wrap && canScroll && pos > 2;
@@ -668,6 +678,8 @@
     wrap?.classList?.toggle?.("flex-wrap", next);
     wrap?.classList?.toggle?.("overflow-visible", next);
     wrap?.classList?.toggle?.("flex-nowrap", !next);
+    const scroller = _el("leaguePillsScroll");
+    if (scroller) { try { scroller.scrollLeft = 0; } catch (_) {} }
     const btn = _el("btnLeagueWrap");
     if (btn) { btn.setAttribute?.("aria-pressed", next ? "true" : "false"); btn.textContent = next ? "Single row" : "Wrap"; }
     updateLeagueScrollUi();
@@ -762,13 +774,19 @@
     const run = () => renderSearchResults(input.value);
     input.addEventListener("input", () => {
       if (timer) clearTimeout(timer);
+      const val = String(input.value || "");
+      if (!val.trim()) { timer = null; input.setAttribute?.("aria-expanded", "false"); renderSearchResults(""); return; }
+      // Open the dropdown immediately on typing; results fill after the debounce.
+      input.setAttribute?.("aria-expanded", "true");
+      const host = _el("globalSearchResults"); if (host && host.classList) host.classList.remove("hidden");
       timer = setTimeout(run, 150);
     });
-    input.addEventListener("focus", () => { if (input.value && input.value.trim()) run(); });
+    input.addEventListener("focus", () => { if (input.value && input.value.trim()) { if (timer) clearTimeout(timer); run(); } });
     input.addEventListener("keydown", (e) => {
       const flat = _flatCache;
       if (e.key === "Escape") {
         input.value = "";
+        input.setAttribute?.("aria-expanded", "false");
         const res = _el("globalSearchResults"); if (res && res.classList) res.classList.add("hidden");
         _activeIndex = -1;
         return;
@@ -835,13 +853,16 @@
         }
         if (t.closest("#globalSearchInput")) return;
         const res = _el("globalSearchResults");
-        if (res && res.classList && !t.closest("#globalSearchResults")) res.classList.add("hidden");
+        if (res && res.classList && !t.closest("#globalSearchResults")) {
+          res.classList.add("hidden");
+          const inp = _el("globalSearchInput"); if (inp) inp.setAttribute?.("aria-expanded", "false");
+        }
       });
       d.addEventListener("keydown", (e) => {
         if ((e.metaKey || e.ctrlKey) && String(e.key || "").toLowerCase() === "k") {
           e.preventDefault();
           const input = _el("globalSearchInput");
-          if (input) { input.focus?.(); input.select?.(); }
+          if (input) { input.focus?.(); input.select?.(); if (input.value && input.value.trim()) renderSearchResults(input.value); }
           return;
         }
         const kpi = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-kpi-action]") : null;
@@ -852,6 +873,7 @@
         }
         if (e.key === "Escape") {
           const res = _el("globalSearchResults"); if (res && res.classList) res.classList.add("hidden");
+          const inp = _el("globalSearchInput"); if (inp) inp.setAttribute?.("aria-expanded", "false");
           const modal = _el("kpiBreakdownModal");
           if (modal && modal.classList) { modal.classList.add("hidden"); modal.classList.remove("flex"); }
         }
@@ -880,10 +902,10 @@
       });
     }
 
-    const bar = _el("leagueFilterBar");
-    if (bar && !bar.__uxBound) {
-      bar.__uxBound = true;
-      bar.addEventListener("scroll", () => updateLeagueScrollUi(), { passive: true });
+    const scroller = _el("leaguePillsScroll") || _el("leagueFilterBar");
+    if (scroller && !scroller.__uxBound) {
+      scroller.__uxBound = true;
+      scroller.addEventListener("scroll", () => updateLeagueScrollUi(), { passive: true });
     }
     if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !window.__uxResizeBound) {
       window.__uxResizeBound = true;

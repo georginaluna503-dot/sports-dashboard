@@ -31,6 +31,9 @@ function createStubElement(id = "") {
     clickCount: 0,
     focusCount: 0,
     scrollCount: 0,
+    _attrs: new Map(),
+    setAttribute(k, v) { el._attrs.set(String(k), String(v)); },
+    getAttribute(k) { return el._attrs.has(String(k)) ? el._attrs.get(String(k)) : null; },
     classList: {
       add(...cls) { cls.forEach(c => classes.add(c)); },
       remove(...cls) { cls.forEach(c => classes.delete(c)); },

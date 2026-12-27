@@ -989,6 +989,9 @@
   function matchupNow() {
     return (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
   }
+  const _matchupsEvalWaiters = [];
+  function flushMatchupsEvalWaiters() { while (_matchupsEvalWaiters.length) { const r = _matchupsEvalWaiters.shift(); try { r(); } catch (_) {} } }
+  function whenMatchupsEvalIdle() { if (!_matchupsEvalJob) return Promise.resolve(); return new Promise((resolve) => _matchupsEvalWaiters.push(resolve)); }
   function notifyMatchupsEvalDone(generation, rows, cacheKey, failed) {
     if (generation !== _matchupJobSeq) return;
     _matchupsEvalJob = null;
@@ -996,11 +999,13 @@
     const cb = _matchupsEvalOnDone;
     _matchupsEvalOnDone = null;
     if (typeof cb === "function") { try { cb(rows, cacheKey, Boolean(failed)); } catch (_) {} }
+    flushMatchupsEvalWaiters();
   }
   function cancelMatchupJob() {
     _matchupJobSeq++;
     _matchupsEvalJob = null;
     _matchupsEvalOnDone = null;
+    flushMatchupsEvalWaiters();
   }
   function evaluateAllMatchupsProgressive(options = {}) {
     const gamesList = options.gamesList || state.scores;
@@ -1115,6 +1120,7 @@
       evaluateGolfTournament,
       evaluateAllMatchups,
       evaluateAllMatchupsProgressive,
+      whenMatchupsEvalIdle,
       evaluateAllMatchupsAsync,
       resetCaches
     });

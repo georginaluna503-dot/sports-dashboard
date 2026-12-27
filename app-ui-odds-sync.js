@@ -209,30 +209,22 @@
     async function mergeSportsdataverse(games) {
       const settings = settingsStore.getDataSettings() || {};
       const setStatus = (status, detail) => {
-        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") {
-          providersStore.setProviderSyncEntry("sportsdataverse", { status, detail });
-        }
+        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") providersStore.setProviderSyncEntry("sportsdataverse", { status, detail });
         if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       };
-      if (!sportsDataverse || typeof sportsDataverse.mergeModelingData !== "function") {
-        setStatus("warn", "Module unavailable");
-        return null;
-      }
+      if (!sportsDataverse || typeof sportsDataverse.mergeModelingData !== "function") { setStatus("warn", "Module unavailable"); return null; }
       return sportsDataverse.mergeModelingData(games, { settings, setStatus, evaluateAllMatchups, log: logTerminal, onClvSample: onDataverseClvSample, aggregateMultiBookProviders });
     }
 
-    async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency) {
-      const liveProps = [];
-      await mergeSportsdataverse(games);
+    async function enrichGamesWithOddsAndProps(games, dsTimeout, concurrency, hooks = {}) {
+      const liveProps = [], list = Array.isArray(games) ? games : [];
+      await mergeSportsdataverse(list);
       const settings = settingsStore.getDataSettings();
       const requested = Number(concurrency ?? settings.maxConcurrency);
       const poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6));
-      await mapWithConcurrency(games, poolSize, async (g) => {
-        const cfg = {
-          sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport,
-          league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(),
-          label: g.league
-        };
+      const emit = typeof hooks?.onProgress === "function" ? hooks.onProgress : null;
+      const enrichOne = async (g) => {
+        const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
         const summaryPromise = loadGameSummary(g, cfg, dsTimeout);
         const alreadyPriced = Boolean(g && g._dataverseFilled);
         const oddsMeta = { rawCount: 0, parsedCount: 0, failed: false };
@@ -243,31 +235,31 @@
           for (const b of bookOdds) {
             if (!b.providerId) continue;
             discoveredPids.push(b.providerId);
-            if (Object.prototype.hasOwnProperty.call(b, "hasPropBets")) {
-              hasPropBetsMeta = true;
-              if (b.hasPropBets) propBetsPids.push(b.providerId);
-            }
+            if (Object.prototype.hasOwnProperty.call(b, "hasPropBets")) { hasPropBetsMeta = true; if (b.hasPropBets) propBetsPids.push(b.providerId); }
           }
           applyPrimaryBookOdds(g, bookOdds);
+          // Incremental commit: odds for this game are ready before props/summary finish.
+          if (emit) { try { emit({ game: g, stage: "odds", total: list.length }); } catch (_) {} }
         }
         const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
         const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
         const propPidOrder = Array.from(new Set(propBetsPids));
         // Only skip fallback prop providers when event odds succeeded with zero raw items.
-        // A failed or unparsed odds response must still try the fallback providers.
         const noEventOdds = discoveredUnique.length === 0 && !oddsMeta.failed && Number(oddsMeta.rawCount || 0) === 0 && Number(oddsMeta.parsedCount || 0) === 0;
         const noPropBets = hasPropBetsMeta && propPidOrder.length === 0;
-        const propsRequest = settings.enableEspnCore && (alreadyPriced || (!noEventOdds && !noPropBets))
-          ? fetchEspnPropBets(g, cfg, propPidOrder.length ? propPidOrder : pidOrder)
-          : Promise.resolve([]);
-        const [pb] = await Promise.all([
-          propsRequest,
-          summaryPromise
-        ]);
+        const propsRequest = settings.enableEspnCore && (alreadyPriced || (!noEventOdds && !noPropBets)) ? fetchEspnPropBets(g, cfg, propPidOrder.length ? propPidOrder : pidOrder) : Promise.resolve([]);
+        const [pb] = await Promise.all([propsRequest, summaryPromise]);
         liveProps.push(...pb);
-      });
-      await mergeSbrOdds(games);
-      await mergeSharpFeed(games);
+      };
+      // Independent league batches run with bounded concurrency; more game workers than
+      // request slots keep the shared limiter full without unbounded fan-out.
+      const batches = new Map();
+      for (const g of list) { const key = `${g.sport || ""}:${g.espnLeague || g.league || ""}`; if (!batches.has(key)) batches.set(key, []); batches.get(key).push(g); }
+      const keys = Array.from(batches.keys());
+      const batchConc = keys.length > 1 ? 2 : 1;
+      await mapWithConcurrency(keys, batchConc, async (key) => { await mapWithConcurrency(batches.get(key), poolSize, enrichOne); });
+      await mergeSbrOdds(list);
+      await mergeSharpFeed(list);
       return liveProps;
     }
 

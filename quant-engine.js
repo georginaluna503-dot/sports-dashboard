@@ -959,7 +959,7 @@
   const {
     computeInjuryUsageShock, buildEvaluatedProps, evaluateAllProps, buildEvaluatedPropsAsync, evaluateAllPropsAsync,
     pickSportsbookLineForGame, evaluateGolfTournament, evaluateAllMatchups,
-    evaluateAllMatchupsProgressive, evaluateAllMatchupsAsync
+    evaluateAllMatchupsProgressive, whenMatchupsEvalIdle, evaluateAllMatchupsAsync
   } = _evalModule;
 
   function getOptionalEngineModule(globalName, modulePath) {
@@ -1360,6 +1360,7 @@
     evaluateGolfTournament,
     evaluateAllMatchups,
     evaluateAllMatchupsProgressive,
+    whenMatchupsEvalIdle,
     evaluateAllMatchupsAsync
   });
 });

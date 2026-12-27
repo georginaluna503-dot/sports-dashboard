@@ -200,28 +200,24 @@
       return true;
     });
 
-    const marketCounts = new Map();
-    for (const p of baseBookSportProps) {
-      marketCounts.set(p.market, (marketCounts.get(p.market) || 0) + 1);
-    }
-    if (state.filters.propMarket !== "ALL" && !marketCounts.has(state.filters.propMarket)) {
-      state.filters.propMarket = "ALL";
-    }
-    renderPropMarketPills(marketCounts, baseBookSportProps.length);
-
-    const filteredProps = baseBookSportProps.filter(p => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; if ((state.filters.propQueue === "MILESTONES") !== _milestone) return false;
+    const passesNonMarketPropFilters = (p) => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; const _queue = state.filters.propQueue || "PLAYABLE"; if (_queue === "MILESTONES" && !_milestone) return false; if (_queue === "PLAYABLE" && _milestone) return false;
       if (state.filters.propSignal === "HIGH_HIT" && !(p.signal !== "PASS" && (p.hitRate >= 60 || (p.chosenProb >= 0.58 && p.evPct >= 2)))) return false;
       if (state.filters.propSignal === "OVER" && p.signal !== "OVER") return false;
       if (state.filters.propSignal === "UNDER" && p.signal !== "UNDER") return false;
       if (state.filters.propSignal === "ACTIONABLE" && p.signal === "PASS") return false;
-      if (state.filters.propMarket !== "ALL" && p.market !== state.filters.propMarket) return false;
       if (state.filters.propSearch) {
         const q = state.filters.propSearch.toLowerCase();
         const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase();
         if (!searchHay.includes(q)) return false;
       }
       return true;
-    });
+    };
+    // Same selector feeds the market pills, the All Markets total, sync strip and KPI card.
+    const preMarketProps = baseBookSportProps.filter(passesNonMarketPropFilters);
+    const marketCounts = new Map();
+    for (const p of preMarketProps) marketCounts.set(p.market, (marketCounts.get(p.market) || 0) + 1);
+    if (state.filters.propMarket !== "ALL" && !marketCounts.has(state.filters.propMarket)) state.filters.propMarket = "ALL";
+    const filteredProps = preMarketProps.filter(p => state.filters.propMarket === "ALL" || p.market === state.filters.propMarket);
     const pSort = state.tableSort.props;
     const cmpNullable = (a, b) => {
       const an = (a !== null && a !== undefined && a !== "" && Number.isFinite(Number(a))) ? Number(a) : null;
@@ -260,6 +256,7 @@
     document.getElementById("kpiTopEdge").textContent = topWinProb > 0 ? `Top Win Prob: ${(topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —";
     const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
     const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
+    renderPropMarketPills(marketCounts, preMarketProps.length, propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false));
     document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
     document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
     renderProviderSyncBadge();

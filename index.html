@@ -453,10 +453,16 @@ body.simple-view .nav-tab[data-tab="calendar"], body.simple-view .nav-tab[data-t
 body.simple-view header nav[aria-label="Dashboard sections"] { display: flex !important; }
 body.simple-view #leagueFilterBar { display: flex !important; }
 body.simple-view #statusBanner { display: block !important; }
-#leagueFilterBar.league-wrap { overflow-x: visible; flex-wrap: wrap; }
-#leagueFilterBar.league-wrap #leasePills, #leagueFilterBar.league-wrap #leaguePills { flex-wrap: wrap !important; overflow: visible !important; }
-#leaguePills { flex-wrap: nowrap; min-width: 0; }
+#leagueFilterBar { overflow: visible; }
+#leaguePillsScroll { overflow-x: auto; min-width: 0; flex: 1 1 auto; scrollbar-width: none; -ms-overflow-style: none; }
+#leaguePillsScroll::-webkit-scrollbar { display: none; }
+#leaguePills{flex-wrap:nowrap;min-width:0;width:max-content}
 #leaguePills > * { flex: 0 0 auto; white-space: nowrap; }
+#leagueFilterBar.league-wrap { flex-wrap: wrap; }
+#leagueFilterBar.league-wrap #leaguePillsScroll { overflow: visible; }
+#leagueFilterBar.league-wrap #leaguePills { flex-wrap: wrap !important; width: auto; }
+#leagueFilterBar .league-ctrl { position: relative; z-index: 20; flex-shrink: 0; white-space: nowrap; background-color: #191A20; }
+#leagueFilterBar #btnLeagueWrap { padding-right: 0.5rem; }
 .stats-wl, .standings-container td:nth-child(3), .standings-container th:nth-child(3) { white-space: nowrap; }
 .standings-table td, .standings-table th { white-space: nowrap; }
 .standings-table td:nth-child(2) { white-space: nowrap; min-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
@@ -616,16 +622,18 @@ body.simple-view #statusBanner { display: block !important; }
       </div>
 
       <!-- League Sub-Categories Bar -->
-      <div id="leagueFilterBar" class="relative mt-2 flex items-center gap-2 overflow-x-auto border-t border-[#2F3139]/50 pt-2">
-        <span class="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-500">Leagues:</span>
-        <button id="btnLeagueScrollLeft" type="button" aria-label="Scroll leagues left" class="shrink-0 rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700">‹</button>
-        <div class="relative min-w-0 flex-1">
+      <div id="leagueFilterBar" class="relative mt-2 flex items-center gap-2 border-t border-[#2F3139]/50 pt-2">
+        <span class="relative z-20 shrink-0 bg-[#191A20] text-[10px] font-bold uppercase tracking-wider text-slate-500">Leagues:</span>
+        <button id="btnLeagueScrollLeft" type="button" aria-label="Scroll leagues left" class="league-ctrl rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700">‹</button>
+        <div id="leagueScrollWrap" class="relative min-w-0 flex-1 overflow-hidden">
           <div id="leagueFadeLeft" class="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-[#191A20] to-transparent opacity-0 transition-opacity" aria-hidden="true"></div>
-          <div id="leaguePills" class="flex flex-wrap items-center gap-1"></div>
+          <div id="leaguePillsScroll" class="min-w-0">
+            <div id="leaguePills" class="flex flex-wrap items-center gap-1"></div>
+          </div>
           <div id="leagueFadeRight" class="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-[#191A20] to-transparent opacity-0 transition-opacity" aria-hidden="true"></div>
         </div>
-        <button id="btnLeagueScrollRight" type="button" aria-label="Scroll leagues right" class="shrink-0 rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700">›</button>
-        <button id="btnLeagueWrap" type="button" aria-pressed="false" title="Wrap league pills on desktop and mobile" class="shrink-0 rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Wrap</button>
+        <button id="btnLeagueScrollRight" type="button" aria-label="Scroll leagues right" class="league-ctrl rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700">›</button>
+        <button id="btnLeagueWrap" type="button" aria-pressed="false" title="Wrap league pills on desktop and mobile" class="league-ctrl rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Wrap</button>
       </div>
     </div>
   </header>
@@ -951,6 +959,7 @@ body.simple-view #statusBanner { display: block !important; }
                   <option value="UNDER">UNDER Recommendations</option>
                 </select>
                 <select id="filterPropQueue" aria-label="Filter player props by queue" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
+                  <option value="ALL">All Props (incl. Lean/Blocked)</option>
                   <option value="PLAYABLE" selected>Queue: Playable (two-sided lines)</option>
                   <option value="MILESTONES">Queue: Milestones (one-sided lines)</option>
                 </select>
@@ -2152,11 +2161,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=f54e2d136985"></script>
+<script defer src="./app.bundle.js?v=645f765a76d9"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=f54e2d136985").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=645f765a76d9").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
