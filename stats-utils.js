@@ -649,6 +649,20 @@
     return `${fmt(s.uiVisible)} visible / ${fmt(s.activeEvaluated)} active · ${lean} · ${fmt(s.blocked)} blocked`;
   }
 
+  // One ESPN Common v3 shard-completion counter for the top status banner,
+  // Providers tab and Props tab. Prefer the provider sync detail written by
+  // the ESPN hydration pass so every view shows the exact same number.
+  function formatCommonV3Status(providerSync, playerStats) {
+    const ps = providerSync && typeof providerSync === "object" ? providerSync : {};
+    const st = ps.espnStats && typeof ps.espnStats === "object" ? ps.espnStats : {};
+    const detail = String(st.detail || "").trim();
+    if (detail) return detail;
+    const vals = playerStats && typeof playerStats.values === "function" ? Array.from(playerStats.values()) : [];
+    if (!vals.length) return "Idle";
+    const resolved = vals.filter(p => p && p.espnResolved).length;
+    return `${resolved}/${vals.length}`;
+  }
+
   function applyPropsSummaryToUi(state, rows, doc) {
     const summary = buildPropsSummary(state, rows);
     if (state) {
@@ -665,7 +679,7 @@
 
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
-    validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail,
+    validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status,
     computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, PROP_FUNNEL_BLOCK_ORDER,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,

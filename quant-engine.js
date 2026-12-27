@@ -602,7 +602,9 @@
       const expH = clampProb(1 / (1 + Math.pow(10, (eloA - (eloH + sportHfa)) / 400)));
       const SCALE = 173.7178, phiA = gA.rd / SCALE, phiH = gH.rd / SCALE;
       const gPhi = 1 / Math.sqrt(1 + (3 * (phiA * phiA + phiH * phiH)) / (Math.PI * Math.PI));
-      const glickoExpH = clampProb(1 / (1 + Math.exp(-gPhi * (((gH.r - gA.r) / SCALE) + 0.14))));
+      // Neutral-site games (bowls, cups, tournaments) get no Glicko HFA either.
+      const glickoHfa = g.neutralSite ? 0 : 0.14;
+      const glickoExpH = clampProb(1 / (1 + Math.exp(-gPhi * (((gH.r - gA.r) / SCALE) + glickoHfa))));
       // Add this game to the team history after computing walk-forward
       // features for it (entries at ts are excluded by the strict < ts test).
       for (const [tk, pf, pa] of [[`${sportTag}|${canonicalTeamKey(g.homeFull || g.home)}`, hNum, aNum], [`${sportTag}|${canonicalTeamKey(g.awayFull || g.away)}`, aNum, hNum]]) {

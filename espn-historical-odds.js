@@ -1897,7 +1897,7 @@
     steve: "steven", stephen: "steven", greg: "gregory", pat: "patrick",
     ben: "benjamin", sam: "samuel"
   });
-  const PROP_MARKET_SUFFIX_RE = /\s+(Total\s+Field|Field\s+Goals|Passing\s+Yards|Rushing\s+Yards|Receiving\s+Yards|Shots?\s+on\s+Goal|Shots?|Threes?|3-?Point(?:ers?)?|Points|Rebounds|Assists|PRA|Receptions|Saves|Goals|Steals|Blocks|Turnovers).*$/i;
+  const PROP_MARKET_SUFFIX_RE = /\s+(Total(?:\s+Field)?|Field\s+Goals|Passing\s+Yards|Rushing\s+Yards|Receiving\s+Yards|Shots?\s+on\s+Goal|Shots?|Threes?|3-?Point(?:ers?)?|Points|Rebounds|Assists|PRA|Receptions|Saves|Goals|Steals|Blocks|Turnovers).*$/i;
   function cleanPlayerLookupName(name = "") {
     return String(name || "")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -2823,6 +2823,8 @@
         openMarketHomeProb: openMarketProb,
         marketSource: sharpHomeProb !== null ? "pinnacle-close" : (openMarketProb !== null ? "pregame-open" : null),
         sharpHomeProb,
+        neutralSite: Boolean(g.neutralSite),
+        pinnacleCloseHomeMl: pinCloseHomeMl, pinnacleCloseAwayMl: pinCloseAwayMl,
         sharpClvPct,
         glicko2HomeProb: glickoProbH,
         eloHomeProb: eloProbH,

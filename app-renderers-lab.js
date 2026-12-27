@@ -93,6 +93,9 @@
     const propCloseInfo = (state.syncHealth?.fly && state.syncHealth.fly.propCloses) || (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
     const propCloseFamilies = Array.isArray(propCloseInfo?.byMarketFamily) ? propCloseInfo.byMarketFamily.slice(0, 4).map(f => `${f.market}: ${fmtN(f.count)}`).join(", ") : "";
     const propCloseText = propCloseInfo ? ` · prop closes ${fmtN(propCloseInfo.count)}${propCloseFamilies ? ` (${propCloseFamilies})` : ""}` : "";
+    const commonV3Detail = SU && typeof SU.formatCommonV3Status === "function"
+      ? SU.formatCommonV3Status(ps, ratingStore.playerStats)
+      : (ps.espnStats?.detail || "Idle");
     const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
       : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText + propCloseText;
@@ -120,7 +123,7 @@
     const cards = [
       { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
       { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
-      { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: ps.espnStats?.detail || "Idle", sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
+      { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: commonV3Detail, sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
       { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${activeBbPreds} active pred` },
       { title: "Cloudflare SBR Worker", status: workerStatus, detail: workerDetail, sub: workerSub },
       { title: "Cloudflare Sharp Feed", status: sharpStatus, detail: sharpDetail, sub: sharpSub },
@@ -144,7 +147,7 @@
     const rows = [
       ["ESPN Site v2", "site.api.espn.com/apis/site/v2/sports/{sport}/{league}/scoreboard & summary", "Live + upcoming 7d slates, completed games (-3d) for ESPN calibration", ps.espnSite?.detail || "Idle"],
       ["ESPN Core v2", "sports.core.api.espn.com/v2/.../odds, propBets, providers, futures", "Multi-book moneylines, spreads, totals, prop odds & futures", ps.espnCore?.detail || "Idle"],
-      ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", ps.espnStats?.detail || "Idle"],
+      ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", commonV3Detail],
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
       ["Cloudflare SBR Worker", workerUrl || "sbr-proxy-worker (Cloudflare Worker POST proxy)", "SBR odds proxy request budget and remaining daily calls", `${fmtN(usage.remaining)} remaining${sbrLockText || (sbrEnabled && !sbrHasToken ? " · passphrase required" : "")} (${fmtN(usage.used)}/${fmtN(usage.limit)} used${usage.day ? ` ${usage.day}` : ""})`],
       ["Cloudflare Sharp Feed", sharpUrl || "sportsdata-worker (cron + /v1/sharp-feed)", "Pinnacle sharp benchmark for CLV; browser polling remains fallback", ps.sharpFeed?.detail || (sharpUrl ? "Idle" : "Browser fallback")],
@@ -215,7 +218,7 @@
       const sourceRows = [
         { kind: "Source", name: "ESPN Site API v2", status: ps.espnSite?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnSite?.detail || "Idle"} · ${state.scores.length} games` },
         { kind: "Source", name: "ESPN Core API v2", status: ps.espnCore?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnCore?.detail || "Idle"} · ${state.providers.length} sportsbooks · ${state.futures.length} futures` },
-        { kind: "Source", name: "ESPN Common API v3", status: ps.espnStats?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnStats?.detail || "Idle"} · ${ratingStore.playerStats.size} player profiles` },
+        { kind: "Source", name: "ESPN Common API v3", status: ps.espnStats?.status || "idle", last: atText(state.lastUpdated), detail: `${commonV3Detail} · ${ratingStore.playerStats.size} player profiles` },
         { kind: "Source", name: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.betbetter?.detail || "Idle"} · ${bbCount} props · ${activeBbPreds} active predictions` },
         { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: sbrLast, detail: sbrDetail },
         { kind: "Source", name: "Pinnacle Sharp Feed (Fly mirror)", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail, sharedHealth: sharpHealth },

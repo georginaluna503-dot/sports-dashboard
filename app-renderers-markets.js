@@ -421,8 +421,11 @@
   function renderPropsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     document.getElementById("propsCountBadge").textContent = `${rows.length.toLocaleString()} props`;
-    const resolvedCount = Array.from(ratingStore.playerStats.values()).filter(p => p.espnResolved).length;
-    document.getElementById("parsedPlayersCount").textContent = `${resolvedCount} / ${ratingStore.playerStats.size}`;
+    const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
+    const commonV3 = SU && typeof SU.formatCommonV3Status === "function"
+      ? SU.formatCommonV3Status(state.providerSync, ratingStore.playerStats)
+      : `${Array.from(ratingStore.playerStats.values()).filter(p => p.espnResolved).length} / ${ratingStore.playerStats.size}`;
+    document.getElementById("parsedPlayersCount").textContent = commonV3;
 
     const tbody = document.getElementById("propsTableBody");
     const pageInfo = document.getElementById("propsPageInfo");
@@ -478,7 +481,6 @@
     const topSpacer = topSpacerH > 0 ? `<tr aria-hidden="true" style="height:${topSpacerH}px"><td colspan="9"></td></tr>` : "";
     const bottomSpacer = bottomSpacerH > 0 ? `<tr aria-hidden="true" style="height:${bottomSpacerH}px"><td colspan="9"></td></tr>` : "";
 
-    const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
     const paperMode = Boolean(state.filters && state.filters.propPaperMode !== false);
     tbody.innerHTML = topSpacer + pageRows.map(p => {
       const sigBadge = formatPlayRecBadge(p);

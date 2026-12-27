@@ -52,10 +52,14 @@
       const propsItem = propSummary
         ? { status: (ps.propsEval && ps.propsEval.status === "warn") ? "warn" : "ok", detail: (SU && typeof SU.formatPropsStatusDetail === "function") ? SU.formatPropsStatusDetail(propSummary) : `${Number(propSummary.uiVisible) || 0} visible / ${Number(propSummary.activeEvaluated) || 0} active` }
         : (ps.propsEval || { status: "idle", detail: "Local fallback" });
+      const commonV3Detail = SU && typeof SU.formatCommonV3Status === "function"
+        ? SU.formatCommonV3Status(ps, ctx.ratingStore && ctx.ratingStore.playerStats)
+        : (ps.espnStats?.detail || "Idle");
+      const statsItem = { ...(ps.espnStats || { status: "idle", detail: "Idle" }), detail: commonV3Detail };
       el.innerHTML = [
         chip("ESPN", espnItem),
         chip("Core v2", ps.espnCore),
-        chip("Stats", ps.espnStats),
+        chip("Stats", statsItem),
         chip("BetBetter", bbItem),
         chip("Props", propsItem)
       ].join('<span class="text-slate-600"> | </span>');
