@@ -90,7 +90,7 @@ test("KPI tiles deep-link to exact filtered views", async () => {
   ux.openKpiTarget("over");
   assert.equal(state.activeTab, "props");
   assert.equal(state.filters.propSignal, "OVER");
-  assert.equal(state.filters.propQueue, "ALL");
+  assert.equal(state.filters.propQueue, "LEANS");
   ux.openKpiTarget("under");
   assert.equal(state.filters.propSignal, "UNDER");
 

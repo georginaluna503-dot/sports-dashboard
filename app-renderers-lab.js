@@ -771,7 +771,7 @@
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.7.0-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.7.1-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     renderCalibrationFallback(cal.bins || []);
   }

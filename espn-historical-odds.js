@@ -1942,18 +1942,32 @@
       } catch (_) { resolve(null); }
     });
   }
-  async function writeGameLogCache(record) {
-    if (!record || !record.playerKey) return false;
+  const _pendingGameLogRecords = [];
+  async function writeGameLogCacheBatch(records) {
+    const list = (Array.isArray(records) ? records : []).filter(r => r && r.playerKey);
+    if (!list.length) return false;
     const db = await _openGameLogCacheDb();
     if (!db) return false;
+    // One transaction for the whole batch instead of one per athlete.
     return new Promise(resolve => {
       try {
         const tx = db.transaction(GAME_LOG_CACHE_STORE, "readwrite");
-        tx.objectStore(GAME_LOG_CACHE_STORE).put(record);
+        const store = tx.objectStore(GAME_LOG_CACHE_STORE);
+        for (const record of list) store.put(record);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       } catch (_) { resolve(false); }
     });
+  }
+  function flushPendingGameLogRecords() {
+    if (!_pendingGameLogRecords.length) return Promise.resolve(false);
+    const batch = _pendingGameLogRecords.splice(0, _pendingGameLogRecords.length);
+    return writeGameLogCacheBatch(batch);
+  }
+  async function writeGameLogCache(record) {
+    if (!record || !record.playerKey) return false;
+    return writeGameLogCacheBatch([record]);
   }
   function teamFinishedGameAfter(teamHint, fetchedAt, scores) {
     if (!(Number(fetchedAt) > 0)) return false;
@@ -2451,7 +2465,8 @@
         fetchedAt: Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now(),
         samples: collectedSamples
       };
-      await writeGameLogCache(record);
+      if (options && options.batchLogs === true) _pendingGameLogRecords.push(record);
+      else await writeGameLogCache(record);
     }
     return resolvedAny;
   }
@@ -2500,10 +2515,11 @@
         while (cursor < uniquePlayers.length) {
           const idx = cursor++;
           const p = uniquePlayers[idx];
-          if (await refreshEspnSinglePlayer(p.cleanPlayer || p.player, p.sport, p.league, p.team, p.espnAthleteId, { skipCache: forceAll })) resolvedCount++;
+          if (await refreshEspnSinglePlayer(p.cleanPlayer || p.player, p.sport, p.league, p.team, p.espnAthleteId, { skipCache: forceAll, batchLogs: true })) resolvedCount++;
         }
       });
       await Promise.all(workers);
+      await flushPendingGameLogRecords();
       logTerminal("PARSE", `Player Refresh complete: ${resolvedCount}/${uniquePlayers.length} athletes resolved from ESPN API (profile cache ${ratingStore.playerStats.size} keys).`);
       // Push refreshed static player baselines back to the Fly SQLite / D1 cache.
       if (sf && feedUrl && typeof sf.pushPlayerBaselines === "function" && Date.now() - (state._baselineCache.pushedAt || 0) > 300000) {

@@ -200,10 +200,10 @@
       return true;
     });
 
-    const passesNonMarketPropFilters = (p) => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; const _queue = state.filters.propQueue || "PLAYABLE"; if (_queue === "MILESTONES" && !_milestone) return false; if (_queue === "PLAYABLE" && _milestone) return false;
+    const passesNonMarketPropFilters = (p) => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; const _queue = state.filters.propQueue || "PLAYABLE"; const _leanSide = p.paperLean || p.sideLean; const _hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)); const _paperLean = (!p.isOut && (_leanSide === "OVER" || _leanSide === "UNDER") && (p.signal === "OVER" || p.signal === "UNDER" || _hasNum(p.chosenProb) || _hasNum(p.blendedOver))) ? _leanSide : null; if (_queue === "MILESTONES" && !_milestone) return false; if (_queue === "PLAYABLE" && _milestone) return false; if (_queue === "LEANS" && !_paperLean) return false;
       if (state.filters.propSignal === "HIGH_HIT" && !(p.signal !== "PASS" && (p.hitRate >= 60 || (p.chosenProb >= 0.58 && p.evPct >= 2)))) return false;
-      if (state.filters.propSignal === "OVER" && p.signal !== "OVER") return false;
-      if (state.filters.propSignal === "UNDER" && p.signal !== "UNDER") return false;
+      if (state.filters.propSignal === "OVER" && (_queue === "LEANS" ? _paperLean !== "OVER" : p.signal !== "OVER")) return false;
+      if (state.filters.propSignal === "UNDER" && (_queue === "LEANS" ? _paperLean !== "UNDER" : p.signal !== "UNDER")) return false;
       if (state.filters.propSignal === "ACTIONABLE" && p.signal === "PASS") return false;
       if (state.filters.propSearch) {
         const q = state.filters.propSearch.toLowerCase();

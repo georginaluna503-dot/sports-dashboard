@@ -25,11 +25,11 @@
       evaluateAllMatchups, oddsArchive, getState
     } = ctx;
     const MAX_ENRICH_GAMES = 120;
-    function selectGamesForOddsEnrichment(scoresList) {
-      const nowMs = Date.now();
-      const liveRank = (g) => isGameLive(g) ? 0 : 1;
-      const activeUpcoming = (Array.isArray(scoresList) ? scoresList : [])
-        .filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || "")))
+    const BOOT_ODDS_WINDOW_HOURS = 48;
+    function selectGamesForOddsEnrichment(scoresList, opts = {}) {
+      const nowMs = Date.now(), windowHours = Number.isFinite(Number(opts.windowHours)) && Number(opts.windowHours) > 0 ? Number(opts.windowHours) : BOOT_ODDS_WINDOW_HOURS, horizonMs = nowMs + windowHours * 3600 * 1000, includeAll = opts.all === true, liveRank = (g) => isGameLive(g) ? 0 : 1;
+      // Boot fetches only live games and games starting within the next 48 hours; the rest load lazily from Calendar/Futures.
+      const activeUpcoming = (Array.isArray(scoresList) ? scoresList : []).filter(g => !isGameConcluded(g) && /ESPN/i.test(String(g.source || ""))).filter(g => includeAll || isGameLive(g) || !(Number(g.startTimestamp) > horizonMs))
         .sort((a, b) => (liveRank(a) - liveRank(b)) || ((a.startTimestamp || Number.MAX_SAFE_INTEGER) - (b.startTimestamp || Number.MAX_SAFE_INTEGER)));
       const perLeagueCount = new Map(), buckets = new Map();
       for (const g of activeUpcoming) {
@@ -222,13 +222,14 @@
       const settings = settingsStore.getDataSettings();
       const requested = Number(concurrency ?? settings.maxConcurrency);
       const poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6));
-      const emit = typeof hooks?.onProgress === "function" ? hooks.onProgress : null;
+      const emit = typeof hooks?.onProgress === "function" ? hooks.onProgress : null, deferProps = hooks && hooks.deferProps === true;
+      const abortController = !hooks?.signal && typeof AbortController === "function" ? new AbortController() : null, signal = (hooks && hooks.signal) || (abortController ? abortController.signal : null);
+      const throwIfAborted = () => { if (signal && signal.aborted) { const err = new Error("Odds sync aborted"); err.name = "AbortError"; throw err; } };
       const enrichOne = async (g) => {
+        throwIfAborted();
         const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
-        const summaryPromise = loadGameSummary(g, cfg, dsTimeout);
-        const alreadyPriced = Boolean(g && g._dataverseFilled);
-        const oddsMeta = { rawCount: 0, parsedCount: 0, failed: false };
-        const bookOdds = alreadyPriced ? [] : await fetchEspnEventOdds(g, cfg, { onMeta: meta => Object.assign(oddsMeta, meta) });
+        const summaryPromise = loadGameSummary(g, cfg, dsTimeout), alreadyPriced = Boolean(g && g._dataverseFilled), oddsMeta = { rawCount: 0, parsedCount: 0, failed: false };
+        const bookOdds = alreadyPriced ? [] : await fetchEspnEventOdds(g, cfg, { onMeta: meta => Object.assign(oddsMeta, meta), signal });
         const discoveredPids = [], propBetsPids = [];
         let hasPropBetsMeta = false;
         if (bookOdds.length) {
@@ -241,6 +242,7 @@
           // Incremental commit: odds for this game are ready before props/summary finish.
           if (emit) { try { emit({ game: g, stage: "odds", total: list.length }); } catch (_) {} }
         }
+        if (deferProps) { await Promise.all([Promise.resolve([]), summaryPromise]); return; }
         const discoveredUnique = Array.from(new Set(discoveredPids.filter(Boolean)));
         const pidOrder = discoveredUnique.length ? discoveredUnique : ["100", "58", "41"];
         const propPidOrder = Array.from(new Set(propBetsPids));
@@ -256,35 +258,34 @@
       const batches = new Map();
       for (const g of list) { const key = `${g.sport || ""}:${g.espnLeague || g.league || ""}`; if (!batches.has(key)) batches.set(key, []); batches.get(key).push(g); }
       const keys = Array.from(batches.keys());
-      const batchConc = keys.length > 1 ? 2 : 1;
-      await mapWithConcurrency(keys, batchConc, async (key) => { await mapWithConcurrency(batches.get(key), poolSize, enrichOne); });
-      await mergeSbrOdds(list);
-      await mergeSharpFeed(list);
+      // Independent league batches run with bounded concurrency (4-6 in flight) and stop when the AbortController fires.
+      const batchConc = Math.min(6, Math.max(1, keys.length));
+      await mapWithConcurrency(keys, batchConc, async (key) => { throwIfAborted(); await mapWithConcurrency(batches.get(key), poolSize, enrichOne); });
+      if (signal && signal.aborted) return liveProps;
+      await mergeSbrOdds(list); await mergeSharpFeed(list); return liveProps;
+    }
+    // Lazy prop loader: runs only when Player Props opens (or after boot on demand).
+    async function fetchPropsForGames(games, dsTimeout, concurrency, hooks = {}) {
+      const list = Array.isArray(games) ? games : [], settings = settingsStore.getDataSettings(), requested = Number(concurrency ?? settings.maxConcurrency), poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6)), liveProps = [], signal = hooks && hooks.signal ? hooks.signal : null;
+      await mapWithConcurrency(list, poolSize, async (g) => {
+        if (signal && signal.aborted) return; if (!g || !settings.enableEspnCore) return;
+        const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
+        const pids = []; for (const b of (Array.isArray(g.allOdds) ? g.allOdds : [])) if (b && b.providerId) pids.push(String(b.providerId));
+        const order = Array.from(new Set(pids.filter(Boolean)));
+        try { const pb = await fetchEspnPropBets(g, cfg, order.length ? order : ["100", "58", "41"]); if (Array.isArray(pb) && pb.length) liveProps.push(...pb); } catch (_) {}
+      });
       return liveProps;
     }
 
     async function enrichGamesOddsOnly(games) {
       let updatedBooks = 0;
       await mapWithConcurrency(games, 6, async (g) => {
-        const cfg = {
-          sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport,
-          league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(),
-          label: g.league
-        };
-        const bookOdds = await fetchEspnEventOdds(g, cfg);
-        if (applyPrimaryBookOdds(g, bookOdds)) updatedBooks++;
+        const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
+        const bookOdds = await fetchEspnEventOdds(g, cfg); if (applyPrimaryBookOdds(g, bookOdds)) updatedBooks++;
       });
-      await mergeSbrOdds(games);
-      await mergeSharpFeed(games);
-      await mergeSportsdataverse(games);
-      return updatedBooks;
+      await mergeSbrOdds(games); await mergeSharpFeed(games); await mergeSportsdataverse(games); return updatedBooks;
     }
-
-    return Object.freeze({
-      selectGamesForOddsEnrichment,
-      enrichGamesWithOddsAndProps,
-      enrichGamesOddsOnly
-    });
+    return Object.freeze({ selectGamesForOddsEnrichment, enrichGamesWithOddsAndProps, fetchPropsForGames, enrichGamesOddsOnly, BOOT_ODDS_WINDOW_HOURS });
   }
 
   return Object.freeze({ createOddsSyncTools });

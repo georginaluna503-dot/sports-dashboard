@@ -551,6 +551,27 @@
     if (!na || !nb) return false;
     return na === nb || (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na)));
   }
+  // Completed-game index keyed by normalized team name; rebuilt only when the
+  // scores array changes size. Turns per-game recent-game scans into lookups.
+  const _completedIndexCache = new WeakMap();
+  function completedGameIndex(gameList) {
+    const cached = _completedIndexCache.get(gameList);
+    if (cached && cached.len === gameList.length) return cached.map;
+    const map = new Map();
+    for (const g of gameList) {
+      if (!g || !(g.completed === true || /^(post|final|completed)$/i.test(String(g.statusState || g.status || "")))) continue;
+      const ts = firstFinite(g.startTimestamp, g.dateMs);
+      if (ts === null) continue;
+      for (const nm of [g.homeFull, g.home, g.homeTeam?.displayName, g.homeTeam?.name, g.awayFull, g.away, g.awayTeam?.displayName, g.awayTeam?.name]) {
+        const k = normTeam(nm);
+        if (!k) continue;
+        if (!map.has(k)) map.set(k, []);
+        map.get(k).push(ts);
+      }
+    }
+    _completedIndexCache.set(gameList, { len: gameList.length, map });
+    return map;
+  }
   function firstFinite(...values) {
     for (const v of values) {
       if (v === null || v === undefined || v === "" || typeof v === "boolean") continue;
@@ -592,15 +613,17 @@
     const gameList = Array.isArray(o.scores) ? o.scores : [];
     const countRecentGames = (teamName) => {
       if (startMs === null || startMs <= 0 || !teamName || !gameList.length) return null;
+      const idx = completedGameIndex(gameList);
+      const nt = normTeam(teamName);
+      if (!nt) return 0;
+      let keys = idx.has(nt) ? [nt] : [];
+      if (!keys.length) for (const tk of idx.keys()) if (teamMatches(tk, nt)) keys.push(tk);
       let count = 0;
-      for (const g of gameList) {
-        if (!g || !(g.completed === true || /^(post|final|completed)$/i.test(String(g.statusState || g.status || "")))) continue;
-        const gh = g.homeFull || g.home || g.homeTeam || g.homeName;
-        const ga = g.awayFull || g.away || g.awayTeam || g.awayName;
-        if (!teamMatches(gh, teamName) && !teamMatches(ga, teamName)) continue;
-        const ts = firstFinite(g.startTimestamp, g.dateMs);
-        if (ts === null || ts >= startMs - 6 * 3600000) continue;
-        if (startMs - ts <= 96 * 3600000) count++;
+      for (const k of keys) {
+        for (const ts of idx.get(k) || []) {
+          if (ts >= startMs - 6 * 3600000) continue;
+          if (startMs - ts <= 96 * 3600000) count++;
+        }
       }
       return count;
     };

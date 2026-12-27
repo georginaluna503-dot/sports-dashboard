@@ -26,7 +26,7 @@
       seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state, waitForKpiStable
     } = ctx;
     const phase = (p) => { try { if (typeof setSyncPhase === "function") setSyncPhase(p); else if (state) state.syncPhase = String(p || "IDLE").toUpperCase(); } catch (_) {} };
-    let isRefreshing = false, propsHydrationTimer = null, propsHydrationStarted = false;
+    let isRefreshing = false, propsHydrationTimer = null, propsHydrationStarted = false; const canDeferProps = Boolean(oddsSyncTools && typeof oddsSyncTools.fetchPropsForGames === "function");
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
     // Common v3 game-log hydration runs AFTER first paint or when Player Props opens; it never blocks boot.
     const propHydrationAllowed = () => Boolean(state && typeof refreshAllTrackedPlayers === "function" && !(typeof settingsStore?.getDataSettings === "function" && settingsStore.getDataSettings().enableEspnStats === false));
@@ -99,6 +99,7 @@
       const tStart = nowMs(); let releaseFeedBackground = () => {};
       let commitTimer = null;
       const scheduleCommit = () => { if (commitTimer || typeof setTimeout !== "function") return; commitTimer = setTimeout(() => { commitTimer = null; if (!state || state.isRefreshing !== true) return; try { renderAll(); } catch (_) {} }, 450); };
+      let lazyPropsGames = []; const abortController = typeof AbortController === "function" ? new AbortController() : null;
       const cachedById = new Map(scoresStore.getScores().map(g => [g.id, g]));
       try {
         const { espnTargets, fetchedGames, dsConc, dsTimeout } = await scoreboardSyncTools.fetchFullScoreboards();
@@ -113,7 +114,7 @@
         const tStagesStart = nowMs();
         const feedBackgroundGate = new Promise(resolve => { releaseFeedBackground = () => { resolve(); }; });
         let oddsDurationMs = 0, feedsDurationMs = 0;
-        const oddsStage = (async () => { const stageStart = nowMs(); try { return await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout, dsConc, { onProgress: scheduleCommit }); } finally { oddsDurationMs = nowMs() - stageStart; } })();
+        const oddsStage = (async () => { const stageStart = nowMs(); try { return await oddsSyncTools.enrichGamesWithOddsAndProps(gamesToEnrich, dsTimeout, dsConc, { onProgress: scheduleCommit, deferProps: canDeferProps, signal: abortController ? abortController.signal : undefined }); } finally { oddsDurationMs = nowMs() - stageStart; } })();
         const feedsStage = (async () => { const stageStart = nowMs(); try { return await feedsSyncTools.runSupplementalFeeds({ espnTargets, gamesToEnrich, dsConc, dsTimeout, backgroundGate: feedBackgroundGate }); } finally { feedsDurationMs = nowMs() - stageStart; } })();
         setTerminalProgress(60, "Odds & supplemental feeds in progress...", true);
         const [oddsOutcome, feedsOutcome] = await Promise.allSettled([oddsStage, feedsStage]);
@@ -143,19 +144,12 @@
         renderProviderSyncBadge();
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         mergeSharpProps();
-        const tTrackedStart = nowMs();
-        setSyncStatus("syncing", "Syncing (odds/profiles)...", "Stage 4/6 · Player profile hydration runs before Synced");
-        propsHydrationStarted = false;
-        const tTracked = nowMs();
+        const tTrackedStart = nowMs(); propsHydrationStarted = false; let evalSource = "deferred", evalRequests = 0;
         releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
-        setSyncStatus("syncing", "Syncing (odds/profiles)...", `Stage 5/6 · ${propsStore.getProps().length} props · evaluating props for final KPIs`);
-        setTerminalProgress(90, "Evaluating player props...", true);
-        // Evaluate props during sync so KPI lean counts are final before the badge reads Synced.
-        state.propsEvalDeferred = false;
-        const propsEvalResult = await evaluatePropsForRefresh();
-        const { source: evalSource, requests: evalRequests } = propsEvalResult ? publishPropsEval(propsEvalResult) : { source: "deferred", requests: 0 };
-        const tEval = nowMs();
+        if (canDeferProps) { lazyPropsGames = gamesToEnrich; state._deferredPropGames = gamesToEnrich; state.propsEvalDeferred = true; setSyncStatus("syncing", "Syncing (odds/profiles)...", `Stage 4/6 · ${propsStore.getProps().length} cached props · live props & profiles deferred until Player Props opens`); }
+        else { setSyncStatus("syncing", "Syncing (odds/profiles)...", "Stage 4/6 · Player profile hydration runs before Synced"); setSyncStatus("syncing", "Syncing (odds/profiles)...", `Stage 5/6 · ${propsStore.getProps().length} props · evaluating props for final KPIs`); setTerminalProgress(90, "Evaluating player props...", true); state.propsEvalDeferred = false; const propsEvalResult = await evaluatePropsForRefresh(); ({ source: evalSource, requests: evalRequests } = propsEvalResult ? publishPropsEval(propsEvalResult) : { source: "deferred", requests: 0 }); }
+        const tTracked = nowMs(), tEval = tTracked;
         if (typeof logTerminal === "function") {
           const evalRows = propsStore.getProps();
           const modelBacked = evalRows.filter(p => p && !p.missingModelData && !p.marketPrior && !p.isOut).length; const marketPrior = evalRows.filter(p => p && p.marketPrior === true).length; const missingModel = evalRows.filter(p => p && p.missingModelData === true).length;
@@ -166,37 +160,21 @@
           logTerminal("DATA", `Data: ${scoresStore.getScores().length} games, ${evalRows.length} props, ${(state.providers || []).length} books, ${(state.futures || []).length} futures · ${playable} playable signals.`);
           logTerminal("DB", `Database: IndexedDB cache will save ${Math.min(3000, evalRows.length)} capped props (${evalRows.length} active) · player profiles ${(state._playerProfileCount ?? evalRows.filter(p => p && p.espnResolved).length)} resolved rows.`);
         }
-        setSyncStatus("syncing", "Syncing (odds/profiles)...", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · stabilizing profiles & KPIs`);
-        setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
-        buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
-        scoresStore.setLastUpdated(Date.now());
-        seedRatingsFromGames(scoresStore.getScores());
-        await prewarmDixonColesModels();
-        runEspnCalibration({ log: true });
-        recordClientOddsSnapshots(scoresStore.getScores());
-        const clvSum = getClientClvSummary();
-        if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`);
-        if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
-        if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; }
-        // Release the core refresh lock before profile hydration so live-score refresh still works.
-        if (state) state.isRefreshing = false;
-        setIsRefreshing(false); saveDataCache();
-        renderAll();
-        // Keep the header on "Syncing (odds/profiles)..." until profile hydration and the progressive
-        // KPI pass settle, so favorite and prop lean counts never jump after the badge reads Synced.
-        const tHydrateStart = nowMs();
-        if (settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
-        const tHydrated = nowMs();
-        try { renderAll(); } catch (_) {}
-        if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(6000); } catch (_) {} }
-        else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 10) await new Promise(resolve => setTimeout(resolve, 20)); }
-        if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0));
-        try { renderAll(); } catch (_) {}
-        saveDataCache(); const tFinal = nowMs();
+        setSyncStatus("syncing", "Finalizing KPIs…", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · finalizing KPIs`); setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
+        buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); scoresStore.setLastUpdated(Date.now()); seedRatingsFromGames(scoresStore.getScores());
+        if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } if (state) state.isRefreshing = false; setIsRefreshing(false); saveDataCache();
+        const tHydrateStart = nowMs(); try { renderAll(); } catch (_) {}
+        if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
+        const tHydrated = nowMs(); setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
+        await prewarmDixonColesModels(); runEspnCalibration({ log: true }); recordClientOddsSnapshots(scoresStore.getScores());
+        const clvSum = getClientClvSummary(); if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`); if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
+        const tFinalizeStart = nowMs();
+        if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(6000); } catch (_) {} } else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 10) await new Promise(resolve => setTimeout(resolve, 20)); }
+        if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0)); try { renderAll(); } catch (_) {} saveDataCache(); const tFinal = nowMs();
         const r = (v) => Math.round(v);
         const timings = {
           fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart), oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
-          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tEval), hydrationMs: r(tHydrated - tHydrateStart), stabilizeMs: r(tFinal - tHydrated), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests
+          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tFinalizeStart), hydrationMs: r(tHydrated - tHydrateStart), stabilizeMs: r(tFinal - tHydrated), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests, propsDeferred: canDeferProps
         };
         if (state) state.lastSyncTimings = timings;
         const propsTxt = timings.propsSource === "worker" ? `Worker, ${timings.propsRequests} request${timings.propsRequests === 1 ? "" : "s"}` : "local fallback";
@@ -209,6 +187,7 @@
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
       } catch (err) {
+        if (abortController) { try { abortController.abort(); } catch (_) {} }
         persistRefreshCache();
         logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
         try { const ps = providersStore.getProviderSync(); let changed = false; for (const key of ["espnSite", "espnCore", "espnStats", "propsEval"]) if (ps && ps[key] && ps[key].status === "syncing") { ps[key] = { status: "warn", detail: "Sync interrupted" }; changed = true; } if (changed) renderProviderSyncBadge(); } catch (_) {}
@@ -220,9 +199,7 @@
       } finally {
         releaseFeedBackground();
         const updatingPill = typeof document !== "undefined" ? document.getElementById("cacheUpdatingPill") : null; if (updatingPill && updatingPill.classList) updatingPill.classList.add("hidden");
-        if (btn) btn.disabled = false; if (icon) icon.classList.remove("animate-spin"); if (txt) txt.textContent = "Refresh ESPN";
-        if (state) state.isRefreshing = false;
-        setIsRefreshing(false);
+        if (btn) btn.disabled = false; if (icon) icon.classList.remove("animate-spin"); if (txt) txt.textContent = "Refresh ESPN"; if (state) state.isRefreshing = false; setIsRefreshing(false);
       }
     }
     async function refreshOddsOnly() {
@@ -230,8 +207,7 @@
       setIsRefreshing(true);
       if (state) state.isRefreshing = true;
       const btn = document.getElementById("btnRefreshOdds"), txt = document.getElementById("refreshOddsText");
-      if (btn) btn.disabled = true;
-      if (txt) txt.textContent = "Refreshing Odds...";
+      if (btn) btn.disabled = true; if (txt) txt.textContent = "Refreshing Odds...";
       setSyncStatus("syncing", "Refreshing ML & Odds...", "Odds refresh · scoreboards");
       setTerminalProgress(15, "Refreshing ESPN Scoreboard & Core v2 ML/Odds...", true);
       const tStart = nowMs();
@@ -268,6 +244,7 @@
         setSyncStatus("ok", `Odds Updated (${new Date().toLocaleTimeString()})`, summary);
         logTerminal("PARSE", `ML & Odds refresh complete: ${liveHits} scoreboards, ${updatedBooks} multi-book odds lines.`);
       } catch (err) {
+        if (abortController) { try { abortController.abort(); } catch (_) {} }
         persistRefreshCache();
         logTerminal("WARN", `ML & Odds refresh error: ${err.message}`, "warn");
         const failSummary = `Last odds refresh failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
@@ -275,10 +252,7 @@
         setSyncStatus("warn", "Odds Refresh Error", failSummary);
         setTerminalProgress(100, "Odds refresh interrupted", true);
       } finally {
-        if (btn) btn.disabled = false;
-        if (txt) txt.textContent = "Refresh ML & Odds";
-        if (state) state.isRefreshing = false;
-        setIsRefreshing(false);
+        if (btn) btn.disabled = false; if (txt) txt.textContent = "Refresh ML & Odds"; if (state) state.isRefreshing = false; setIsRefreshing(false);
       }
     }
     async function ensurePropsEvaluated() {
@@ -287,12 +261,34 @@
       if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Evaluating player props...", "Player Props opened · evaluating props");
       try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Props evaluated (${propsLabel(source, requests)})`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
     }
+    async function ensurePropsLoaded() {
+      if (!state || getIsRefreshing() || !canDeferProps || state._propsLazyLoading) return state && state._propsLazyLoadPromise;
+      const games = Array.isArray(state._deferredPropGames) && state._deferredPropGames.length ? state._deferredPropGames : oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
+      if (!games.length || !settingsStore.getDataSettings().enableEspnCore) return null;
+      state._propsLazyLoading = true;
+      state._propsLazyLoadPromise = (async () => { try {
+        if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Loading Player Props…", "Fetching live props for the current slate");
+        const live = await oddsSyncTools.fetchPropsForGames(games, (settingsStore.getDataSettings().requestTimeoutMs || 12000), (settingsStore.getDataSettings().maxConcurrency || 6));
+        if (Array.isArray(live) && live.length) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), live, settingsStore.getSportCat())); mergeSharpProps();
+        const res = await evaluatePropsForRefresh(); const pub = res ? publishPropsEval(res) : { source: "local", requests: 0 }; buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
+        if (typeof saveDataCache === "function") saveDataCache(); renderAll(); state.propsEvalDeferred = false;
+        if (typeof setSyncStatus === "function") setSyncStatus("ok", `Props updated (${new Date().toLocaleTimeString()})`, `Player Props loaded (${Array.isArray(live) ? live.length : 0} rows, ${propsLabel(pub.source, pub.requests)})`);
+        if (settingsStore.getDataSettings().enableEspnStats) { propsHydrationStarted = false; void schedulePropStatsHydration(0, { managed: true }).catch(() => {}); }
+      } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Lazy props load failed: ${err.message}`, "warn"); } finally { state._propsLazyLoading = false; } })();
+      return state._propsLazyLoadPromise;
+    }
+    async function ensureOddsLoaded() {
+      if (!state || getIsRefreshing() || !oddsSyncTools || typeof oddsSyncTools.enrichGamesOddsOnly !== "function") return null;
+      const missing = oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores(), { all: true }).filter(g => !(Array.isArray(g.allOdds) && g.allOdds.length)).slice(0, 120);
+      if (!missing.length) return null; if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Loading remaining odds…", `Fetching odds for ${missing.length} games outside the 48h boot window`);
+      try { await oddsSyncTools.enrichGamesOddsOnly(missing); scoresStore.setLastUpdated(Date.now()); renderAll(); if (typeof saveDataCache === "function") saveDataCache(); if (typeof setSyncStatus === "function") setSyncStatus("ok", `Synced (${new Date().toLocaleTimeString()})`, `Loaded remaining odds for ${missing.length} games`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Lazy odds load failed: ${err.message}`, "warn"); } return missing.length;
+    }
     function initDashboardData(forceRefresh = false) {
       return hydrateTools.initDashboardData(forceRefresh, refreshFromEspn);
     }
     return Object.freeze({
       refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing,
-      ensurePropsEvaluated, ensurePropsHydrated, schedulePropStatsHydration, mergeRefreshedProps
+      ensurePropsEvaluated, ensurePropsHydrated, ensurePropsLoaded, ensureOddsLoaded, schedulePropStatsHydration, mergeRefreshedProps
     });
   }
   return Object.freeze({ createRefreshTools });

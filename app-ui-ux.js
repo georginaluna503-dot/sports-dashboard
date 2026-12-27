@@ -62,7 +62,7 @@
     if (f.marketSearch && String(f.marketSearch).trim()) add("marketSearch", `Markets search: "${String(f.marketSearch).trim()}"`);
     if (f.propSearch && String(f.propSearch).trim()) add("propSearch", `Props search: "${String(f.propSearch).trim()}"`);
     if (f.propSignal && f.propSignal !== "ALL") add("propSignal", `Signal: ${f.propSignal}`);
-    if (f.propQueue && f.propQueue !== "PLAYABLE") add("propQueue", `Queue: ${f.propQueue}`);
+    if (f.propQueue && f.propQueue !== "PLAYABLE") add("propQueue", `Queue: ${f.propQueue === "LEANS" ? "Paper Leans (incl. blocked/one-sided)" : f.propQueue}`);
     if (f.propBook && f.propBook !== "ALL") add("propBook", `Prop book: ${f.propBook}`);
     if (f.propMarket && f.propMarket !== "ALL") add("propMarket", `Market: ${f.propMarket}`);
     if (f.playingSoonOnly) add("playingSoonOnly", "Playing soon (≤3h)");
@@ -355,9 +355,8 @@
       }
     }
     state.activeTab = tab;
-    if (tab === "props") {
-      try { window.AppUiRefresh?.ensurePropsEvaluated?.(); window.AppUiRefresh?.ensurePropsHydrated?.(); } catch (_) {}
-    }
+    if (tab === "props") { try { window.AppUI?.ensurePropsLoaded?.(); } catch (_) {} }
+    if (tab === "calendar" || tab === "futures") { try { window.AppUI?.ensureOddsLoaded?.(); } catch (_) {} }
     if (!(opts && opts.noRender)) _renderAll();
   }
 
@@ -531,8 +530,8 @@
       return;
     }
     if (action === "props" || action === "over" || action === "under") {
-      f.propQueue = "ALL";
-      setInputValue("filterPropQueue", "ALL");
+      f.propQueue = action === "over" || action === "under" ? "LEANS" : "ALL";
+      setInputValue("filterPropQueue", f.propQueue);
       if (action === "over" || action === "under") {
         f.propSignal = action.toUpperCase();
         setInputValue("filterPropSignal", f.propSignal);
@@ -621,7 +620,7 @@
       const sig = sp.get("propSignal");
       if (sig) { state.filters.propSignal = sig; setInputValue("filterPropSignal", sig); changed = true; }
       const pq = sp.get("propQueue");
-      if (pq && ["ALL", "PLAYABLE", "MILESTONES"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
+      if (pq && ["ALL", "PLAYABLE", "MILESTONES", "LEANS"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
       const minWin = sp.get("minWinProb");
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
@@ -729,8 +728,8 @@
     const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
     const over = s.paperMode ? s.paperOver : s.playableOver;
     const under = s.paperMode ? s.paperUnder : s.playableUnder;
-    _setText("kpiPropOver", `${fmt(over)} OVER`);
-    _setText("kpiPropUnder", `${fmt(under)} UNDER`);
+    _setText("kpiPropOver", `${fmt(over)} OVER${s.paperMode ? " lean" : ""}`);
+    _setText("kpiPropUnder", `${fmt(under)} UNDER${s.paperMode ? " lean" : ""}`);
     _setText("kpiPropBlocked", `${fmt(s.blocked)} blocked`);
   }
 

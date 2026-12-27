@@ -290,10 +290,10 @@
     window.__QUANT_STATE__ = state;
     window.renderAll = renderAll;
     window.AppUI = window.AppUI || {};
-    window.AppUI.renderKpi = renderCalibrationKpis; window.AppUI.openOddsModal = openOddsModalForGameId; window.AppUI.openPropModal = openPropModalById; window.AppUI.renderAll = renderAll;
+    window.AppUI.renderKpi = renderCalibrationKpis; window.AppUI.openOddsModal = openOddsModalForGameId; window.AppUI.openPropModal = openPropModalById; window.AppUI.renderAll = renderAll; window.AppUI.ensurePropsLoaded = refreshTools.ensurePropsLoaded; window.AppUI.ensureOddsLoaded = refreshTools.ensureOddsLoaded;
   }
   window.AppUiResearch?.init({ renderAll, logTerminal, downloadJsonFile, saveDataCache });
   window.AppUiIntel?.init({ renderAll, SPORT_CONFIG, ALL_ESPN_LEAGUES, saveDataCache });
   window.QuantWorkerClient?.init({ getQE: () => QE, getEHO: () => EHO }); window.QuantWorker?.request?.("ping").catch(() => {});
-  initDashboardData(false).then(() => refreshTools?.schedulePropStatsHydration?.(0)).catch(() => {});
+  initDashboardData(false).catch(() => {});
 })();

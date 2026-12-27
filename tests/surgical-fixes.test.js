@@ -142,8 +142,8 @@ test("propQueue ALL and minWinProb sync through URL params", async () => {
   assert.ok(written.includes("propQueue=ALL"));
   assert.ok(written.includes("minWinProb=0.55"));
   ux.openKpiTarget("over");
-  assert.equal(state.filters.propQueue, "ALL");
-  assert.equal(harness.getEl("filterPropQueue").value, "ALL");
+  assert.equal(state.filters.propQueue, "LEANS");
+  assert.equal(harness.getEl("filterPropQueue").value, "LEANS");
   await settle(5);
 });
 

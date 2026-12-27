@@ -321,14 +321,34 @@
     const now = finite(st.__nowMs) ?? Date.now();
     const key = (v) => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "").trim();
     const sameTeam = (a, b) => { const x = key(a), y = key(b); return Boolean(x && y) && (x === y || (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x)))); };
+    // Pre-index the slate once by normalized team key so each prediction is O(1)
+    // instead of scanning all games (O(preds x games)).
+    const byTeam = new Map();
+    for (const g of gameList) {
+      if (!g) continue;
+      for (const nm of [g.homeFull, g.home, g.awayFull, g.away]) {
+        const k = key(nm);
+        if (k && !byTeam.has(k)) byTeam.set(k, []);
+        if (k) byTeam.get(k).push(g);
+      }
+    }
+    const teamKeys = Array.from(byTeam.keys());
+    const gamesForTeam = (name) => {
+      const k = key(name);
+      if (!k) return [];
+      if (byTeam.has(k)) return byTeam.get(k);
+      const hits = [];
+      for (const tk of teamKeys) if (sameTeam(tk, k)) hits.push(...byTeam.get(tk));
+      return hits;
+    };
     return list.filter((p) => {
       if (!p || typeof p !== "object") return false;
       if (sportCat !== "all" && p.sportCat !== sportCat) return false;
       if (leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== leagueFilter) return false;
       const away = p.away || p.away_team || p.visitor || "";
       const home = p.home || p.home_team || "";
-      const linked = gameList.find(g => g && (g.sport === p.sportCat || g.sportCat === p.sportCat) &&
-        ((home && sameTeam(g.homeFull || g.home, home)) || (away && sameTeam(g.awayFull || g.away, away))));
+      const candidates = [...gamesForTeam(home), ...gamesForTeam(away)];
+      const linked = candidates.find(g => g && (g.sport === p.sportCat || g.sportCat === p.sportCat));
       if (linked) {
         const stt = String(linked.statusState || linked.status || "").toLowerCase();
         if (linked.completed === true || stt === "post" || /\b(final|completed)\b/.test(stt)) return false;
