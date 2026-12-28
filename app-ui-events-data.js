@@ -178,26 +178,22 @@
       });
 
       document.getElementById("propsTableBody").addEventListener("click", async e => {
+        // Group by Match accordion toggle.
+        const groupToggle = e.target.closest("[data-prop-group-toggle]");
+        if (groupToggle) { e.stopPropagation(); const gk = groupToggle.dataset.propGroupToggle || ""; if (!(state._propGroupExpanded instanceof Set)) state._propGroupExpanded = new Set(); if (state._propGroupExpanded.has(gk)) state._propGroupExpanded.delete(gk); else state._propGroupExpanded.add(gk); renderAll(); return; }
         // LedgerController owns the + Log buttons; do not also open a modal.
         if (e.target.closest(".btn-log-prop")) return;
         const whyProp = e.target.closest(".btn-explain-prop");
-        if (whyProp && whyProp.dataset.explainPropId) {
-          e.stopPropagation();
-          window.AppUiIntel?.showExplain?.("prop", whyProp.dataset.explainPropId);
-          return;
-        }
+        if (whyProp && whyProp.dataset.explainPropId) { e.stopPropagation(); window.AppUiIntel?.showExplain?.("prop", whyProp.dataset.explainPropId); return; }
         const whyMarket = e.target.closest(".btn-explain-market");
-        if (whyMarket && whyMarket.dataset.explainGameId) {
-          e.stopPropagation();
-          window.AppUiIntel?.showExplain?.("market", whyMarket.dataset.explainGameId);
-          return;
-        }
+        if (whyMarket && whyMarket.dataset.explainGameId) { e.stopPropagation(); window.AppUiIntel?.showExplain?.("market", whyMarket.dataset.explainGameId); return; }
         if (e.target.closest("#btnResetPropFilters")) {
           state.sportCat = "all"; state.leagueFilter = "ALL";
           state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = ""; state.filters.propPaperMode = true; state.filters.propQueue = "PLAYABLE";
+          state.filters.propEvent = "ALL"; state.filters.propTeam = "ALL"; state.filters.propOdds = "ALL"; state.filters.propGroup = false; state.filters.propTier = "ALL";
+          { const evS = document.getElementById("filterPropEvent"); if (evS) evS.value = "ALL"; const tmS = document.getElementById("filterPropTeam"); if (tmS) tmS.value = "ALL"; const gC = document.getElementById("chkPropGroupMatch"); if (gC) gC.checked = false; }
           { const chkPaperReset = document.getElementById("chkPropPaperMode"); if (chkPaperReset) chkPaperReset.checked = true; document.getElementById("filterPropSignal").value = "ALL"; const qSel = document.getElementById("filterPropQueue"); if (qSel) qSel.value = "PLAYABLE"; }
-          document.getElementById("filterPropBook").value = "ALL";
-          document.getElementById("searchProps").value = "";
+          document.getElementById("filterPropBook").value = "ALL"; document.getElementById("searchProps").value = "";
           state.propsPage = 1;
           renderAll();
           return;

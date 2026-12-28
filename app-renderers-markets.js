@@ -292,7 +292,7 @@
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
             </div>
-            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(displayBookName)}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${displayBookCount} Book${displayBookCount === 1 ? "" : "s"}</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (m.consensusMeta.shortLabel || "Single book")}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(displayBookName)}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${displayBookCount} Book${displayBookCount === 1 ? "" : "s"}</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (/no observed consensus/i.test(String(m.consensusMeta.shortLabel || "")) ? "Multi-book consensus (public quotes)" : (m.consensusMeta.shortLabel || "Single book"))}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
             ${bookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-book-summary="1">${bookSummaryHtml}</div>` : ""}
             ${pinHtml}
             ${m.weakEv || m.steamDetected || m.softLineTag ? `<div class="mt-0.5 flex flex-wrap gap-1">${m.weakEv ? `<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(m.evQualityLabel || "WEAK LINE")}</span>` : ""}${m.steamDetected ? `<span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/30" title="Rapid synthetic-consensus move detected in the last 30 minutes">STEAM ${escapeHtml(String(m.steamDirection || "").replace("_STEAM", ""))}</span>` : ""}${m.softLineTag ? `<span data-soft-line-tag="1" class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 ring-1 ring-sky-500/30" title="Read-only: retail book lags a confirmed Pinnacle move by more than vig + 0.50% slippage. Pregame only.">MARKET DISCREPANCY / SOFT LINE · ${escapeHtml(m.softLineTag.book || "retail")} ${escapeHtml(m.softLineTag.side || "")} lag ${escapeHtml(String(m.softLineTag.lagPct))}pp &gt; ${escapeHtml(String(m.softLineTag.thresholdPct))}pp</span>` : ""}</div>` : ""}
@@ -422,6 +422,24 @@
     const leanTxt = s && paperMode && leanCount > 0 && !(Number(s.playableOver) || 0) && !(Number(s.playableUnder) || 0) ? ` (${leanCount.toLocaleString()} paper lean${leanCount === 1 ? "" : "s"} only)` : "";
     wrap.innerHTML = `<button type="button" data-market="ALL" class="${pillCls(state.filters.propMarket === "ALL")}">All Markets (${totalCount.toLocaleString()})${playableTxt}${leanTxt}</button>`
       + visible.map(([mkt, cnt]) => `<button type="button" data-market="${escapeHtml(mkt)}" class="${pillCls(state.filters.propMarket === mkt)}">${escapeHtml(mkt)} <span class="opacity-70">(${cnt})</span></button>`).join("");
+    const oddsWrap = document.getElementById("propOddsPills");
+    if (oddsWrap) {
+      const activeOdds = state.filters.propOdds || "ALL";
+      const oddsDefs = [["ALL", "All Odds"], ["HIGH_150", "High Odds (+150+)"], ["LONG_300", "Longshots (+300+)"], ["BEST_EV_HIGH", "Best +EV High Odds"]];
+      oddsWrap.innerHTML = oddsDefs.map(([key, label]) => `<button type="button" data-odds="${key}" aria-pressed="${activeOdds === key ? "true" : "false"}" class="prop-odds-pill rounded-full px-3 py-1 text-[11px] ${activeOdds === key ? "bg-[#A8C7FA] font-semibold text-[#062E6F]" : "bg-[#282A31] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"} transition">${escapeHtml(label)}</button>`).join("");
+    }
+    const chkGroup = document.getElementById("chkPropGroupMatch");
+    if (chkGroup) {
+      const on = Boolean(state.filters.propGroup);
+      chkGroup.checked = on;
+      const lblG = typeof chkGroup.closest === "function" ? chkGroup.closest("label") : null;
+      if (lblG && lblG.classList) {
+        lblG.classList.toggle("bg-sky-500/20", on); lblG.classList.toggle("border-sky-400", on); lblG.classList.toggle("text-sky-200", on);
+        lblG.classList.toggle("bg-slate-800/80", !on); lblG.classList.toggle("border-slate-700", !on);
+      }
+    }
+    const sortSel = document.getElementById("sortProps");
+    if (sortSel && state.filters.sortProps) { try { sortSel.value = state.filters.sortProps; } catch (_) {} }
     const tierWrap = document.getElementById("propTierPills");
     if (tierWrap) {
       const tc = s && s.tierCounts ? s.tierCounts : {};
@@ -474,9 +492,16 @@
     const scrollWrap = document.getElementById("propsVirtualScrollWrap");
     const ROW_H = 74;
     const OVERSCAN = 10;
+    const groupMode = Boolean(state.filters && state.filters.propGroup);
+    const groupKeyOf = (p) => String((p && (p.matchup || p.game)) || "Unknown match");
+    const expandedGroups = state._propGroupExpanded instanceof Set ? state._propGroupExpanded : (state._propGroupExpanded = new Set());
     const mobileCards = (() => { try { return typeof window !== "undefined" && Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 767; } catch (_) { return false; } })();
     let startIdx = 0, endIdx = Math.min(rows.length, 60), topSpacerH = 0, bottomSpacerH = 0;
-    if (scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) {
+    if (groupMode) {
+      startIdx = 0; endIdx = Math.min(rows.length, 800);
+      if (btnPrev) btnPrev.disabled = true;
+      if (btnNext) btnNext.disabled = true;
+    } else if (scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) {
       const maxScroll = Math.max(0, rows.length * ROW_H - scrollWrap.clientHeight);
       if ((scrollWrap.scrollTop || 0) > maxScroll) scrollWrap.scrollTop = 0;
       const sTop = Math.max(0, scrollWrap.scrollTop || 0);
@@ -498,14 +523,15 @@
     }
     const pageRows = rows.slice(startIdx, endIdx);
     const propLookup = [...(Array.isArray(state.props) ? state.props : []), ...rows];
-    if (pageInfo) pageInfo.textContent = (scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) ? `Virtualized (${pageRows.length} DOM rows)` : `Page ${state.propsPage} / ${Math.max(1, Math.ceil(rows.length / state.propsPageSize))}`;
+    if (pageInfo) pageInfo.textContent = groupMode ? `Grouped by match (${new Set(rows.map(groupKeyOf)).size} games)` : ((scrollWrap && scrollWrap.clientHeight > 0 && !mobileCards) ? `Virtualized (${pageRows.length} DOM rows)` : `Page ${state.propsPage} / ${Math.max(1, Math.ceil(rows.length / state.propsPageSize))}`);
     if (showingText) showingText.textContent = `Showing ${(startIdx + 1).toLocaleString()}–${endIdx.toLocaleString()} of ${rows.length.toLocaleString()}`;
 
-    const topSpacer = topSpacerH > 0 ? `<tr aria-hidden="true" style="height:${topSpacerH}px"><td colspan="9"></td></tr>` : "";
-    const bottomSpacer = bottomSpacerH > 0 ? `<tr aria-hidden="true" style="height:${bottomSpacerH}px"><td colspan="9"></td></tr>` : "";
+    const topSpacer = (!groupMode && topSpacerH > 0) ? `<tr aria-hidden="true" style="height:${topSpacerH}px"><td colspan="9"></td></tr>` : "";
+    const bottomSpacer = (!groupMode && bottomSpacerH > 0) ? `<tr aria-hidden="true" style="height:${bottomSpacerH}px"><td colspan="9"></td></tr>` : "";
 
     const paperMode = Boolean(state.filters && state.filters.propPaperMode !== false);
-    tbody.innerHTML = topSpacer + pageRows.map(p => {
+    const oddsPresetActive = Boolean(state.filters && state.filters.propOdds && state.filters.propOdds !== "ALL");
+    tbody.innerHTML = topSpacer + pageRows.map((p, rowIdx) => {
       const sigBadge = formatPlayRecBadge(p);
       const _priceFlags = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0);
       const isMilestoneLine = _priceFlags[0] !== _priceFlags[1];
@@ -591,8 +617,19 @@
         ? `<div class="text-[9px] text-slate-500" data-prop-proj-compare="1">mean ${Number(p.projectionMean).toFixed(1)} · med ${Number(p.projectionMedian).toFixed(1)}${Number(p.skewAdjustment) > 0 ? " · skew trimmed" : ""}${Number(p.downsideMult) < 1 ? ` · min x${Number(p.downsideMult).toFixed(2)}` : ""}</div>`
         : "";
 
-      return `
-        <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition">
+      const gKey = groupKeyOf(p);
+      const prevG = rowIdx > 0 ? groupKeyOf(pageRows[rowIdx - 1]) : null;
+      let groupHeader = "";
+      if (groupMode && gKey !== prevG) {
+        const grpRows = rows.filter(r => groupKeyOf(r) === gKey);
+        const playableN = grpRows.filter(r => r.tierPlayable === true && r.tierBlocked !== true).length;
+        const bestEv = grpRows.reduce((mx, r) => { const e = Number(r.evPct); return Number.isFinite(e) ? Math.max(mx, e) : mx; }, -Infinity);
+        const open = expandedGroups.has(gKey);
+        groupHeader = `<tr class="prop-group-header bg-slate-900/80" data-prop-group="${escapeHtml(gKey)}"><td colspan="9" class="px-3 py-2"><button type="button" data-prop-group-toggle="${escapeHtml(gKey)}" aria-expanded="${open ? "true" : "false"}" class="flex w-full flex-wrap items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-200 hover:bg-slate-700"><span aria-hidden="true">${open ? "-" : "+"}</span><span class="text-white">${escapeHtml(gKey)}</span><span class="text-slate-400 tabular-nums">· ${escapeHtml(String(grpRows[0]?.gameDateTime || "Time TBD"))} · ${playableN.toLocaleString()} Playable Props · Best EV ${Number.isFinite(bestEv) ? `${bestEv >= 0 ? "+" : ""}${bestEv.toFixed(1)}%` : "—"}</span></button></td></tr>`;
+      }
+      const groupAttrs = groupMode ? ` data-prop-group-row="1"${expandedGroups.has(gKey) ? "" : " style=\"display:none\""}` : "";
+      return groupHeader + `
+        <tr data-prop-id="${escapeHtml(p.id)}" class="prop-row cursor-pointer hover:bg-slate-800/50 transition"${groupAttrs}>
           <td class="px-4 py-3" data-label="Player / Game">
             <div class="flex items-center gap-2">
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-indigo-400">${escapeHtml(p.league)}</span>
@@ -618,6 +655,7 @@
             <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${escapeHtml(lineLabel)}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
             <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? (Number(p.quoteAgeMin) < 0 ? " · quote time in future" : ` · quote ${p.quoteAgeMin}m old`) : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
             ${propBookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-prop-books="1">${propBookSummaryHtml}</div>` : ""}
+            ${oddsPresetActive ? `<div class="mt-1 text-[10px] text-slate-300 tabular-nums" data-prop-odds-audit="1">Book ${escapeHtml(p.sportsbook || "ESPN BET")} · Tier ${escapeHtml(tierLabel || "—")} · Anchor ${escapeHtml(p.anchorMarket || p.canonicalMarket || "—")} ${escapeHtml(String(p.anchorLine ?? p.line ?? "—"))} (${escapeHtml(p.anchorPeriod || p.period || "FULL_GAME")}) · Fair ${hasChosenProb ? `${probPct}%` : "—"} · Implied ${Number.isFinite(Number(p.impliedProb)) ? `${(Number(p.impliedProb) * 100).toFixed(1)}%` : "—"} · EV ${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}</div>` : ""}
             ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
           </td>
           <td class="px-3 py-3 text-right tabular-nums" data-label="Projection">
@@ -647,5 +685,41 @@
     }).join("") + bottomSpacer;
   }
 
-  return Object.freeze({ renderMarketsTable, renderPropMarketPills, renderPropsTable });
+  // Keeps the dynamic Matchup/Team selects and the Data limits banner in sync with hidden state.
+  // Lives here (not in app-ui-render.js) to keep that module inside its line budget.
+  function syncPropFilterControls(state, rows, esc) {
+    if (typeof document === "undefined") return;
+    try {
+      for (const lim of document.querySelectorAll("[data-data-limits]")) {
+        if (!lim.dataset) continue;
+        if (!lim.dataset.limitsFull) lim.dataset.limitsFull = lim.textContent || "";
+        lim.textContent = state.hidePinnacleOdds ? (lim.dataset.limitsHidden || "Data limits: public ESPN book quotes plus an optional sharp feed. Single-book lines or quotes over 30 minutes old are marked WEAK. A failed feed never invents prices or deletes stored props.") : lim.dataset.limitsFull;
+      }
+    } catch (_) {}
+    if (state.activeTab !== "props") return;
+    try {
+      const list = Array.isArray(rows) ? rows : [];
+      const evCounts = new Map();
+      for (const p of list) { const ev = String(p.matchup || p.game || "").trim(); if (ev) evCounts.set(ev, (evCounts.get(ev) || 0) + 1); }
+      const evSel = document.getElementById("filterPropEvent");
+      if (evSel) {
+        if (state.filters.propEvent && state.filters.propEvent !== "ALL" && !evCounts.has(state.filters.propEvent)) state.filters.propEvent = "ALL";
+        evSel.innerHTML = `<option value="ALL">All Matchups</option>` + Array.from(evCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([ev, n]) => `<option value="${esc(ev)}">${esc(ev)} (${n})</option>`).join("");
+        evSel.value = state.filters.propEvent || "ALL";
+      }
+      const tmCounts = new Map();
+      for (const p of list) {
+        if (state.filters.propEvent && state.filters.propEvent !== "ALL" && String(p.matchup || p.game || "") !== state.filters.propEvent) continue;
+        const tm = String(p.team || "").trim(); if (tm) tmCounts.set(tm, (tmCounts.get(tm) || 0) + 1);
+      }
+      const tmSel = document.getElementById("filterPropTeam");
+      if (tmSel) {
+        if (state.filters.propTeam && state.filters.propTeam !== "ALL" && !tmCounts.has(state.filters.propTeam)) state.filters.propTeam = "ALL";
+        tmSel.innerHTML = `<option value="ALL">All Teams</option>` + Array.from(tmCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([tm, n]) => `<option value="${esc(tm)}">${esc(tm)} (${n})</option>`).join("");
+        tmSel.value = state.filters.propTeam || "ALL";
+      }
+    } catch (_) {}
+  }
+
+  return Object.freeze({ renderMarketsTable, renderPropMarketPills, renderPropsTable, syncPropFilterControls });
 });

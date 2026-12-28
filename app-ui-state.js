@@ -217,7 +217,7 @@
       pregameSnapshots: {},
       marketSteamHistory: {},
       researchAudit: null,
-      filters: { marketSearch: "", oddsLeague: "ALL", playingSoonOnly: false, minWinProb: 0, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", propPaperMode: true, propQueue: "PLAYABLE", propTier: "ALL", sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
+      filters: { marketSearch: "", oddsLeague: "ALL", playingSoonOnly: false, minWinProb: 0, teamOu: "ALL", sourcePreview: "ESPN_SITE", propSearch: "", propSignal: "ALL", propMarket: "ALL", propBook: "ALL", propEvent: "ALL", propTeam: "ALL", propOdds: "ALL", propGroup: false, propPaperMode: true, propQueue: "PLAYABLE", propTier: "ALL", sportsbook: "PRIMARY", sortMarkets: "TIME_ASC", sortProps: "TIME_ASC", bbSearch: "", bbType: "ALL", bbSignal: "ALL" },
       propsSummary: null,
       _frozenPropSnapshotCount: (() => { try { return Number(localStorage.getItem("sa_prop_clv_count")) || 0; } catch (_) { return 0; } })(),
       hidePinnacleOdds: (() => { try { return typeof localStorage !== "undefined" && localStorage.getItem("sa_hide_pinnacle_odds") === "1"; } catch (_) { return false; } })(),

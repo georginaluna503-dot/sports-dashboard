@@ -427,15 +427,24 @@
     }
     return Array.from(new Set(out));
   }
-  // A paper lean needs a model probability or an explicit signal. Rows with
-  // missing model data still carry a sideLean from the line comparison and
-  // must not show a PAPER badge.
+  // One signal enum drives the action pill: PAPER OVER / PAPER UNDER only when
+  // the row signal IS that side, is not blocked, and shows positive EV. A SKIP
+  // or negative-EV row can never also display a PAPER lean.
   function propPaperLean(p) {
     if (!p || typeof p !== "object" || p.isOut) return null;
+    const sig = String(p.signal || "").toUpperCase();
+    // A SKIP signal, missing model data, a blocked tier or negative EV can never show a PAPER lean.
+    if (sig === "SKIP" || p.missingModelData === true) return null;
+    if (p.tierBlocked === true || p.primaryBlockReason === "ANCHOR_CHECK_REQUIRED") return null;
+    const ev = hasNum(p.evPct) ? Number(p.evPct) : null;
+    if (ev !== null && ev <= 0) return null;
     const lean = p.paperLean || p.sideLean;
     if (lean !== "OVER" && lean !== "UNDER") return null;
-    if (p.signal === "OVER" || p.signal === "UNDER" || hasNum(p.chosenProb) || hasNum(p.blendedOver)) return lean;
-    return null;
+    if (sig === "OVER" || sig === "UNDER") return lean === sig ? sig : null;
+    // Research lean (PASS) is shown only when the row has a positive EV and a model probability.
+    if (ev === null || ev <= 0) return null;
+    if (!hasNum(p.chosenProb) && !hasNum(p.blendedOver)) return null;
+    return lean;
   }
   // ── Props bias diagnostic: mean(model - market fair) and mean(projection - line) by market family ──
   function propBiasFamily(marketKey) {

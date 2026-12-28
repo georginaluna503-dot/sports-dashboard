@@ -417,6 +417,24 @@
     }
     return playerStatsCanonicalIndex.map.get(pk) || null;
   }
+  // Compute mean and sd from the exact same cleaned game-log array. Invalid
+  // or negative observations are dropped; an empty array yields null Avg/sd
+  // instead of a mathematically impossible 0.0 Avg with a non-zero sd.
+  function sanitizeStatProfile(statEntry) {
+    if (!statEntry || typeof statEntry !== "object") return statEntry;
+    const raw = Array.isArray(statEntry.recentVals) ? statEntry.recentVals : [];
+    if (!raw.length) {
+      const avgNum = statEntry.avg === null || statEntry.avg === undefined || statEntry.avg === "" ? null : Number(statEntry.avg);
+      if (avgNum !== null && Number.isFinite(avgNum) && avgNum <= 0) return { ...statEntry, avg: null, sd: null };
+      return statEntry;
+    }
+    const vals = raw.map(Number).filter(v => Number.isFinite(v) && v >= 0);
+    if (!vals.length) return { ...statEntry, recentVals: [], avg: null, sd: null, curSeasonAvg: null, lastSeasonAvg: null };
+    const n = vals.length;
+    const mean = vals.reduce((a, b) => a + b, 0) / n;
+    const variance = n >= 2 ? vals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (n - 1) : 0;
+    return { ...statEntry, recentVals: vals, avg: Number(mean.toFixed(2)), sd: Number(Math.sqrt(Math.max(0, variance)).toFixed(2)) };
+  }
   function getPlayerStatProfile(playerName = "", marketName = "", sportCat = "") {
     const pk = canonicalPlayerKey(playerName), mk = normalizePlayerStatKey(marketName, sportCat);
     if (!pk || !mk) return null;
@@ -435,7 +453,7 @@
         if (normalizePlayerStatKey(k, sportCat) === mk && entry.stats[k] && entry.stats[k].count > 0) { statEntry = entry.stats[k]; break; }
       }
     }
-    if (statEntry && statEntry.count > 0) return { ...statEntry, ...baseMeta };
+    if (statEntry && statEntry.count > 0) return { ...sanitizeStatProfile(statEntry), ...baseMeta };
     const s = entry.stats;
     if (mk === "pra") return combineStatProfiles([s.points, s.rebounds, s.assists], baseMeta);
     if (mk === "pts_rebs") return combineStatProfiles([s.points, s.rebounds], baseMeta);

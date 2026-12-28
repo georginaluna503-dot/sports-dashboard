@@ -577,11 +577,13 @@
     if (typeof raw === "number" && Number.isFinite(raw)) {
       ms = raw < 1e12 ? raw * 1000 : raw;
     } else {
-      const s = String(raw).trim();
+      let s = String(raw).trim();
       if (/^\d{10,13}$/.test(s)) {
         const n = Number(s);
         ms = n < 1e12 ? n * 1000 : n;
       } else {
+        // Provider ISO strings without a timezone are UTC, never local time.
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(s)) s = `${s.replace(" ", "T")}Z`;
         ms = Date.parse(s);
       }
     }

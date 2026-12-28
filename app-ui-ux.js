@@ -59,27 +59,35 @@
     const add = (key, label) => out.push({ key, label });
     if (state.sportCat && state.sportCat !== "all") add("sport", `Sport: ${SPORT_LABELS[state.sportCat] || state.sportCat}`);
     if (state.leagueFilter && String(state.leagueFilter).toUpperCase() !== "ALL") add("league", `League: ${state.leagueFilter}`);
+    const tab = state.activeTab || "markets";
+    const onProps = tab === "props";
+    const onBetBetter = tab === "betbetter";
     if (f.marketSearch && String(f.marketSearch).trim()) add("marketSearch", `Markets search: "${String(f.marketSearch).trim()}"`);
-    if (f.propSearch && String(f.propSearch).trim()) add("propSearch", `Props search: "${String(f.propSearch).trim()}"`);
-    if (f.propSignal && f.propSignal !== "ALL") add("propSignal", `Signal: ${f.propSignal}`);
-    if (f.propQueue && f.propQueue !== "PLAYABLE") add("propQueue", `Queue: ${f.propQueue === "LEANS" ? "Paper Leans (incl. blocked/one-sided)" : f.propQueue}`);
-    if (f.propTier && f.propTier !== "ALL") add("propTier", `Prop tier: ${f.propTier}`);
-    if (f.propBook && f.propBook !== "ALL") add("propBook", `Prop book: ${f.propBook}`);
-    if (f.propMarket && f.propMarket !== "ALL") add("propMarket", `Market: ${f.propMarket}`);
+    // Tab-specific chips only show in their own tab so filters never leak visually.
+    if (onProps && f.propSearch && String(f.propSearch).trim()) add("propSearch", `Props search: "${String(f.propSearch).trim()}"`);
+    if (onProps && f.propSignal && f.propSignal !== "ALL") add("propSignal", `Signal: ${f.propSignal}`);
+    if (onProps && f.propQueue && f.propQueue !== "PLAYABLE") add("propQueue", `Queue: ${f.propQueue === "LEANS" ? "Paper Leans (incl. blocked/one-sided)" : f.propQueue}`);
+    if (onProps && f.propTier && f.propTier !== "ALL") add("propTier", `Prop tier: ${f.propTier}`);
+    if (onProps && f.propBook && f.propBook !== "ALL") add("propBook", `Prop book: ${f.propBook}`);
+    if (onProps && f.propMarket && f.propMarket !== "ALL") add("propMarket", `Market: ${f.propMarket}`);
+    if (onProps && f.propEvent && f.propEvent !== "ALL") add("propEvent", `Matchup: ${f.propEvent}`);
+    if (onProps && f.propTeam && f.propTeam !== "ALL") add("propTeam", `Team: ${f.propTeam}`);
+    if (onProps && f.propOdds && f.propOdds !== "ALL") add("propOdds", `Odds preset: ${f.propOdds}`);
+    if (onProps && f.propGroup) add("propGroup", "Group by match");
     if (f.playingSoonOnly) add("playingSoonOnly", "Playing soon (≤3h)");
     if (f.teamOu && f.teamOu !== "ALL") add("teamOu", `Total O/U: ${f.teamOu}`);
     if (Number(f.minWinProb) > 0) add("minWinProb", `Win prob ≥ ${Math.round(Number(f.minWinProb) * 100)}%`);
     if (Number(state.settings && state.settings.minEdge) > -100) add("minEdge", `Min Edge ≥ ${state.settings.minEdge}%`);
     if (state.hidePinnacleOdds) { const hiddenPins = Number(state._hiddenPinnacleQuoteCount) || 0; add("hidePinnacleOdds", hiddenPins > 0 ? `Pinnacle hidden (${hiddenPins} rows)` : "Pinnacle hidden"); }
-    if (f.bbSearch && String(f.bbSearch).trim()) add("bbSearch", `BetBetter search: "${String(f.bbSearch).trim()}"`);
-    if (f.bbSignal && f.bbSignal !== "ALL") add("bbSignal", `BetBetter signal: ${f.bbSignal}`);
-    if (f.bbType && f.bbType !== "ALL") add("bbType", `BetBetter type: ${f.bbType}`);
-    if (state.calendarSearch && String(state.calendarSearch).trim()) add("calendarSearch", `Calendar search: "${String(state.calendarSearch).trim()}"`);
-    if (state.calendarStatusFilter && state.calendarStatusFilter !== "ALL") add("calendarStatusFilter", `Calendar status: ${state.calendarStatusFilter}`);
-    if (state.recapSearch && String(state.recapSearch).trim()) add("recapSearch", `Recap search: "${String(state.recapSearch).trim()}"`);
-    if (state.standingsLeagueFilter && state.standingsLeagueFilter !== "ALL") add("standingsLeagueFilter", `Standings league: ${state.standingsLeagueFilter}`);
-    if (state.golfSearch && String(state.golfSearch).trim()) add("golfSearch", `Golf search: "${String(state.golfSearch).trim()}"`);
-    if (f.oddsLeague && f.oddsLeague !== "ALL") add("oddsLeague", `Odds league: ${f.oddsLeague}`);
+    if (onBetBetter && f.bbSearch && String(f.bbSearch).trim()) add("bbSearch", `BetBetter search: "${String(f.bbSearch).trim()}"`);
+    if (onBetBetter && f.bbSignal && f.bbSignal !== "ALL") add("bbSignal", `BetBetter signal: ${f.bbSignal}`);
+    if (onBetBetter && f.bbType && f.bbType !== "ALL") add("bbType", `BetBetter type: ${f.bbType}`);
+    if (tab === "calendar" && state.calendarSearch && String(state.calendarSearch).trim()) add("calendarSearch", `Calendar search: "${String(state.calendarSearch).trim()}"`);
+    if (tab === "calendar" && state.calendarStatusFilter && state.calendarStatusFilter !== "ALL") add("calendarStatusFilter", `Calendar status: ${state.calendarStatusFilter}`);
+    if (tab === "recap" && state.recapSearch && String(state.recapSearch).trim()) add("recapSearch", `Recap search: "${String(state.recapSearch).trim()}"`);
+    if (tab === "recap" && state.standingsLeagueFilter && state.standingsLeagueFilter !== "ALL") add("standingsLeagueFilter", `Standings league: ${state.standingsLeagueFilter}`);
+    if (tab === "golf" && state.golfSearch && String(state.golfSearch).trim()) add("golfSearch", `Golf search: "${String(state.golfSearch).trim()}"`);
+    if (tab === "futures" && f.oddsLeague && f.oddsLeague !== "ALL") add("oddsLeague", `Odds league: ${f.oddsLeague}`);
     return out;
   }
 
@@ -101,11 +109,20 @@
       case "propTier": f.propTier = "ALL"; break;
       case "propBook": f.propBook = "ALL"; setInputValue("filterPropBook", "ALL"); break;
       case "propMarket": f.propMarket = "ALL"; break;
+      case "propEvent": f.propEvent = "ALL"; setInputValue("filterPropEvent", "ALL"); break;
+      case "propTeam": f.propTeam = "ALL"; setInputValue("filterPropTeam", "ALL"); break;
+      case "propOdds": f.propOdds = "ALL"; break;
+      case "propGroup": f.propGroup = false; { const chk = _el("chkPropGroupMatch"); if (chk) chk.checked = false; } break;
       case "playingSoonOnly": f.playingSoonOnly = false; break;
       case "teamOu": f.teamOu = "ALL"; setInputValue("filterTeamOu", "ALL"); break;
       case "minWinProb": f.minWinProb = 0; break;
       case "minEdge": state.settings.minEdge = -100; setInputValue("selectMinEdge", "-100"); break;
-      case "hidePinnacleOdds": state.hidePinnacleOdds = false; try { localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {} break;
+      case "hidePinnacleOdds":
+        state.hidePinnacleOdds = false;
+        try { localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
+        { const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = false; }
+        try { const P = window.EnginePropPricing; if (P && typeof P.priceTieredProps === "function") { const opts = { hidePinnacle: false, minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }; P.priceTieredProps(state.props || [], opts); P.priceTieredProps(state.betBetterProps || [], opts); } } catch (_) {}
+        break;
       case "bbSearch": f.bbSearch = ""; setInputValue("searchBetBetter", ""); break;
       case "bbSignal": f.bbSignal = "ALL"; setInputValue("filterBetBetterSignal", "ALL"); break;
       case "bbType": f.bbType = "ALL"; setInputValue("filterBetBetterType", "ALL"); break;
@@ -129,10 +146,17 @@
     state.filters.propQueue = "PLAYABLE";
     state.filters.propTier = "ALL";
     state.filters.propSignal = "ALL";
+    state.filters.propEvent = "ALL";
+    state.filters.propTeam = "ALL";
+    state.filters.propOdds = "ALL";
+    state.filters.propGroup = false;
     state.filters.propPaperMode = true;
     state.propsPage = 1;
     setInputValue("filterPropQueue", "PLAYABLE");
     setInputValue("filterPropSignal", "ALL");
+    setInputValue("filterPropEvent", "ALL");
+    setInputValue("filterPropTeam", "ALL");
+    { const chkG = _el("chkPropGroupMatch"); if (chkG) chkG.checked = false; }
     const chk = _el("chkPropPaperMode"); if (chk) chk.checked = true;
     _renderAll();
   }
@@ -609,11 +633,16 @@
       if (state.activeTab && state.activeTab !== "markets") p.set("tab", state.activeTab);
       if (state.sportCat && state.sportCat !== "all") p.set("sport", state.sportCat);
       if (state.leagueFilter && String(state.leagueFilter).toUpperCase() !== "ALL") p.set("league", state.leagueFilter);
-      const q = String((state.activeTab === "props" ? f.propSearch : f.marketSearch) || "").trim();
+      const onProps = state.activeTab === "props";
+      const q = String((onProps ? f.propSearch : f.marketSearch) || "").trim();
       if (q) p.set("q", q);
-      if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
-      if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
-      if (f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
+      if (onProps && f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
+      if (onProps && f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
+      if (onProps && f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
+      if (onProps && f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
+      if (onProps && f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
+      if (onProps && f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
+      if (onProps && f.propGroup) p.set("propGroup", "match");
       if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
       if (state.hidePinnacleOdds) p.set("hidePinnacle", "1");
@@ -665,6 +694,13 @@
       if (pq && ["ALL", "PLAYABLE", "MILESTONES", "LEANS"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
       const pt = sp.get("propTier");
       if (pt && ["ALL", "PLAYABLE", "DIRECT_2SIDED", "SYNTHETIC_2SIDED", "SHARP_ANCHORED", "LADDER_MODEL"].includes(pt)) { state.filters.propTier = pt; changed = true; }
+      const pev = sp.get("propEvent");
+      if (pev) { state.filters.propEvent = pev; changed = true; }
+      const ptm = sp.get("propTeam");
+      if (ptm) { state.filters.propTeam = ptm; changed = true; }
+      const pod = sp.get("propOdds");
+      if (pod && ["ALL", "HIGH_150", "LONG_300", "BEST_EV_HIGH"].includes(pod)) { state.filters.propOdds = pod; changed = true; }
+      if (sp.get("propGroup") === "match") { state.filters.propGroup = true; { const chkG = _el("chkPropGroupMatch"); if (chkG) chkG.checked = true; } changed = true; }
       const minWin = sp.get("minWinProb");
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");

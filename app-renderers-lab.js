@@ -232,7 +232,7 @@
         { kind: "Source", name: "PrizePicks Local JSON", status: ppCount > 0 ? "ok" : "idle", last: "—", detail: `${ppCount} props imported` }
       ];
       const databaseRows = [
-        { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${Number(state.lastIdbBytes) || 0} bytes · ${state.scores.length} games · props ${pipelineText}` },
+        { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${((Number(state.lastIdbBytes) || 0) / 1024).toFixed(1)} KB IndexedDB cache (all local stores) · ${state.scores.length} games · props ${pipelineText}` },
         { kind: "Database", name: "Browser localStorage", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${(state.betLedger || []).length} ledger picks · settings and token envelopes` },
         { kind: "Database", name: "Fly SQLite (sharp mirror)", status: flyH ? (flySharpOk && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(flyH ? (flyH.lastRun?.finishedAt || Date.parse(flyH.generatedAt || "")) : 0), detail: flyH ? `storage ${flyH.storage || "sqlite"} · last run ${flyH.lastRun?.ok ? "ok" : "warn"} · ${Number(flyH.lastRun?.sharpCount) || 0} new quotes${warningCount(flyH.lastRun?.warnings) ? ` · ${warningCount(flyH.lastRun.warnings)} warnings` : ""}${flyH.viaWorker ? " · via Worker" : ""} · sharp ${sharpHealth.code}` : "Health not checked" },
         { kind: "Database", name: "Cloudflare D1 (sharp Worker)", status: workerH ? ((workerD1?.ok !== false) && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(workerD1?.lastRun?.finishedAt || 0), detail: workerH ? `storage ${workerD1?.storage || "—"} · durable ${workerD1?.durable ? "yes" : "no"} · last run ${workerD1?.lastRun ? (workerD1.lastRun.ok !== false ? "ok" : "warn") : "none"} · sharp ${sharpHealth.code}` : "Health not checked" },
@@ -775,7 +775,7 @@
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.8.2-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.9.1-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     renderCalibrationFallback(cal.bins || []);
   }

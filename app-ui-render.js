@@ -107,7 +107,6 @@
       if (btn.setAttribute) btn.setAttribute("aria-current", active ? "page" : "false");
     });
     ["live", "markets", "props", "betbetter", "calendar", "recap", "golf", "futures", "lab", "ledger", "sources", "intel"].forEach(t => document.getElementById(`tab-${t}`)?.classList.toggle("hidden", state.activeTab !== t));
-
     const mwEl = document.getElementById("inputModelWeight");
     if (mwEl) { const wPct = Math.round(Math.max(0, Math.min(0.15, Number(state.settings.bbWeight) || 0)) * 100); mwEl.value = String(wPct); const lblW = document.getElementById("lblModelWeight"); if (lblW) lblW.textContent = `${wPct}%`; }
     const kmEl = document.getElementById("inputKellyMult");
@@ -181,7 +180,6 @@
       }
       return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
     });
-
     const bookSelAll = document.getElementById("filterPropBook");
     if (bookSelAll) {
       const hidePin = Boolean(state.hidePinnacleOdds);
@@ -201,19 +199,19 @@
       if (state.filters.propBook !== "ALL" && (p.sportsbook || "ESPN BET") !== state.filters.propBook) return false;
       return true;
     });
-
-    const passesNonMarketPropFilters = (p) => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; const _queue = state.filters.propQueue || "PLAYABLE"; const _tier = p.propTier || null; const _tierOk = p.tierPlayable === true && p.tierBlocked !== true; const _tierFilter = state.filters.propTier || "ALL"; const _leanSide = p.paperLean || p.sideLean; const _hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)); const _paperLean = (!p.isOut && (_leanSide === "OVER" || _leanSide === "UNDER") && (p.signal === "OVER" || p.signal === "UNDER" || _hasNum(p.chosenProb) || _hasNum(p.blendedOver))) ? _leanSide : null; const _tierPlayable = _tierOk && Boolean(_tier) && p.tierHidden !== true; const _legacyPlayable = !_tier && !p.tierBlocked && p.tierHidden !== true && !_milestone; if (_tierFilter !== "ALL") { if (_tierFilter === "PLAYABLE") { if (!_tierPlayable && !_legacyPlayable) return false; } else if (_tier !== _tierFilter || !_tierOk) return false; } if (_queue === "MILESTONES" && !(_milestone || _tier === "LADDER_MODEL")) return false; if (_queue === "PLAYABLE" && !_tierPlayable && !_legacyPlayable) return false; if (_queue === "LEANS" && !_paperLean) return false;
+    try { window.AppRenderersMarkets?.syncPropFilterControls?.(state, baseBookSportProps, escapeHtml); } catch (_) {}
+    const passesNonMarketPropFilters = (p) => { const _hasPrice = [p.overOdds, p.underOdds].map(v => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0); const _milestone = _hasPrice[0] !== _hasPrice[1]; const _queue = state.filters.propQueue || "PLAYABLE"; const _tier = p.propTier || null; const _tierOk = p.tierPlayable === true && p.tierBlocked !== true; const _tierFilter = state.filters.propTier || "ALL"; const _leanSide = String(p.paperLean || p.sideLean || "").toUpperCase(); const _hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)); const _sigUp = String(p.signal || "").toUpperCase(); const _evNumP = _hasNum(p.evPct) ? Number(p.evPct) : null; const _leanOk = (_sigUp === "OVER" || _sigUp === "UNDER") ? (_leanSide === _sigUp) : (_evNumP !== null && _evNumP > 0 && (_hasNum(p.chosenProb) || _hasNum(p.blendedOver))); const _paperLean = (!p.isOut && !p.missingModelData && p.tierBlocked !== true && _sigUp !== "SKIP" && (_leanSide === "OVER" || _leanSide === "UNDER") && (_evNumP === null || _evNumP > 0) && _leanOk) ? _leanSide : null;
+      if (state.filters.propEvent && state.filters.propEvent !== "ALL" && String(p.matchup || p.game || "") !== state.filters.propEvent) return false;
+      if (state.filters.propTeam && state.filters.propTeam !== "ALL" && String(p.team || "") !== state.filters.propTeam) return false;
+      const _oddsPreset = state.filters.propOdds || "ALL";
+      if (_oddsPreset !== "ALL") { if (p.tierBlocked === true || !p.propTier) return false; if (!_hasNum(p.evPct) || Math.abs(Number(p.evPct)) > 25) return false; const _period = String(p.period || "FULL_GAME"), _anchorPeriod = String(p.anchorPeriod || p.period || "FULL_GAME"); if (_period !== _anchorPeriod) return false; const _n = Math.max(Array.isArray(p.recentVals) ? p.recentVals.length : 0, Number(p.gamesPlayed) || 0, Number(p.tierSampleN) || 0); const _hasAnchor = p.anchorSide === "TWO_SIDED" || /^(DIRECT_2SIDED|SYNTHETIC_2SIDED|SHARP_ANCHORED)$/.test(String(p.propTier || "")); if (!_hasAnchor && !(_n >= 5)) return false; const _side = _leanSide === "UNDER" ? "UNDER" : "OVER"; const _odds = _side === "UNDER" ? Number(p.underOdds) : Number(p.overOdds); if (!Number.isFinite(_odds) || _odds === 0 || _odds < (_oddsPreset === "LONG_300" ? 300 : 150)) return false; }
+      const _tierPlayable = _tierOk && Boolean(_tier) && p.tierHidden !== true; const _legacyPlayable = !_tier && !p.tierBlocked && p.tierHidden !== true && !_milestone; if (_tierFilter !== "ALL") { if (_tierFilter === "PLAYABLE") { if (!_tierPlayable && !_legacyPlayable) return false; } else if (_tier !== _tierFilter || !_tierOk) return false; } if (_queue === "MILESTONES" && !(_milestone || _tier === "LADDER_MODEL")) return false; if (_queue === "PLAYABLE" && !_tierPlayable && !_legacyPlayable) return false; if (_queue === "LEANS" && !_paperLean) return false;
       if (state.filters.propSignal === "HIGH_HIT" && !(p.signal !== "PASS" && (p.hitRate >= 60 || (p.chosenProb >= 0.58 && p.evPct >= 2)))) return false;
       if (state.filters.propSignal === "OVER" && (_queue === "LEANS" ? _paperLean !== "OVER" : p.signal !== "OVER")) return false;
       if (state.filters.propSignal === "UNDER" && (_queue === "LEANS" ? _paperLean !== "UNDER" : p.signal !== "UNDER")) return false;
       if (state.filters.propSignal === "ACTIONABLE" && p.signal === "PASS") return false;
-      if (state.filters.propSearch) {
-        const q = state.filters.propSearch.toLowerCase();
-        const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase();
-        if (!searchHay.includes(q)) return false;
-      }
-      return true;
-    };
+      if (state.filters.propSearch) { const q = state.filters.propSearch.toLowerCase(); const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase(); if (!searchHay.includes(q)) return false; }
+      return true; };
     // Same selector feeds the market pills, the All Markets total, sync strip and KPI card.
     const preMarketProps = baseBookSportProps.filter(passesNonMarketPropFilters);
     const marketCounts = new Map();
@@ -221,6 +219,7 @@
     if (state.filters.propMarket !== "ALL" && !marketCounts.has(state.filters.propMarket)) state.filters.propMarket = "ALL";
     const filteredProps = preMarketProps.filter(p => state.filters.propMarket === "ALL" || p.market === state.filters.propMarket);
     const pSort = state.tableSort.props;
+    const _evNumSort = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) ? Number(v) : -Infinity; const _bestEvHigh = (state.filters.propOdds || "ALL") === "BEST_EV_HIGH";
     const cmpNullable = (a, b) => {
       const an = (a !== null && a !== undefined && a !== "" && Number.isFinite(Number(a))) ? Number(a) : null;
       const bn = (b !== null && b !== undefined && b !== "" && Number.isFinite(Number(b))) ? Number(b) : null;
@@ -229,6 +228,7 @@
       return an - bn;
     };
     filteredProps.sort((a, b) => {
+      if (_bestEvHigh) return _evNumSort(b.evPct) - _evNumSort(a.evPct);
       const dir = pSort.dir === "asc" ? 1 : -1;
       if (pSort.col === "player") return dir * String(a.player).localeCompare(String(b.player));
       if (pSort.col === "espn") return dir * ((a.espnResolved ? 1 : 0) - (b.espnResolved ? 1 : 0));
@@ -242,6 +242,8 @@
       if (pSort.col === "time") return dir * ((getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player)));
       if (pSort.col === "ev") return dir * (evNum(a.evPct) - evNum(b.evPct));
       const mode = state.filters.sortProps;
+      if (mode === "MATCHUP_ASC") return String(a.matchup || "").localeCompare(String(b.matchup || "")) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player));
+      if (mode === "TEAM_ASC") return String(a.team || "").localeCompare(String(b.team || "")) || String(a.player).localeCompare(String(b.player)); // team sort
       if (mode === "TIME_ASC") return (getGameTimeMs(a) - getGameTimeMs(b)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
       if (mode === "TIME_DESC") return (getGameTimeMs(b, 0) - getGameTimeMs(a, 0)) || (evNum(b.evPct) - evNum(a.evPct)) || String(a.player).localeCompare(String(b.player));
       if (mode === "EV_DESC") return evNum(b.evPct) - evNum(a.evPct);
@@ -250,7 +252,6 @@
       if (mode === "CAT_LEAGUE") return String(a.sport).localeCompare(String(b.sport)) || String(a.league).localeCompare(String(b.league)) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player));
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
     });
-
     const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
     const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length); }
     document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
@@ -269,7 +270,6 @@
     if (liveBadgeEl) liveBadgeEl.textContent = String(liveNavCount);
     const liveDotEl = document.getElementById("liveNavDot");
     if (liveDotEl) liveDotEl.className = liveNavCount ? "h-2 w-2 rounded-full bg-emerald-400 animate-pulse" : "h-2 w-2 rounded-full bg-slate-500";
-
     if (state.activeTab === "live") renderLiveScoresTab();
     else if (state.activeTab === "markets") { renderMarketsTable(filteredMarkets); renderCharts(filteredMarkets); }
     else if (state.activeTab === "props") renderPropsTable(filteredProps);

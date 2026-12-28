@@ -178,18 +178,14 @@
       document.getElementById("filterPropSignal").addEventListener("change", e => { state.filters.propSignal = e.target.value; state.propsPage = 1; renderAll(); });
       document.getElementById("filterPropQueue")?.addEventListener("change", e => { state.filters.propQueue = e.target.value || "PLAYABLE"; state.propsPage = 1; renderAll(); });
       document.getElementById("chkPropPaperMode")?.addEventListener("change", e => { state.filters.propPaperMode = Boolean(e.target.checked); state.propsPage = 1; renderAll(); });
-      document.getElementById("propMarketPills").addEventListener("click", e => {
-        const btn = e.target.closest(".prop-market-pill");
-        if (!btn) return;
-        state.filters.propMarket = btn.dataset.market || "ALL";
-        state.propsPage = 1;
-        renderAll();
-      });
-      document.getElementById("btnToggleAllMarkets").addEventListener("click", () => {
-        state.showAllMarkets = !state.showAllMarkets;
-        renderAll();
-      });
+      document.getElementById("propMarketPills").addEventListener("click", e => { const btn = e.target.closest(".prop-market-pill"); if (!btn) return; state.filters.propMarket = btn.dataset.market || "ALL"; state.propsPage = 1; renderAll(); });
+      document.getElementById("btnToggleAllMarkets").addEventListener("click", () => { state.showAllMarkets = !state.showAllMarkets; renderAll(); });
       document.getElementById("propTierPills")?.addEventListener("click", e => { const btn = e.target.closest(".prop-tier-pill"); if (!btn) return; state.filters.propTier = btn.dataset.tier || "ALL"; state.propsPage = 1; renderAll(); });
+      document.getElementById("propOddsPills")?.addEventListener("click", e => { const btn = e.target.closest(".prop-odds-pill"); if (!btn) return; state.filters.propOdds = btn.dataset.odds || "ALL"; state.propsPage = 1; renderAll(); });
+      document.getElementById("filterPropEvent")?.addEventListener("change", e => { state.filters.propEvent = e.target.value || "ALL"; state.filters.propTeam = "ALL"; state.propsPage = 1; renderAll(); });
+      document.getElementById("filterPropTeam")?.addEventListener("change", e => { state.filters.propTeam = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
+      document.getElementById("chkPropGroupMatch")?.addEventListener("change", e => { state.filters.propGroup = Boolean(e.target.checked); state.propsPage = 1; renderAll(); });
+      for (const [id, fn] of [["btnPropStatSyncPause", "pause"], ["btnPropStatSyncResume", "resume"], ["providerStatSyncPause", "pause"], ["providerStatSyncResume", "resume"]]) document.getElementById(id)?.addEventListener("click", () => { try { window.AppPropStatSync?.[fn]?.(); } catch (_) {} });
       document.getElementById("filterPropBook").addEventListener("change", e => { state.filters.propBook = e.target.value; state.propsPage = 1; renderAll(); });
       document.getElementById("filterTeamOu")?.addEventListener("change", e => { state.filters.teamOu = e.target.value || "ALL"; renderAll(); });
       document.getElementById("sortMarkets").addEventListener("change", e => {
@@ -214,11 +210,15 @@
       const syncPinnacleOptions = () => {
         for (const id of ["filterPropBook", "selectSportsbook"]) {
           const sel = document.getElementById(id);
-          for (const opt of Array.from(sel?.options || [])) if (/pinnacle/i.test(String(opt.value || ""))) opt.hidden = Boolean(state.hidePinnacleOdds);
+          for (const opt of Array.from(sel?.options || [])) if (/pinnacle/i.test(String(opt.value || ""))) { opt.hidden = Boolean(state.hidePinnacleOdds); opt.disabled = Boolean(state.hidePinnacleOdds); opt.style.display = state.hidePinnacleOdds ? "none" : ""; }
         }
         if (state.hidePinnacleOdds && /pinnacle/i.test(String(state.filters?.sportsbook || ""))) {
           state.filters.sportsbook = "PRIMARY";
           const sb = document.getElementById("selectSportsbook"); if (sb) sb.value = "PRIMARY";
+        }
+        if (state.hidePinnacleOdds && /pinnacle/i.test(String(state.filters?.propBook || ""))) {
+          state.filters.propBook = "ALL";
+          const pb = document.getElementById("filterPropBook"); if (pb) pb.value = "ALL";
         }
       };
       if (hidePinnacleChk) {
@@ -229,6 +229,7 @@
           try { localStorage.setItem("sa_hide_pinnacle_odds", state.hidePinnacleOdds ? "1" : "0"); } catch (_) {}
           try { const P = window.EnginePropPricing; if (P && typeof P.priceTieredProps === "function") { const opts = { hidePinnacle: state.hidePinnacleOdds, minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }; P.priceTieredProps(state.props || [], opts); P.priceTieredProps(state.betBetterProps || [], opts); } } catch (_) {}
           syncPinnacleOptions();
+          try { if (window.AppUiUx && typeof window.AppUiUx.syncUrlFromState === "function") window.AppUiUx.syncUrlFromState(); } catch (_) {}
           renderAll();
         });
       }

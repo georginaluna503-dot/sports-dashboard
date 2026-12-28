@@ -636,6 +636,24 @@
       }
     }
 
+    const standingsRows = Array.isArray(options && options.standings) ? options.standings : (Array.isArray(state.standings) ? state.standings : []);
+    let standingsSeeded = 0;
+    for (const row of standingsRows) {
+      if (!row || typeof row !== "object") continue;
+      const sportTag = String(row.sport || row.sportCat || "basketball").toLowerCase();
+      const teamName = row.teamFull || row.team || "";
+      const norm = normalizeTeamKey(teamName);
+      if (!norm) continue;
+      let wp = Number(row.winPct);
+      if (!Number.isFinite(wp)) continue;
+      if (wp > 1) wp = wp / 100;
+      const key = `${sportTag}:${norm}`;
+      if (ratingStore.elo.has(key)) continue;
+      const offset = clamp((wp - 0.5) * 400, -180, 180);
+      ratingStore.elo.set(key, Number((1500 + offset).toFixed(1)));
+      standingsSeeded++;
+    }
+
     buildTeamAndPropFeatureStore(games, state.props, state.standings, { asOfTimestamp: options && options.asOfTimestamp });
     rebuildSpforgeAgg();
     const modelCache = options && options.modelCache && typeof options.modelCache === "object" ? options.modelCache : null;
@@ -1215,7 +1233,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "1.8.2-quant",
+    version: "1.9.1-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,

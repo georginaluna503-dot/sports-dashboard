@@ -376,7 +376,10 @@
     const propBookCount = bookEntry instanceof Set ? bookEntry.size : Math.max(1, Number(bookEntry) || 1);
     let oddsTs = Number(p.quoteTs || p.oddsUpdatedAt || p.sourceQuoteAt || 0) || 0;
     if (oddsTs > 0 && oddsTs < 1e12) oddsTs *= 1000;
-    const quoteAgeExactMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
+    const rawQuoteAgeMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
+    // Treat small clock skew (<= 5 min) as fresh; never flag sane quotes as future.
+    const CLOCK_SKEW_TOLERANCE_MIN = 5;
+    const quoteAgeExactMin = rawQuoteAgeMin !== null && rawQuoteAgeMin < 0 && rawQuoteAgeMin >= -CLOCK_SKEW_TOLERANCE_MIN ? 0 : rawQuoteAgeMin;
     const quoteAgeMin = quoteAgeExactMin === null ? null : Math.round(quoteAgeExactMin);
     const sourceRaw = String(p.sportsbook || p.source || "ESPN BET");
     const dataSourceLabel = sourceRaw === "BetBetter"

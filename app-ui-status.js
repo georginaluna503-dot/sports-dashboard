@@ -63,6 +63,8 @@
         chip("BetBetter", bbItem),
         chip("Props", propsItem)
       ].join('<span class="text-slate-600"> | </span>');
+      // Re-derive the top banner health line from this same provider sync store.
+      try { if (typeof window !== "undefined" && window.AppUiSimple && typeof window.AppUiSimple.renderStatus === "function") window.AppUiSimple.renderStatus(); } catch (_) {}
     }
 
     // Secondary props badge is independent of the primary header sync badge.
@@ -72,7 +74,7 @@
       const s = String(kind || "idle");
       if (!s || s === "idle") { pill.classList.add("hidden"); return; }
       pill.classList.remove("hidden", "bg-indigo-500/15", "text-indigo-300", "bg-emerald-500/15", "text-emerald-300", "ring-indigo-500/30", "ring-emerald-500/30");
-      if (s === "ready") { pill.classList.add("bg-emerald-500/15", "text-emerald-300", "ring-emerald-500/30"); pill.textContent = "Props ready"; }
+      if (s === "ready" || s === "error" || s === "warn") { pill.classList.add("bg-emerald-500/15", "text-emerald-300", "ring-emerald-500/30"); pill.textContent = s === "ready" ? "Props ready" : "Props settled"; }
       else { pill.classList.add("bg-indigo-500/15", "text-indigo-300", "ring-indigo-500/30"); pill.textContent = "Props: loading…"; }
     }
 

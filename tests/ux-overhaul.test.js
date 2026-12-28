@@ -113,6 +113,8 @@ test("favorite win-prob filter applies in renderAll and filter chips reset clean
   state.leagueFilter = "NBA";
   state.filters.minWinProb = 0.55;
   state.filters.propSignal = "OVER";
+  // Prop chips are scoped to the Player Props tab so they never leak into other tabs.
+  state.activeTab = "props";
   const chips = ux.activeFilters();
   assert.ok(chips.some(c => c.key === "sport"));
   assert.ok(chips.some(c => c.key === "league"));

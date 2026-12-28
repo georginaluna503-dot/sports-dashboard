@@ -9,11 +9,7 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 // @ts-check
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) {
-    module.exports = factory();
-  } else {
-    root.AppUiRefresh = factory();
-  }
+  if (typeof module === "object" && module.exports) { module.exports = factory(); } else { root.AppUiRefresh = factory(); }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
   function createRefreshTools(ctx) {
@@ -25,17 +21,13 @@
     const propHydrationAllowed = () => Boolean(state && typeof refreshAllTrackedPlayers === "function" && !(typeof settingsStore?.getDataSettings === "function" && settingsStore.getDataSettings().enableEspnStats === false));
     function schedulePropStatsHydration(delayMs = 0, opts = {}) {
       if (propsHydrationTimer || (propsHydrationStarted && !(opts && opts.force))) return Promise.resolve(false);
-      const run = () => {
-        propsHydrationTimer = null; propsHydrationStarted = true;
+      const run = () => { propsHydrationTimer = null; propsHydrationStarted = true;
         if (!propHydrationAllowed()) { if (!opts.managed) phase("READY"); return Promise.resolve(false); }
         if (!opts.managed) phase("ENRICHING_PROFILES");
         return Promise.resolve(refreshAllTrackedPlayers(propsStore.getProps(), 24, false, { twoSidedOnly: true })).catch(() => false).then((res) => {
           if (!opts.managed) { if (state && state.isRefreshing) return res; phase("READY"); try { renderAll(); } catch (_) {} }
-          return res;
-        });
-      };
-      if (typeof setTimeout !== "function") return run();
-      // Awaitable: sync can keep its badge in the syncing state until profiles land.
+          return res; }); };
+      if (typeof setTimeout !== "function") return run(); // Awaitable: sync keeps its badge in the syncing state until profiles land.
       return new Promise((resolve) => { const go = () => { propsHydrationTimer = null; resolve(run()); }; propsHydrationTimer = setTimeout(go, Math.max(0, Number(delayMs) || 0)); });
     }
     function ensurePropsHydrated() { if (propHydrationAllowed()) schedulePropStatsHydration(0); }
@@ -173,18 +165,28 @@
         const r = (v) => Math.round(v);
         const timings = {
           fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart), oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
-          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tFinalizeStart), hydrationMs: r(tHydrated - tHydrateStart), stabilizeMs: r(tFinal - tHydrated), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests, propsDeferred: canDeferProps
+          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tFinalizeStart), hydrationMs: r(tHydrated - tHydrateStart), stabilizeMs: r(Math.max(0, tFinalizeStart - tHydrated)), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests, propsDeferred: canDeferProps
         };
         if (state) state.lastSyncTimings = timings;
         const propsTxt = timings.propsSource === "worker" ? `Worker, ${timings.propsRequests} request${timings.propsRequests === 1 ? "" : "s"}` : "local fallback";
-        const summary = `Last sync ${timings.totalMs} ms · scoreboards ${timings.scoreboardMs} · odds ${timings.oddsMs} · feeds ${timings.feedsMs} · players ${timings.trackedPlayersMs} · props ${timings.evaluateMs} (${propsTxt}) · profiles ${timings.hydrationMs} · stabilize ${timings.stabilizeMs} · finalize ${timings.finalizeMs}`;
+        const summary = `Last sync ${timings.totalMs} ms · scoreboards ${timings.scoreboardMs} · odds ${timings.oddsMs} · feeds ${timings.feedsMs} · players ${timings.trackedPlayersMs} · props ${timings.evaluateMs} (${propsTxt}) · profiles ${timings.hydrationMs} · stabilize ${timings.stabilizeMs} · finalize ${timings.finalizeMs} (phases disjoint)`;
         if (state) state.lastSyncSummary = summary;
         if (typeof logTerminal === "function") {
-          logTerminal("PERF", `Sync timing: fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+          logTerminal("PERF", `Sync timing (disjoint phases): fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), hydrate ${timings.hydrationMs} ms, stabilize ${timings.stabilizeMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
         }
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
+        // Settle sync badges so nothing stays on Pending/loading after Synced.
+        try {
+          const psNow = providersStore.getProviderSync();
+          if (psNow && psNow.espnStats && psNow.espnStats.status === "syncing") providersStore.setProviderSyncEntry("espnStats", { status: "idle", detail: "Player stats: on demand" });
+          if (psNow && psNow.propsEval && psNow.propsEval.status === "syncing") providersStore.setProviderSyncEntry("propsEval", canDeferProps ? { status: "idle", detail: "Props deferred until Player Props opens" } : { status: "ok", detail: "Evaluated" });
+          renderProviderSyncBadge();
+        } catch (_) {}
+        if (typeof setPropsSyncBadge === "function" && !canDeferProps) setPropsSyncBadge("ready");
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
+        // Background incremental player-stat sync: off the boot path, after Synced.
+        try { if (typeof window !== "undefined" && window.AppPropStatSync && typeof window.AppPropStatSync.start === "function") setTimeout(() => { try { window.AppPropStatSync.start(state); } catch (_) {} }, 0); } catch (_) {}
         if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {
         if (abortController) { try { abortController.abort(); } catch (_) {} }
@@ -259,13 +261,13 @@
       if (!state || !state.propsEvalDeferred || getIsRefreshing()) return;
       state.propsEvalDeferred = false;
       if (typeof setSyncStatus === "function") setSyncStatus("syncing", "Evaluating player props...", "Player Props opened · evaluating props");
-      try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: workerUrlOf(), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
+      try { const res = await evaluatePropsForRefresh(); const { source, requests } = publishPropsEval(res); buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: workerUrlOf(), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } if (typeof saveDataCache === "function") saveDataCache(); renderAll(); if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof logTerminal === "function") logTerminal("MODEL", `Prop model evaluated on demand (${propsLabel(source, requests)}, ${propsStore.getProps().length} rows).`); } catch (err) { if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof logTerminal === "function") logTerminal("WARN", `Props evaluation failed: ${err.message}`, "warn"); }
     }
     async function ensurePropsLoaded() {
       if (!state || getIsRefreshing() || !canDeferProps || state._propsLazyLoading) return state && state._propsLazyLoadPromise;
       if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("loading");
       const games = Array.isArray(state._deferredPropGames) && state._deferredPropGames.length ? state._deferredPropGames : oddsSyncTools.selectGamesForOddsEnrichment(scoresStore.getScores());
-      if (!games.length || !settingsStore.getDataSettings().enableEspnCore) return null;
+      if (!games.length || !settingsStore.getDataSettings().enableEspnCore) { if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); return null; }
       state._propsLazyLoading = true;
       state._propsLazyLoadPromise = (async () => { try {
         const live = await oddsSyncTools.fetchPropsForGames(games, (settingsStore.getDataSettings().requestTimeoutMs || 12000), (settingsStore.getDataSettings().maxConcurrency || 6));
@@ -274,7 +276,7 @@
         if (typeof saveDataCache === "function") saveDataCache(); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: String((settingsStore.getDataSettings().propsWorkerUrl || settingsStore.getDataSettings().sharpFeedUrl || "")), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } renderAll(); state.propsEvalDeferred = false;
         if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof setTerminalProgress === "function") setTerminalProgress(100, `Player Props loaded (${Array.isArray(live) ? live.length : 0} rows)`, true);
         if (settingsStore.getDataSettings().enableEspnStats) { propsHydrationStarted = false; void schedulePropStatsHydration(0, { managed: true }).catch(() => {}); }
-      } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `Lazy props load failed: ${err.message}`, "warn"); } finally { state._propsLazyLoading = false; } })();
+      } catch (err) { if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof logTerminal === "function") logTerminal("WARN", `Lazy props load failed: ${err.message}`, "warn"); } finally { state._propsLazyLoading = false; } })();
       return state._propsLazyLoadPromise;
     }
     async function ensureOddsLoaded() {

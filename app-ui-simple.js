@@ -42,13 +42,16 @@
   }
 
   function quoteFreshness(row) {
+    // Clock-skew tolerance: quotes within 5 minutes ahead are treated as fresh.
+    const SKEW_MIN = 5;
+    const norm = (m) => (m < 0 && m >= -SKEW_MIN ? 0 : m);
     const mins = num(row && row.quoteAgeMin);
-    if (mins !== null) return { known: true, mins, text: mins < 0 ? "future" : `${mins < 1 ? "<1" : Math.round(mins)} min` };
+    if (mins !== null) { const v = norm(mins); return { known: true, mins: v, text: v < 0 ? "future" : `${v < 1 ? "<1" : Math.round(v)} min` }; }
     const rawAt = row ? (row.sourceQuoteAt !== undefined && row.sourceQuoteAt !== null ? row.sourceQuoteAt : row.quoteUpdatedAt) : null;
     const at = num(rawAt);
     if (at === null || at <= 0) return { known: false, mins: null, text: "n/a" };
     const ms = at < 1e12 ? at * 1000 : at;
-    const ageMin = (Date.now() - ms) / 60000;
+    const ageMin = norm((Date.now() - ms) / 60000);
     return { known: true, mins: ageMin, text: ageMin < 0 ? "future" : `${ageMin < 1 ? "<1" : Math.round(ageMin)} min` };
   }
 
@@ -64,7 +67,7 @@
   function quoteWarning(row) {
     const q = quoteFreshness(row);
     if (!q.known) return { text: "NO QUOTE AGE", tone: "warn", blocked: true };
-    if (q.mins < 0) return { text: "FUTURE QUOTE", tone: "warn", blocked: true };
+    if (q.mins < -5) return { text: "FUTURE QUOTE", tone: "warn", blocked: true };
     if (q.mins > 2) return { text: "STALE QUOTE", tone: "warn", blocked: true };
     return null;
   }
@@ -135,8 +138,8 @@
       const n = num(lg.n) ?? 0;
       const target = num(lg.minGames) ?? relMin;
       const bar = target > 0 ? Math.max(0, Math.min(100, Math.round((n / target) * 100))) : 0;
-      const ok = lg.reliable === true;
-      return `<div class="min-w-0" data-simple-league="${esc(lg.league)}"><div class="flex items-center justify-between gap-1 text-[10px]"><span class="truncate font-semibold text-slate-300">${esc(lg.league)}</span><span class="${ok ? "text-emerald-300" : "text-amber-300"}">${n}/${target} ${ok ? "OK" : "THIN"}</span></div><div class="mt-0.5 h-1 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full ${ok ? "bg-emerald-400" : "bg-amber-400"}" style="width:${bar}%"></div></div></div>`;
+      const ok = lg.reliable === true || n >= target;
+      return `<div class="min-w-0" data-simple-league="${esc(lg.league)}"><div class="flex items-center justify-between gap-1 text-[10px]"><span class="truncate font-semibold text-slate-300">${esc(lg.league)}</span><span class="${ok ? "text-emerald-300" : "text-amber-300"}">${n}/${target} ${ok ? "ADEQUATE" : "THIN"}</span></div><div class="mt-0.5 h-1 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full ${ok ? "bg-emerald-400" : "bg-amber-400"}" style="width:${bar}%"></div></div></div>`;
     }).join("");
     const leagueBlock = leagueRows ? `<div class="mt-1.5 sm:mt-2" data-simple-league-gates="true"><div class="hidden text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:block">League sample gates</div><div class="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 sm:gap-y-1.5">${leagueRows}</div></div>` : "";
     const countText = `<span class="sm:hidden">${paired}/${min}${remaining > 0 ? ` · ${remaining} left` : " · sample met"}</span><span class="hidden sm:inline">${paired}/${min} paired games${remaining > 0 ? ` · ${remaining} more needed` : " · sample floor met"}</span>`;
@@ -290,9 +293,9 @@
   function renderStatus() {
     const state = getState();
     const sync = state.providerSync && typeof state.providerSync === "object" ? state.providerSync : {};
-    const names = { espnSite: "ESPN scores", espnCore: "ESPN odds", espnStats: "ESPN stats", betbetter: "BetBetter", sbrWorker: "SBR odds", sharpFeed: "Sharp feed", sportsdataverse: "Sportsdataverse" };
+    const names = { espnSite: "ESPN scores", espnCore: "ESPN odds", espnStats: "ESPN stats", betbetter: "BetBetter", sbrWorker: "SBR odds", sharpFeed: "Sharp feed", sharpWorker: "Cloudflare Sharp Worker", pinnacle: "Pinnacle Sharp Feed", sportsdataverse: "Sportsdataverse" };
     const issues = Object.entries(sync)
-      .filter(([, v]) => v && /^(warn|error|fail|failed|offline)$/i.test(String(v.status || "")))
+      .filter(([, v]) => v && /^(warn|error|fail|failed|offline|degraded|degrad|attention)$/i.test(String(v.status || "")))
       .map(([k]) => names[k] || k);
     const parts = [];
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -305,7 +308,7 @@
     } else if (!state.isRefreshing) {
       parts.push("No data loaded yet — press Refresh ESPN");
     }
-    if (issues.length) parts.push(`Feed issues: ${issues.join(", ")}`);
+    if (issues.length) parts.push(`Degraded: ${issues.join(", ")}`);
     else if (last && !state.isRefreshing && !offline) parts.push("All feeds OK");
     const text = parts.join(" · ");
     setText("retailStatusLine", text);
@@ -385,6 +388,7 @@
     try { if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_KEY, next); } catch (_) {}
     if (next === "simple" && ADVANCED_TABS.has(state.activeTab)) state.activeTab = "markets";
     applyBodyMode(next);
+    try { if (window.AppUiUx && typeof window.AppUiUx.syncUrlFromState === "function") window.AppUiUx.syncUrlFromState(); } catch (_) {}
     if (!(opts && opts.skipRender) && typeof window !== "undefined" && typeof window.renderAll === "function") window.renderAll();
     else render();
     return next;

@@ -383,12 +383,16 @@
         const leader = significant.slice().sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
         const dir = Math.sign(leader.delta);
         const sameWave = lastWave.ts !== null && cur.ts - lastWave.ts <= followWindowMs && lastWave.dir === dir;
-        const movedSet = sameWave ? lastWave.moved : new Set();
+        const movedSet = sameWave ? new Set(lastWave.moved) : new Set();
         for (const d of significant) {
           const st = statFor(d.book);
-          if (sameWave && !movedSet.has(d.key)) st.followMoves++;
-          else if (d.key === leader.key) st.leadMoves++;
-          else st.coMoves++;
+          // Simultaneous movers: the largest move leads, every other mover follows.
+          // A lone mover in a later same-direction wave within the follow window is a follower, not a new leader.
+          if (significant.length === 1) {
+            if (sameWave && !lastWave.moved.has(d.key)) st.followMoves++;
+            else st.leadMoves++;
+          } else if (d.key === leader.key) st.leadMoves++;
+          else st.followMoves++;
           movedSet.add(d.key);
         }
         lastWave.ts = cur.ts; lastWave.dir = dir; lastWave.moved = movedSet;
