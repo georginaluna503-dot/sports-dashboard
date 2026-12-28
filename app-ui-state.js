@@ -136,7 +136,7 @@
       theme: (() => { try { return localStorage.getItem("sports_analytics_theme") === "light" ? "light" : "dark"; } catch (_) { return "dark"; } })(),
       lang: (() => { try { return localStorage.getItem("sa_dashboard_lang") || "en"; } catch (_) { return "en"; } })(),
       mobileView: Boolean(typeof window !== "undefined" && window.__FORCE_MOBILE_VIEW__) || (() => { try { return localStorage.getItem("sa_mobile_view") === "1"; } catch (_) { return false; } })(),
-      viewMode: (() => { try { return localStorage.getItem("sa_view_mode") === "pro" ? "pro" : "simple"; } catch (_) { return "simple"; } })(),
+      viewMode: (() => { try { const v = localStorage.getItem("sa_view_mode"); return (v === "simple" || v === "analyst" || v === "quant" || v === "pro") ? (v === "pro" ? "quant" : v) : "analyst"; } catch (_) { return "analyst"; } })(),
       scores: [],
       props: [],
       betBetterProps: [],

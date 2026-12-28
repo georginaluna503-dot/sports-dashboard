@@ -9,6 +9,7 @@
 
   let _initialized = false;
   const VIEW_KEY = "sa_view_mode";
+  const VALID_MODES = ["simple", "analyst", "quant"];
   const ADVANCED_TABS = new Set(["betbetter", "futures", "lab", "intel", "sources", "golf"]);
   const STYLE_ID = "simpleViewStyles";
   const STYLE_TEXT = [
@@ -345,19 +346,28 @@
     if (inline) inline.textContent = status;
   }
 
+  function normalizeMode(mode) {
+    const m = String(mode || "").toLowerCase();
+    if (m === "pro") return "quant";
+    return VALID_MODES.includes(m) ? m : "analyst";
+  }
   function applyBodyMode(mode) {
-    const simple = mode !== "pro";
-    try { if (document.body && document.body.classList) document.body.classList.toggle("simple-view", simple); } catch (_) {}
+    const m = normalizeMode(mode);
+    try {
+      if (document.body && document.body.classList) {
+        document.body.classList.remove("simple-view", "analyst-view", "quant-view");
+        document.body.classList.add(`${m}-view`);
+      }
+    } catch (_) {}
     const btn = el("btnToggleViewMode");
     if (btn) {
-      const label = simple ? "Switch to Pro" : "Switch to Simple";
+      const label = m === "simple" ? "Switch to Quant" : "Switch to Simple";
       if (btn.textContent !== label) btn.textContent = label;
       if (btn.setAttribute) {
-        btn.setAttribute("aria-pressed", simple ? "true" : "false");
-        btn.setAttribute("title", simple ? "Simple view is on. Switch to Pro view." : "Pro view is on. Switch to Simple view.");
+        btn.setAttribute("aria-pressed", m === "simple" ? "true" : "false");
       }
     }
-    const bS = el("btnModeSimple"), bP = el("btnModePro");
+    const bS = el("btnModeSimple"), bA = el("btnModeAnalyst"), bQ = el("btnModeQuant"), bP = el("btnModePro");
     const seg = (node, on) => {
       if (!node) return;
       if (node.setAttribute) node.setAttribute("aria-pressed", on ? "true" : "false");
@@ -365,7 +375,7 @@
         ? "rounded-full bg-[#A8C7FA] px-3 py-1 text-[11px] font-semibold text-[#062E6F] shadow-sm transition"
         : "rounded-full px-3 py-1 text-[11px] font-semibold text-slate-300 transition hover:text-white";
     };
-    seg(bS, simple); seg(bP, !simple);
+    seg(bS, m === "simple"); seg(bA, m === "analyst"); seg(bQ, m === "quant"); if (bP) seg(bP, m === "quant");
   }
 
   function ensureStyle() {
@@ -380,7 +390,7 @@
   }
 
   function setViewMode(mode, opts) {
-    const next = mode === "pro" ? "pro" : "simple";
+    const next = normalizeMode(mode);
     const state = getState();
     state.viewMode = next;
     try { if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_KEY, next); } catch (_) {}
@@ -393,7 +403,7 @@
 
   function getViewMode() {
     const state = getState();
-    return state.viewMode === "simple" ? "simple" : "pro";
+    return normalizeMode(state.viewMode);
   }
 
   function setHelpOpen(open) {
