@@ -484,6 +484,7 @@ body.simple-view #statusBanner { display: block !important; }
   <div id="startHerePanel" class="hidden rounded-xl border border-slate-700 bg-[#14151A] p-3 text-xs text-slate-300 m-2" role="region" aria-label="Start here"><strong class="text-sky-300">Start here:</strong> 1) Pick sport/league. 2) Check picks. 3) Log a bet. 4) Review in Lab.</div>
   <div id="sourceHealthPanel" class="hidden rounded-xl border border-slate-700 bg-[#14151A] p-3 text-xs text-slate-300 m-2" role="region" aria-label="Source health"></div>
   <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
+  <div id="trustBanner" role="status" aria-live="polite" class="border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-center text-xs font-semibold text-amber-200">NO PROVEN EDGE — paper trading only. Research tool, not betting advice.</div>
   <!-- Top Bar -->
   <header class="sticky top-0 z-30 border-b border-[#2F3139]/80 bg-[#191A20]/95 backdrop-blur">
     <div class="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
@@ -2200,7 +2201,9 @@ body.simple-view #statusBanner { display: block !important; }
         <p><strong>ECE:</strong> How far our probabilities are from reality.</p>
         <p><strong>RPS:</strong> Soccer three-way accuracy; lower is better.</p>
         <p><strong>UNDERPOWERED:</strong> Not enough games yet to trust this result.</p>
+        <p><strong>UNDERPRICED:</strong> Model probability above market price; potential edge.</p>
         <p><strong>THIN:</strong> Small sample; wide confidence interval.</p>
+        <p><strong>DSR:</strong> Deflated Sharpe ratio; adjusts Sharpe for multiple tests.</p>
         <p><strong>Risk gate:</strong> Blocks logging when odds are stale, data missing, or exposure too high.</p>
         <p><strong>Kelly staking:</strong> Suggested paper stake from edge and risk.</p>
         <p><strong>Drawdown throttle:</strong> Halts new bets after a 20% drawdown.</p>
@@ -2225,11 +2228,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=6f00ca38185f"></script>
+<script defer src="./app.bundle.js?v=e57248713fd5"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=6f00ca38185f").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=e57248713fd5").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
