@@ -334,6 +334,7 @@
             <div class="flex flex-wrap gap-1.5"><button type="button" data-simple-refresh="true" class="rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"><span class="hidden sm:inline">Refresh selected sport</span><span class="sm:hidden">Refresh</span></button><button type="button" data-simple-tab="pro" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"><span class="hidden sm:inline">Open Pro view</span><span class="sm:hidden">Pro</span></button></div>
           </div>
           <p id="simplePicksStatus" class="mt-1 text-[11px] text-slate-400" role="status"></p>
+          <div class="mt-1.5 rounded-lg border border-slate-700/60 bg-slate-900/40 px-2.5 py-1.5 text-[10px] leading-snug text-slate-300" data-simple-guide="1" role="note" aria-label="How to read these picks"><strong class="text-sky-300">How to read:</strong> Green badge = OK to log. Amber/Red = blocked (reason shown). Edge = model vs market. Unit size = suggested stake. Quote age over 2 min = stale.</div>
           ${evidenceTracker(state)}
           <div class="mt-2.5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">${isProps ? propCards(model.rows) : marketCards(model.rows)}</div>
         </div>`;

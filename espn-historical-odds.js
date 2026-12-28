@@ -3572,8 +3572,201 @@
     }
   }
 
+  const PLAYER_STATS_SYNC_DB = "player_stats_bg_sync";
+  const PLAYER_STATS_SYNC_STORE = "playerStats";
+  const PLAYER_STATS_FRESH_MS = 24 * 60 * 60 * 1000;
+  const PLAYER_STATS_PRUNE_MS = 7 * 24 * 60 * 60 * 1000;
+
+  function openPlayerStatsSyncDb() {
+    return new Promise((resolve) => {
+      if (typeof indexedDB === "undefined" || !indexedDB) { resolve(null); return; }
+      let req;
+      try { req = indexedDB.open(PLAYER_STATS_SYNC_DB, 1); } catch (_) { resolve(null); return; }
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(PLAYER_STATS_SYNC_STORE)) db.createObjectStore(PLAYER_STATS_SYNC_STORE, { keyPath: "athleteId" });
+        } catch (_) {}
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    });
+  }
+
+  function readAllPlayerStatsSync(db) {
+    return new Promise((resolve) => {
+      if (!db) { resolve(new Map()); return; }
+      try {
+        const tx = db.transaction(PLAYER_STATS_SYNC_STORE, "readonly");
+        const store = tx.objectStore(PLAYER_STATS_SYNC_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const m = new Map();
+          for (const r of (req.result || [])) if (r && r.athleteId != null) m.set(String(r.athleteId), r);
+          resolve(m);
+        };
+        req.onerror = () => resolve(new Map());
+      } catch (_) { resolve(new Map()); }
+    });
+  }
+
+  function putPlayerStatSync(db, rec) {
+    return new Promise((resolve) => {
+      if (!db || !rec) { resolve(); return; }
+      try {
+        const tx = db.transaction(PLAYER_STATS_SYNC_STORE, "readwrite");
+        const store = tx.objectStore(PLAYER_STATS_SYNC_STORE);
+        store.put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (_) { resolve(); }
+    });
+  }
+
+  function batchPutPlayerStatsSync(db, recs) {
+    return new Promise((resolve) => {
+      if (!db || !Array.isArray(recs) || !recs.length) { resolve(); return; }
+      try {
+        const tx = db.transaction(PLAYER_STATS_SYNC_STORE, "readwrite");
+        const store = tx.objectStore(PLAYER_STATS_SYNC_STORE);
+        for (const rec of recs) if (rec) store.put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (_) { resolve(); }
+    });
+  }
+
+  async function prunePlayerStatsSync(db, cutoffMs) {
+    if (!db) return;
+    const all = await readAllPlayerStatsSync(db);
+    const toDelete = [];
+    for (const [id, rec] of all) {
+      if (!rec || !rec.lastSync || Number(rec.lastSync) < cutoffMs) toDelete.push(id);
+    }
+    if (!toDelete.length) return;
+    try {
+      const tx = db.transaction(PLAYER_STATS_SYNC_STORE, "readwrite");
+      const store = tx.objectStore(PLAYER_STATS_SYNC_STORE);
+      for (const id of toDelete) store.delete(id);
+      await new Promise((resolve) => { tx.oncomplete = resolve; tx.onerror = resolve; tx.onabort = resolve; });
+    } catch (_) {}
+  }
+
+  async function backgroundSyncPlayerStats(targets, options) {
+    const opts = options || {};
+    const signal = opts.signal || null;
+    const concurrency = Math.max(3, Math.min(5, Number(opts.concurrency) || 4));
+    const pauseMs = Number.isFinite(Number(opts.pauseMs)) ? Number(opts.pauseMs) : 250;
+    const progressEl = (typeof document !== "undefined") ? document.getElementById("playerStatsSyncProgress") : null;
+    const pauseBtn = (typeof document !== "undefined") ? document.getElementById("btnPausePlayerStatsSync") : null;
+    const resumeBtn = (typeof document !== "undefined") ? document.getElementById("btnResumePlayerStatsSync") : null;
+    const setProgress = (text) => {
+      const msg = String(text || "");
+      if (progressEl) progressEl.textContent = msg;
+      if (typeof opts.onProgress === "function") try { opts.onProgress(msg); } catch (_) {}
+    };
+    // dedup by athleteId
+    const seen = new Set();
+    const list = [];
+    for (const t of (Array.isArray(targets) ? targets : [])) {
+      const id = String(t && (t.espnAthleteId || t.athleteId || t.athleteKey || t.player || t.cleanPlayer) || "").trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      list.push(Object.assign({}, t, { _athleteId: id }));
+    }
+    function _tipOffMs(t) {
+      const v = t && (t.tipOff || t.startTimestamp || t.gameTimeMs || t.gameDateTime || t.startTime);
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) return n < 1e12 ? n * 1000 : n;
+      if (typeof v === "string") { const d = Date.parse(v); if (Number.isFinite(d)) return d; }
+      if (v instanceof Date) return v.getTime();
+      return 0;
+    }
+    // sort by tip-off
+    list.sort((a, b) => _tipOffMs(a) - _tipOffMs(b));
+    const db = (opts.db && typeof opts.db.transaction === "function") ? opts.db : await openPlayerStatsSyncDb();
+    const existing = await readAllPlayerStatsSync(db);
+    const now = Date.now();
+    const freshCutoff = now - PLAYER_STATS_FRESH_MS;
+    const stale = list.filter((t) => {
+      const rec = existing.get(t._athleteId);
+      return !rec || !rec.lastSync || Number(rec.lastSync) < freshCutoff;
+    });
+    // prune >7 days
+    try { await prunePlayerStatsSync(db, now - PLAYER_STATS_PRUNE_MS); } catch (_) {}
+    setProgress(`0/${stale.length}`);
+    let paused = false;
+    let abort = false;
+    if (pauseBtn) pauseBtn.onclick = () => { paused = true; setProgress("Paused"); };
+    if (resumeBtn) resumeBtn.onclick = () => { paused = false; };
+    const checkAbort = () => abort || (signal && signal.aborted);
+    let done = 0, errors = 0;
+    let cursor = 0;
+    const writeBuffer = [];
+    const batchSize = Math.max(1, Math.min(10, concurrency * 2));
+    let writeChain = Promise.resolve();
+    const flushWrites = () => {
+      if (!writeBuffer.length) return writeChain;
+      const batch = writeBuffer.splice(0, writeBuffer.length);
+      writeChain = writeChain.then(() => batchPutPlayerStatsSync(db, batch)).catch(() => {});
+      return writeChain;
+    };
+    const enqueueWrite = (rec) => {
+      writeBuffer.push(rec);
+      if (writeBuffer.length >= batchSize) return flushWrites();
+      return writeChain;
+    };
+    const worker = async () => {
+      while (cursor < stale.length) {
+        if (checkAbort()) break;
+        while (paused && !checkAbort()) await new Promise((r) => setTimeout(r, 50));
+        if (checkAbort()) break;
+        const idx = cursor++;
+        const t = stale[idx];
+        let attempt = 0, ok = false;
+        while (!ok && attempt < 4 && !checkAbort()) {
+          try {
+            if (typeof refreshEspnSinglePlayer === "function") {
+              await refreshEspnSinglePlayer(t.cleanPlayer || t.player, t.sport, t.league, t.team, t.espnAthleteId || t.athleteId, { skipCache: false, batchLogs: true });
+            }
+            ok = true;
+          } catch (_) {
+            attempt++;
+            const delay = Math.min(30000, 250 * Math.pow(2, attempt));
+            await new Promise((r) => setTimeout(r, delay));
+          }
+        }
+        if (!ok) errors++;
+        // batched IndexedDB write
+        try { await enqueueWrite({ athleteId: t._athleteId, lastSync: Date.now(), data: null }); } catch (_) {}
+        done++;
+        setProgress(`${done}/${stale.length}${errors ? ` (${errors} err)` : ""}`);
+        await new Promise((r) => setTimeout(r, pauseMs));
+      }
+    };
+    const workers = Array.from({ length: Math.min(concurrency, Math.max(1, stale.length)) }, () => worker());
+    await Promise.all(workers);
+    // final flush
+    try { await flushWrites(); } catch (_) {}
+    if (checkAbort()) setProgress(`Aborted ${done}/${stale.length}`);
+    else setProgress(`Done ${done}/${stale.length}`);
+    try { if (db && typeof db.close === "function") db.close(); } catch (_) {}
+    if (typeof opts.onComplete === "function") try { opts.onComplete({ total: list.length, synced: done, skippedFresh: list.length - stale.length, errors }); } catch (_) {}
+    return { total: list.length, synced: done, skippedFresh: list.length - stale.length, errors };
+  }
+
   if (typeof globalThis !== "undefined") {
     globalThis.EspnMultiBookAggregator = { aggregateMultiBookProviders, devigTwoWayPower, americanToImpliedProbRaw };
+    globalThis.backgroundSyncPlayerStats = backgroundSyncPlayerStats;
+    globalThis.startPlayerStatsBackgroundSync = backgroundSyncPlayerStats;
+    globalThis.PlayerStatsBackgroundSync = { sync: backgroundSyncPlayerStats, openDb: openPlayerStatsSyncDb };
+  }
+
+  if (typeof window !== "undefined") {
+    try { window.backgroundSyncPlayerStats = backgroundSyncPlayerStats; } catch (_) {}
+    try { window.startPlayerStatsBackgroundSync = backgroundSyncPlayerStats; } catch (_) {}
   }
 
   return Object.freeze({
@@ -3623,6 +3816,7 @@
     parseEspnGameLogJson,
     refreshEspnSinglePlayer,
     refreshAllTrackedPlayers,
+    backgroundSyncPlayerStats,
     selectPropHydrationTargets,
     isActiveTwoSidedProp,
     isGameLogCacheFresh,

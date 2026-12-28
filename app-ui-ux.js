@@ -614,6 +614,10 @@
       if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
       if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
       if (f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
+      if (f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
+      if (f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
+      if (f.propGroup && f.propGroup !== "none" && f.propGroup !== false && f.propGroup !== "") p.set("propGroup", String(f.propGroup));
+      if (f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
       if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
       if (state.hidePinnacleOdds) p.set("hidePinnacle", "1");
@@ -665,6 +669,14 @@
       if (pq && ["ALL", "PLAYABLE", "MILESTONES", "LEANS"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
       const pt = sp.get("propTier");
       if (pt && ["ALL", "PLAYABLE", "DIRECT_2SIDED", "SYNTHETIC_2SIDED", "SHARP_ANCHORED", "LADDER_MODEL"].includes(pt)) { state.filters.propTier = pt; changed = true; }
+      const pe = sp.get("propEvent");
+      if (pe) { state.filters.propEvent = pe; changed = true; }
+      const ptm = sp.get("propTeam");
+      if (ptm) { state.filters.propTeam = ptm; changed = true; }
+      const pg = sp.get("propGroup");
+      if (pg) { state.filters.propGroup = pg; changed = true; }
+      const po = sp.get("propOdds");
+      if (po) { state.filters.propOdds = po; changed = true; }
       const minWin = sp.get("minWinProb");
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
