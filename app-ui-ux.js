@@ -936,6 +936,19 @@
         }
       });
       d.addEventListener("keydown", (e) => {
+        if (String(e.key || "") === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && typeof inp.focus === "function") { e.preventDefault(); inp.focus(); }
+          return;
+        }
+        if (String(e.key || "").toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && document.activeElement === inp) return;
+          const cur = (typeof window !== "undefined" && window.AppUiSimple && typeof window.AppUiSimple.getViewMode === "function") ? window.AppUiSimple.getViewMode() : "analyst";
+          const next = cur === "simple" ? "quant" : "simple";
+          if (window.AppUiSimple && typeof window.AppUiSimple.setViewMode === "function") window.AppUiSimple.setViewMode(next);
+          return;
+        }
         if (String(e.key || "").toLowerCase() === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
           const inp = _el("globalSearchInput");
           if (inp && document.activeElement === inp) return;
