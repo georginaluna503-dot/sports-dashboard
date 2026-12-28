@@ -960,6 +960,30 @@
           const inp = _el("globalSearchInput"); if (inp) inp.setAttribute?.("aria-expanded", "false");
         }
       });
+      try {
+        const sel = _el("savedViews");
+        if (sel && typeof sel.appendChild === "function") {
+          const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");
+          list.forEach((v, i) => {
+            const opt = document.createElement("option"); opt.value = String(i); opt.textContent = v.name || `View ${i + 1}`; sel.appendChild(opt);
+          });
+        }
+      } catch (_) {}
+      d.addEventListener("change", (e) => {
+        const t = e && e.target;
+        if (!t || t.id !== "savedViews") return;
+        const idx = Number(t.value);
+        try {
+          const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");
+          const v = list[idx];
+          if (v && v.state) {
+            const st = normState(_state());
+            Object.assign(st, v.state);
+            if (window.AppUiSimple && typeof window.AppUiSimple.setViewMode === "function") window.AppUiSimple.setViewMode(st.viewMode, { skipRender: true });
+            _renderAll();
+          }
+        } catch (_) {}
+      });
       d.addEventListener("keydown", (e) => {
         if (String(e.key || "") === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
           const inp = _el("globalSearchInput");
