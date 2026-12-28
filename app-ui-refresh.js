@@ -162,13 +162,13 @@
         if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } if (state) state.isRefreshing = false; setIsRefreshing(false); saveDataCache();
         await prewarmDixonColesModels(); runEspnCalibration({ log: true }); recordClientOddsSnapshots(scoresStore.getScores()); if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
         const tHydrateStart = nowMs(); try { renderAll(); } catch (_) {} if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
-        const tHydrated = nowMs(); setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
+        const tHydrated = nowMs();         if (state) state._kpiFinalizing = true; setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
         const clvSum = getClientClvSummary(); if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`);
         const tFinalizeStart = nowMs();
         // Finish Moneylines & Spreads probabilities before flipping to Synced so
         // GAMES ANALYZED, CLEAR FAVORITES and CALIBRATION commit together.
         const finishKpiPass = async () => { if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(30000); } catch (_) {} } else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 1500) await new Promise(resolve => setTimeout(resolve, 20)); } if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0)); try { renderAll(); } catch (_) {} await (typeof waitForKpiStable === "function" ? waitForKpiStable(30000) : Promise.resolve()); try { renderAll(); } catch (_) {} };
-        await finishKpiPass(); if (typeof commitFinalKpiSnapshot === "function") { try { commitFinalKpiSnapshot(); } catch (_) {} } saveDataCache(); const tFinal = nowMs();
+        await finishKpiPass(); if (typeof commitFinalKpiSnapshot === "function") { try { commitFinalKpiSnapshot(); } catch (_) {} } if (state) state._kpiFinalizing = false; saveDataCache(); const tFinal = nowMs();
         if (state && state.finalKpiSnapshot) state.finalKpiSnapshot.syncedAt = Date.now();
         const r = (v) => Math.round(v);
         const timings = {
