@@ -1041,21 +1041,14 @@ body.simple-view #statusBanner { display: block !important; }
                   <input id="chkPropPaperMode" type="checkbox" class="h-3.5 w-3.5 accent-amber-400" checked>
                   Paper / Research Mode
                 </label>
-                <label for="chkPropGroupMatch" class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300" title="Group filtered props into collapsible match accordions">
-                  <input id="chkPropGroupMatch" type="checkbox" class="h-3.5 w-3.5 accent-sky-400">
-                  Group by Match
-                </label>
               </div>
               <div class="flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
                 <span>Resolved ESPN Profiles: <span id="parsedPlayersCount" class="font-semibold text-emerald-400 tabular-nums">0</span></span>
-                <span id="propStatSyncPill" class="hidden inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300 ring-1 ring-indigo-500/30 tabular-nums" role="status" aria-live="polite">Player stats: 0 / 0 fresh</span>
-                <button id="btnPropStatSyncPause" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Pause</button>
-                <button id="btnPropStatSyncResume" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Resume</button>
                 <button id="btnOpenPrizePicks" type="button" class="rounded-full border border-purple-500/40 bg-purple-500/15 px-3 py-1 text-[11px] font-semibold text-purple-300 hover:bg-purple-500/25 transition">Import PrizePicks JSON</button>
                 <button id="btnRefreshAllProps" type="button" class="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25 transition">Sync ESPN Player Stats</button>
                 <span id="playerStatsSyncProgress" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums" role="status" aria-live="polite">Idle</span>
-                <button id="btnPausePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700">Pause</button>
-                <button id="btnResumePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700">Resume</button>
+                <button id="btnPausePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Pause</button>
+                <button id="btnResumePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Resume</button>
               </div>
             </div>
             <div class="border-t border-[#2F3139] pt-2.5">
@@ -1904,11 +1897,6 @@ body.simple-view #statusBanner { display: block !important; }
             <div class="mt-4 grid items-start gap-4 md:grid-cols-3">
               <div class="space-y-2 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Active Data Providers</div>
-                <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span id="providerStatSyncPill" class="hidden inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300 ring-1 ring-indigo-500/30 tabular-nums" role="status" aria-live="polite">Player stats: 0 / 0 fresh</span>
-                  <button id="providerStatSyncPause" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Pause</button>
-                  <button id="providerStatSyncResume" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Resume</button>
-                </div>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Site v2 (Scoreboards)</span><input id="dsEnableEspnSite" type="checkbox" checked class="accent-sky-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Core v2 (Odds &amp; Props)</span><input id="dsEnableEspnCore" type="checkbox" checked class="accent-sky-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Common v3 (Player Stats)</span><input id="dsEnableEspnStats" type="checkbox" checked class="accent-sky-500" /></label>
@@ -2049,7 +2037,7 @@ body.simple-view #statusBanner { display: block !important; }
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.0-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.1-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2266,11 +2254,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=6abec079d60a"></script>
+<script defer src="./app.bundle.js?v=589ee494d612"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=6abec079d60a").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=589ee494d612").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

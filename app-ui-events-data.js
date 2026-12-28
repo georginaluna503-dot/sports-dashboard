@@ -190,8 +190,8 @@
         if (e.target.closest("#btnResetPropFilters")) {
           state.sportCat = "all"; state.leagueFilter = "ALL";
           state.filters.propSignal = "ALL"; state.filters.propMarket = "ALL"; state.filters.propBook = "ALL"; state.filters.propSearch = ""; state.filters.propPaperMode = true; state.filters.propQueue = "PLAYABLE";
-          state.filters.propEvent = "ALL"; state.filters.propTeam = "ALL"; state.filters.propOdds = "ALL"; state.filters.propGroup = false; state.filters.propTier = "ALL";
-          { const evS = document.getElementById("filterPropEvent"); if (evS) evS.value = "ALL"; const tmS = document.getElementById("filterPropTeam"); if (tmS) tmS.value = "ALL"; const gC = document.getElementById("chkPropGroupMatch"); if (gC) gC.checked = false; }
+          state.filters.propEvent = "ALL"; state.filters.propTeam = "ALL"; state.filters.propOdds = "ALL"; state.filters.propGroup = "none"; state.filters.propTier = "ALL";
+          { const evS = document.getElementById("filterPropEvent"); if (evS) evS.value = "ALL"; const tmS = document.getElementById("filterPropTeam"); if (tmS) tmS.value = "ALL";  }
           { const chkPaperReset = document.getElementById("chkPropPaperMode"); if (chkPaperReset) chkPaperReset.checked = true; document.getElementById("filterPropSignal").value = "ALL"; const qSel = document.getElementById("filterPropQueue"); if (qSel) qSel.value = "PLAYABLE"; }
           document.getElementById("filterPropBook").value = "ALL"; document.getElementById("searchProps").value = "";
           state.propsPage = 1;

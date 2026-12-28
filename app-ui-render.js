@@ -13,7 +13,6 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
-
   function createRenderTools(ctx) {
     const {
       ALL_ESPN_LEAGUES,
@@ -51,13 +50,11 @@
   function applyDashboardLanguage(lang = state.lang) {
     if (_I18N?.applyDashboardLanguage) return _I18N.applyDashboardLanguage(lang, (c) => { state.lang = c; });
   }
-
   function renderCalibrationKpis() {
     if (CAL && typeof CAL.renderCalibrationKpis === "function") {
       CAL.renderCalibrationKpis(ratingStore.calibration?.probCal, document);
     }
   }
-
   function collectFilteredMarkets(evaluatedMarkets) {
     const hasNum = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
     return (Array.isArray(evaluatedMarkets) ? evaluatedMarkets : []).filter(m => { if (state.sportCat !== "all" && m.sport !== state.sportCat) return false; if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false; if (state.filters.playingSoonOnly && !isGamePlayingSoon(m, 3) && !isGameLive(m)) return false; if (m.bestEdgePct < state.settings.minEdge) return false; if (Number(state.filters.minWinProb) > 0 && Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) < Number(state.filters.minWinProb)) return false; const ouF = state.filters.teamOu || "ALL"; if (ouF === "TEAM_REC" && Math.max(m.homeOuProb, m.awayOuProb) < 0.55) return false; if (ouF === "TEAM_OVER" && m.homeOuSide !== "OVER" && m.awayOuSide !== "OVER") return false; if (ouF === "TEAM_UNDER" && m.homeOuSide !== "UNDER" && m.awayOuSide !== "UNDER") return false; if (ouF === "GAME_REC" && !(hasNum(m.gameOuProb) && Number(m.gameOuProb) >= 0.55)) return false; if (state.filters.marketSearch && state.filters.marketSearch.trim()) { const tokens = state.filters.marketSearch.trim().toLowerCase().split(/\s+/); const hay = `${m.away} ${m.awayFull} ${m.home} ${m.homeFull} ${m.league} ${m.espnLeague || ""} ${m.sport} ${SPORT_CONFIG[m.sport]?.label || ""} ${m.bookName || ""} ${m.mlRecTeam || ""} ${m.spRecTeam || ""}`.toLowerCase(); if (!tokens.every(tok => hay.includes(tok))) return false; } return true; });
@@ -73,7 +70,6 @@
     state.finalKpiSnapshot = { ...finalKpiSnapshot, committedAt: Date.now() };
     return state.finalKpiSnapshot;
   }
-
   function renderAll() {
     document.querySelectorAll(".sport-pill").forEach(btn => {
       const active = btn.dataset.sport === state.sportCat;
@@ -123,7 +119,6 @@
     const activeSports = new Set((state.scores || []).map(g => g && (g.sportCat || g.sport)).filter(Boolean)).size;
     document.getElementById("statusMessage").textContent =
       `Showing ${state.sportCat === "all" ? `${activeSports} active / ${configuredSports} configured sports` : SPORT_CONFIG[state.sportCat]?.label || state.sportCat} · Last synced ${new Date(state.lastUpdated || Date.now()).toLocaleTimeString()}`;
-
     let evaluatedMarkets = [];
     if (state.isRefreshing) { // Boot/stage renders must not start matchup KPI jobs on partial odds data.
       evaluatedMarkets = Array.isArray(state._lastEvaluatedMarkets) ? state._lastEvaluatedMarkets : [];

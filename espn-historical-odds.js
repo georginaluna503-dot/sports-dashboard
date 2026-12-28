@@ -3701,8 +3701,14 @@
     setProgress(`0/${stale.length}`);
     let paused = false;
     let abort = false;
-    if (pauseBtn) pauseBtn.onclick = () => { paused = true; setProgress("Paused"); };
-    if (resumeBtn) resumeBtn.onclick = () => { paused = false; };
+    // Pause is enabled only while running and not paused; Resume only while running and paused.
+    const syncButtons = (running, pausedNow) => {
+      if (pauseBtn) pauseBtn.disabled = !running || pausedNow;
+      if (resumeBtn) resumeBtn.disabled = !running || !pausedNow;
+    };
+    syncButtons(true, false);
+    if (pauseBtn) pauseBtn.onclick = () => { paused = true; syncButtons(true, true); setProgress("Paused"); };
+    if (resumeBtn) resumeBtn.onclick = () => { paused = false; syncButtons(true, false); };
     const checkAbort = () => abort || (signal && signal.aborted);
     let done = 0, errors = 0;
     let cursor = 0;
@@ -3754,6 +3760,7 @@
     try { await flushWrites(); } catch (_) {}
     if (checkAbort()) setProgress(`Aborted ${done}/${stale.length}`);
     else setProgress(`Done ${done}/${stale.length}`);
+    syncButtons(false, false);
     try { if (db && typeof db.close === "function") db.close(); } catch (_) {}
     if (typeof opts.onComplete === "function") try { opts.onComplete({ total: list.length, synced: done, skippedFresh: list.length - stale.length, errors }); } catch (_) {}
     return { total: list.length, synced: done, skippedFresh: list.length - stale.length, errors };

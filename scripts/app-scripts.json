@@ -57,7 +57,6 @@
   "backup-crypto.js",
   "ledger-risk-gate.js",
   "app-prop-clv.js",
-  "prop-stat-autosync.js",
   "ledger-controller.js",
   "institutional-engine.js",
   "app-ui-state.js",

@@ -428,14 +428,13 @@
       const oddsDefs = [["ALL", "All Odds"], ["HIGH_150", "High Odds (+150+)"], ["LONG_300", "Longshots (+300+)"], ["BEST_EV_HIGH", "Best +EV High Odds"]];
       oddsWrap.innerHTML = oddsDefs.map(([key, label]) => `<button type="button" data-odds="${key}" aria-pressed="${activeOdds === key ? "true" : "false"}" class="prop-odds-pill rounded-full px-3 py-1 text-[11px] ${activeOdds === key ? "bg-[#A8C7FA] font-semibold text-[#062E6F]" : "bg-[#282A31] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"} transition">${escapeHtml(label)}</button>`).join("");
     }
-    const chkGroup = document.getElementById("chkPropGroupMatch");
-    if (chkGroup) {
-      const on = Boolean(state.filters.propGroup);
-      chkGroup.checked = on;
-      const lblG = typeof chkGroup.closest === "function" ? chkGroup.closest("label") : null;
-      if (lblG && lblG.classList) {
-        lblG.classList.toggle("bg-sky-500/20", on); lblG.classList.toggle("border-sky-400", on); lblG.classList.toggle("text-sky-200", on);
-        lblG.classList.toggle("bg-slate-800/80", !on); lblG.classList.toggle("border-slate-700", !on);
+    const groupBtn = document.getElementById("btnGroupByMatch");
+    if (groupBtn) {
+      const on = state.filters.propGroup === "match";
+      if (groupBtn.setAttribute) groupBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      if (groupBtn.classList) {
+        groupBtn.classList.toggle("bg-sky-500/25", on); groupBtn.classList.toggle("border-sky-400", on); groupBtn.classList.toggle("text-sky-100", on); groupBtn.classList.toggle("font-semibold", on);
+        groupBtn.classList.toggle("bg-slate-800", !on); groupBtn.classList.toggle("border-slate-700", !on); groupBtn.classList.toggle("text-slate-200", !on);
       }
     }
     const sortSel = document.getElementById("sortProps");
@@ -492,7 +491,7 @@
     const scrollWrap = document.getElementById("propsVirtualScrollWrap");
     const ROW_H = 74;
     const OVERSCAN = 10;
-    const groupMode = Boolean(state.filters && state.filters.propGroup);
+    const groupMode = Boolean(state.filters && state.filters.propGroup === "match");
     const groupKeyOf = (p) => String((p && (p.matchup || p.game)) || "Unknown match");
     const expandedGroups = state._propGroupExpanded instanceof Set ? state._propGroupExpanded : (state._propGroupExpanded = new Set());
     const mobileCards = (() => { try { return typeof window !== "undefined" && Number(window.innerWidth) > 0 && Number(window.innerWidth) <= 767; } catch (_) { return false; } })();

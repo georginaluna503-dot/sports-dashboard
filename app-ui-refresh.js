@@ -185,8 +185,6 @@
         if (typeof setPropsSyncBadge === "function" && !canDeferProps) setPropsSyncBadge("ready");
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
-        // Background incremental player-stat sync: off the boot path, after Synced.
-        try { if (typeof window !== "undefined" && window.AppPropStatSync && typeof window.AppPropStatSync.start === "function") setTimeout(() => { try { window.AppPropStatSync.start(state); } catch (_) {} }, 0); } catch (_) {}
         if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {
         if (abortController) { try { abortController.abort(); } catch (_) {} }

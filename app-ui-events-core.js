@@ -181,11 +181,6 @@
       document.getElementById("propMarketPills").addEventListener("click", e => { const btn = e.target.closest(".prop-market-pill"); if (!btn) return; state.filters.propMarket = btn.dataset.market || "ALL"; state.propsPage = 1; renderAll(); });
       document.getElementById("btnToggleAllMarkets").addEventListener("click", () => { state.showAllMarkets = !state.showAllMarkets; renderAll(); });
       document.getElementById("propTierPills")?.addEventListener("click", e => { const btn = e.target.closest(".prop-tier-pill"); if (!btn) return; state.filters.propTier = btn.dataset.tier || "ALL"; state.propsPage = 1; renderAll(); });
-      document.getElementById("propOddsPills")?.addEventListener("click", e => { const btn = e.target.closest(".prop-odds-pill"); if (!btn) return; state.filters.propOdds = btn.dataset.odds || "ALL"; state.propsPage = 1; renderAll(); });
-      document.getElementById("filterPropEvent")?.addEventListener("change", e => { state.filters.propEvent = e.target.value || "ALL"; state.filters.propTeam = "ALL"; state.propsPage = 1; renderAll(); });
-      document.getElementById("filterPropTeam")?.addEventListener("change", e => { state.filters.propTeam = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
-      document.getElementById("chkPropGroupMatch")?.addEventListener("change", e => { state.filters.propGroup = Boolean(e.target.checked); state.propsPage = 1; renderAll(); });
-      for (const [id, fn] of [["btnPropStatSyncPause", "pause"], ["btnPropStatSyncResume", "resume"], ["providerStatSyncPause", "pause"], ["providerStatSyncResume", "resume"]]) document.getElementById(id)?.addEventListener("click", () => { try { window.AppPropStatSync?.[fn]?.(); } catch (_) {} });
       document.getElementById("filterPropBook").addEventListener("change", e => { state.filters.propBook = e.target.value; state.propsPage = 1; renderAll(); });
       const __propEventSel = document.getElementById("filterPropEvent"); if (__propEventSel) __propEventSel.addEventListener("change", e => { state.filters.propEvent = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
       const __propTeamSel = document.getElementById("filterPropTeam"); if (__propTeamSel) __propTeamSel.addEventListener("change", e => { state.filters.propTeam = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });

@@ -73,7 +73,7 @@
     if (onProps && f.propEvent && f.propEvent !== "ALL") add("propEvent", `Matchup: ${f.propEvent}`);
     if (onProps && f.propTeam && f.propTeam !== "ALL") add("propTeam", `Team: ${f.propTeam}`);
     if (onProps && f.propOdds && f.propOdds !== "ALL") add("propOdds", `Odds preset: ${f.propOdds}`);
-    if (onProps && f.propGroup) add("propGroup", "Group by match");
+    if (onProps && f.propGroup && f.propGroup !== "none" && f.propGroup !== false) add("propGroup", "Group by match");
     if (f.playingSoonOnly) add("playingSoonOnly", "Playing soon (≤3h)");
     if (f.teamOu && f.teamOu !== "ALL") add("teamOu", `Total O/U: ${f.teamOu}`);
     if (Number(f.minWinProb) > 0) add("minWinProb", `Win prob ≥ ${Math.round(Number(f.minWinProb) * 100)}%`);
@@ -112,7 +112,7 @@
       case "propEvent": f.propEvent = "ALL"; setInputValue("filterPropEvent", "ALL"); break;
       case "propTeam": f.propTeam = "ALL"; setInputValue("filterPropTeam", "ALL"); break;
       case "propOdds": f.propOdds = "ALL"; break;
-      case "propGroup": f.propGroup = false; { const chk = _el("chkPropGroupMatch"); if (chk) chk.checked = false; } break;
+      case "propGroup": f.propGroup = "none"; { const gb = _el("btnGroupByMatch"); if (gb) gb.setAttribute?.("aria-pressed", "false"); } break;
       case "playingSoonOnly": f.playingSoonOnly = false; break;
       case "teamOu": f.teamOu = "ALL"; setInputValue("filterTeamOu", "ALL"); break;
       case "minWinProb": f.minWinProb = 0; break;
@@ -149,14 +149,14 @@
     state.filters.propEvent = "ALL";
     state.filters.propTeam = "ALL";
     state.filters.propOdds = "ALL";
-    state.filters.propGroup = false;
+    state.filters.propGroup = "none";
     state.filters.propPaperMode = true;
     state.propsPage = 1;
     setInputValue("filterPropQueue", "PLAYABLE");
     setInputValue("filterPropSignal", "ALL");
     setInputValue("filterPropEvent", "ALL");
     setInputValue("filterPropTeam", "ALL");
-    { const chkG = _el("chkPropGroupMatch"); if (chkG) chkG.checked = false; }
+    { const gb = _el("btnGroupByMatch"); if (gb) gb.setAttribute?.("aria-pressed", "false"); }
     const chk = _el("chkPropPaperMode"); if (chk) chk.checked = true;
     _renderAll();
   }
@@ -636,12 +636,14 @@
       const onProps = state.activeTab === "props";
       const q = String((onProps ? f.propSearch : f.marketSearch) || "").trim();
       if (q) p.set("q", q);
-      if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
-      if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
-      if (f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
-      if (f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
-      if (f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
-      if (f.propGroup && f.propGroup !== "none" && f.propGroup !== false && f.propGroup !== "") p.set("propGroup", String(f.propGroup));
+      // Prop-only params are written only on the Player Props tab so they never leak into other tabs.
+      if (onProps && f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
+      if (onProps && f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
+      if (onProps && f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
+      if (onProps && f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
+      if (onProps && f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
+      if (onProps && f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
+      if (onProps && f.propGroup === "match") p.set("propGroup", "match");
       if (f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
       if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
@@ -700,7 +702,7 @@
       const ptm = sp.get("propTeam");
       if (ptm) { state.filters.propTeam = ptm; changed = true; }
       const pg = sp.get("propGroup");
-      if (pg) { state.filters.propGroup = pg; changed = true; }
+      if (pg === "match") { state.filters.propGroup = "match"; const gb = _el("btnGroupByMatch"); if (gb) gb.setAttribute?.("aria-pressed", "true"); changed = true; }
       const po = sp.get("propOdds");
       if (po) { state.filters.propOdds = po; changed = true; }
       const minWin = sp.get("minWinProb");
@@ -924,7 +926,7 @@
               list.push({ name, state: _state(), savedAt: Date.now() });
               localStorage.setItem(key, JSON.stringify(list));
               const sel = _el("savedViews");
-              if (sel) { const opt = document.createElement("option"); opt.value = String(list.length - 1); opt.textContent = name; sel.appendChild(opt); }
+              if (sel) { for (const o of Array.from(sel.options || [])) { if (o.value === "") { try { sel.removeChild(o); } catch (_) {} } } const opt = document.createElement("option"); opt.value = String(list.length - 1); opt.textContent = name; sel.appendChild(opt); sel.value = opt.value; }
             } catch (_) {}
           }
           return;
@@ -988,6 +990,9 @@
       try {
         const sel = _el("savedViews");
         if (sel && typeof sel.appendChild === "function") {
+          if (!sel.options || !sel.options.length) {
+            const ph = document.createElement("option"); ph.value = ""; ph.textContent = "Saved views…"; sel.appendChild(ph);
+          }
           const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");
           list.forEach((v, i) => {
             const opt = document.createElement("option"); opt.value = String(i); opt.textContent = v.name || `View ${i + 1}`; sel.appendChild(opt);
@@ -997,6 +1002,7 @@
       d.addEventListener("change", (e) => {
         const t = e && e.target;
         if (!t || t.id !== "savedViews") return;
+        if (t.value === "" || t.value === null || t.value === undefined) return;
         const idx = Number(t.value);
         try {
           const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");

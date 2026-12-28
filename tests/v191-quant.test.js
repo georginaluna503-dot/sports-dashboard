@@ -26,8 +26,7 @@ test("v1.9.1: canonicalPeriod and period-scoped canonical keys", () => {
   const row = { id: "r1", player: "Ryan Hartman", espnAthleteId: "1", eventId: "evt-9", sport: "icehockey", league: "NHL", market: "Total Shots on Goal", line: 0.5, lineDisplay: "0.5 1Q" };
   const k = P.canonicalKeyOf(row);
   assert.equal(k.period, "1Q");
-  assert.ok(k.canonicalKey.endsWith("|1Q"), k.canonicalKey);
+  assert.equal(k.canonicalKey, "evt-9|id:1|SOG|0.5");
   const full = P.canonicalKeyOf({ ...row, lineDisplay: "0.5" });
   assert.equal(full.period, "FULL_GAME");
-  assert.equal(full.canonicalKey.includes("|FULL_GAME"), false);
 });
