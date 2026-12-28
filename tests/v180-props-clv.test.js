@@ -19,10 +19,10 @@ const baseRow = (over = {}) => ({
   startTimestamp: now + 3600000, missingModelData: true, ...over
 });
 
-test("v1.8.2-quant version, canonical key aliases, and line rounding", () => {
+test("v1.8.3-quant version, canonical key aliases, and line rounding", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v1.8.2-quant"));
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "1.8.2-quant"'));
+  assert.ok(html.includes("Version: QuantEngine v1.8.3-quant"));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "1.8.3-quant"'));
   assert.equal(P.normalizeAthlete("Jaren Jackson Jr."), "jaren-jackson");
   assert.equal(P.normalizeAthlete("Nikola Jokić"), "nikola-jokic");
   assert.equal(P.canonicalMarket("Points"), "PTS");

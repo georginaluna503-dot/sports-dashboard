@@ -139,6 +139,31 @@
     if (!Number.isFinite(raw) || raw <= 0) return null;
     return raw < 1e12 ? raw * 1000 : raw;
   }
+  const PERIOD_TOKENS = ["FULL_GAME", "1Q", "2Q", "3Q", "4Q", "1H", "2H", "1P", "2P", "3P"];
+  function parsePeriodToken(input) {
+    let text = "";
+    if (input && typeof input === "object") {
+      text = [input.periodToken, input.period, input.market, input.marketName, input.lineDisplay, input.duration].filter(v => v !== null && v !== undefined).join(" ");
+    } else {
+      text = String(input === null || input === undefined ? "" : input);
+    }
+    const lower = String(text || "").toLowerCase();
+    const direct = String(text || "").toUpperCase().match(/\b(FULL_GAME|1Q|2Q|3Q|4Q|1H|2H|1P|2P|3P)\b/);
+    if (direct) return direct[1];
+    // Quarters
+    if (/\b(?:1st|first)\s+quarter\b|\b1q\b|\bq1\b/.test(lower)) return "1Q";
+    if (/\b(?:2nd|second)\s+quarter\b|\b2q\b|\bq2\b/.test(lower)) return "2Q";
+    if (/\b(?:3rd|third)\s+quarter\b|\b3q\b|\bq3\b/.test(lower)) return "3Q";
+    if (/\b(?:4th|fourth)\s+quarter\b|\b4q\b|\bq4\b/.test(lower)) return "4Q";
+    // Halves
+    if (/\b(?:1st|first)\s+half\b|\b1h\b/.test(lower)) return "1H";
+    if (/\b(?:2nd|second)\s+half\b|\b2h\b/.test(lower)) return "2H";
+    // Periods (hockey)
+    if (/\b(?:1st|first)\s+period\b|\b1p\b/.test(lower)) return "1P";
+    if (/\b(?:2nd|second)\s+period\b|\b2p\b/.test(lower)) return "2P";
+    if (/\b(?:3rd|third)\s+period\b|\b3p\b/.test(lower)) return "3P";
+    return "FULL_GAME";
+  }
   function eventIdOf(row) {
     return String(row && (row.eventId || row.espnEventId || row.gameId || row.eventKey || row.game || "") || "").trim();
   }
@@ -153,8 +178,9 @@
       if (aliased) athleteKey = aliased;
     }
     const market = canonicalMarket(row && row.market);
+    const period = parsePeriodToken(row);
     const line = isMilestoneRow(row) ? parseMilestoneLine(row) : Number(row && row.line);
-    return { canonicalKey: `${eventId}|${athleteKey}|${market}|${lineKey(line)}`, eventId, athleteKey, canonicalMarket: market, lineKey: lineKey(line), line: Number.isFinite(Number(line)) ? Number(line) : null };
+    return { canonicalKey: `${eventId}|${athleteKey}|${market}|${lineKey(line)}`, eventId, athleteKey, canonicalMarket: market, lineKey: lineKey(line), line: Number.isFinite(Number(line)) ? Number(line) : null, period };
   }
   function eventIdMapHas(map, key) { return map && typeof map.get === "function" && map.has(key); }
 
@@ -380,21 +406,22 @@
           const milestoneRow = g.rows.find(isMilestoneRow);
           const L = parseMilestoneLine(milestoneRow) || g.meta.line;
           const baseMarket = g.meta.canonicalMarket;
-          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${baseMarket}`;
-          const anchors = (anchorByPlayerMarket.get(pmKey) || []).filter(a => a.side === "TWO_SIDED" && a.market === baseMarket && Number.isFinite(a.line));
+          const period = parsePeriodToken(milestoneRow);
+          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${baseMarket}|${period}`;
+          const anchors = (anchorByPlayerMarket.get(pmKey) || []).filter(a => a.side === "TWO_SIDED" && a.market === baseMarket && a.period === period && Number.isFinite(a.line));
           const anchor = anchors.length ? anchors.slice().sort((a, b) => Math.abs(a.line - L) - Math.abs(b.line - L))[0] : null;
           if (anchor && anchor.market === baseMarket) {
             const lp = ladderProbability(milestoneRow, { ...anchor, mu: anchor.mu ?? anchor.line, canonicalMarket: baseMarket }, L);
             if (lp) {
               const anchorLeg = Number.isFinite(anchor.line) ? `Ladder (${shortBook(anchor.book)} ${anchor.line} O/U)` : lp.exchange;
               tier = "LADDER_MODEL";
-              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.book, sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: anchor.line, anchorMarket: anchor.market, anchorBook: anchor.book, anchorSide: "TWO_SIDED", anchorQuotedAt: anchor.quotedAt ?? null, milestoneLine: L, milestoneBaseMarket: baseMarket };
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.book, sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: anchor.line, anchorMarket: anchor.market, anchorBook: anchor.book, anchorSide: "TWO_SIDED", anchorPeriod: period, period, anchorQuotedAt: anchor.quotedAt ?? null, milestoneLine: L, milestoneBaseMarket: baseMarket };
             }
           } else {
             const lp = ladderProbability(milestoneRow, { canonicalMarket: baseMarket }, L);
             if (lp) {
               tier = "LADDER_MODEL";
-              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: "game-log", anchorSide: "MODEL_ONLY", anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket };
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: "game-log", anchorSide: "MODEL_ONLY", anchorPeriod: period, period, anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket };
             }
           }
         }
@@ -403,9 +430,11 @@
       // Record two-sided consensus anchors for milestone ladder groups.
       if (plan.fairOver !== undefined && (tier === "DIRECT_2SIDED" || tier === "SYNTHETIC_2SIDED" || tier === "SHARP_ANCHORED")) {
         const meta = g.meta;
-        const pmKey = `${meta.eventId}|${meta.athleteKey}|${meta.canonicalMarket}`;
+        const __anchorRow = (Array.isArray(g.rows) ? g.rows.find(r => validPrice(r && r.overOdds) && validPrice(r && r.underOdds)) : null) || (g.rows && g.rows[0]) || meta;
+        const anchorPeriod = parsePeriodToken(__anchorRow);
+        const pmKey = `${meta.eventId}|${meta.athleteKey}|${meta.canonicalMarket}|${anchorPeriod}`;
         if (!anchorByPlayerMarket.has(pmKey)) anchorByPlayerMarket.set(pmKey, []);
-        anchorByPlayerMarket.get(pmKey).push({ market: meta.canonicalMarket, line: meta.line, side: "TWO_SIDED", fairOver: plan.fairOver, fairUnder: plan.fairUnder, hold: plan.hold, mu: null, sd: null, n: 0, quotedAt: plan.anchorQuotedAt ?? null, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
+        anchorByPlayerMarket.get(pmKey).push({ market: meta.canonicalMarket, line: meta.line, side: "TWO_SIDED", period: anchorPeriod, fairOver: plan.fairOver, fairUnder: plan.fairUnder, hold: plan.hold, mu: null, sd: null, n: 0, quotedAt: plan.anchorQuotedAt ?? null, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
       }
     }
 
@@ -418,7 +447,8 @@
       const gp = groupPlans.get(k.canonicalKey);
       Object.assign(row, {
         canonicalKey: k.canonicalKey, eventId: k.eventId, athleteKey: k.athleteKey, athleteName: row.player || "",
-        canonicalMarket: k.canonicalMarket, lineKey: k.lineKey, isMilestone: isMilestoneRow(row),
+        canonicalMarket: k.canonicalMarket, lineKey: k.lineKey, period: k.period, isMilestone: isMilestoneRow(row),
+        anchorKey: `${k.eventId}|${k.athleteKey}|${k.canonicalMarket}|${k.period || "FULL_GAME"}`,
         isSharp: isSharpBook(book), quotedAt: rowQuotedAt(row), book
       });
       if (!row.quotedAt) row.quoteTimestampMissing = true;
@@ -466,15 +496,17 @@
         const baseMarket = k.canonicalMarket;
         const mLine = Number.isFinite(Number(plan.milestoneLine)) ? Number(plan.milestoneLine) : parseMilestoneLine(row);
         const anchorMarket = plan.anchorMarket || baseMarket;
-        Object.assign(row, {
-          anchorKey: `${k.eventId}|${k.athleteKey}|${anchorMarket}`, anchorMarket,
+                  Object.assign(row, {
+            anchorKey: `${k.eventId}|${k.athleteKey}|${anchorMarket}|${k.period || "FULL_GAME"}`, anchorMarket,
           anchorLine: plan.anchorLine ?? null, anchorBook: plan.anchorBook || plan.anchorSource || null,
           anchorSide: plan.anchorSide || "MODEL_ONLY", milestoneLine: mLine, milestoneBaseMarket: baseMarket,
           milestoneOdds: side === "UNDER" ? row.underOdds : row.overOdds, distribution: plan.distribution || null,
           fairProb: Number.isFinite(sideFair) ? Number(sideFair.toFixed(4)) : null
         });
         const qReasons = [];
+        const rowPeriod = k.period || plan.period || parsePeriodToken(row);
         if (String(anchorMarket) !== baseMarket) qReasons.push("anchor_market_mismatch");
+        if (rowPeriod !== "FULL_GAME" && (plan.anchorLine === null || plan.anchorLine === undefined || plan.anchorSide !== "TWO_SIDED")) qReasons.push("no_same_period_anchor");
         const evFrac = Number.isFinite(sideEv) ? sideEv / 100 : null;
         if (evFrac === null || Math.abs(evFrac) > QUARANTINE_MAX_ABS_EV) qReasons.push("ev_out_of_range");
         const impSide = side === "UNDER" ? implied(row.underOdds) : implied(row.overOdds);
@@ -567,5 +599,5 @@
     return list;
   }
 
-  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
+  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
 });
