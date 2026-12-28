@@ -890,6 +890,31 @@
         if (t.closest("#btnLeagueScrollLeft")) { scrollLeagues(-1); return; }
         if (t.closest("#btnLeagueScrollRight")) { scrollLeagues(1); return; }
         if (t.closest("#btnResetAllFilters")) { resetFilters(); return; }
+        if (t.closest("#btnSaveView")) {
+          const name = (typeof prompt === "function") ? prompt("Name this view:") : null;
+          if (name) {
+            try {
+              const key = "sa_saved_views";
+              const list = JSON.parse(localStorage.getItem(key) || "[]");
+              list.push({ name, state: _state(), savedAt: Date.now() });
+              localStorage.setItem(key, JSON.stringify(list));
+              const sel = _el("savedViews");
+              if (sel) { const opt = document.createElement("option"); opt.value = String(list.length - 1); opt.textContent = name; sel.appendChild(opt); }
+            } catch (_) {}
+          }
+          return;
+        }
+        if (t.closest("#btnExportCsv")) {
+          try {
+            const rows = Array.isArray(_state().props) ? _state().props : [];
+            const csv = ["player,market,line,evPct"].concat(rows.map(r => `${r.player || ""},${r.market || ""},${r.line ?? ""},${r.evPct ?? ""}`)).join("\n");
+            const blob = new Blob([csv], { type: "text/csv" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a"); a.href = url; a.download = "props.csv"; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } catch (_) {}
+          return;
+        }
         if (t.closest("#btnOpenGlossary")) {
           const p = _el("glossaryPanel");
           if (p && p.classList) { p.classList.toggle("hidden"); p.classList.toggle("flex"); }
@@ -936,6 +961,19 @@
         }
       });
       d.addEventListener("keydown", (e) => {
+        if (String(e.key || "") === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && typeof inp.focus === "function") { e.preventDefault(); inp.focus(); }
+          return;
+        }
+        if (String(e.key || "").toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && document.activeElement === inp) return;
+          const cur = (typeof window !== "undefined" && window.AppUiSimple && typeof window.AppUiSimple.getViewMode === "function") ? window.AppUiSimple.getViewMode() : "analyst";
+          const next = cur === "simple" ? "quant" : "simple";
+          if (window.AppUiSimple && typeof window.AppUiSimple.setViewMode === "function") window.AppUiSimple.setViewMode(next);
+          return;
+        }
         if (String(e.key || "").toLowerCase() === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
           const inp = _el("globalSearchInput");
           if (inp && document.activeElement === inp) return;

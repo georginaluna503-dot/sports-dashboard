@@ -480,6 +480,9 @@ body.simple-view #statusBanner { display: block !important; }
 </style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <div id="onboardingPanel" class="hidden fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Onboarding tour"><div class="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#14151A] p-5 text-slate-100"><h2 class="text-lg font-bold">Welcome to Sports Analytics</h2><p class="mt-2 text-sm text-slate-300">Pick a mode: Simple for quick picks, Analyst for standard, Quant for full analytics. Use / to search, m to switch mode, g for glossary.</p><div class="mt-4 flex justify-end gap-2"><button id="btnOnboardingSkip" class="rounded-lg border border-slate-600 px-3 py-1.5 text-xs">Skip</button><button id="btnOnboardingFinish" class="rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs text-sky-300">Get started</button></div></div></div>
+  <div id="startHerePanel" class="hidden rounded-xl border border-slate-700 bg-[#14151A] p-3 text-xs text-slate-300 m-2" role="region" aria-label="Start here"><strong class="text-sky-300">Start here:</strong> 1) Pick sport/league. 2) Check picks. 3) Log a bet. 4) Review in Lab.</div>
+  <div id="sourceHealthPanel" class="hidden rounded-xl border border-slate-700 bg-[#14151A] p-3 text-xs text-slate-300 m-2" role="region" aria-label="Source health"></div>
   <a href="#mainContentCol" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-400 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950">Skip to main content</a>
   <!-- Top Bar -->
   <header class="sticky top-0 z-30 border-b border-[#2F3139]/80 bg-[#191A20]/95 backdrop-blur">
@@ -664,6 +667,11 @@ body.simple-view #statusBanner { display: block !important; }
 
   <!-- Active filter chip bar -->
   <div id="activeFilterChips" class="mx-auto hidden max-w-[1600px] px-4 pt-2 sm:px-6"></div>
+  <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-4 pb-2 sm:px-6">
+    <button id="btnSaveView" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">Save view</button>
+    <select id="savedViews" aria-label="Saved views" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] text-slate-200"></select>
+    <button id="btnExportCsv" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">Export CSV</button>
+  </div>
 
   <!-- Main Workspace + Side Data Retrieval Terminal -->
   <div id="appMainShell" class="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">
@@ -2217,11 +2225,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=4981e78d4729"></script>
+<script defer src="./app.bundle.js?v=6f00ca38185f"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=4981e78d4729").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=6f00ca38185f").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

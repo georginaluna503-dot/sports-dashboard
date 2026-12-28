@@ -318,6 +318,16 @@
     ensureStyle();
     const mode = state.viewMode === "simple" ? "simple" : "pro";
     applyBodyMode(mode);
+    try {
+      const sh = el("startHerePanel");
+      if (sh && sh.classList) sh.classList.toggle("hidden", getViewMode() !== "simple");
+      const src = el("sourceHealthPanel");
+      if (src && src.classList) {
+        const txt = renderStatus();
+        src.textContent = `Source health: ${txt}`;
+        src.classList.toggle("hidden", false);
+      }
+    } catch (_) {}
     const host = el("simplePicksPanel");
     if (host) {
       const visible = mode === "simple" && (state.activeTab === "markets" || state.activeTab === "props");
@@ -499,6 +509,20 @@
         window.addEventListener("online", () => renderStatus());
         window.addEventListener("offline", () => renderStatus());
       }
+    } catch (_) {}
+    try {
+      if (typeof localStorage !== "undefined" && !localStorage.getItem("sa_onboarded")) {
+        const p = el("onboardingPanel");
+        if (p && p.classList) { p.classList.remove("hidden"); p.classList.add("flex"); }
+      }
+      const finish = el("btnOnboardingFinish"); const skip = el("btnOnboardingSkip");
+      const closeOnboarding = () => {
+        const p = el("onboardingPanel");
+        if (p && p.classList) { p.classList.add("hidden"); p.classList.remove("flex"); }
+        try { if (typeof localStorage !== "undefined") localStorage.setItem("sa_onboarded", "1"); } catch (_) {}
+      };
+      if (finish) finish.addEventListener("click", closeOnboarding);
+      if (skip) skip.addEventListener("click", closeOnboarding);
     } catch (_) {}
     render();
     return api;
