@@ -318,6 +318,16 @@
     ensureStyle();
     const mode = state.viewMode === "simple" ? "simple" : "pro";
     applyBodyMode(mode);
+    try {
+      const sh = el("startHerePanel");
+      if (sh && sh.classList) sh.classList.toggle("hidden", getViewMode() !== "simple");
+      const src = el("sourceHealthPanel");
+      if (src && src.classList) {
+        const txt = renderStatus();
+        src.textContent = `Source health: ${txt}`;
+        src.classList.toggle("hidden", false);
+      }
+    } catch (_) {}
     const host = el("simplePicksPanel");
     if (host) {
       const visible = mode === "simple" && (state.activeTab === "markets" || state.activeTab === "props");

@@ -78,6 +78,14 @@ The evaluation protocol is frozen in `reports/evidence-preregistration.json`. Do
 - Browser storage is local to the device. Clearing site data removes the ledger, archives, and snapshots unless a backup was exported.
 - The dashboard is not a production betting signal service, sportsbook, or investment adviser.
 
+## View modes and shortcuts
+
+- Three view modes: Simple, Analyst, Quant. Switch with the segmented control or `m`. Default is Analyst for new users; first-time users see an onboarding tour with a one-click switch to Simple.
+- URL params: `?mode=simple|analyst|quant`, `?tab=`, `?sport=`, `?league=`, `?q=`, and Player Props params `?propEvent=`, `?propTeam=`, `?propOdds=`, `?propGroup=match`.
+- Keyboard: `/` focuses global search, `g` opens the glossary, `m` toggles Simple/Quant, Esc closes dialogs.
+- Glossary panel defines core terms (edge, EV, CLV, Kelly, fair odds, etc.).
+- Source health and Start-here panels are shown in Simple view.
+
 ## More detail
 
 - [MODEL_CARD.md](MODEL_CARD.md): model methods, evaluation gates, data quality labels, and hard limits.
