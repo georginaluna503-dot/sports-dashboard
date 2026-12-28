@@ -121,7 +121,16 @@
               byId.set(fg.id, hasFreshMarket ? { ...fg, oddsUpdatedAt: fg.oddsUpdatedAt || Date.now() } : fg);
             }
           }
+          const prevScoresForClv = scoresStore.getScores().map(g => ({ id: g.id, espnEventId: g.espnEventId, status: g.status, statusState: g.statusState }));
           scoresStore.setScores(Array.from(byId.values()));
+          // PRE -> IN_PROGRESS freeze listener on the live scoreboard poll.
+          try {
+            const pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null;
+            if (pc && typeof pc.observeScores === "function") {
+              const fr = pc.observeScores(prevScoresForClv, scoresStore.getScores(), Array.isArray(state.props) ? state.props : [], { includeLive: false, workerUrl: String((state.dataSettings && (state.dataSettings.propsWorkerUrl || state.dataSettings.sharpFeedUrl)) || ""), state });
+              if (fr && fr.snapshots && fr.snapshots.length && typeof pc.applyFrozenToLedger === "function") pc.applyFrozenToLedger(state, fr.snapshots);
+            }
+          } catch (_) {}
           // Re-evaluate matchups on every live refresh so the odds history
           // grows and synthetic-consensus steam moves are detected.
           try {

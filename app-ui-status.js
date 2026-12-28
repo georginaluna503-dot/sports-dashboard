@@ -65,6 +65,17 @@
       ].join('<span class="text-slate-600"> | </span>');
     }
 
+    // Secondary props badge is independent of the primary header sync badge.
+    function setPropsSyncBadge(kind) {
+      const pill = document.getElementById("propsSyncPill");
+      if (!pill) return;
+      const s = String(kind || "idle");
+      if (!s || s === "idle") { pill.classList.add("hidden"); return; }
+      pill.classList.remove("hidden", "bg-indigo-500/15", "text-indigo-300", "bg-emerald-500/15", "text-emerald-300", "ring-indigo-500/30", "ring-emerald-500/30");
+      if (s === "ready") { pill.classList.add("bg-emerald-500/15", "text-emerald-300", "ring-emerald-500/30"); pill.textContent = "Props ready"; }
+      else { pill.classList.add("bg-indigo-500/15", "text-indigo-300", "ring-indigo-500/30"); pill.textContent = "Props: loading…"; }
+    }
+
     function setSyncDetail(text) {
       const el = document.getElementById("syncDetailText");
       if (!el) return;
@@ -173,6 +184,7 @@
       renderProviderSyncBadge,
       setSyncStatus,
       setSyncDetail,
+      setPropsSyncBadge,
       setSyncPhase
     });
   }

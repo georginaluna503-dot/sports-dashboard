@@ -534,7 +534,7 @@
   // ── Mutually exclusive sequential props funnel ────────────────────────
   const PROP_FUNNEL_BLOCK_ORDER = Object.freeze([
     "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_MODEL_DATA", "LOW_SAMPLE",
-    "SINGLE_BOOK_LEAN", "STALE_QUOTE", "NO_EDGE_PASS"
+    "SINGLE_BOOK_LEAN", "STALE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
   ]);
   function primaryPropBlockReason(p) {
     if (!p || typeof p !== "object") return null;
@@ -645,7 +645,7 @@
     const REASON_LABEL = {
       ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
       MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
-      SINGLE_BOOK_LEAN: "Single book lean", STALE_QUOTE: "Stale quote", NO_EDGE_PASS: "No edge pass"
+      SINGLE_BOOK_LEAN: "Single book lean", STALE_QUOTE: "Stale quote", ANCHOR_CHECK_REQUIRED: "Anchor check required", NO_EDGE_PASS: "No edge pass"
     };
     const blocked = PROP_FUNNEL_BLOCK_ORDER.reduce((sum, key) => sum + (Number(funnel.dropReasons[key]) || 0), 0);
     const topReasons = Object.entries(funnel.dropReasons)

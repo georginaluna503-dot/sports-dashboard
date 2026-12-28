@@ -494,6 +494,7 @@ body.simple-view #statusBanner { display: block !important; }
                 <span id="syncStatusText">Sync: Idle</span>
               </span>
               <span id="syncEnrichPill" class="hidden inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-sky-500/30" role="status" aria-live="polite">Refreshing player profiles…</span>
+              <span id="propsSyncPill" class="hidden inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30" role="status" aria-live="polite">Props: idle</span>
             </div>
             <p class="hidden text-xs text-slate-400 sm:block">Live ESPN scores and odds with model win probabilities, edges and bankroll tracking</p>
           </div>
@@ -1970,7 +1971,7 @@ body.simple-view #statusBanner { display: block !important; }
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.8.1-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.8.2-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2163,11 +2164,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=a69116aa6540"></script>
+<script defer src="./app.bundle.js?v=9357a358685f"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=a69116aa6540").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=9357a358685f").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

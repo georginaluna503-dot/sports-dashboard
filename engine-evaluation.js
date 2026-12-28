@@ -1036,7 +1036,7 @@
     }
     const generation = ++_matchupJobSeq;
     _matchupsEvalJob = { key: cacheKey, generation, kind: "progressive" };
-    const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
+    const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 32);
     const job = async () => {
       const evaluated = new Array(active.length);
       let sliceStart = matchupNow();

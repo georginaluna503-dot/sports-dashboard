@@ -98,16 +98,18 @@
     const commonV3Detail = SU && typeof SU.formatCommonV3Status === "function"
       ? SU.formatCommonV3Status(ps, ratingStore.playerStats)
       : (ps.espnStats?.detail || "Idle");
+    const propClvLast = state._lastPropFreeze && typeof state._lastPropFreeze === "object" ? state._lastPropFreeze : null;
+    const propClvCheckText = ` · last prop CLV check: ${propClvLast && propClvLast.at ? new Date(propClvLast.at).toLocaleTimeString("en-US", { hour12: false }) : "—"} · queued: ${Number(propClvLast && propClvLast.frozen) || 0}`;
     const sharpSub = (sharpUrl
       ? `${sharpCount} games with Pinnacle benchmark · sharp CLV ${sharpClvProgress} · scheduled collector`
-      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText + propCloseText;
+      : `No worker URL · browser polling + local CLV archive fallback · sharp CLV ${sharpClvProgress}`) + playerClvText + propCloseText + propClvCheckText;
     const propsUrl = String(state.dataSettings?.propsWorkerUrl || state.dataSettings?.sharpFeedUrl || "").trim();
     const propsSync = ps.propsEval || {};
     const propsDetail = propsUrl ? (propsSync.detail || "Idle") : "Local fallback";
     const propsStatus = propsUrl ? (propsSync.status === "syncing" ? "idle" : (propsSync.status || "idle")) : "idle";
     const propsSub = (propsUrl
       ? "Shared quant-engine · chunked requests · retries before local fallback"
-      : "No worker URL · props run in the browser (local fallback)") + ` · ${pipelineText}`;
+      : "No worker URL · props run in the browser (local fallback)") + ` · ${pipelineText}` + propClvCheckText;
     const dvUrl = String(state.dataSettings?.sportsdataverseUrl || "").trim();
     const dvEnabled = state.dataSettings?.enableSportsdataverse !== false;
     const dvLock = state.secretLocks?.sportsdataverseToken && state.secretLocks.sportsdataverseToken.locked ? state.secretLocks.sportsdataverseToken : null;
@@ -213,7 +215,7 @@
       const sharpFresh = sharpHealth.freshCount;
       const sharpPanelStatus = !sharpEnabled ? "idle" : (sharpBase === "syncing" ? "idle" : sharpHealth.status);
       const sharpMatched = Number(state.sharpFeed?.matched);
-      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions${Number.isFinite(sharpMatched) ? ` · ${sharpMatched} matched` : ""} · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · sharp CLV ${sharpClvProgress}${playerClvText}${propCloseText}`;
+      const sharpPanelDetail = !sharpEnabled ? "Disabled" : `${sharpHealth.code !== "OK" ? `${sharpHealth.code}: ${sharpHealth.reasons.join(", ")} · ` : ""}${sharpEvents.length} events · ${sharpFresh} fresh · ${sharpTransitions} logged transitions${Number.isFinite(sharpMatched) ? ` · ${sharpMatched} matched` : ""} · ${pinnacleProps > 0 ? `${pinnacleProps} Pinnacle player props` : "0 Pinnacle player props"} · sharp CLV ${sharpClvProgress}${playerClvText}${propCloseText} · Pinnacle match funnel: ${(() => { const pf = state._propDropFunnel && state._propDropFunnel.pinnacleFunnel; return pf ? `${pf.pinPropsTotal}→${pf.pinEventMatched}→${pf.pinAthleteMatched}→${pf.pinMarketMatched}` : "—"; })()}${propClvCheckText}`;
       const snapshotCount = Object.keys(state.pregameSnapshots || {}).length;
       const archiveCount = Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0;
       const warningCount = (w) => Array.isArray(w) ? w.length : String(w || "").split(";").map(s => s.trim()).filter(Boolean).length;
@@ -773,7 +775,7 @@
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.8.1-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.8.2-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     renderCalibrationFallback(cal.bins || []);
   }

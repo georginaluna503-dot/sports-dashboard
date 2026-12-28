@@ -3,6 +3,8 @@
  *
  * Tiers: DIRECT_2SIDED, SYNTHETIC_2SIDED, SHARP_ANCHORED, LADDER_MODEL.
  * Missing model rows fall back to a devigged market consensus benchmark.
+ * v1.8.2: strict milestone anchors (event|athlete|baseMarket, TWO_SIDED
+ * only) and ANCHOR_CHECK_REQUIRED EV sanity quarantine.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -14,7 +16,7 @@
     pts: "PTS", points: "PTS", point: "PTS", player_points: "PTS",
     reb: "REB", rebs: "REB", rebounds: "REB", rebound: "REB", total_rebounds: "REB",
     ast: "AST", assists: "AST", assist: "AST",
-    "3ptm": "3PM", "3pm": "3PM", threes_made: "3PM", threepointersmade: "3PM", threes: "3PM", three_pointers: "3PM", "3pt": "3PM", threesmade: "3PM",
+    "3ptm": "3PM", "3pm": "3PM", threes_made: "3PM", threepointersmade: "3PM", threes: "3PM", three_pointers: "3PM", "3pt": "3PM", threesmade: "3PM", made_threes: "3PM",
     pra: "PRA", pts_reb_ast: "PRA", points_rebounds_assists: "PRA",
     pr: "PR", pts_reb: "PR", points_rebounds: "PR",
     pa: "PA", pts_ast: "PA", points_assists: "PA",
@@ -29,16 +31,20 @@
     rec: "REC", recs: "REC", receptions: "REC", reception: "REC",
     anytime_td: "ATD", atd: "ATD", anytime_touchdown: "ATD", anytime_touchdowns: "ATD", anytime_td_scorer: "ATD", anytime_touchdown_scorer: "ATD",
     sog: "SOG", shots_on_goal: "SOG",
-    so: "SO", strikeouts: "SO", strikeout: "SO",
+    so: "SO", strikeouts: "SO", strikeout: "SO", pitching_strikeouts: "SO",
     tb: "TB", total_bases: "TB",
     hits: "HITS", hit: "HITS", hr: "HR", home_runs: "HR", home_run: "HR", homers: "HR",
     rbi: "RBI", rbis: "RBI", runs_batted_in: "RBI",
-    saves: "SAVES", save: "SAVES", goalie_saves: "SAVES"
+    saves: "SAVES", save: "SAVES", goalie_saves: "SAVES", total_saves: "SAVES"
   };
 
   const DISCRETE = new Set(["3PM", "AST", "TD", "ATD", "SO", "SOG", "BLK", "STL", "HR", "HITS", "REC"]);
   const HIGH_COUNT = new Set(["PTS", "REB", "PRA", "PR", "PA", "PASS_YDS", "RUSH_YDS", "REC_YDS", "TB"]);
   const CV_PRIOR = { PTS: 0.36, REB: 0.38, AST: 0.45, PRA: 0.32, PR: 0.35, PA: 0.35, PASS_YDS: 0.30, RUSH_YDS: 0.42, REC_YDS: 0.40, TB: 0.40, HR: 0.9, HITS: 0.5, REC: 0.5 };
+  const ANCHOR_STALE_MS = 24 * 60 * 60000;
+  const ANCHOR_FUTURE_SKEW_MS = 5 * 60000;
+  const QUARANTINE_MAX_ABS_EV = 0.25;
+  const QUARANTINE_MAX_IMPLIED_GAP = 0.20;
 
   function normalizeAthlete(name) {
     const slug = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -48,9 +54,15 @@
     return slug;
   }
 
+  // Normalize milestone labels ("Rebounds Milestones", "To Record 3+ Assists",
+  // "Points + Rebounds + Assists") to one exact base stat key. Combination
+  // markets (PRA/PR/PA/RA) are resolved before single-stat regexes so they never
+  // alias into PTS or REB.
   function canonicalMarket(raw) {
     let m = String(raw || "").toLowerCase().trim();
-    m = m.replace(/\b(milestones?|alternate|alts?)\b/g, "").replace(/\b\d+(?:\.\d+)?\s*\+/g, "").trim();
+    m = m.replace(/\b(?:to\s+(?:score|record|get|make|have))\b/g, " ")
+      .replace(/\b(?:milestones?|alternate|alts?)\b/g, " ")
+      .replace(/\b(?:x|\d+(?:\.\d+)?)\s*\+/g, " ").trim();
     m = m.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
     if (!m) return "";
     if (MARKET_ALIASES[m]) return MARKET_ALIASES[m];
@@ -90,10 +102,12 @@
   }
 
   function parseMilestoneLine(row) {
+    // Prefer the displayed threshold ("15+" -> 15) over the half-line (14.5).
+    const m = String((row && (row.lineDisplay || row.market)) || "").match(/(\d+(?:\.\d+)?)\s*\+/);
+    if (m) return Number(m[1]);
     const raw = Number(row && row.line);
     if (Number.isFinite(raw) && raw > 0) return raw;
-    const m = String((row && (row.lineDisplay || row.market)) || "").match(/(\d+(?:\.\d+)?)\s*\+/);
-    return m ? Number(m[1]) : null;
+    return null;
   }
 
   function isMilestoneRow(row) {
@@ -129,12 +143,20 @@
     return String(row && (row.eventId || row.espnEventId || row.gameId || row.eventKey || row.game || "") || "").trim();
   }
   function canonicalKeyOf(row, opts = {}) {
-    const eventId = eventIdOf(row);
-    const athleteKey = (row && (row.espnAthleteId || row.athleteId)) ? `id:${row.espnAthleteId || row.athleteId}` : `name:${normalizeAthlete(row && row.player)}`;
+    let eventId = eventIdOf(row);
+    if (opts.eventIdMap && eventIdMapHas(opts.eventIdMap, eventId)) eventId = opts.eventIdMap.get(eventId);
+    const athleteId = row && (row.espnAthleteId || row.athleteId);
+    const slug = normalizeAthlete(row && row.player);
+    let athleteKey = athleteId ? `id:${athleteId}` : `name:${slug}`;
+    if (!athleteId && opts.athleteAlias && slug) {
+      const aliased = opts.athleteAlias.get(`${eventId}|${slug}`);
+      if (aliased) athleteKey = aliased;
+    }
     const market = canonicalMarket(row && row.market);
     const line = isMilestoneRow(row) ? parseMilestoneLine(row) : Number(row && row.line);
     return { canonicalKey: `${eventId}|${athleteKey}|${market}|${lineKey(line)}`, eventId, athleteKey, canonicalMarket: market, lineKey: lineKey(line), line: Number.isFinite(Number(line)) ? Number(line) : null };
   }
+  function eventIdMapHas(map, key) { return map && typeof map.get === "function" && map.has(key); }
 
   function poissonCdf(k, mu) {
     if (k < 0) return 0;
@@ -182,16 +204,19 @@
       const w = Math.min(15, Math.max(0, n)) / 15;
       sigma = Math.sqrt(w * empirical * empirical + (1 - w) * priorSd * priorSd);
     }
-    let prob;
+    let prob, distribution;
     if (DISCRETE.has(market)) {
       const threshold = Math.ceil(L);
       const variance = empirical && n >= 3 ? Math.max(mu * 1.000001, empirical * empirical) : mu;
-      prob = variance > mu * 1.15 ? 1 - negBinCdf(threshold - 1, mu, variance) : 1 - poissonCdf(threshold - 1, mu);
+      const useNegBin = variance > mu * 1.15;
+      distribution = useNegBin ? "NegBin" : "Poisson";
+      prob = useNegBin ? 1 - negBinCdf(threshold - 1, mu, variance) : 1 - poissonCdf(threshold - 1, mu);
     } else {
+      distribution = "Normal";
       const z = (L - 0.5 - mu) / Math.max(0.25, sigma);
       prob = 1 - normalCdf(z);
     }
-    return { prob: clampProb(prob), mu, sigma, n, source, exchange: `Ladder (${source} avg ${mu.toFixed(1)}, n=${n || (empirical ? "—" : 0)})` };
+    return { prob: clampProb(prob), mu, sigma, n, source, distribution, exchange: `Ladder (${source} avg ${mu.toFixed(1)}, n=${n || (empirical ? "—" : 0)})` };
   }
 
   function devig(pOver, pUnder) {
@@ -206,7 +231,47 @@
     const nowMs = Number(options.nowMs) || Date.now();
     const minEv = Number.isFinite(Number(options.minEvPct)) ? Number(options.minEvPct) : 1.5;
     const diag = options.diagnostics && typeof options.diagnostics === "object" ? options.diagnostics : null;
-    const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0 };
+    const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, quarantined: 0, quarantineReasons: {}, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, pinnacleFunnel: { pinPropsTotal: 0, pinEventMatched: 0, pinAthleteMatched: 0, pinMarketMatched: 0 } };
+    const pin = stats.pinnacleFunnel;
+
+    // Alias maps so Pinnacle (no ESPN athlete id) rows match Worker/ESPN rows
+    // on eventId + athlete name slug + base market.
+    const eventIdMap = new Map();
+    const athleteAlias = new Map();
+    for (const row of list) {
+      if (!row || typeof row !== "object") continue;
+      const direct = String(row.eventId || row.espnEventId || "").trim();
+      const gid = String(row.gameId || row.eventKey || row.game || "").trim();
+      if (direct && gid && direct !== gid) eventIdMap.set(gid, direct);
+    }
+    for (const row of list) {
+      if (!row || typeof row !== "object") continue;
+      const aid = row.espnAthleteId || row.athleteId;
+      const slug = normalizeAthlete(row.player);
+      if (!aid || !slug) continue;
+      let ev = eventIdOf(row);
+      if (eventIdMap.has(ev)) ev = eventIdMap.get(ev);
+      athleteAlias.set(`${ev}|${slug}`, `id:${aid}`);
+    }
+    const keyOpts = { eventIdMap, athleteAlias };
+
+    // Pinnacle match funnel against the non-Pinnacle prop pool.
+    const poolEvents = new Set(), poolAthletes = new Set(), poolMarkets = new Set();
+    for (const row of list) {
+      if (!row || typeof row !== "object" || isPinnacleBook(rowBook(row))) continue;
+      const k = canonicalKeyOf(row, keyOpts);
+      poolEvents.add(k.eventId);
+      poolAthletes.add(`${k.eventId}|${k.athleteKey}`);
+      poolMarkets.add(`${k.eventId}|${k.athleteKey}|${k.canonicalMarket}`);
+    }
+    for (const row of list) {
+      if (!row || typeof row !== "object" || !isPinnacleBook(rowBook(row))) continue;
+      const k = canonicalKeyOf(row, keyOpts);
+      pin.pinPropsTotal++;
+      if (poolEvents.has(k.eventId)) pin.pinEventMatched++;
+      if (poolAthletes.has(`${k.eventId}|${k.athleteKey}`)) pin.pinAthleteMatched++;
+      if (poolMarkets.has(`${k.eventId}|${k.athleteKey}|${k.canonicalMarket}`)) pin.pinMarketMatched++;
+    }
 
     // Build canonical groups from every row quote.
     const groups = new Map();
@@ -222,13 +287,14 @@
       const book = rowBook(row);
       // Hide Pinnacle removes only Pinnacle legs/quotes. Other books stay priced from retail quotes.
       if (hidePinnacle && isPinnacleBook(book)) continue;
-      const k = canonicalKeyOf(row);
+      const k = canonicalKeyOf(row, keyOpts);
       if (!k.canonicalKey.startsWith("|") && !k.eventId && !normalizeAthlete(row.player)) continue;
       if (!groups.has(k.canonicalKey)) groups.set(k.canonicalKey, { key: k.canonicalKey, rows: [], over: [], under: [], meta: k });
       const g = groups.get(k.canonicalKey);
       g.rows.push(row);
       const quotedAt = rowQuotedAt(row);
       const meta = { ...k, league: row.league || "", athleteId: row.espnAthleteId || row.athleteId || null, athleteName: row.player || "", market: row.market || "", rawLine: k.line, isMilestone: isMilestoneRow(row) };
+      if (k.athleteKey.startsWith("id:") && !meta.athleteId) meta.athleteId = k.athleteKey.slice(3);
       if (validPrice(row.overOdds)) {
         const imp = implied(row.overOdds);
         if (imp !== null) addQuote(k.canonicalKey, "over", { row, book, isSharp: isSharpBook(book), odds: Number(row.overOdds), decimal: decimal(row.overOdds), implied: imp, quotedAt, isFresh: quotedAt !== null && nowMs - quotedAt <= 30 * 60000, meta, side: "OVER" });
@@ -284,10 +350,10 @@
       }
       if (bestDirect) {
         tier = "DIRECT_2SIDED";
-        plan = { fairOver: bestDirect.fairOver, fairUnder: bestDirect.fairUnder, hold: bestDirect.hold, legs: `DIRECT: ${bestDirect.book} O/U`, sourceBooks: [bestDirect.book] };
+        plan = { fairOver: bestDirect.fairOver, fairUnder: bestDirect.fairUnder, hold: bestDirect.hold, legs: `DIRECT: ${bestDirect.book} O/U`, sourceBooks: [bestDirect.book], anchorQuotedAt: bestDirect.o.quotedAt ?? null };
       } else if (sharp) {
         tier = "SHARP_ANCHORED";
-        plan = { fairOver: sharp.fairOver, fairUnder: sharp.fairUnder, hold: sharp.hold, legs: `SHARP: ${sharp.o.book} ${sharp.fairOver.toFixed(3)} fair`, anchorBook: sharp.o.book, sourceBooks: [sharp.o.book] };
+        plan = { fairOver: sharp.fairOver, fairUnder: sharp.fairUnder, hold: sharp.hold, legs: `SHARP: ${sharp.o.book} ${sharp.fairOver.toFixed(3)} fair`, anchorBook: sharp.o.book, sourceBooks: [sharp.o.book], anchorQuotedAt: sharp.o.quotedAt ?? null };
       } else {
         // SYNTHETIC_2SIDED: different books for OVER and UNDER, freshest sharp then retail.
         let bestSyn = null;
@@ -305,7 +371,7 @@
         }
         if (bestSyn) {
           tier = "SYNTHETIC_2SIDED";
-          plan = { fairOver: bestSyn.fairOver, fairUnder: bestSyn.fairUnder, hold: bestSyn.hold, legs: `SYNTHETIC: ${bestSyn.o.book} O / ${bestSyn.u.book} U`, sourceBooks: [bestSyn.o.book, bestSyn.u.book] };
+          plan = { fairOver: bestSyn.fairOver, fairUnder: bestSyn.fairUnder, hold: bestSyn.hold, legs: `SYNTHETIC: ${bestSyn.o.book} O / ${bestSyn.u.book} U`, sourceBooks: [bestSyn.o.book, bestSyn.u.book], anchorQuotedAt: Math.max(bestSyn.o.quotedAt || 0, bestSyn.u.quotedAt || 0) || null };
         }
       }
       if (!tier) {
@@ -313,15 +379,23 @@
         if (isMilestone) {
           const milestoneRow = g.rows.find(isMilestoneRow);
           const L = parseMilestoneLine(milestoneRow) || g.meta.line;
-          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${g.meta.canonicalMarket}`;
-          const anchors = anchorByPlayerMarket.get(pmKey) || [];
-          let anchor = anchors.length ? anchors.slice().sort((a, b) => Math.abs(a.line - L) - Math.abs(b.line - L))[0] : null;
-          if (anchor) {
-            const lp = ladderProbability(milestoneRow, { ...anchor, mu: anchor.mu ?? anchor.line, canonicalMarket: g.meta.canonicalMarket }, L);
-            if (lp) { const anchorLeg = Number.isFinite(anchor.line) ? `Ladder (${shortBook(anchor.source || anchor.book)} ${anchor.line} O/U)` : lp.exchange; tier = "LADDER_MODEL"; plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.source, sampleN: lp.n }; }
+          const baseMarket = g.meta.canonicalMarket;
+          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${baseMarket}`;
+          const anchors = (anchorByPlayerMarket.get(pmKey) || []).filter(a => a.side === "TWO_SIDED" && a.market === baseMarket && Number.isFinite(a.line));
+          const anchor = anchors.length ? anchors.slice().sort((a, b) => Math.abs(a.line - L) - Math.abs(b.line - L))[0] : null;
+          if (anchor && anchor.market === baseMarket) {
+            const lp = ladderProbability(milestoneRow, { ...anchor, mu: anchor.mu ?? anchor.line, canonicalMarket: baseMarket }, L);
+            if (lp) {
+              const anchorLeg = Number.isFinite(anchor.line) ? `Ladder (${shortBook(anchor.book)} ${anchor.line} O/U)` : lp.exchange;
+              tier = "LADDER_MODEL";
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.book, sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: anchor.line, anchorMarket: anchor.market, anchorBook: anchor.book, anchorSide: "TWO_SIDED", anchorQuotedAt: anchor.quotedAt ?? null, milestoneLine: L, milestoneBaseMarket: baseMarket };
+            }
           } else {
-            const lp = ladderProbability(milestoneRow, { canonicalMarket: g.meta.canonicalMarket }, L);
-            if (lp) { tier = "LADDER_MODEL"; plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n }; }
+            const lp = ladderProbability(milestoneRow, { canonicalMarket: baseMarket }, L);
+            if (lp) {
+              tier = "LADDER_MODEL";
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: "game-log", anchorSide: "MODEL_ONLY", anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket };
+            }
           }
         }
       }
@@ -331,7 +405,7 @@
         const meta = g.meta;
         const pmKey = `${meta.eventId}|${meta.athleteKey}|${meta.canonicalMarket}`;
         if (!anchorByPlayerMarket.has(pmKey)) anchorByPlayerMarket.set(pmKey, []);
-        anchorByPlayerMarket.get(pmKey).push({ line: meta.line, fairOver: plan.fairOver, sd: null, n: 0, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
+        anchorByPlayerMarket.get(pmKey).push({ market: meta.canonicalMarket, line: meta.line, side: "TWO_SIDED", fairOver: plan.fairOver, fairUnder: plan.fairUnder, hold: plan.hold, mu: null, sd: null, n: 0, quotedAt: plan.anchorQuotedAt ?? null, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
       }
     }
 
@@ -339,7 +413,7 @@
     for (const row of list) {
       if (!row || typeof row !== "object") continue;
       const book = rowBook(row);
-      const k = canonicalKeyOf(row);
+      const k = canonicalKeyOf(row, keyOpts);
       const g = groups.get(k.canonicalKey);
       const gp = groupPlans.get(k.canonicalKey);
       Object.assign(row, {
@@ -367,11 +441,17 @@
       }
       const plan = gp.plan;
       const tier = gp.tier;
-      // Disable Pinnacle legs when Pinnacle is hidden (groups were built without Pinnacle, so any remaining tier is clean).
-      const overQ = g && g.over.find(q => q.book === book);
-      const underQ = g && g.under.find(q => q.book === book);
-      const decOver = overQ ? overQ.decimal : (validPrice(row.overOdds) ? decimal(row.overOdds) : null);
-      const decUnder = underQ ? underQ.decimal : (validPrice(row.underOdds) ? decimal(row.underOdds) : null);
+      // Milestone ladder EV must use the exact milestone row's own retail odds.
+      let decOver, decUnder;
+      if (tier === "LADDER_MODEL") {
+        decOver = validPrice(row.overOdds) ? decimal(row.overOdds) : null;
+        decUnder = validPrice(row.underOdds) ? decimal(row.underOdds) : null;
+      } else {
+        const overQ = g && g.over.find(q => q.book === book);
+        const underQ = g && g.under.find(q => q.book === book);
+        decOver = overQ ? overQ.decimal : (validPrice(row.overOdds) ? decimal(row.overOdds) : null);
+        decUnder = underQ ? underQ.decimal : (validPrice(row.underOdds) ? decimal(row.underOdds) : null);
+      }
       const evOver = decOver && plan.fairOver !== undefined ? (plan.fairOver * decOver - 1) * 100 : null;
       const evUnder = decUnder && plan.fairUnder !== undefined ? (plan.fairUnder * decUnder - 1) * 100 : null;
       const hasO = validPrice(row.overOdds), hasU = validPrice(row.underOdds);
@@ -381,6 +461,54 @@
       else if (hasU) side = "UNDER";
       const sideFair = side === "UNDER" ? plan.fairUnder : plan.fairOver;
       const sideEv = side === "OVER" ? evOver : (side === "UNDER" ? evUnder : null);
+
+      if (tier === "LADDER_MODEL") {
+        const baseMarket = k.canonicalMarket;
+        const mLine = Number.isFinite(Number(plan.milestoneLine)) ? Number(plan.milestoneLine) : parseMilestoneLine(row);
+        const anchorMarket = plan.anchorMarket || baseMarket;
+        Object.assign(row, {
+          anchorKey: `${k.eventId}|${k.athleteKey}|${anchorMarket}`, anchorMarket,
+          anchorLine: plan.anchorLine ?? null, anchorBook: plan.anchorBook || plan.anchorSource || null,
+          anchorSide: plan.anchorSide || "MODEL_ONLY", milestoneLine: mLine, milestoneBaseMarket: baseMarket,
+          milestoneOdds: side === "UNDER" ? row.underOdds : row.overOdds, distribution: plan.distribution || null,
+          fairProb: Number.isFinite(sideFair) ? Number(sideFair.toFixed(4)) : null
+        });
+        const qReasons = [];
+        if (String(anchorMarket) !== baseMarket) qReasons.push("anchor_market_mismatch");
+        const evFrac = Number.isFinite(sideEv) ? sideEv / 100 : null;
+        if (evFrac === null || Math.abs(evFrac) > QUARANTINE_MAX_ABS_EV) qReasons.push("ev_out_of_range");
+        const impSide = side === "UNDER" ? implied(row.underOdds) : implied(row.overOdds);
+        if (impSide === null || !Number.isFinite(sideFair) || Math.abs(impSide - sideFair) > QUARANTINE_MAX_IMPLIED_GAP) qReasons.push("implied_tail_gap");
+        const qAt = rowQuotedAt(row);
+        if (qAt === null) qReasons.push("quote_ts_missing");
+        else if (qAt - nowMs > ANCHOR_FUTURE_SKEW_MS) qReasons.push("quote_ts_future");
+        else if (nowMs - qAt > ANCHOR_STALE_MS) qReasons.push("quote_ts_stale");
+        if (plan.anchorQuotedAt) {
+          const aq = Number(plan.anchorQuotedAt);
+          if (aq - nowMs > ANCHOR_FUTURE_SKEW_MS) qReasons.push("anchor_quote_ts_future");
+          else if (nowMs - aq > ANCHOR_STALE_MS) qReasons.push("anchor_quote_ts_stale");
+        }
+        if (qReasons.length) {
+          stats.quarantined++;
+          stats.blocked++;
+          stats.blockedByReason.ANCHOR_CHECK_REQUIRED = (stats.blockedByReason.ANCHOR_CHECK_REQUIRED || 0) + 1;
+          for (const reason of qReasons) stats.quarantineReasons[reason] = (stats.quarantineReasons[reason] || 0) + 1;
+          Object.assign(row, {
+            propTier: "LADDER_MODEL", tierPlayable: false, tierBlocked: true, tierHidden: false, tierBlockReason: "ANCHOR_CHECK_REQUIRED",
+            tierLegs: plan.legs, tierAnchorSource: plan.anchorSource || null, tierSampleN: plan.sampleN || 0,
+            tierFairOverProb: plan.fairOver, tierFairUnderProb: plan.fairUnder, tierFairProb: sideFair, tierSide: side,
+            tierEvPct: null, tierAuditEvPct: Number.isFinite(sideEv) ? Number(sideEv.toFixed(2)) : null,
+            tierMu: plan.mu ?? null, tierSigma: plan.sigma ?? null, fairOverProb: plan.fairOver, fairUnderProb: plan.fairUnder,
+            tierAnchorCheck: { ok: false, reasons: qReasons, checkedAt: nowMs },
+            signal: "PASS", sideLean: null, paperLean: null, paperBlocked: true, playRec: null,
+            primaryBlockReason: "ANCHOR_CHECK_REQUIRED", blockReasons: ["Anchor check required"], blockReason: "Anchor check required",
+            evPct: null, propKelly: 0, playable: false
+          });
+          continue;
+        }
+        row.tierAnchorCheck = { ok: true, reasons: [], checkedAt: nowMs };
+      }
+
       stats.priced++;
       if (stats.tierCounts[tier] !== undefined) stats.tierCounts[tier]++;
       Object.assign(row, {
@@ -391,6 +519,13 @@
         tierMu: plan.mu ?? null, tierSigma: plan.sigma ?? null, fairOverProb: plan.fairOver, fairUnderProb: plan.fairUnder
       });
       if (plan.hold !== undefined) row.tierHoldPct = Number((plan.hold * 100).toFixed(1));
+      if (tier === "LADDER_MODEL") {
+        if (!row.benchmarkTag) row.benchmarkTag = `LADDER: ${plan.legs}`;
+        if (Number.isFinite(sideEv)) row.evPct = Number(sideEv.toFixed(1));
+        if (Number.isFinite(sideFair)) { row.chosenProb = Number(sideFair.toFixed(4)); row.marketFairProb = Number(sideFair.toFixed(4)); }
+        if (plan.mu !== undefined) { row.projection = Number(plan.mu.toFixed(2)); row.dist = "LADDER_MODEL"; row.pricingMethod = "LADDER_MODEL"; }
+        if (row.signal !== "OVER" && row.signal !== "UNDER") { if (side && Number.isFinite(sideEv) && sideEv >= minEv) { row.signal = side; row.playRec = `PLAY ${side}`; row.primaryBlockReason = null; row.blockReasons = []; row.paperBlocked = false; } else { row.sideLean = side; row.paperLean = side; if (!row.signal) row.signal = "PASS"; } }
+      }
       // Market-consensus fallback for props with no separate model projection.
       const needsBenchmark = row.missingModelData === true || row.marketPrior === true || row.modelSource === "NONE" || row.modelSource === "MARKET_PRIOR" || row.baselineSource === "MARKET_PRIOR" || row.hasModelProjection === false;
       if (needsBenchmark && side && Number.isFinite(sideFair)) {
@@ -432,5 +567,5 @@
     return list;
   }
 
-  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, MARKET_ALIASES });
+  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
 });
