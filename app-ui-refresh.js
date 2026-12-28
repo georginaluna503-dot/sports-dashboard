@@ -185,6 +185,7 @@
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
+        if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {
         if (abortController) { try { abortController.abort(); } catch (_) {} }
         persistRefreshCache();
