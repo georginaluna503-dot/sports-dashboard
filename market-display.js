@@ -552,11 +552,28 @@
     const market = propKey(prop.market || "");
     if (!player) return empty;
     const side = String(prop.sideLean || "OVER").toUpperCase() === "UNDER" ? "UNDER" : "OVER";
+    // Best OVER / UNDER must match the exact same line (numeric line or
+    // milestone display line) and period as the rendered row, never reuse a
+    // different line's price (for example 0.5 (-500) on every milestone).
+    const propLineKeyOf = (r) => {
+      const d = propKey(r && r.lineDisplay);
+      // Milestone display lines (for example "3+") are the market line key.
+      if (d && !/^-?\d+(?:\.\d+)?$/.test(d)) return `D:${d}`;
+      const n = firstValidLine(r && r.line);
+      if (n !== null) return `L:${n}`;
+      return d ? `D:${d}` : "";
+    };
+    const propPeriodKeyOf = (r) => cleanText(r && (r.period || r.anchorPeriod)).toUpperCase();
+    const wantLineKey = propLineKeyOf(prop);
+    const wantPeriod = propPeriodKeyOf(prop);
     const rows = list.filter(row => {
       if (!row || typeof row !== "object") return false;
       if (propKey(row.player || row.selection || "") !== player) return false;
       if (market && propKey(row.market || "") !== market) return false;
-      return samePropEvent(prop, row);
+      if (!samePropEvent(prop, row)) return false;
+      if (wantLineKey && propLineKeyOf(row) !== wantLineKey) return false;
+      if (wantPeriod && propPeriodKeyOf(row) && propPeriodKeyOf(row) !== wantPeriod) return false;
+      return true;
     });
     const byBook = new Map();
     for (const raw of rows) {
@@ -577,14 +594,14 @@
       let best = null;
       for (const book of books) {
         if (book.line === null) continue;
-        const cand = { line: book.line, odds: book.overOdds, book: book.book, sourceLabel: book.sourceLabel, side: "OVER" };
+        const cand = { line: book.line, lineDisplay: book.lineDisplay || (book.line !== null ? String(book.line) : null), odds: book.overOdds, book: book.book, sourceLabel: book.sourceLabel, side: "OVER" };
         if (!best || cand.line < best.line ||
           (cand.line === best.line && cand.odds !== null && (best.odds === null || cand.odds > best.odds))) best = cand;
       }
       if (!best) {
         for (const book of books) {
           if (book.overOdds === null) continue;
-          const cand = { line: null, odds: book.overOdds, book: book.book, sourceLabel: book.sourceLabel, side: "OVER" };
+          const cand = { line: null, lineDisplay: book.lineDisplay || null, odds: book.overOdds, book: book.book, sourceLabel: book.sourceLabel, side: "OVER" };
           if (!best || (cand.odds > best.odds)) best = cand;
         }
       }
@@ -594,14 +611,14 @@
       let best = null;
       for (const book of books) {
         if (book.line === null) continue;
-        const cand = { line: book.line, odds: book.underOdds, book: book.book, sourceLabel: book.sourceLabel, side: "UNDER" };
+        const cand = { line: book.line, lineDisplay: book.lineDisplay || (book.line !== null ? String(book.line) : null), odds: book.underOdds, book: book.book, sourceLabel: book.sourceLabel, side: "UNDER" };
         if (!best || cand.line > best.line ||
           (cand.line === best.line && cand.odds !== null && (best.odds === null || cand.odds > best.odds))) best = cand;
       }
       if (!best) {
         for (const book of books) {
           if (book.underOdds === null) continue;
-          const cand = { line: null, odds: book.underOdds, book: book.book, sourceLabel: book.sourceLabel, side: "UNDER" };
+          const cand = { line: null, lineDisplay: book.lineDisplay || null, odds: book.underOdds, book: book.book, sourceLabel: book.sourceLabel, side: "UNDER" };
           if (!best || cand.odds > best.odds) best = cand;
         }
       }

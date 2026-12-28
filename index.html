@@ -518,6 +518,11 @@ body.simple-view #statusBanner { display: block !important; }
   }
 }
 #terminalErrorBadge:empty { display: none; }
+body.light-theme #propsLoadingBarWrap { background-color: #ffffff !important; border-color: #cbd5e1 !important; }
+body.light-theme #propsLoadingBarText { color: #0f172a !important; }
+body.light-theme #propsLoadingBarPct { color: #1d4ed8 !important; }
+body.light-theme #propsLoadingBarWrap .bg-slate-800 { background-color: #e2e8f0 !important; }
+body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to right, #2563eb, #4f46e5) !important; }
 </style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
@@ -993,6 +998,15 @@ body.simple-view #statusBanner { display: block !important; }
 
         <!-- TAB 2: PLAYER PROPS -->
         <section id="tab-props" role="tabpanel" aria-labelledby="navTab-props" tabindex="0" class="hidden space-y-5">
+          <div id="propsLoadingBarWrap" class="hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3" role="status" aria-live="polite">
+            <div class="mb-1.5 flex items-center justify-between gap-2 text-xs">
+              <span id="propsLoadingBarText" class="font-medium text-slate-300">Loading Player Props · 0%</span>
+              <span id="propsLoadingBarPct" class="font-semibold text-sky-300 tabular-nums">0%</span>
+            </div>
+            <div class="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div id="propsLoadingBarFill" class="h-full w-0 rounded-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200" style="width:0%"></div>
+            </div>
+          </div>
           <div class="space-y-3 rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-4" data-simple-hide="true">
             <div class="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3">
               <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -2037,7 +2051,7 @@ body.simple-view #statusBanner { display: block !important; }
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.1-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.2-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2254,11 +2268,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=589ee494d612"></script>
+<script defer src="./app.bundle.js?v=8022bbf90cdd"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=589ee494d612").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=8022bbf90cdd").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

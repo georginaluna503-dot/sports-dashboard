@@ -267,12 +267,14 @@
     // Lazy prop loader: runs only when Player Props opens (or after boot on demand).
     async function fetchPropsForGames(games, dsTimeout, concurrency, hooks = {}) {
       const list = Array.isArray(games) ? games : [], settings = settingsStore.getDataSettings(), requested = Number(concurrency ?? settings.maxConcurrency), poolSize = Math.max(2, Math.min(12, Number.isFinite(requested) && requested > 0 ? requested : 6)), liveProps = [], signal = hooks && hooks.signal ? hooks.signal : null;
+      const onProg = hooks && typeof hooks.onProgress === "function" ? hooks.onProgress : null;
+      let doneCount = 0; const totalCount = Math.max(1, list.length);
       await mapWithConcurrency(list, poolSize, async (g) => {
-        if (signal && signal.aborted) return; if (!g || !settings.enableEspnCore) return;
+        try { if (signal && signal.aborted) return; if (!g || !settings.enableEspnCore) return;
         const cfg = { sport: g.espnSport || SPORT_CONFIG[g.sport]?.sport || g.sport, league: g.espnLeague || SPORT_CONFIG[g.sport]?.league || g.league.toLowerCase(), label: g.league };
         const pids = []; for (const b of (Array.isArray(g.allOdds) ? g.allOdds : [])) if (b && b.providerId) pids.push(String(b.providerId));
         const order = Array.from(new Set(pids.filter(Boolean)));
-        try { const pb = await fetchEspnPropBets(g, cfg, order.length ? order : ["100", "58", "41"]); if (Array.isArray(pb) && pb.length) liveProps.push(...pb); } catch (_) {}
+        try { const pb = await fetchEspnPropBets(g, cfg, order.length ? order : ["100", "58", "41"]); if (Array.isArray(pb) && pb.length) liveProps.push(...pb); } catch (_) {} } finally { doneCount++; try { if (onProg) onProg(doneCount, totalCount, "Loading Player Props"); } catch (_) {} }
       });
       return liveProps;
     }

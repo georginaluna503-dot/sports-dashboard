@@ -116,17 +116,46 @@
         counts.blockedByReason[reason] = (counts.blockedByReason[reason] || 0) + 1;
       }
     }
-    if (state) state._propDropFunnel = counts;
+    if (state) {
+      state._propDropFunnel = counts;
+      const pipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : null;
+      if (pipe && Number.isFinite(Number(pipe.dedupRaw))) { counts.dedupRaw = Number(pipe.dedupRaw); counts.dedupedCount = Number(pipe.dedupedCount); counts.duplicatesRemoved = Number(pipe.duplicatesRemoved); }
+    }
     const td = state && state._propTierDiagnostics && typeof state._propTierDiagnostics === "object" ? state._propTierDiagnostics : null;
     if (td) { counts.quarantined = Number(td.quarantined) || 0; counts.quarantineReasons = td.quarantineReasons || {}; counts.pinnacleFunnel = td.pinnacleFunnel || null; }
     const tc = counts.tierCounts;
     const br = Object.entries(counts.blockedByReason).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
     const pf = counts.pinnacleFunnel;
     const pinTxt = pf ? ` · Pinnacle pinPropsTotal ${pf.pinPropsTotal} → pinEventMatched ${pf.pinEventMatched} → pinAthleteMatched ${pf.pinAthleteMatched} → pinMarketMatched ${pf.pinMarketMatched}` : "";
-    const msg = `Prop drop funnel (${counts.source}): workerFetched ${counts.workerFetched} → normalized ${counts.normalized} → eventMatched ${counts.eventMatched} → priced ${counts.priced} (Direct ${tc.DIRECT_2SIDED}, Sharp ${tc.SHARP_ANCHORED}, Synthetic ${tc.SYNTHETIC_2SIDED}, Ladder ${tc.LADDER_MODEL}) → blocked ${counts.blocked} (${br}) → activeEvaluated ${counts.activeEvaluated} (OVER ${counts.playableOver} / UNDER ${counts.playableUnder}, leans ${counts.leansOver}/${counts.leansUnder}, hiddenPinnacle ${counts.hiddenPinnacle})${pinTxt}`;
+    const dedupeTxt = Number.isFinite(Number(counts.dedupRaw)) ? ` · dedupe ${counts.dedupRaw} raw → ${counts.dedupedCount} deduped → ${counts.duplicatesRemoved} duplicates removed` : "";
+    const msg = `Prop drop funnel (${counts.source}): workerFetched ${counts.workerFetched}${dedupeTxt} → normalized ${counts.normalized} → eventMatched ${counts.eventMatched} → priced ${counts.priced} (Direct ${tc.DIRECT_2SIDED}, Sharp ${tc.SHARP_ANCHORED}, Synthetic ${tc.SYNTHETIC_2SIDED}, Ladder ${tc.LADDER_MODEL}) → blocked ${counts.blocked} (${br}) → activeEvaluated ${counts.activeEvaluated} (OVER ${counts.playableOver} / UNDER ${counts.playableUnder}, leans ${counts.leansOver}/${counts.leansUnder}, hiddenPinnacle ${counts.hiddenPinnacle})${pinTxt}`;
     try { logProps(msg, "info"); } catch (_) {}
     try { if (typeof console !== "undefined" && typeof console.info === "function") console.info("[PropFunnel]", msg); } catch (_) {}
     return counts;
+  }
+
+  function dedupePropsForEval(rawProps) {
+    if (!_PRICING || typeof _PRICING.dedupePropPool !== "function") return Array.isArray(rawProps) ? rawProps : [];
+    const res = _PRICING.dedupePropPool(rawProps);
+    if (state) {
+      const prev = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
+      state.propsPipeline = { ...prev, dedupRaw: res.rawCount, dedupedCount: res.dedupedCount, duplicatesRemoved: res.duplicatesRemoved };
+    }
+    try { logProps(`Prop dedupe: ${res.rawCount} raw -> ${res.dedupedCount} deduped -> ${res.duplicatesRemoved} duplicates removed`, "info"); } catch (_) {}
+    return res.rows;
+  }
+  function safeEvaluateSingleProp(p, env) {
+    try { return evaluateSingleProp(p, env); }
+    catch (err) {
+      const ev = String((p && (p.eventId || p.gameId || p.espnEventId || p.id)) || "unknown");
+      const ck = String((p && (p.canonicalKey || p.id || p.player)) || "unknown");
+      try { logProps(`Prop eval failed eventId=${ev} canonicalKey=${ck}: ${err && err.message ? err.message : err}`, "warn"); } catch (_) {}
+      return Object.assign({}, p, {
+        propTier: null, tierPlayable: false, tierBlocked: true, tierHidden: false, tierBlockReason: "NO_EDGE_PASS",
+        primaryBlockReason: "NO_EDGE_PASS", signal: "PASS", sideLean: null, paperLean: null, paperBlocked: true,
+        evalError: String((err && err.message) || err || "error")
+      });
+    }
   }
 
   function propGameIdentity(p) {
@@ -757,7 +786,7 @@
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
       else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
       else if (row.weakSingleBook) primaryBlockReason = "SINGLE_BOOK_LEAN";
-      else if (row.weakStaleQuote) primaryBlockReason = "STALE_QUOTE";
+      else if (row.weakStaleQuote) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else primaryBlockReason = "NO_EDGE_PASS";
     }
     const propStatusBadge = row.isOut ? "OUT"
@@ -1024,10 +1053,10 @@
     return top;
   }
   function buildEvaluatedProps(rawProps) {
-    rawProps = filterValidProps(rawProps);
+    rawProps = dedupePropsForEval(filterValidProps(rawProps));
     const env = preparePropEvaluationContext(rawProps);
     env.ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
-    const evaluated = rawProps.map(p => evaluateSingleProp(p, env));
+    const evaluated = rawProps.map(p => safeEvaluateSingleProp(p, env));
     logUnmappedMarketDiagnostics(evaluated);
     attachSameGameCopulaSync(evaluated);
     applyPropPortfolioAndLineShopping(evaluated, env.ledgerFeedback);
@@ -1037,7 +1066,7 @@
   }
 
   async function buildEvaluatedPropsAsync(rawProps, options = {}) {
-    const list = filterValidProps(rawProps);
+    const list = dedupePropsForEval(filterValidProps(rawProps));
     if (!list.length) return [];
     const sliceBudgetMs = Math.max(2, Number(options.sliceBudgetMs) || 8);
     const now = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
@@ -1046,7 +1075,7 @@
     const evaluated = new Array(list.length);
     let sliceStart = now();
     for (let i = 0; i < list.length; i++) {
-      evaluated[i] = isMilestoneProp(list[i]) ? skippedOneSidedRow(list[i]) : evaluateSingleProp(list[i], env);
+      evaluated[i] = isMilestoneProp(list[i]) ? skippedOneSidedRow(list[i]) : safeEvaluateSingleProp(list[i], env);
       if (now() - sliceStart >= sliceBudgetMs) {
         await _MATH.yieldToMain();
         if (typeof options.shouldCancel === "function" && options.shouldCancel()) return null;
@@ -1640,6 +1669,13 @@
         const ledgerFeedback = typeof getLedgerExecutionFeedback === "function" ? getLedgerExecutionFeedback() : null;
         await applyPropPortfolioAndLineShoppingAsync(workerRes.props, ledgerFeedback);
         await applyPropPortfolioAndLineShoppingAsync(workerRes.betBetterProps, ledgerFeedback);
+      }
+      if (_PRICING && typeof _PRICING.dedupePropPool === "function") {
+        const wd = _PRICING.dedupePropPool(workerRes.props);
+        workerRes.props = wd.rows;
+        const prevPipe = state.propsPipeline && typeof state.propsPipeline === "object" ? state.propsPipeline : {};
+        state.propsPipeline = { ...prevPipe, dedupRaw: propsRaw.length + bbRaw.length, dedupedCount: wd.dedupedCount, duplicatesRemoved: Math.max(0, propsRaw.length + bbRaw.length - (wd.dedupedCount + workerRes.betBetterProps.length)) };
+        try { logProps(`Prop dedupe (worker): ${propsRaw.length + bbRaw.length} raw -> ${wd.dedupedCount} deduped -> ${state.propsPipeline.duplicatesRemoved} duplicates removed`, "info"); } catch (_) {}
       }
       applyTierPricing(workerRes.props, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }, state);
       applyTierPricing(workerRes.betBetterProps, { hidePinnacle: Boolean(state.hidePinnacleOdds), minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }, state);

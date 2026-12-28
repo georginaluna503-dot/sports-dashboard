@@ -399,11 +399,13 @@ describe("MarketDisplay multi-book helpers", () => {
     AR.renderPropsTable([prop]);
     const propsHtml = getEl("propsTableBody").innerHTML;
     assert.ok(propsHtml.includes('data-prop-books="1"'), "prop row must include cross-book summary");
-    assert.match(propsHtml, /Best OVER 26\.5 \(-105\) · BetBetter/);
+    // Best OVER/UNDER match the row's exact line (27.5), never another line's price.
+    assert.match(propsHtml, /Best OVER 27\.5 \(-115\) · DraftKings/);
     assert.match(propsHtml, /Fair O\/U/);
-    assert.match(propsHtml, /2 books/);
-    assert.match(propsHtml, /BetBetter \(imported JSON\)/);
+    assert.match(propsHtml, /1 book/);
+    assert.ok(!/Best OVER 26\.5/.test(propsHtml), "must not reuse a different line's best OVER price");
     assert.ok(propsHtml.includes("DraftKings (public feed)"), "existing data source label must remain");
+    assert.ok(!propsHtml.includes("ESPN BET (public feed)"), "DraftKings row must not append ESPN BET provenance");
     assert.ok(propsHtml.includes('data-log-prop-id="prop-render-1"'));
   });
 });

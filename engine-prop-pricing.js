@@ -589,7 +589,7 @@
           } else if (period !== "FULL_GAME") {
             // No same-period anchor or period-specific game-log stat: quarantine.
             tier = "LADDER_MODEL";
-            plan = { fairOver: null, fairUnder: null, mu: null, sigma: null, n: 0, legs: `No same-period anchor (${period})`, anchorSource: "none", sampleN: 0, distribution: null, anchorKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: null, anchorSide: "NO_SAME_PERIOD_ANCHOR", anchorPeriod: period, anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket, period };
+            plan = { fairOver: null, fairUnder: null, mu: null, sigma: null, n: 0, legs: `No same-period anchor (${period})`, anchorSource: "none", sampleN: 0, distribution: null, anchorKey: pmKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: null, anchorSide: "NO_SAME_PERIOD_ANCHOR", anchorPeriod: period, anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket, period };
           } else {
             const lp = ladderProbability(milestoneRow, { canonicalMarket: baseMarket }, L);
             if (lp) {
@@ -778,5 +778,47 @@
     return list;
   }
 
-  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
+  const PROP_DEDUP_SIDES = Object.freeze({ TWO_SIDED: 1, OVER: 1, UNDER: 1, NONE: 1 });
+  function propDedupKey(row) {
+    const k = canonicalKeyOf(row);
+    const book = String(rowBook(row) || "").trim().toLowerCase();
+    const hasO = validPrice(row.overOdds), hasU = validPrice(row.underOdds);
+    const side = hasO && hasU ? "TWO_SIDED" : (hasO ? "OVER" : (hasU ? "UNDER" : "NONE"));
+    if (!PROP_DEDUP_SIDES[side]) throw new Error("invalid prop dedup side");
+    return `${k.eventId}|${k.athleteKey}|${k.canonicalMarket}|${k.period || "FULL_GAME"}|${k.lineKey}|${book}|${side}`;
+  }
+  function propDedupFreshness(row) {
+    const q = rowQuotedAt(row);
+    return Number.isFinite(Number(q)) ? Number(q) : 0;
+  }
+  function propDedupOverround(row) {
+    const o = validPrice(row.overOdds) ? implied(row.overOdds) : null;
+    const u = validPrice(row.underOdds) ? implied(row.underOdds) : null;
+    if (o === null && u === null) return Infinity;
+    if (o === null) return Number(u);
+    if (u === null) return Number(o);
+    return Number(o) + Number(u);
+  }
+  function dedupePropPool(rows) {
+    const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+    const map = new Map();
+    for (const row of list) {
+      const key = propDedupKey(row);
+      const prev = map.get(key);
+      if (!prev) { map.set(key, row); continue; }
+      const fNew = propDedupFreshness(row), fPrev = propDedupFreshness(prev);
+      let keepNew;
+      if (fNew !== fPrev) keepNew = fNew > fPrev;
+      else {
+        const twoNew = validPrice(row.overOdds) && validPrice(row.underOdds);
+        const twoPrev = validPrice(prev.overOdds) && validPrice(prev.underOdds);
+        if (twoNew !== twoPrev) keepNew = twoNew;
+        else keepNew = propDedupOverround(row) < propDedupOverround(prev);
+      }
+      if (keepNew) map.set(key, row);
+    }
+    const out = Array.from(map.values());
+    return { rows: out, rawCount: list.length, dedupedCount: out.length, duplicatesRemoved: Math.max(0, list.length - out.length) };
+  }
+  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, propDedupKey, dedupePropPool, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
 });

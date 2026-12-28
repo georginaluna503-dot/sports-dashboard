@@ -543,8 +543,14 @@
   // ── Mutually exclusive sequential props funnel ────────────────────────
   const PROP_FUNNEL_BLOCK_ORDER = Object.freeze([
     "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_MODEL_DATA", "LOW_SAMPLE",
-    "SINGLE_BOOK_LEAN", "STALE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
+    "SINGLE_BOOK_LEAN", "STALE_OR_FUTURE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
   ]);
+  function isFutureQuote(p) {
+    const ts = Number(p && (p.quotedAt ?? p.quoteTs ?? p.sourceQuoteAt ?? p.oddsUpdatedAt));
+    if (!Number.isFinite(ts) || ts <= 0) return false;
+    const ms = ts < 1e12 ? ts * 1000 : ts;
+    return ms - Date.now() > 5 * 60 * 1000;
+  }
   function primaryPropBlockReason(p) {
     if (!p || typeof p !== "object") return null;
     if (PROP_FUNNEL_BLOCK_ORDER.includes(p.primaryBlockReason)) return p.primaryBlockReason;
@@ -559,8 +565,23 @@
     const books = Number(p.propBookCount || 0);
     if (p.weakSingleBook === true || (books > 0 && books < 2 && p.hasSharpAnchor !== true)) return "SINGLE_BOOK_LEAN";
     const qLabel = String(p.evQualityLabel || "");
-    if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) return "STALE_QUOTE";
+    if (p.weakStaleQuote === true || isFutureQuote(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) return "STALE_OR_FUTURE_QUOTE";
     return "NO_EDGE_PASS";
+  }
+  const PROP_REASON_LABELS = Object.freeze({
+    ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
+    MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
+    SINGLE_BOOK_LEAN: "Single book lean", STALE_OR_FUTURE_QUOTE: "Stale or future quote",
+    ANCHOR_CHECK_REQUIRED: "Anchor check required", NO_EDGE_PASS: "No edge pass"
+  });
+  function formatPropsBlockedBreakdown(summary) {
+    const s = summary || {};
+    const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
+    const counts = s.primaryBlockReasonCounts || (s.funnel && s.funnel.dropReasons) || {};
+    const parts = PROP_FUNNEL_BLOCK_ORDER
+      .filter(key => Number(counts[key]) > 0)
+      .map(key => `${PROP_REASON_LABELS[key] || key}: ${fmt(counts[key])}`);
+    return `Blocked total ${fmt(s.blocked)}${parts.length ? ` — ${parts.join(", ")}` : ""}`;
   }
   function computePropsFunnel(state, rows) {
     const st = state && typeof state === "object" ? state : {};
@@ -583,12 +604,14 @@
         twoSided++; modeled++; multiBook++;
         const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
         if (side === "OVER" || side === "UNDER") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }
+        else dropReasons.NO_EDGE_PASS++;
         continue;
       }
       if (p.tierBlocked === true) {
-        const reason = p.tierBlockReason || "NO_TWO_SIDED_PRICE";
+        const reason0 = String(p.tierBlockReason || "NO_TWO_SIDED_PRICE");
+        const reason = reason0 === "STALE_QUOTE" ? "STALE_OR_FUTURE_QUOTE" : reason0;
         if (dropReasons[reason] !== undefined) dropReasons[reason]++;
-        else dropReasons.NO_TWO_SIDED_PRICE++;
+        else dropReasons.NO_EDGE_PASS++;
         continue;
       }
       const hasO = validPropPrice(p.overOdds), hasU = validPropPrice(p.underOdds);
@@ -605,7 +628,7 @@
       if (singleBook) { dropReasons.SINGLE_BOOK_LEAN++; continue; }
       multiBook++;
       const qLabel = String(p.evQualityLabel || "");
-      if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_QUOTE++; continue; }
+      if (p.weakStaleQuote === true || isFutureQuote(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_OR_FUTURE_QUOTE++; continue; }
       if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) {
         playable++;
         if (p.signal === "OVER") playableOver++; else playableUnder++;
@@ -645,22 +668,22 @@
     // leaves the funnel gets exactly one primary reason (sum = active - playable).
     const funnel = computePropsFunnel({ ...st, props: rawPool, betBetterProps: [] }, rows);
     const activeEvaluated = funnel.activeEvaluated;
+    // Guarantee playable + blocked === active evaluated exactly. Any residual
+    // row is assigned to NO_EDGE_PASS so the totals always reconcile.
+    const __blockedSum = PROP_FUNNEL_BLOCK_ORDER.reduce((sum, key) => sum + (Number(funnel.dropReasons[key]) || 0), 0);
+    const __playableSum = funnel.playableOver + funnel.playableUnder;
+    if (__blockedSum + __playableSum < activeEvaluated) funnel.dropReasons.NO_EDGE_PASS += activeEvaluated - __blockedSum - __playableSum;
     // Playable counts come from the same funnel pass as blocked, so
     // blocked + playableOver + playableUnder === activeEvaluated exactly.
     const playableOver = funnel.playableOver;
     const playableUnder = funnel.playableUnder;
     const paperOver = pool.filter(p => propPaperLean(p) === "OVER").length;
     const paperUnder = pool.filter(p => propPaperLean(p) === "UNDER").length;
-    const REASON_LABEL = {
-      ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
-      MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
-      SINGLE_BOOK_LEAN: "Single book lean", STALE_QUOTE: "Stale quote", ANCHOR_CHECK_REQUIRED: "Anchor check required", NO_EDGE_PASS: "No edge pass"
-    };
+    const REASON_LABEL = PROP_REASON_LABELS;
     const blocked = PROP_FUNNEL_BLOCK_ORDER.reduce((sum, key) => sum + (Number(funnel.dropReasons[key]) || 0), 0);
     const topReasons = Object.entries(funnel.dropReasons)
       .filter(([, count]) => Number(count) > 0)
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 4)
       .map(([reason, count]) => ({ reason: REASON_LABEL[reason] || reason, count }));
     return {
       rawCoreV2, workerFetched, activeEvaluated: funnel.activeEvaluated, uiVisible: visible.length, cachedCap,
@@ -674,9 +697,11 @@
     const s = summary || {};
     const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
     const blocked = Number(s.blocked) || 0;
-    const reasons = Array.isArray(s.topReasons) && s.topReasons.length
-      ? ` (${s.topReasons.slice(0, 3).map(r => `${r.reason}: ${fmt(r.count)}`).join(", ")})`
-      : "";
+    const allReasons = Object.entries(s.primaryBlockReasonCounts || (s.funnel && s.funnel.dropReasons) || {})
+      .filter(([, count]) => Number(count) > 0)
+      .sort((a, b) => Number(b[1]) - Number(a[1]) || String(a[0]).localeCompare(String(b[0])))
+      .map(([reason, count]) => `${(PROP_REASON_LABELS && PROP_REASON_LABELS[reason]) || reason}: ${fmt(count)}`);
+    const reasons = allReasons.length ? ` (${allReasons.join(", ")})` : "";
     const usePaper = paperMode === undefined ? s.paperMode !== false : Boolean(paperMode);
     // Canonical accounting: blocked + playableOver + playableUnder = active evaluated.
     // Paper leans are a separate informational count and never replace the playable split.
@@ -751,7 +776,9 @@
     const paperMode = Boolean(state && state.filters && state.filters.propPaperMode !== false);
     if (doc && typeof doc.getElementById === "function") {
       const chk = doc.getElementById("chkPropPaperMode"); if (chk) chk.checked = paperMode;
-      const line = doc.getElementById("propsSummaryLine"); if (line) line.textContent = formatPropsSummaryLine(summary);
+      const line = doc.getElementById("propsSummaryLine"); if (line) { line.textContent = formatPropsSummaryLine(summary); line.title = formatPropsBlockedBreakdown(summary); }
+      const splitEl = doc.getElementById("kpiPropSplit"); if (splitEl) splitEl.title = formatPropsBlockedBreakdown(summary);
+      const blockedEl = doc.getElementById("kpiPropBlocked"); if (blockedEl) { blockedEl.textContent = `${Math.max(0, Number(summary.blocked) || 0).toLocaleString("en-US")} blocked`; blockedEl.title = formatPropsBlockedBreakdown(summary); }
     }
     return summary;
   }
@@ -759,7 +786,7 @@
   return Object.freeze({
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,
-    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, PROP_FUNNEL_BLOCK_ORDER,
+    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

@@ -112,7 +112,8 @@
     if (!summary || !summary.ok || !(summary.bookCount > 0)) return "";
     const chips = [];
     if (summary.best) {
-      const lineTxt = summary.best.line !== null && summary.best.line !== undefined ? ` ${escapeHtml(String(summary.best.line))}` : "";
+      const bestLineTxt = summary.best.lineDisplay !== null && summary.best.lineDisplay !== undefined && String(summary.best.lineDisplay).trim() !== "" && !/^-?\d+(?:\.\d+)?$/.test(String(summary.best.lineDisplay).trim()) ? summary.best.lineDisplay : summary.best.line;
+      const lineTxt = bestLineTxt !== null && bestLineTxt !== undefined ? ` ${escapeHtml(String(bestLineTxt))}` : "";
       const oddsTxt = summary.best.odds !== null && summary.best.odds !== undefined ? ` (${escapeHtml(fmtOdds(summary.best.odds))})` : "";
       chips.push(`<span class="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300 ring-1 ring-emerald-500/20">Best ${escapeHtml(summary.best.side)}${lineTxt}${oddsTxt} · ${escapeHtml(summary.best.book)}</span>`);
     }
@@ -652,7 +653,7 @@
           <td class="px-3 py-3" data-label="Market &amp; Line">
             <div class="font-medium text-slate-200">${escapeHtml(p.market)}</div>
             <div class="text-[11px] text-slate-400 tabular-nums">Line: <span class="font-semibold text-white">${escapeHtml(lineLabel)}</span> (${fmtOdds(p.overOdds)} / ${fmtOdds(p.underOdds)}) · <span class="text-sky-400 font-medium">${escapeHtml(p.sportsbook || "ESPN BET")}</span></div>${Number(p.lineShopDeltaCents) > 0 && p.bestBook ? `<div class="mt-0.5 text-[10px] font-semibold text-emerald-400">Best: ${escapeHtml(p.bestBook)} (${fmtOdds(p.bestBookOdds)}) +${Number(p.lineShopDeltaCents).toFixed(1)}¢</div>` : ""}
-            <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml(p.dataSourceLabel || "ESPN BET (public feed)")}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? (Number(p.quoteAgeMin) < 0 ? " · quote time in future" : ` · quote ${p.quoteAgeMin}m old`) : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
+            <div class="mt-0.5 text-[10px] text-slate-500">${escapeHtml((() => { const sb = String(p.sportsbook || p.book || "ESPN BET").trim(); const given = String(p.dataSourceLabel || p.sourceLabel || "").trim(); if (given && (!sb || given.toLowerCase().includes(sb.toLowerCase()))) return given; if (/prizepicks/i.test(sb)) return p.importedPp ? "PrizePicks (imported JSON)" : "PrizePicks (public/import feed)"; if (/betbetter/i.test(sb)) return p.importedBb ? "BetBetter (imported JSON)" : "BetBetter (public feed)"; if (/^pinnacle/i.test(sb)) return "Pinnacle sharp feed (Fly mirror)"; return `${sb} (public feed)`; })())}${p.propBookCount ? ` · ${p.propBookCount} book${p.propBookCount === 1 ? "" : "s"}` : ""}${p.quoteAgeMin !== null && p.quoteAgeMin !== undefined ? (Number(p.quoteAgeMin) < 0 ? " · quote time in future" : ` · quote ${p.quoteAgeMin}m old`) : " · quote age n/a"}${Number(p.teammateUsageBoostPct) > 0 ? ` · usage +${Number(p.teammateUsageBoostPct).toFixed(1)}%` : ""}</div>
             ${propBookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-prop-books="1">${propBookSummaryHtml}</div>` : ""}
             ${oddsPresetActive ? `<div class="mt-1 text-[10px] text-slate-300 tabular-nums" data-prop-odds-audit="1">Book ${escapeHtml(p.sportsbook || "ESPN BET")} · Tier ${escapeHtml(tierLabel || "—")} · Anchor ${escapeHtml(p.anchorMarket || p.canonicalMarket || "—")} ${escapeHtml(String(p.anchorLine ?? p.line ?? "—"))} (${escapeHtml(p.anchorPeriod || p.period || "FULL_GAME")}) · Fair ${hasChosenProb ? `${probPct}%` : "—"} · Implied ${Number.isFinite(Number(p.impliedProb)) ? `${(Number(p.impliedProb) * 100).toFixed(1)}%` : "—"} · EV ${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}</div>` : ""}
             ${p.weakEv && !p.isOut ? `<div class="mt-0.5"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(p.evQualityLabel || "WEAK LINE")}</span></div>` : ""}
@@ -720,5 +721,51 @@
     } catch (_) {}
   }
 
-  return Object.freeze({ renderMarketsTable, renderPropMarketPills, renderPropsTable, syncPropFilterControls });
+  // Visible Player Props loading bar: exact 10% steps, 0% -> 100%, then hold
+  // "100% · Ready" briefly and collapse into the subtle Props ready badge.
+  let _propsLoadingHideTimer = null;
+  function _propsLoadingEls() {
+    if (typeof document === "undefined") return null;
+    const wrap = document.getElementById("propsLoadingBarWrap");
+    if (!wrap) return null;
+    return { wrap, fill: document.getElementById("propsLoadingBarFill"), pct: document.getElementById("propsLoadingBarPct"), text: document.getElementById("propsLoadingBarText") };
+  }
+  function beginPropsLoading(stage) {
+    const els = _propsLoadingEls(); if (!els) return 0;
+    if (_propsLoadingHideTimer) { clearTimeout(_propsLoadingHideTimer); _propsLoadingHideTimer = null; }
+    if (els.wrap.classList) els.wrap.classList.remove("hidden");
+    if (els.fill && els.fill.style) els.fill.style.width = "0%";
+    if (els.pct) els.pct.textContent = "0%";
+    if (els.text) els.text.textContent = `${String(stage || "Loading Player Props")} · 0%`;
+    return 0;
+  }
+  function setPropsLoadingProgress(completed, total, stage) {
+    const els = _propsLoadingEls(); if (!els) return 0;
+    if (_propsLoadingHideTimer) { clearTimeout(_propsLoadingHideTimer); _propsLoadingHideTimer = null; }
+    const t = Math.max(1, Number(total) || 1);
+    const c = Math.max(0, Math.min(t, Number(completed) || 0));
+    const pct = Math.min(100, Math.floor((c / Math.max(1, t)) * 10) * 10);
+    if (els.wrap.classList) els.wrap.classList.remove("hidden");
+    if (els.fill && els.fill.style) els.fill.style.width = `${pct}%`;
+    if (els.pct) els.pct.textContent = `${pct}%`;
+    if (els.text) els.text.textContent = `${String(stage || "Loading Player Props")} · ${pct}% (${c}/${t} requests)`;
+    return pct;
+  }
+  function completePropsLoading() {
+    const els = _propsLoadingEls(); if (!els) return;
+    if (_propsLoadingHideTimer) { clearTimeout(_propsLoadingHideTimer); _propsLoadingHideTimer = null; }
+    if (els.fill && els.fill.style) els.fill.style.width = "100%";
+    if (els.pct) els.pct.textContent = "100%";
+    if (els.text) els.text.textContent = "100% · Ready";
+    if (typeof setTimeout === "function") {
+      _propsLoadingHideTimer = setTimeout(() => { _propsLoadingHideTimer = null; if (els.wrap && els.wrap.classList) els.wrap.classList.add("hidden"); }, 800);
+    } else if (els.wrap && els.wrap.classList) els.wrap.classList.add("hidden");
+  }
+  function hidePropsLoadingBar() {
+    const els = _propsLoadingEls(); if (!els) return;
+    if (_propsLoadingHideTimer) { clearTimeout(_propsLoadingHideTimer); _propsLoadingHideTimer = null; }
+    if (els.wrap && els.wrap.classList) els.wrap.classList.add("hidden");
+  }
+
+  return Object.freeze({ renderMarketsTable, renderPropMarketPills, renderPropsTable, syncPropFilterControls, beginPropsLoading, setPropsLoadingProgress, completePropsLoading, hidePropsLoadingBar });
 });

@@ -882,6 +882,11 @@
       const matchedBook = (game.allOdds || []).find(b => String(b.providerId) === String(pid))
         || (state.providers || []).find(p => String(p.id) === String(pid));
       const providerName = matchedBook?.providerName || matchedBook?.name || PROP_PROVIDER_NAMES[pid] || `Book #${pid}`;
+      // Pinnacle player props come from the Fly sharp mirror; Core v2 PropBets returns HTTP 400 for Pinnacle.
+      if (/pinnacle/i.test(String(providerName || "")) || String(pid).toLowerCase() === "pinnacle") {
+        logTerminal("CACHE", `Core v2 PropBets ${game.id} skipped: ${providerName} props come from the Fly sharp mirror.`);
+        return [];
+      }
       const eventKey = game.espnEventId || game.id;
       const missKey = `${cfg.sport}|${cfg.league}|${eventKey}|${pid}`;
       const missedAt = espnPropMissCache.get(missKey);
@@ -3698,7 +3703,7 @@
     });
     // prune >7 days
     try { await prunePlayerStatsSync(db, now - PLAYER_STATS_PRUNE_MS); } catch (_) {}
-    setProgress(`0/${stale.length}`);
+    setProgress(stale.length ? `Syncing 0 / ${stale.length}…` : "Complete: 0 / 0");
     let paused = false;
     let abort = false;
     // Pause is enabled only while running and not paused; Resume only while running and paused.
@@ -3707,8 +3712,8 @@
       if (resumeBtn) resumeBtn.disabled = !running || !pausedNow;
     };
     syncButtons(true, false);
-    if (pauseBtn) pauseBtn.onclick = () => { paused = true; syncButtons(true, true); setProgress("Paused"); };
-    if (resumeBtn) resumeBtn.onclick = () => { paused = false; syncButtons(true, false); };
+    if (pauseBtn) pauseBtn.onclick = () => { paused = true; syncButtons(true, true); setProgress(`Paused ${done} / ${stale.length}`); };
+    if (resumeBtn) resumeBtn.onclick = () => { paused = false; syncButtons(true, false); setProgress(`Syncing ${done} / ${stale.length}…`); };
     const checkAbort = () => abort || (signal && signal.aborted);
     let done = 0, errors = 0;
     let cursor = 0;
@@ -3750,7 +3755,7 @@
         // batched IndexedDB write
         try { await enqueueWrite({ athleteId: t._athleteId, lastSync: Date.now(), data: null }); } catch (_) {}
         done++;
-        setProgress(`${done}/${stale.length}${errors ? ` (${errors} err)` : ""}`);
+        setProgress(`Syncing ${done} / ${stale.length}…${errors ? ` (${errors} err)` : ""}`);
         await new Promise((r) => setTimeout(r, pauseMs));
       }
     };
@@ -3758,24 +3763,59 @@
     await Promise.all(workers);
     // final flush
     try { await flushWrites(); } catch (_) {}
-    if (checkAbort()) setProgress(`Aborted ${done}/${stale.length}`);
-    else setProgress(`Done ${done}/${stale.length}`);
+    if (checkAbort()) setProgress(`Aborted ${done} / ${stale.length}`);
+    else setProgress(`Complete: ${done} / ${stale.length}`);
     syncButtons(false, false);
     try { if (db && typeof db.close === "function") db.close(); } catch (_) {}
     if (typeof opts.onComplete === "function") try { opts.onComplete({ total: list.length, synced: done, skippedFresh: list.length - stale.length, errors }); } catch (_) {}
     return { total: list.length, synced: done, skippedFresh: list.length - stale.length, errors };
   }
 
+  // Auto-start background ESPN player stats sync for all active evaluated props
+  // once the boot sync reaches Synced. Targets are deduped by athlete id and
+  // sorted by tip-off inside backgroundSyncPlayerStats.
+  let _autoStatsSyncPromise = null;
+  async function autoSyncPlayerStatsFromProps(propsList, stateRef) {
+    if (_autoStatsSyncPromise) return _autoStatsSyncPromise;
+    const st = stateRef && typeof stateRef === "object" ? stateRef : (typeof state !== "undefined" ? state : null);
+    if (st && st.dataSettings && st.dataSettings.enableEspnStats === false) return null;
+    const list = Array.isArray(propsList) ? propsList : [];
+    const targets = [];
+    for (const p of list) {
+      if (!p || typeof p !== "object" || p.tierHidden === true) continue;
+      const name = String(p.player || "").trim();
+      const id = String(p.espnAthleteId || p.athleteId || "").trim();
+      if (!id && !name) continue;
+      targets.push({ athleteId: id || name, espnAthleteId: id, player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
+    }
+    if (!targets.length) return null;
+    const run = backgroundSyncPlayerStats(targets, {
+      onComplete: async () => {
+        try { await flushPendingGameLogRecords(); } catch (_) {}
+        try {
+          const QE = (typeof globalThis !== "undefined" && globalThis.QuantEngine) || (typeof window !== "undefined" && window.QuantEngine) || null;
+          if (QE && typeof QE.evaluateAllPropsAsync === "function") await QE.evaluateAllPropsAsync();
+          else if (QE && typeof QE.evaluateAllProps === "function") QE.evaluateAllProps();
+        } catch (_) {}
+        try { if (typeof renderAll === "function") renderAll(); else if (typeof globalThis !== "undefined" && typeof globalThis.renderAll === "function") globalThis.renderAll(); } catch (_) {}
+      }
+    }).finally(() => { _autoStatsSyncPromise = null; });
+    _autoStatsSyncPromise = run;
+    return run;
+  }
+
   if (typeof globalThis !== "undefined") {
     globalThis.EspnMultiBookAggregator = { aggregateMultiBookProviders, devigTwoWayPower, americanToImpliedProbRaw };
     globalThis.backgroundSyncPlayerStats = backgroundSyncPlayerStats;
     globalThis.startPlayerStatsBackgroundSync = backgroundSyncPlayerStats;
-    globalThis.PlayerStatsBackgroundSync = { sync: backgroundSyncPlayerStats, openDb: openPlayerStatsSyncDb };
+    globalThis.autoSyncPlayerStatsFromProps = autoSyncPlayerStatsFromProps;
+    globalThis.PlayerStatsBackgroundSync = { sync: backgroundSyncPlayerStats, autoSyncFromProps: autoSyncPlayerStatsFromProps, openDb: openPlayerStatsSyncDb };
   }
 
   if (typeof window !== "undefined") {
     try { window.backgroundSyncPlayerStats = backgroundSyncPlayerStats; } catch (_) {}
     try { window.startPlayerStatsBackgroundSync = backgroundSyncPlayerStats; } catch (_) {}
+    try { window.autoSyncPlayerStatsFromProps = autoSyncPlayerStatsFromProps; } catch (_) {}
   }
 
   return Object.freeze({
@@ -3826,6 +3866,7 @@
     refreshEspnSinglePlayer,
     refreshAllTrackedPlayers,
     backgroundSyncPlayerStats,
+    autoSyncPlayerStatsFromProps,
     selectPropHydrationTargets,
     isActiveTwoSidedProp,
     isGameLogCacheFresh,
