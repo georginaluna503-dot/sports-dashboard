@@ -770,6 +770,17 @@
         if (!row.sideLean) row.sideLean = side;
         if (!row.paperLean) row.paperLean = side;
       }
+      // Worker responses can omit modelRawProb; restore the Model probability for
+      // the chosen side from the raw over/under probabilities, or use the
+      // benchmark market-consensus probability when no model side exists.
+      if (row.modelRawProb === undefined || row.modelRawProb === null) {
+        const modelSide = row.signal === "OVER" || row.signal === "UNDER" ? row.signal : (row.sideLean === "OVER" || row.sideLean === "UNDER" ? row.sideLean : null);
+        let modelRaw = null;
+        if (modelSide === "OVER" && Number.isFinite(Number(row.pOverRaw))) modelRaw = Number(row.pOverRaw);
+        else if (modelSide === "UNDER" && Number.isFinite(Number(row.pUnderRaw))) modelRaw = Number(row.pUnderRaw);
+        if (modelRaw === null && Number.isFinite(Number(row.chosenProb))) modelRaw = Number(row.chosenProb);
+        if (modelRaw !== null) row.modelRawProb = Number(Math.max(0, Math.min(1, modelRaw)).toFixed(6));
+      }
       row.playable = Boolean(row.tierPlayable || row.signal === "OVER" || row.signal === "UNDER");
       if (side === "OVER") stats.playableOver++; else if (side === "UNDER") stats.playableUnder++;
       if (side === "OVER" && row.signal !== "OVER") stats.leansOver++; else if (side === "UNDER" && row.signal !== "UNDER") stats.leansUnder++;

@@ -3792,8 +3792,14 @@
     const run = backgroundSyncPlayerStats(targets, {
       onComplete: async () => {
         try { await flushPendingGameLogRecords(); } catch (_) {}
+        let QE = null;
         try {
-          const QE = (typeof globalThis !== "undefined" && globalThis.QuantEngine) || (typeof window !== "undefined" && window.QuantEngine) || null;
+          QE = (typeof globalThis !== "undefined" && globalThis.QuantEngine) || (typeof window !== "undefined" && window.QuantEngine) || null;
+          // Keep the Resolved ESPN Profiles counter in sync with the auto-synced profiles.
+          const rs = QE && QE.ratingStore ? QE.ratingStore.playerStats : null;
+          const vals = rs && typeof rs.values === "function" ? Array.from(rs.values()) : [];
+          const resolvedCount = vals.filter(v => v && v.espnResolved).length;
+          if (resolvedCount > 0 && st && st.providerSync) st.providerSync.espnStats = { status: "ok", detail: `${resolvedCount}/${vals.length || resolvedCount}` };
           if (QE && typeof QE.evaluateAllPropsAsync === "function") await QE.evaluateAllPropsAsync();
           else if (QE && typeof QE.evaluateAllProps === "function") QE.evaluateAllProps();
         } catch (_) {}

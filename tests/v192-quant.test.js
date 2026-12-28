@@ -123,6 +123,17 @@ test("v1.9.2: best OVER/UNDER match exact line and never bleed another book's pr
   assert.ok(s.books.every(b => b.lineDisplay === "3+"), "only the exact line rows are summarized");
 });
 
+test("v1.9.2: modelRawProb is restored for worker rows that omit it", () => {
+  const now = Date.now();
+  const row = {
+    id: "m1", player: "Blake Coleman", espnAthleteId: "7", eventId: "evt-1", sport: "icehockey", league: "NHL",
+    market: "Total Shots on Goal", line: 1.5, overOdds: -125, underOdds: -110, sportsbook: "DraftKings",
+    signal: "UNDER", sideLean: "UNDER", chosenProb: 0.523, marketFairProb: 0.5147, pOverRaw: 0.2495, pUnderRaw: 0.7505, quoteTs: now
+  };
+  const [out] = P.priceTieredProps([row], { nowMs: now });
+  assert.equal(out.modelRawProb, 0.7505);
+});
+
 test("v1.9.2: source, worker and HTML files parse with node syntax check (no syntax errors)", () => {
   const files = fs.readdirSync(root).filter(f => f.endsWith(".js") && f !== "app.bundle.js" && f !== "quant-worker.bundle.js" && f !== "sw.js");
   for (const f of files) {

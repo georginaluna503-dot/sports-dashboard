@@ -183,7 +183,7 @@
           if (psNow && psNow.propsEval && psNow.propsEval.status === "syncing") providersStore.setProviderSyncEntry("propsEval", canDeferProps ? { status: "idle", detail: "Props deferred until Player Props opens" } : { status: "ok", detail: "Evaluated" });
           renderProviderSyncBadge();
         } catch (_) {}
-        if (typeof setPropsSyncBadge === "function" && !canDeferProps) setPropsSyncBadge("ready");
+        if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready");
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
         try { globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); } catch (_) {}
