@@ -567,9 +567,9 @@
   function openKpiTarget(action) {
     const state = normState(_state());
     const f = state.filters;
-    const ensurePro = () => {
-      if (typeof window !== "undefined" && window.AppUiSimple?.getViewMode?.() === "simple") {
-        window.AppUiSimple.setViewMode("pro", { skipRender: true });
+    const ensureQuant = () => {
+      if (typeof window !== "undefined" && window.AppUiSimple?.getViewMode?.() !== "quant") {
+        window.AppUiSimple.setViewMode("quant", { skipRender: true });
       }
     };
     if (action === "games") {
@@ -610,7 +610,7 @@
     }
     if (action === "blocked") { openBreakdownModal(); return; }
     if (action === "brier") {
-      ensurePro();
+      ensureQuant();
       switchTab("lab");
       try { (_el("leagueReliabilityBox") || _el("tab-lab"))?.scrollIntoView?.({ behavior: "smooth", block: "start" }); } catch (_) {}
       return;
@@ -628,21 +628,21 @@
       const state = _state();
       const f = state.filters || {};
       const p = new URLSearchParams();
-      const mode = state.viewMode === "simple" ? "simple" : "pro";
-      if (mode === "pro") p.set("mode", "pro");
+      const mode = _normMode(state.viewMode);
+      if (mode !== "analyst") p.set("mode", mode === "quant" ? "quant" : mode);
       if (state.activeTab && state.activeTab !== "markets") p.set("tab", state.activeTab);
       if (state.sportCat && state.sportCat !== "all") p.set("sport", state.sportCat);
       if (state.leagueFilter && String(state.leagueFilter).toUpperCase() !== "ALL") p.set("league", state.leagueFilter);
       const onProps = state.activeTab === "props";
       const q = String((onProps ? f.propSearch : f.marketSearch) || "").trim();
       if (q) p.set("q", q);
-      if (onProps && f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
-      if (onProps && f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
-      if (onProps && f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
-      if (onProps && f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
-      if (onProps && f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
-      if (onProps && f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
-      if (onProps && f.propGroup) p.set("propGroup", "match");
+      if (f.propSignal && f.propSignal !== "ALL") p.set("propSignal", f.propSignal);
+      if (f.propQueue && f.propQueue !== "PLAYABLE") p.set("propQueue", f.propQueue);
+      if (f.propTier && f.propTier !== "ALL") p.set("propTier", f.propTier);
+      if (f.propEvent && f.propEvent !== "ALL") p.set("propEvent", f.propEvent);
+      if (f.propTeam && f.propTeam !== "ALL") p.set("propTeam", f.propTeam);
+      if (f.propGroup && f.propGroup !== "none" && f.propGroup !== false && f.propGroup !== "") p.set("propGroup", String(f.propGroup));
+      if (f.propOdds && f.propOdds !== "ALL") p.set("propOdds", f.propOdds);
       if (Number(f.minWinProb) > 0) p.set("minWinProb", String(f.minWinProb));
       if (Number(state.settings && state.settings.minEdge) > -100) p.set("minEdge", String(state.settings.minEdge));
       if (state.hidePinnacleOdds) p.set("hidePinnacle", "1");
@@ -668,10 +668,11 @@
       const state = normState(_state());
       let changed = false;
       const mode = sp.get("mode");
-      if (mode === "pro" || mode === "simple") {
-        state.viewMode = mode;
-        try { localStorage.setItem("sa_view_mode", mode); } catch (_) {}
-        if (window.AppUiSimple?.setViewMode) window.AppUiSimple.setViewMode(mode, { skipRender: true });
+      if (mode === "pro" || mode === "simple" || mode === "analyst" || mode === "quant") {
+        const nm = mode === "pro" ? "quant" : mode;
+        state.viewMode = nm;
+        try { localStorage.setItem("sa_view_mode", nm); } catch (_) {}
+        if (window.AppUiSimple?.setViewMode) window.AppUiSimple.setViewMode(nm, { skipRender: true });
         else if (document.body) document.body.classList.toggle("simple-view", mode === "simple");
         changed = true;
       }
@@ -694,13 +695,14 @@
       if (pq && ["ALL", "PLAYABLE", "MILESTONES", "LEANS"].includes(pq)) { state.filters.propQueue = pq; setInputValue("filterPropQueue", pq); changed = true; }
       const pt = sp.get("propTier");
       if (pt && ["ALL", "PLAYABLE", "DIRECT_2SIDED", "SYNTHETIC_2SIDED", "SHARP_ANCHORED", "LADDER_MODEL"].includes(pt)) { state.filters.propTier = pt; changed = true; }
-      const pev = sp.get("propEvent");
-      if (pev) { state.filters.propEvent = pev; changed = true; }
+      const pe = sp.get("propEvent");
+      if (pe) { state.filters.propEvent = pe; changed = true; }
       const ptm = sp.get("propTeam");
       if (ptm) { state.filters.propTeam = ptm; changed = true; }
-      const pod = sp.get("propOdds");
-      if (pod && ["ALL", "HIGH_150", "LONG_300", "BEST_EV_HIGH"].includes(pod)) { state.filters.propOdds = pod; changed = true; }
-      if (sp.get("propGroup") === "match") { state.filters.propGroup = true; { const chkG = _el("chkPropGroupMatch"); if (chkG) chkG.checked = true; } changed = true; }
+      const pg = sp.get("propGroup");
+      if (pg) { state.filters.propGroup = pg; changed = true; }
+      const po = sp.get("propOdds");
+      if (po) { state.filters.propOdds = po; changed = true; }
       const minWin = sp.get("minWinProb");
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
@@ -765,11 +767,13 @@
   }
 
   /* ── Header mode toggle ───────────────────────────────── */
+  function _normMode(m) { const v = String(m || "").toLowerCase(); if (v === "pro") return "quant"; return ["simple", "analyst", "quant"].includes(v) ? v : "analyst"; }
   function updateModeUi() {
     const state = _state();
-    const mode = state.viewMode === "simple" ? "simple" : "pro";
-    const simple = mode === "simple";
+    const mode = _normMode(state.viewMode);
     const bS = _el("btnModeSimple");
+    const bA = _el("btnModeAnalyst");
+    const bQ = _el("btnModeQuant");
     const bP = _el("btnModePro");
     const set = (btn, on) => {
       if (!btn) return;
@@ -777,8 +781,10 @@
       const base = "px-3 py-1 text-[11px] font-semibold rounded-full transition";
       btn.className = on ? `${base} bg-[#A8C7FA] text-[#062E6F] shadow-sm` : `${base} text-slate-300 hover:text-white`;
     };
-    set(bS, simple);
-    set(bP, !simple);
+    set(bS, mode === "simple");
+    set(bA, mode === "analyst");
+    set(bQ, mode === "quant");
+    if (bP) set(bP, mode === "quant");
     const sel = _el("moreToolsSelect");
     if (sel) { try { if (!sel.value) sel.value = ""; } catch (_) {} }
   }
@@ -897,14 +903,55 @@
           try { window.AppUiSimple?.setViewMode?.("simple"); } catch (_) {}
           return;
         }
-        if (t.closest("#btnModePro")) {
-          try { window.AppUiSimple?.setViewMode?.("pro"); } catch (_) {}
+        if (t.closest("#btnModeAnalyst")) {
+          try { window.AppUiSimple?.setViewMode?.("analyst"); } catch (_) {}
+          return;
+        }
+        if (t.closest("#btnModeQuant") || t.closest("#btnModePro")) {
+          try { window.AppUiSimple?.setViewMode?.("quant"); } catch (_) {}
           return;
         }
         if (t.closest("#btnLeagueWrap")) { toggleLeagueWrap(); return; }
         if (t.closest("#btnLeagueScrollLeft")) { scrollLeagues(-1); return; }
         if (t.closest("#btnLeagueScrollRight")) { scrollLeagues(1); return; }
         if (t.closest("#btnResetAllFilters")) { resetFilters(); return; }
+        if (t.closest("#btnSaveView")) {
+          const name = (typeof prompt === "function") ? prompt("Name this view:") : null;
+          if (name) {
+            try {
+              const key = "sa_saved_views";
+              const list = JSON.parse(localStorage.getItem(key) || "[]");
+              list.push({ name, state: _state(), savedAt: Date.now() });
+              localStorage.setItem(key, JSON.stringify(list));
+              const sel = _el("savedViews");
+              if (sel) { const opt = document.createElement("option"); opt.value = String(list.length - 1); opt.textContent = name; sel.appendChild(opt); }
+            } catch (_) {}
+          }
+          return;
+        }
+        if (t.closest("#btnExportCsv")) {
+          try {
+            const rows = Array.isArray(_state().props) ? _state().props : [];
+            const csv = ["player,market,line,evPct"].concat(rows.map(r => `${r.player || ""},${r.market || ""},${r.line ?? ""},${r.evPct ?? ""}`)).join("\n");
+            const blob = new Blob([csv], { type: "text/csv" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a"); a.href = url; a.download = "props.csv"; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } catch (_) {}
+          return;
+        }
+        if (t.closest("#btnOpenGlossary")) {
+          const p = _el("glossaryPanel");
+          if (p && p.classList) { p.classList.toggle("hidden"); p.classList.toggle("flex"); }
+          const b = _el("btnOpenGlossary");
+          if (b) b.setAttribute?.("aria-expanded", (p && !p.classList.contains("hidden")) ? "true" : "false");
+          return;
+        }
+        if (t.closest("#btnCloseGlossary") || (e.target && e.target.id === "glossaryPanel")) {
+          const p = _el("glossaryPanel");
+          if (p && p.classList) { p.classList.add("hidden"); p.classList.remove("flex"); }
+          return;
+        }
         const clearBtn = t.closest("[data-ux-clear]");
         if (clearBtn) { clearFilter(clearBtn.dataset.uxClear); return; }
         if (t.closest("#btnResetPropFilters")) {
@@ -938,7 +985,51 @@
           const inp = _el("globalSearchInput"); if (inp) inp.setAttribute?.("aria-expanded", "false");
         }
       });
+      try {
+        const sel = _el("savedViews");
+        if (sel && typeof sel.appendChild === "function") {
+          const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");
+          list.forEach((v, i) => {
+            const opt = document.createElement("option"); opt.value = String(i); opt.textContent = v.name || `View ${i + 1}`; sel.appendChild(opt);
+          });
+        }
+      } catch (_) {}
+      d.addEventListener("change", (e) => {
+        const t = e && e.target;
+        if (!t || t.id !== "savedViews") return;
+        const idx = Number(t.value);
+        try {
+          const list = JSON.parse(localStorage.getItem("sa_saved_views") || "[]");
+          const v = list[idx];
+          if (v && v.state) {
+            const st = normState(_state());
+            Object.assign(st, v.state);
+            if (window.AppUiSimple && typeof window.AppUiSimple.setViewMode === "function") window.AppUiSimple.setViewMode(st.viewMode, { skipRender: true });
+            _renderAll();
+          }
+        } catch (_) {}
+      });
       d.addEventListener("keydown", (e) => {
+        if (String(e.key || "") === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && typeof inp.focus === "function") { e.preventDefault(); inp.focus(); }
+          return;
+        }
+        if (String(e.key || "").toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && document.activeElement === inp) return;
+          const cur = (typeof window !== "undefined" && window.AppUiSimple && typeof window.AppUiSimple.getViewMode === "function") ? window.AppUiSimple.getViewMode() : "analyst";
+          const next = cur === "simple" ? "quant" : "simple";
+          if (window.AppUiSimple && typeof window.AppUiSimple.setViewMode === "function") window.AppUiSimple.setViewMode(next);
+          return;
+        }
+        if (String(e.key || "").toLowerCase() === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const inp = _el("globalSearchInput");
+          if (inp && document.activeElement === inp) return;
+          const p = _el("glossaryPanel");
+          if (p && p.classList) { p.classList.toggle("hidden"); p.classList.toggle("flex"); }
+          return;
+        }
         if ((e.metaKey || e.ctrlKey) && String(e.key || "").toLowerCase() === "k") {
           e.preventDefault();
           const input = _el("globalSearchInput");

@@ -181,15 +181,11 @@
       return (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.league || "").localeCompare(String(b.league || "")) || String(a.away || "").localeCompare(String(b.away || ""));
     });
     const bookSelAll = document.getElementById("filterPropBook");
-    if (bookSelAll) {
-      const hidePin = Boolean(state.hidePinnacleOdds);
-      if (hidePin && /pinnacle/i.test(String(state.filters.propBook || ""))) { state.filters.propBook = "ALL"; bookSelAll.value = "ALL"; }
-      const existingOpts = new Set(Array.from(bookSelAll.options || []).map(o => o.value));
-      for (const p of state.props) {
-        if ((hidePin && /pinnacle/i.test(String(p?.sportsbook || ""))) || !p?.sportsbook || existingOpts.has(p.sportsbook)) continue;
-        const opt = document.createElement("option"); opt.value = p.sportsbook; opt.textContent = p.sportsbook; bookSelAll.appendChild(opt); existingOpts.add(p.sportsbook);
-      }
-    }
+    const evtSel = document.getElementById("filterPropEvent"); if (evtSel) { const curEvt = state.filters.propEvent || "ALL"; const evts = Array.from(new Set((state.props || []).map(p => String(p.matchup || p.game || p.eventId || "")).filter(Boolean))).sort(); const opts = new Set(Array.from(evtSel.options || []).map(o => o.value)); for (const ev of evts) { if (opts.has(ev)) continue; const o = document.createElement("option"); o.value = ev; o.textContent = ev; evtSel.appendChild(o); opts.add(ev); } try { evtSel.value = evts.includes(curEvt) ? curEvt : "ALL"; } catch (_) {} if (!evts.includes(curEvt)) state.filters.propEvent = "ALL"; }
+    const teamSel = document.getElementById("filterPropTeam"); if (teamSel) { const curTeam = state.filters.propTeam || "ALL"; const teams = Array.from(new Set((state.props || []).map(p => String(p.team || "")).filter(Boolean))).sort(); const opts = new Set(Array.from(teamSel.options || []).map(o => o.value)); for (const tm of teams) { if (opts.has(tm)) continue; const o = document.createElement("option"); o.value = tm; o.textContent = tm; teamSel.appendChild(o); opts.add(tm); } try { teamSel.value = teams.includes(curTeam) ? curTeam : "ALL"; } catch (_) {} if (!teams.includes(curTeam)) state.filters.propTeam = "ALL"; }
+    const oddsSel = document.getElementById("filterPropOdds"); if (oddsSel) { try { oddsSel.value = state.filters.propOdds || "ALL"; } catch (_) {} } const grpSel = document.getElementById("filterPropGroup"); if (grpSel) { try { grpSel.value = state.filters.propGroup || "none"; } catch (_) {} } const grpChk = document.getElementById("chkPropGroupByMatch"); if (grpChk) grpChk.checked = state.filters.propGroup === "match";
+    for (const wrapId of ["propOddsPills", "highOddsPills"]) { const wrap = document.getElementById(wrapId); if (!wrap) continue; const active = state.filters.propOdds || "ALL"; const defs = [["ALL", "All Odds"], ["HIGH_150", "High Odds (+150+)"], ["LONG_300", "Longshots (+300+)"], ["BEST_EV_HIGH", "Best +EV High Odds"]]; wrap.innerHTML = defs.map(([k, label]) => `<button type="button" data-odds="${k}" class="prop-odds-pill rounded-full px-3 py-1 text-[11px] ${active === k ? "bg-[#A8C7FA] font-semibold text-[#062E6F]" : "bg-[#282A31] font-medium text-slate-300 hover:bg-slate-700 hover:text-white"} transition">${escapeHtml(label)}</button>`).join(""); }
+    if (bookSelAll) { const hidePin = Boolean(state.hidePinnacleOdds); if (hidePin && /pinnacle/i.test(String(state.filters.propBook || ""))) { state.filters.propBook = "ALL"; bookSelAll.value = "ALL"; } const existingOpts = new Set(Array.from(bookSelAll.options || []).map(o => o.value)); for (const p of state.props) { if ((hidePin && /pinnacle/i.test(String(p?.sportsbook || ""))) || !p?.sportsbook || existingOpts.has(p.sportsbook)) continue; const opt = document.createElement("option"); opt.value = p.sportsbook; opt.textContent = p.sportsbook; bookSelAll.appendChild(opt); existingOpts.add(p.sportsbook); } }
     const activeScoreIdx = buildScoreLookupIndex(state.scores);
     const baseBookSportProps = state.props.filter(p => {
       if (isPropGameConcluded(p, activeScoreIdx)) return false;
@@ -197,6 +193,9 @@
       if (state.leagueFilter !== "ALL" && String(p.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
       if (state.hidePinnacleOdds && (p.tierHidden === true || /pinnacle/i.test(String(p.sportsbook || p.book || p.source || "")))) return false;
       if (state.filters.propBook !== "ALL" && (p.sportsbook || "ESPN BET") !== state.filters.propBook) return false;
+      if (state.filters.propEvent && state.filters.propEvent !== "ALL" && String(p.matchup || p.game || p.eventId || "") !== String(state.filters.propEvent)) return false;
+      if (state.filters.propTeam && state.filters.propTeam !== "ALL") { const tm = String(state.filters.propTeam).toUpperCase(); if (String(p.team || "").toUpperCase() !== tm && String(p.teamFull || "").toUpperCase() !== tm) return false; }
+      const __oddsPreset = state.filters.propOdds || "ALL"; if (__oddsPreset && __oddsPreset !== "ALL") { const __isUnder = p.signal === "UNDER" || p.sideLean === "UNDER" || p.tierSide === "UNDER" || p.paperLean === "UNDER"; const __rawOdds = (p.chosenOdds ?? p.bestSideOdds ?? p.americanOdds ?? (__isUnder ? (p.bestUnderOdds ?? p.underOdds ?? p.oddsUnder ?? p.underPrice) : (p.bestOverOdds ?? p.overOdds ?? p.oddsOver ?? p.overPrice)) ?? p.odds ?? p.price); let __o = Number(__rawOdds); if (Number.isFinite(__o) && Math.abs(__o) > 0 && Math.abs(__o) < 100) { __o = __o >= 2 ? Math.round((__o - 1) * 100) : (__o > 1 ? Math.round(-100 / (__o - 1)) : __o); } const __ev = Number(p.evPct); const __blocked = p.tierBlocked === true || p.propTier === "BLOCKED"; const __high = Number.isFinite(__o) && __o >= 150; const __long = Number.isFinite(__o) && __o >= 300; const __periodOk = !(p.anchorPeriod && p.period) || String(p.anchorPeriod) === String(p.period); const __anchorOrLogs = p.propTier !== "LADDER_MODEL" || p.anchorSide === "TWO_SIDED" || (Number(p.tierSampleN) >= 5); if (__oddsPreset === "HIGH_150" && !__high) return false; if (__oddsPreset === "LONG_300" && !__long) return false; if (__oddsPreset === "BEST_EV_HIGH") { if (!__high || __blocked || !Number.isFinite(__ev) || Math.abs(__ev) > 25) return false; if (!__periodOk) return false; if (!__anchorOrLogs) return false; } }
       return true;
     });
     try { window.AppRenderersMarkets?.syncPropFilterControls?.(state, baseBookSportProps, escapeHtml); } catch (_) {}
@@ -210,9 +209,13 @@
       if (state.filters.propSignal === "OVER" && (_queue === "LEANS" ? _paperLean !== "OVER" : p.signal !== "OVER")) return false;
       if (state.filters.propSignal === "UNDER" && (_queue === "LEANS" ? _paperLean !== "UNDER" : p.signal !== "UNDER")) return false;
       if (state.filters.propSignal === "ACTIONABLE" && p.signal === "PASS") return false;
-      if (state.filters.propSearch) { const q = state.filters.propSearch.toLowerCase(); const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase(); if (!searchHay.includes(q)) return false; }
-      return true; };
-    // Same selector feeds the market pills, the All Markets total, sync strip and KPI card.
+      if (state.filters.propSearch) {
+        const q = state.filters.propSearch.toLowerCase();
+        const searchHay = `${p.player} ${p.team} ${p.matchup} ${p.market} ${p.league} ${p.sport} ${p.sportsbook || ""} ${p.line ?? ""} ${p.lineDisplay ?? ""}`.toLowerCase();
+        if (!searchHay.includes(q)) return false;
+      }
+      return true;
+    };
     const preMarketProps = baseBookSportProps.filter(passesNonMarketPropFilters);
     const marketCounts = new Map();
     for (const p of preMarketProps) marketCounts.set(p.market, (marketCounts.get(p.market) || 0) + 1);
@@ -250,18 +253,20 @@
       if (mode === "PROB_DESC") return cmpNullable(b.chosenProb, a.chosenProb);
       if (mode === "HIT_DESC") return cmpNullable(b.hitRate, a.hitRate);
       if (mode === "CAT_LEAGUE") return String(a.sport).localeCompare(String(b.sport)) || String(a.league).localeCompare(String(b.league)) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player));
+      if (mode === "MATCHUP") return String(a.matchup || a.game || "").localeCompare(String(b.matchup || b.game || "")) || (getGameTimeMs(a) - getGameTimeMs(b)) || String(a.player).localeCompare(String(b.player)); if (mode === "TEAM") return String(a.team || "").localeCompare(String(b.team || "")) || String(a.player).localeCompare(String(b.player));
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
     });
     const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
     const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length); }
-    document.getElementById("kpiEvPicks").textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length);
-    const topWinProb = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);
-    document.getElementById("kpiTopEdge").textContent = topWinProb > 0 ? `Top Win Prob: ${(topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —";
+    const _me = Boolean(state && (state.marketsEvaluating || state._kpiFinalizing));
+    const _ke = document.getElementById("kpiEvPicks"), _kt = document.getElementById("kpiTopEdge");
+    if (_me) { if (_ke) _ke.textContent = "Finalizing KPIs…"; if (_kt) _kt.textContent = "Top Win Prob: —"; } else { if (_ke) _ke.textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length); const _tp = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0); if (_kt) _kt.textContent = _tp > 0 ? `Top Win Prob: ${(_tp * 100).toFixed(1)}%` : "Top Win Prob: —"; }
     const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
     const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
+    state._propsGroupedBy = state.filters.propGroup || "none"; state._propsGroupedByMatch = state._propsGroupedBy === "match";
     renderPropMarketPills(marketCounts, preMarketProps.length, propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false));
     document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
-    document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => p.signal === "OVER").length} OVER / ${filteredProps.filter(p => p.signal === "UNDER").length} UNDER`;
+    document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => (SU && typeof SU.propPlayableSide === "function" ? SU.propPlayableSide(p) === "OVER" : p.signal === "OVER")).length} OVER / ${filteredProps.filter(p => (SU && typeof SU.propPlayableSide === "function" ? SU.propPlayableSide(p) === "UNDER" : p.signal === "UNDER")).length} UNDER`;
     renderProviderSyncBadge();
     renderCalibrationKpis();
     // Update Live tab nav badge cheaply; only render full DOM for the active tab

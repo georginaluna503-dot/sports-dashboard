@@ -187,6 +187,13 @@
       document.getElementById("chkPropGroupMatch")?.addEventListener("change", e => { state.filters.propGroup = Boolean(e.target.checked); state.propsPage = 1; renderAll(); });
       for (const [id, fn] of [["btnPropStatSyncPause", "pause"], ["btnPropStatSyncResume", "resume"], ["providerStatSyncPause", "pause"], ["providerStatSyncResume", "resume"]]) document.getElementById(id)?.addEventListener("click", () => { try { window.AppPropStatSync?.[fn]?.(); } catch (_) {} });
       document.getElementById("filterPropBook").addEventListener("change", e => { state.filters.propBook = e.target.value; state.propsPage = 1; renderAll(); });
+      const __propEventSel = document.getElementById("filterPropEvent"); if (__propEventSel) __propEventSel.addEventListener("change", e => { state.filters.propEvent = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
+      const __propTeamSel = document.getElementById("filterPropTeam"); if (__propTeamSel) __propTeamSel.addEventListener("change", e => { state.filters.propTeam = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
+      const __propOddsSel = document.getElementById("filterPropOdds"); if (__propOddsSel) __propOddsSel.addEventListener("change", e => { state.filters.propOdds = e.target.value || "ALL"; state.propsPage = 1; renderAll(); });
+      const __propGroupSel = document.getElementById("filterPropGroup"); if (__propGroupSel) __propGroupSel.addEventListener("change", e => { state.filters.propGroup = e.target.value || "none"; state.propsPage = 1; renderAll(); });
+      const __propGroupChk = document.getElementById("chkPropGroupByMatch"); if (__propGroupChk) __propGroupChk.addEventListener("change", e => { state.filters.propGroup = e.target.checked ? "match" : "none"; if (__propGroupSel) __propGroupSel.value = state.filters.propGroup; state.propsPage = 1; renderAll(); });
+      const __propGroupBtn = document.getElementById("btnGroupByMatch"); if (__propGroupBtn) __propGroupBtn.addEventListener("click", () => { state.filters.propGroup = (state.filters.propGroup === "match") ? "none" : "match"; if (__propGroupChk) __propGroupChk.checked = state.filters.propGroup === "match"; if (__propGroupSel) __propGroupSel.value = state.filters.propGroup; state.propsPage = 1; renderAll(); });
+      const __oddsPillHandler = (e) => { const btn = e.target.closest(".prop-odds-pill"); if (!btn) return; state.filters.propOdds = btn.dataset.odds || "ALL"; state.propsPage = 1; renderAll(); }; document.getElementById("propOddsPills")?.addEventListener("click", __oddsPillHandler); document.getElementById("highOddsPills")?.addEventListener("click", __oddsPillHandler);
       document.getElementById("filterTeamOu")?.addEventListener("change", e => { state.filters.teamOu = e.target.value || "ALL"; renderAll(); });
       document.getElementById("sortMarkets").addEventListener("change", e => {
         state.filters.sortMarkets = e.target.value;
@@ -286,7 +293,6 @@
         });
       }
     }
-
     return Object.freeze({ bindEvents });
   }
 

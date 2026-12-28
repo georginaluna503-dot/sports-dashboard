@@ -32,7 +32,7 @@ test("UX overhaul markup: mode toggle, global search, clickable KPI tiles, leagu
 test("state defaults: Simple view for new users and collapsed terminal", () => {
   const harness = loadAppUi();
   const state = harness.sandbox.__QUANT_STATE__;
-  assert.equal(state.viewMode, "simple", "new users default to Simple view");
+  assert.equal(state.viewMode, "analyst", "new users default to Analyst view");
   assert.equal(state.terminalVisible, false, "terminal collapsed by default");
   assert.equal(state.syncPhase, "IDLE");
   assert.equal(state.filters.minWinProb, 0);
@@ -98,7 +98,7 @@ test("KPI tiles deep-link to exact filtered views", async () => {
   assert.equal(harness.getEl("kpiBreakdownModal").classList.contains("hidden"), false, "blocked opens breakdown modal");
 
   ux.openKpiTarget("brier");
-  assert.equal(state.viewMode, "pro", "calibration opens Pro mode when needed");
+  assert.equal(state.viewMode, "quant", "calibration opens Quant mode when needed");
   assert.equal(state.activeTab, "lab");
   await settle(10);
 });
@@ -133,11 +133,11 @@ test("URL query params round-trip mode, tab, league, q and filters", async () =>
   const state = harness.sandbox.__QUANT_STATE__;
   const ux = harness.sandbox.AppUiUx;
   const sb = harness.sandbox;
-  sb.location = { search: "?mode=pro&tab=props&sport=basketball&league=NBA&q=LeBron&propSignal=OVER&minEdge=2&hidePinnacle=1", pathname: "/sports-dashboard/", hash: "" };
+  sb.location = { search: "?mode=quant&tab=props&sport=basketball&league=NBA&q=LeBron&propSignal=OVER&minEdge=2&hidePinnacle=1", pathname: "/sports-dashboard/", hash: "" };
   let written = "";
   sb.history = { replaceState: (_a, _b, url) => { written = url; } };
   assert.equal(ux.applyUrlParams(), true);
-  assert.equal(state.viewMode, "pro");
+  assert.equal(state.viewMode, "quant");
   assert.equal(state.activeTab, "props");
   assert.equal(state.sportCat, "basketball");
   assert.equal(state.leagueFilter, "NBA");
@@ -146,12 +146,12 @@ test("URL query params round-trip mode, tab, league, q and filters", async () =>
   assert.equal(state.settings.minEdge, 2);
   assert.equal(state.hidePinnacleOdds, true);
   ux.syncUrlFromState();
-  assert.ok(written.includes("mode=pro"));
+  assert.ok(written.includes("mode=quant"));
   assert.ok(written.includes("tab=props"));
   assert.ok(written.includes("league=NBA"));
   assert.ok(written.includes("q=LeBron"));
   assert.ok(written.includes("propSignal=OVER"));
-  assert.equal(harness.storage.getItem("sa_view_mode"), "pro");
+  assert.equal(harness.storage.getItem("sa_view_mode"), "quant");
 });
 
 test("Hide Pinnacle removes Pinnacle from consensus book selection and filter dropdowns", async () => {

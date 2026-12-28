@@ -30,7 +30,17 @@
     rec_yds: "REC_YDS", receiving_yards: "REC_YDS", rec_yards: "REC_YDS", receiving_yds: "REC_YDS",
     rec: "REC", recs: "REC", receptions: "REC", reception: "REC",
     anytime_td: "ATD", atd: "ATD", anytime_touchdown: "ATD", anytime_touchdowns: "ATD", anytime_td_scorer: "ATD", anytime_touchdown_scorer: "ATD",
-    sog: "SOG", shots_on_goal: "SOG",
+    sog: "SOG", shots_on_goal: "SOG", player_shots_on_goal: "SOG", player_shot_on_goal: "SOG",
+    player_points: "PTS", player_point: "PTS", player_pts: "PTS",
+    player_rebounds: "REB", player_reb: "REB", player_rebound: "REB",
+    player_assists: "AST", player_ast: "AST", player_assist: "AST",
+    player_threes: "3PM", player_threes_made: "3PM", player_3pm: "3PM", player_three_pointers: "3PM", player_made_threes: "3PM",
+    player_total_bases: "TB", player_tb: "TB",
+    player_goals: "GOALS", player_goal: "GOALS",
+    player_points_rebounds_assists: "PRA", player_pra: "PRA",
+    player_points_rebounds: "PR", player_pr: "PR",
+    player_points_assists: "PA", player_pa: "PA",
+    player_rebounds_assists: "RA", player_ra: "RA",
     so: "SO", strikeouts: "SO", strikeout: "SO", pitching_strikeouts: "SO",
     tb: "TB", total_bases: "TB",
     hits: "HITS", hit: "HITS", hr: "HR", home_runs: "HR", home_run: "HR", homers: "HR",
@@ -45,6 +55,62 @@
   const ANCHOR_FUTURE_SKEW_MS = 5 * 60000;
   const QUARANTINE_MAX_ABS_EV = 0.25;
   const QUARANTINE_MAX_IMPLIED_GAP = 0.20;
+
+  const TEAM_ALIASES = {
+    // Common abbreviation / variant -> canonical full team name.
+    lal: "los angeles lakers", la: "los angeles lakers", "la lakers": "los angeles lakers", "los angeles lakers": "los angeles lakers",
+    bos: "boston celtics", "boston celtics": "boston celtics",
+    gsw: "golden state warriors", gs: "golden state warriors", "golden state warriors": "golden state warriors",
+    nyr: "new york rangers", nyk: "new york knicks", nyg: "new york giants", nyj: "new york jets", nym: "new york mets", nyy: "new york yankees",
+    vgk: "vegas golden knights", "vegas golden knights": "vegas golden knights", "las vegas golden knights": "vegas golden knights",
+    tb: "tampa bay lightning", tbl: "tampa bay lightning", tbb: "tampa bay buccaneers", "tampa bay lightning": "tampa bay lightning", "tampa bay rays": "tampa bay rays",
+    wsh: "washington capitals", wsh2: "washington wizards", "washington capitals": "washington capitals", "washington wizards": "washington wizards", "washington commanders": "washington commanders",
+    laa: "los angeles angels", lad: "los angeles dodgers", lac: "los angeles clippers", lak: "los angeles kings",
+    chi: "chicago bulls", chit: "chicago blackhawks", "chicago bulls": "chicago bulls", "chicago blackhawks": "chicago blackhawks", "chicago cubs": "chicago cubs", "chicago white sox": "chicago white sox", "chicago bears": "chicago bears",
+    phi: "philadelphia 76ers", phl: "philadelphia flyers", "philadelphia 76ers": "philadelphia 76ers", "philadelphia flyers": "philadelphia flyers", "philadelphia eagles": "philadelphia eagles", "philadelphia phillies": "philadelphia phillies",
+    dal: "dallas mavericks", "dallas mavericks": "dallas mavericks", "dallas stars": "dallas stars", "dallas cowboys": "dallas cowboys", "dallas rangers": "texas rangers",
+    hou: "houston rockets", "houston rockets": "houston rockets", "houston astros": "houston astros", "houston texans": "houston texans",
+    mia: "miami heat", "miami heat": "miami heat", "miami marlins": "miami marlins", "miami dolphins": "miami dolphins",
+    okc: "oklahoma city thunder", "oklahoma city thunder": "oklahoma city thunder",
+    min: "minnesota timberwolves", minn: "minnesota wild", "minnesota timberwolves": "minnesota timberwolves", "minnesota wild": "minnesota wild", "minnesota twins": "minnesota twins", "minnesota vikings": "minnesota vikings",
+    den: "denver nuggets", "denver nuggets": "denver nuggets", "denver broncos": "denver broncos", "colorado avalanche": "colorado avalanche", "colorado rockies": "colorado rockies",
+    phx: "phoenix suns", "phoenix suns": "phoenix suns", "arizona cardinals": "arizona cardinals", "arizona diamondbacks": "arizona diamondbacks",
+    sac: "sacramento kings", "sacramento kings": "sacramento kings",
+    por: "portland trail blazers", "portland trail blazers": "portland trail blazers",
+    uta: "utah jazz", "utah jazz": "utah jazz",
+    mem: "memphis grizzlies", "memphis grizzlies": "memphis grizzlies",
+    nor: "new orleans pelicans", no: "new orleans pelicans", "new orleans pelicans": "new orleans pelicans", "new orleans saints": "new orleans saints",
+    orl: "orlando magic", "orlando magic": "orlando magic",
+    atl: "atlanta hawks", "atlanta hawks": "atlanta hawks", "atlanta braves": "atlanta braves", "atlanta falcons": "atlanta falcons",
+    cha: "charlotte hornets", "charlotte hornets": "charlotte hornets", "carolina hurricanes": "carolina hurricanes", "carolina panthers": "carolina panthers",
+    det: "detroit pistons", "detroit pistons": "detroit pistons", "detroit red wings": "detroit red wings", "detroit tigers": "detroit tigers", "detroit lions": "detroit lions",
+    cle: "cleveland cavaliers", "cleveland cavaliers": "cleveland cavaliers", "cleveland guardians": "cleveland guardians", "cleveland browns": "cleveland browns",
+    ind: "indiana pacers", "indiana pacers": "indiana pacers", "indianapolis colts": "indianapolis colts",
+    mil: "milwaukee bucks", "milwaukee bucks": "milwaukee bucks", "milwaukee brewers": "milwaukee brewers",
+    tor: "toronto raptors", "toronto raptors": "toronto raptors", "toronto maple leafs": "toronto maple leafs", "toronto blue jays": "toronto blue jays",
+    bro: "brooklyn nets", bkn: "brooklyn nets", "brooklyn nets": "brooklyn nets",
+    san: "san antonio spurs", sas: "san antonio spurs", "san antonio spurs": "san antonio spurs",
+    sea: "seattle kraken", "seattle kraken": "seattle kraken", "seattle mariners": "seattle mariners", "seattle seahawks": "seattle seahawks",
+    edm: "edmonton oilers", "edmonton oilers": "edmonton oilers",
+    cgy: "calgary flames", "calgary flames": "calgary flames",
+    van: "vancouver canucks", "vancouver canucks": "vancouver canucks",
+    wpg: "winnipeg jets", "winnipeg jets": "winnipeg jets",
+    ott: "ottawa senators", "ottawa senators": "ottawa senators",
+    mtl: "montreal canadiens", "montreal canadiens": "montreal canadiens",
+    buf: "buffalo sabres", "buffalo sabres": "buffalo sabres", "buffalo bills": "buffalo bills",
+    boston: "boston bruins", "boston bruins": "boston bruins", "boston red sox": "boston red sox"
+  };
+
+  function canonicalTeamName(raw) {
+    const base = String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!base) return "";
+    if (TEAM_ALIASES[base]) return TEAM_ALIASES[base];
+    // abbreviation fallback (e.g. "LAL" -> already in map, but handle case)
+    const compact = base.replace(/\s+/g, "");
+    if (TEAM_ALIASES[compact]) return TEAM_ALIASES[compact];
+    return base;
+  }
 
   function normalizeAthlete(name) {
     const slug = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -82,6 +148,10 @@
 
   function canonicalMarket(raw) {
     let m = String(raw || "").toLowerCase().trim();
+    // Strip period/quarter/half qualifiers so Pinnacle period-specific market
+    // strings (e.g. "player_points_1st_quarter") resolve to the base market.
+    m = m.replace(/\b(?:1st|2nd|3rd|4th|first|second|third|fourth)\s+(?:quarter|half|period)\b/g, " ")
+      .replace(/\b(?:1q|2q|3q|4q|1h|2h|1p|2p|3p)\b/g, " ");
     m = m.replace(/\b(?:to\s+(?:score|record|get|make|have))\b/g, " ")
       .replace(/\b(?:milestones?|alternate|alts?)\b/g, " ")
       .replace(/\b(?:x|\d+(?:\.\d+)?)\s*\+/g, " ").trim();
@@ -161,6 +231,31 @@
     if (!Number.isFinite(raw) || raw <= 0) return null;
     return raw < 1e12 ? raw * 1000 : raw;
   }
+  const PERIOD_TOKENS = ["FULL_GAME", "1Q", "2Q", "3Q", "4Q", "1H", "2H", "1P", "2P", "3P"];
+  function parsePeriodToken(input) {
+    let text = "";
+    if (input && typeof input === "object") {
+      text = [input.periodToken, input.period, input.market, input.marketName, input.lineDisplay, input.duration].filter(v => v !== null && v !== undefined).join(" ");
+    } else {
+      text = String(input === null || input === undefined ? "" : input);
+    }
+    const lower = String(text || "").toLowerCase();
+    const direct = String(text || "").toUpperCase().match(/\b(FULL_GAME|1Q|2Q|3Q|4Q|1H|2H|1P|2P|3P)\b/);
+    if (direct) return direct[1];
+    // Quarters
+    if (/\b(?:1st|first)\s+quarter\b|\b1q\b|\bq1\b/.test(lower)) return "1Q";
+    if (/\b(?:2nd|second)\s+quarter\b|\b2q\b|\bq2\b/.test(lower)) return "2Q";
+    if (/\b(?:3rd|third)\s+quarter\b|\b3q\b|\bq3\b/.test(lower)) return "3Q";
+    if (/\b(?:4th|fourth)\s+quarter\b|\b4q\b|\bq4\b/.test(lower)) return "4Q";
+    // Halves
+    if (/\b(?:1st|first)\s+half\b|\b1h\b/.test(lower)) return "1H";
+    if (/\b(?:2nd|second)\s+half\b|\b2h\b/.test(lower)) return "2H";
+    // Periods (hockey)
+    if (/\b(?:1st|first)\s+period\b|\b1p\b/.test(lower)) return "1P";
+    if (/\b(?:2nd|second)\s+period\b|\b2p\b/.test(lower)) return "2P";
+    if (/\b(?:3rd|third)\s+period\b|\b3p\b/.test(lower)) return "3P";
+    return "FULL_GAME";
+  }
   function eventIdOf(row) {
     return String(row && (row.eventId || row.espnEventId || row.gameId || row.eventKey || row.game || "") || "").trim();
   }
@@ -175,10 +270,9 @@
       if (aliased) athleteKey = aliased;
     }
     const market = canonicalMarket(row && row.market);
-    const period = canonicalPeriod(`${(row && row.market) || ""} ${(row && row.lineDisplay) || ""}`);
+    const period = parsePeriodToken(row);
     const line = isMilestoneRow(row) ? parseMilestoneLine(row) : Number(row && row.line);
-    const baseKey = `${eventId}|${athleteKey}|${market}|${lineKey(line)}`;
-    return { canonicalKey: period === "FULL_GAME" ? baseKey : `${baseKey}|${period}`, eventId, athleteKey, canonicalMarket: market, lineKey: lineKey(line), line: Number.isFinite(Number(line)) ? Number(line) : null, period };
+    return { canonicalKey: `${eventId}|${athleteKey}|${market}|${lineKey(line)}`, eventId, athleteKey, canonicalMarket: market, lineKey: lineKey(line), line: Number.isFinite(Number(line)) ? Number(line) : null, period };
   }
   function eventIdMapHas(map, key) { return map && typeof map.get === "function" && map.has(key); }
 
@@ -258,6 +352,26 @@
     const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, quarantined: 0, quarantineReasons: {}, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, pinnacleFunnel: { pinPropsTotal: 0, pinEventMatched: 0, pinAthleteMatched: 0, pinMarketMatched: 0 } };
     const pin = stats.pinnacleFunnel;
 
+    // Helper: extract canonical team pair + league + start time from a row.
+    function _rowTeams(r) {
+      let home = r.homeTeam || r.home || r.homeTeamName || r.home_name;
+      let away = r.awayTeam || r.away || r.awayTeamName || r.away_name;
+      const matchup = String(r.matchup || r.game || r.eventName || r.event || "");
+      if ((!home || !away) && matchup) {
+        const m = matchup.match(/^(.+?)\s*(?:@|vs\.?|at|v\.?)\s*(.+)$/i);
+        if (m) { if (!away) away = m[1].trim(); if (!home) home = m[2].trim(); }
+      }
+      return { home: canonicalTeamName(home), away: canonicalTeamName(away) };
+    }
+    function _rowLeague(r) { return String(r.league || r.sport || "").toLowerCase().trim(); }
+    function _rowStartMs(r) {
+      const v = r.startTimestamp || r.startMs || r.gameTime || r.dateIso || r.date || r.startTimeUTC || r.startTime;
+      const n = Number(v);
+      if (Number.isFinite(n)) return n < 1e12 ? n * 1000 : n;
+      const parsed = Date.parse(v);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
     // Alias maps so Pinnacle (no ESPN athlete id) rows match Worker/ESPN rows
     // on eventId + athlete name slug + base market.
     const eventIdMap = new Map();
@@ -268,6 +382,37 @@
       const gid = String(row.gameId || row.eventKey || row.game || "").trim();
       if (direct && gid && direct !== gid) eventIdMap.set(gid, direct);
     }
+    // Team/time-based event join: map Pinnacle event ids to the matching
+    // non-Pinnacle (ESPN/Worker) event id within a +/-18h UTC window.
+    const poolEventRecords = [];
+    for (const row of list) {
+      if (!row || typeof row !== "object" || isPinnacleBook(rowBook(row))) continue;
+      const { home, away } = _rowTeams(row);
+      if (!home || !away) continue;
+      const league = _rowLeague(row);
+      const startMs = _rowStartMs(row);
+      const eid = String(row.eventId || row.espnEventId || row.gameId || row.eventKey || row.game || "").trim();
+      poolEventRecords.push({ eventId: eid, league, teamsKey: [home, away].sort().join("|"), startMs });
+    }
+    for (const row of list) {
+      if (!row || typeof row !== "object" || !isPinnacleBook(rowBook(row))) continue;
+      const pinEid = String(row.eventId || row.espnEventId || row.gameId || row.eventKey || row.game || "").trim();
+      if (!pinEid) continue;
+      const { home, away } = _rowTeams(row);
+      if (!home || !away) continue;
+      const league = _rowLeague(row);
+      const startMs = _rowStartMs(row);
+      const teamsKey = [home, away].sort().join("|");
+      const WINDOW = 18 * 60 * 60 * 1000;
+      let best = null, bestDiff = Infinity;
+      for (const pe of poolEventRecords) {
+        if (pe.teamsKey !== teamsKey) continue;
+        if (league && pe.league && league !== pe.league) continue;
+        const diff = Math.abs((pe.startMs || 0) - (startMs || 0));
+        if (diff <= WINDOW && diff < bestDiff) { bestDiff = diff; best = pe; }
+      }
+      if (best && best.eventId && best.eventId !== pinEid) eventIdMap.set(pinEid, best.eventId);
+    }
     for (const row of list) {
       if (!row || typeof row !== "object") continue;
       const aid = row.espnAthleteId || row.athleteId;
@@ -276,6 +421,32 @@
       let ev = eventIdOf(row);
       if (eventIdMap.has(ev)) ev = eventIdMap.get(ev);
       athleteAlias.set(`${ev}|${slug}`, `id:${aid}`);
+    }
+    // First-initial + last-name fallback when unique on that event's roster.
+    const byEventLast = new Map();
+    for (const row of list) {
+      if (!row || typeof row !== "object") continue;
+      const aid = row.espnAthleteId || row.athleteId;
+      const slug = normalizeAthlete(row.player);
+      if (!aid || !slug) continue;
+      let ev = eventIdOf(row);
+      if (eventIdMap.has(ev)) ev = eventIdMap.get(ev);
+      const parts = slug.split("-");
+      const last = parts.length ? parts[parts.length - 1] : slug;
+      const firstInitial = slug.charAt(0);
+      const key = `${ev}|${last}`;
+      if (!byEventLast.has(key)) byEventLast.set(key, new Map());
+      const m = byEventLast.get(key);
+      if (!m.has(slug)) m.set(slug, `id:${aid}`);
+    }
+    for (const [key, m] of byEventLast.entries()) {
+      if (m.size !== 1) continue;
+      const [slug, aid] = [...m.entries()][0];
+      const ev = key.split("|")[0];
+      const last = key.split("|").slice(1).join("|");
+      const firstInitial = slug.charAt(0);
+      // map first-initial + last-name variant (same slug already mapped; add initial form)
+      athleteAlias.set(`${ev}|${firstInitial}-${last}`, aid);
     }
     const keyOpts = { eventIdMap, athleteAlias };
 
@@ -404,19 +575,16 @@
           const milestoneRow = g.rows.find(isMilestoneRow);
           const L = parseMilestoneLine(milestoneRow) || g.meta.line;
           const baseMarket = g.meta.canonicalMarket;
-          const period = g.meta.period || "FULL_GAME";
-          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${baseMarket}`;
-          const anchorKey = `${pmKey}|${period}`;
-          // Strict anchor key includes period: a partial-game milestone can only
-          // anchor to a same-period two-sided line.
-          const anchors = (anchorByPlayerMarket.get(anchorKey) || []).filter(a => a.side === "TWO_SIDED" && a.market === baseMarket && a.period === period && Number.isFinite(a.line));
+          const period = parsePeriodToken(milestoneRow);
+          const pmKey = `${g.meta.eventId}|${g.meta.athleteKey}|${baseMarket}|${period}`;
+          const anchors = (anchorByPlayerMarket.get(pmKey) || []).filter(a => a.side === "TWO_SIDED" && a.market === baseMarket && a.period === period && Number.isFinite(a.line));
           const anchor = anchors.length ? anchors.slice().sort((a, b) => Math.abs(a.line - L) - Math.abs(b.line - L))[0] : null;
           if (anchor && anchor.market === baseMarket && anchor.period === period) {
             const lp = ladderProbability(milestoneRow, { ...anchor, mu: anchor.mu ?? anchor.line, canonicalMarket: baseMarket }, L);
             if (lp) {
               const anchorLeg = Number.isFinite(anchor.line) ? `Ladder (${shortBook(anchor.book)} ${anchor.line} O/U)` : lp.exchange;
               tier = "LADDER_MODEL";
-              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.book, sampleN: lp.n, distribution: lp.distribution, anchorKey, anchorLine: anchor.line, anchorMarket: anchor.market, anchorBook: anchor.book, anchorSide: "TWO_SIDED", anchorPeriod: anchor.period, anchorQuotedAt: anchor.quotedAt ?? null, milestoneLine: L, milestoneBaseMarket: baseMarket, period };
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: anchorLeg, anchorSource: anchor.book, sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: anchor.line, anchorMarket: anchor.market, anchorBook: anchor.book, anchorSide: "TWO_SIDED", anchorPeriod: period, period, anchorQuotedAt: anchor.quotedAt ?? null, milestoneLine: L, milestoneBaseMarket: baseMarket };
             }
           } else if (period !== "FULL_GAME") {
             // No same-period anchor or period-specific game-log stat: quarantine.
@@ -426,7 +594,7 @@
             const lp = ladderProbability(milestoneRow, { canonicalMarket: baseMarket }, L);
             if (lp) {
               tier = "LADDER_MODEL";
-              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n, distribution: lp.distribution, anchorKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: "game-log", anchorSide: "MODEL_ONLY", anchorPeriod: "FULL_GAME", anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket, period };
+              plan = { fairOver: lp.prob, fairUnder: 1 - lp.prob, mu: lp.mu, sigma: lp.sigma, n: lp.n, legs: lp.exchange, anchorSource: "game-log", sampleN: lp.n, distribution: lp.distribution, anchorKey: pmKey, anchorLine: null, anchorMarket: baseMarket, anchorBook: "game-log", anchorSide: "MODEL_ONLY", anchorPeriod: period, period, anchorQuotedAt: null, milestoneLine: L, milestoneBaseMarket: baseMarket };
             }
           }
         }
@@ -435,10 +603,11 @@
       // Record two-sided consensus anchors for milestone ladder groups.
       if (plan.fairOver !== undefined && (tier === "DIRECT_2SIDED" || tier === "SYNTHETIC_2SIDED" || tier === "SHARP_ANCHORED")) {
         const meta = g.meta;
-        const period = meta.period || "FULL_GAME";
-        const anchorKey = `${meta.eventId}|${meta.athleteKey}|${meta.canonicalMarket}|${period}`;
-        if (!anchorByPlayerMarket.has(anchorKey)) anchorByPlayerMarket.set(anchorKey, []);
-        anchorByPlayerMarket.get(anchorKey).push({ market: meta.canonicalMarket, line: meta.line, side: "TWO_SIDED", period, fairOver: plan.fairOver, fairUnder: plan.fairUnder, hold: plan.hold, mu: null, sd: null, n: 0, quotedAt: plan.anchorQuotedAt ?? null, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
+        const __anchorRow = (Array.isArray(g.rows) ? g.rows.find(r => validPrice(r && r.overOdds) && validPrice(r && r.underOdds)) : null) || (g.rows && g.rows[0]) || meta;
+        const anchorPeriod = parsePeriodToken(__anchorRow);
+        const pmKey = `${meta.eventId}|${meta.athleteKey}|${meta.canonicalMarket}|${anchorPeriod}`;
+        if (!anchorByPlayerMarket.has(pmKey)) anchorByPlayerMarket.set(pmKey, []);
+        anchorByPlayerMarket.get(pmKey).push({ market: meta.canonicalMarket, line: meta.line, side: "TWO_SIDED", period: anchorPeriod, fairOver: plan.fairOver, fairUnder: plan.fairUnder, hold: plan.hold, mu: null, sd: null, n: 0, quotedAt: plan.anchorQuotedAt ?? null, source: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus", book: plan.sourceBooks && plan.sourceBooks[0] ? plan.sourceBooks[0] : "consensus" });
       }
     }
 
@@ -451,7 +620,8 @@
       const gp = groupPlans.get(k.canonicalKey);
       Object.assign(row, {
         canonicalKey: k.canonicalKey, eventId: k.eventId, athleteKey: k.athleteKey, athleteName: row.player || "",
-        canonicalMarket: k.canonicalMarket, lineKey: k.lineKey, period: k.period || "FULL_GAME", isMilestone: isMilestoneRow(row),
+        canonicalMarket: k.canonicalMarket, lineKey: k.lineKey, period: k.period, isMilestone: isMilestoneRow(row),
+        anchorKey: `${k.eventId}|${k.athleteKey}|${k.canonicalMarket}|${k.period || "FULL_GAME"}`,
         isSharp: isSharpBook(book), quotedAt: rowQuotedAt(row), book
       });
       if (!row.quotedAt) row.quoteTimestampMissing = true;
@@ -503,19 +673,17 @@
         const baseMarket = k.canonicalMarket;
         const mLine = Number.isFinite(Number(plan.milestoneLine)) ? Number(plan.milestoneLine) : parseMilestoneLine(row);
         const anchorMarket = plan.anchorMarket || baseMarket;
-        const period = k.period || "FULL_GAME";
-        const anchorPeriod = plan.anchorPeriod || period;
-        Object.assign(row, {
-          anchorKey: `${k.eventId}|${k.athleteKey}|${anchorMarket}|${anchorPeriod}`, anchorMarket, period, anchorPeriod,
+                  Object.assign(row, {
+            anchorKey: `${k.eventId}|${k.athleteKey}|${anchorMarket}|${k.period || "FULL_GAME"}`, anchorMarket,
           anchorLine: plan.anchorLine ?? null, anchorBook: plan.anchorBook || plan.anchorSource || null,
           anchorSide: plan.anchorSide || "MODEL_ONLY", milestoneLine: mLine, milestoneBaseMarket: baseMarket,
           milestoneOdds: side === "UNDER" ? row.underOdds : row.overOdds, distribution: plan.distribution || null,
           fairProb: Number.isFinite(sideFair) ? Number(sideFair.toFixed(4)) : null
         });
         const qReasons = [];
+        const rowPeriod = k.period || plan.period || parsePeriodToken(row);
         if (String(anchorMarket) !== baseMarket) qReasons.push("anchor_market_mismatch");
-        if (plan.anchorSide === "NO_SAME_PERIOD_ANCHOR") qReasons.push("no_same_period_anchor");
-        if (plan.anchorSide === "TWO_SIDED" && anchorPeriod !== period) qReasons.push("period_anchor_mismatch");
+        if (rowPeriod !== "FULL_GAME" && (plan.anchorLine === null || plan.anchorLine === undefined || plan.anchorSide !== "TWO_SIDED")) qReasons.push("no_same_period_anchor");
         const evFrac = Number.isFinite(sideEv) ? sideEv / 100 : null;
         if (evFrac === null || Math.abs(evFrac) > QUARANTINE_MAX_ABS_EV) qReasons.push("ev_out_of_range");
         const impSide = side === "UNDER" ? implied(row.underOdds) : implied(row.overOdds);
@@ -610,5 +778,5 @@
     return list;
   }
 
-  return Object.freeze({ normalizeAthlete, canonicalMarket, canonicalPeriod, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
+  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
 });

@@ -415,7 +415,7 @@
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;
     document.getElementById("bbKpiProps").textContent = String(propRows.length);
-    document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => p.signal === "OVER").length} OVER / ${propRows.filter(p => p.signal === "UNDER").length} UNDER`;
+    const _SUbb = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null; document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "OVER" : p.signal === "OVER")).length} OVER / ${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "UNDER" : p.signal === "UNDER")).length} UNDER`;
     document.getElementById("bbKpiHitRate").textContent = avgHit;
     { const hitEl = document.getElementById("bbKpiHitRate"); if (hitEl && hitEl.setAttribute) hitEl.setAttribute("title", settledTotal > 0 ? `Settled outcomes only: ${settledHits}/${settledTotal} predictions hit` : "No settled BetBetter predictions yet"); }
     document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";

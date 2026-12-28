@@ -278,6 +278,7 @@ export function createMemoryStore(seed = {}) {
   const playerBaselines = new Map();
   for (const b of Array.isArray(seed.playerBaselines) ? seed.playerBaselines : []) playerBaselines.set(String(b.baselineKey), { ...b });
   const runs = Array.isArray(seed.runs) ? seed.runs.slice() : [];
+  const bootSnapshots = Array.isArray(seed.bootSnapshots) ? seed.bootSnapshots.map(r => ({ ...r })) : [];
   const sharpKeys = new Set(sharp.map(r => `${r.provider}|${r.eventKey}|${r.capturedAt}`));
   const oddsKeys = new Set(odds.map(r => `${r.eventKey}|${r.providerId}|${r.capturedAt}`));
   const sharpState = new Map();
@@ -444,6 +445,19 @@ export function createMemoryStore(seed = {}) {
     },
     async getLatestRun() {
       return runs.length ? { ...runs[runs.length - 1] } : null;
+    },
+    async saveBootSnapshot(payload, builtAt) {
+      const row = { builtAt: Number(builtAt) || Date.now(), payload: payload && typeof payload === "object" ? { ...payload } : payload, etag: "" };
+      const body = JSON.stringify(row.payload);
+      let hash = 0;
+      for (let i = 0; i < body.length; i++) hash = ((hash << 5) - hash + body.charCodeAt(i)) | 0;
+      row.etag = `"${Math.abs(hash).toString(16)}"`;
+      bootSnapshots.push(row);
+      if (bootSnapshots.length > 50) bootSnapshots.shift();
+      return row;
+    },
+    async getLatestBootSnapshot() {
+      return bootSnapshots.length ? { ...bootSnapshots[bootSnapshots.length - 1] } : null;
     },
     async saveClvSignal(sig) {
       if (!sig || !sig.eventKey || !sig.side) return 0;
@@ -800,6 +814,28 @@ export function createD1Store(db) {
         "SELECT id, started_at, finished_at, odds_count, sharp_count, errors, warnings, ok FROM collector_runs ORDER BY id DESC LIMIT 1"
       ).first();
       return mapRunRow(row);
+    },
+    async saveBootSnapshot(payload, builtAt) {
+      const body = JSON.stringify(payload && typeof payload === "object" ? payload : {});
+      const now = Number(builtAt) || Date.now();
+      try {
+        const res = await db.prepare("INSERT INTO boot_snapshots (built_at, payload, etag) VALUES (?, ?, ?)")
+          .bind(now, body, "").run();
+        return { builtAt: now, payload, id: res?.meta?.last_row_id ?? null };
+      } catch (_) {
+        return { builtAt: now, payload };
+      }
+    },
+    async getLatestBootSnapshot() {
+      try {
+        const row = await db.prepare("SELECT built_at, payload, etag FROM boot_snapshots ORDER BY id DESC LIMIT 1").first();
+        if (!row) return null;
+        let payload = null;
+        try { payload = JSON.parse(row.payload); } catch (_) { payload = null; }
+        return { builtAt: Number(row.built_at) || 0, payload, etag: row.etag || "" };
+      } catch (_) {
+        return null;
+      }
     },
     async getClvSignals(filter = {}) {
       const where = ["1=1"];

@@ -6,12 +6,12 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..");
 
-test("v1.8.2-quant version is shown in the footer and engine", () => {
+test("v1.9.0-quant version is shown in the footer and engine", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v1.9.1-quant"));
+  assert.ok(html.includes("Version: QuantEngine v1.9.0-quant"));
   assert.ok(html.includes('<option value="LEANS">Paper Leans — incl. blocked/one-sided</option>'));
   const engine = fs.readFileSync(path.join(root, "quant-engine.js"), "utf8");
-  assert.ok(engine.includes('version: "1.9.1-quant"'));
+  assert.ok(engine.includes('version: "1.9.0-quant"'));
 });
 
 test("clicking OVER opens Paper Leans and every count surface shows the same 51 rows", async () => {
