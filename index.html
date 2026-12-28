@@ -667,6 +667,11 @@ body.simple-view #statusBanner { display: block !important; }
 
   <!-- Active filter chip bar -->
   <div id="activeFilterChips" class="mx-auto hidden max-w-[1600px] px-4 pt-2 sm:px-6"></div>
+  <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-4 pb-2 sm:px-6">
+    <button id="btnSaveView" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">Save view</button>
+    <select id="savedViews" aria-label="Saved views" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] text-slate-200"></select>
+    <button id="btnExportCsv" type="button" class="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700">Export CSV</button>
+  </div>
 
   <!-- Main Workspace + Side Data Retrieval Terminal -->
   <div id="appMainShell" class="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">
@@ -2220,11 +2225,11 @@ body.simple-view #statusBanner { display: block !important; }
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=ab3d4ba493c7"></script>
+<script defer src="./app.bundle.js?v=6f00ca38185f"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=ab3d4ba493c7").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=6f00ca38185f").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
