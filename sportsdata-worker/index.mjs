@@ -178,6 +178,19 @@ function constantTimeEqual(supplied, expected) {
   return diff === 0;
 }
 
+async function sha256Hex(text) {
+  try {
+    if (typeof crypto !== "undefined" && crypto && typeof crypto.subtle?.digest === "function") {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text || "")));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch (_) {}
+  let hash = 0;
+  const str = String(text || "");
+  for (let i = 0; i < str.length; i++) hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+  return Math.abs(hash).toString(16);
+}
+
 function parseSince(raw, fallback) {
   if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
   const s = String(raw).trim();
@@ -368,6 +381,11 @@ export async function collectOnce(env = {}, deps = {}) {
   };
   try { await store.recordRun(run); } catch (err) { errors.push(`store run log: ${err?.message || err}`); }
 
+  try {
+    const boot = await buildBootSnapshot(env, store, finishedAt, deps);
+    if (typeof store.saveBootSnapshot === "function") await store.saveBootSnapshot(boot, finishedAt);
+  } catch (_) {}
+
   return {
     ok: run.ok,
     partial: !run.ok && (savedOdds + savedSharp) > 0,
@@ -380,6 +398,45 @@ export async function collectOnce(env = {}, deps = {}) {
     requests,
     errors,
     warnings
+  };
+}
+
+export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now(), deps = {}) {
+  const s = store || createStore(env, deps);
+  const sinceMs = nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000;
+  let sharpEvents = [];
+  let oddsEvents = [];
+  try {
+    const feedRows = typeof s.getSharpFeedRows === "function"
+      ? await s.getSharpFeedRows({ sinceMs, sport: "", provider: "", limit: 200, nowMs })
+      : null;
+    sharpEvents = feedRows
+      ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport: "", provider: "", limit: 200 })
+      : buildSharpFeed(await s.getSharpSnapshots({ sinceMs, limit: 5000 }), { nowMs, sinceMs, sport: "", provider: "", limit: 200 });
+  } catch (_) { sharpEvents = []; }
+  try {
+    const oddsRows = typeof s.getOddsFeedRows === "function"
+      ? await s.getOddsFeedRows({ sinceMs, sport: "", limit: 200, nowMs })
+      : null;
+    oddsEvents = oddsRows
+      ? buildOddsFeedFromRows(oddsRows, { nowMs, sinceMs, sport: "", eventKey: "", limit: 200 })
+      : buildOddsFeed(await s.getOddsSnapshots({ sinceMs, limit: 5000 }), { nowMs, sinceMs, sport: "", eventKey: "", limit: 200 });
+  } catch (_) { oddsEvents = []; }
+  let clv = null;
+  try { clv = await getClvSummary(s, nowMs); } catch (_) { clv = null; }
+  let latestRun = null;
+  try { latestRun = await s.getLatestRun(); } catch (_) { latestRun = null; }
+  return {
+    schema: "sports-boot-snapshot-v1",
+    generatedAt: new Date(nowMs).toISOString(),
+    generatedAtMs: nowMs,
+    count: sharpEvents.length + oddsEvents.length,
+    sharpCount: sharpEvents.length,
+    oddsCount: oddsEvents.length,
+    sharpEvents,
+    oddsEvents,
+    clv,
+    latestRun
   };
 }
 
@@ -480,7 +537,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           configured: isSbrProxyConfigured(env),
           requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
         },
-        endpoints: ["/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "POST /v1/prop-clv/snapshots", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
+        endpoints: ["/v1/health", "/v1/snapshot/boot", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "POST /v1/prop-clv/snapshots", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
       });
     }
 
@@ -709,6 +766,42 @@ export async function handleRequest(request, env = {}, deps = {}) {
           throw err;
         }
       });
+    }
+
+    if (method === "GET" && path === "/v1/snapshot/boot") {
+      // Safe fallback to the Fly mirror when it exposes the same endpoint.
+      if (preferSharpFallback(env)) {
+        const proxied = await fetchFallbackJson("/v1/snapshot/boot", env, deps);
+        if (proxied) {
+          const body = JSON.stringify(proxied);
+          const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
+          const inm = String(request.headers.get("if-none-match") || "");
+          if (inm && inm === etag) {
+            return new Response(null, { status: 304, headers: { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag } });
+          }
+          return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, ...CORS_HEADERS } });
+        }
+      }
+      let payload = null;
+      const cached = typeof store.getLatestBootSnapshot === "function"
+        ? await store.getLatestBootSnapshot().catch(() => null)
+        : null;
+      const cacheAge = cached && Number.isFinite(Number(cached.builtAt)) ? nowMs - Number(cached.builtAt) : Infinity;
+      if (cached && cached.payload && cacheAge < 60000) {
+        payload = cached.payload;
+      } else {
+        payload = await buildBootSnapshot(env, store, nowMs, deps);
+        if (typeof store.saveBootSnapshot === "function") {
+          try { await store.saveBootSnapshot(payload, nowMs); } catch (_) {}
+        }
+      }
+      const body = JSON.stringify(payload);
+      const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
+      const inm = String(request.headers.get("if-none-match") || "");
+      if (inm && inm === etag) {
+        return new Response(null, { status: 304, headers: { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag } });
+      }
+      return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, ...CORS_HEADERS } });
     }
 
     if (path === "/v1/props" || path.startsWith("/v1/props/")) {
