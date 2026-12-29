@@ -10,8 +10,25 @@ from workers import Response, WorkerEntrypoint, fetch
 import service
 
 
-async def fetch_json(url):
-    response = await fetch(url, headers=service.upstream_headers())
+READ_PATHS = ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot", "/v1/modeling-data", "/v1/ticks")
+
+
+def _empty_read(clean_path, payload):
+    if not isinstance(payload, dict) or payload.get("error"):
+        return True
+    if clean_path in READ_PATHS:
+        try:
+            return int(payload.get("count") or 0) <= 0
+        except (TypeError, ValueError):
+            return True
+    return False
+
+
+async def fetch_json(url, extra_headers=None):
+    headers = service.upstream_headers()
+    if extra_headers:
+        headers.update(extra_headers)
+    response = await fetch(url, headers=headers)
     status = int(response.status)
     text = await response.text()
     if status < 200 or status >= 300:
@@ -32,6 +49,8 @@ class Default(WorkerEntrypoint):
                 body = await request.json()
             except Exception:
                 body = None
+        clean_path = (url.path or "/").rstrip("/") or "/"
+        route_failed = False
         try:
             status, payload = await service.route(
                 method,
@@ -44,10 +63,39 @@ class Default(WorkerEntrypoint):
             )
         except Exception as exc:
             print(f"sportsdataverse-py request failed: {exc!r}")
-            status, payload = 500, {"error": "Internal server error"}
+            status, payload, route_failed = 500, {"error": "Internal server error"}, True
+        fallback_base = str(service.env_get(self.env, "RENDER_FALLBACK_URL") or "").strip().rstrip("/")
+        hop_header = None
+        try:
+            hop_header = request.headers.get("x-sdv-fallback-hop")
+        except Exception:
+            hop_header = None
+        if (
+            method == "GET"
+            and clean_path in READ_PATHS
+            and fallback_base
+            and not hop_header
+            and (route_failed or status != 200 or _empty_read(clean_path, payload))
+        ):
+            target = fallback_base + clean_path + (f"?{url.query}" if url.query else "")
+            try:
+                remote = await fetch_json(
+                    target, extra_headers={"x-sdv-fallback-hop": "cloudflare-to-render"}
+                )
+                if isinstance(remote, dict):
+                    payload = {**remote, "fallback": True, "fallbackSource": fallback_base}
+                    status = 200
+            except Exception as exc:
+                print(f"sportsdataverse-py render fallback skipped: {exc!r}")
+        if clean_path in ("/", "/v1/health") and method == "GET" and status == 200 and isinstance(payload, dict):
+            payload = {
+                **payload,
+                "renderFallbackConfigured": bool(fallback_base),
+                "renderFallbackUrl": fallback_base or None,
+            }
         headers = {"content-type": "application/json; charset=utf-8"}
         headers.update(service.cors_headers())
-        is_snapshot = url.path.rstrip("/") in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot")
+        is_snapshot = clean_path in ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot")
         body = "" if payload is None else json.dumps(payload, separators=(",", ":"))
         if is_snapshot:
             headers["cache-control"] = "public, max-age=30, stale-while-revalidate=120"

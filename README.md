@@ -17,7 +17,7 @@ Current backtest status: **NO PROVEN EDGE**. See the [one-page performance summa
 - **Backtest seed:** `espn-archive-seed.js` contains real completed ESPN games with open and close Core v2 odds. `reports/calibration-report.json` is reproducible from that seed. No synthetic odds are used.
 - **Optional Pinnacle sharp feed:** `sportsdata-worker/` runs a scheduled collector and serves `/v1/sharp-feed` from the Cloudflare Worker. Without it, the dashboard uses public ESPN book quotes and labels them synthetic consensus or single book.
 - **Optional SBR odds:** off by default. When enabled with a stored passphrase, it reads multi-book prices through the SBR Worker proxy. SBR is an undocumented source with no service guarantee.
-- **Optional Sportsdataverse Python Worker:** stores compact ESPN retail open/close snapshots and changed-line ticks in Cloudflare D1.
+- **Optional Sportsdataverse Python service:** runs on Render (`sportsdataverse-render-worker`) and stores compact ESPN retail open/close snapshots and changed-line ticks in local SQLite. The Cloudflare Python Worker (`sportsdataverse-py`) is the fallback and keeps its own D1 store. Render and Cloudflare fall back to each other on failed or empty reads.
 - **BetBetter and PrizePicks:** BetBetter public data or imported JSON; PrizePicks projections imported by the user.
 - **Local browser data:** IndexedDB and localStorage hold the ledger, odds archive, CLV archive, snapshots, and settings. Backups can be exported with a passphrase.
 

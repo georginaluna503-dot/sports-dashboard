@@ -169,6 +169,41 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("application/json", response.headers["content-type"])
         self.assertEqual(json.loads(response.body), {"error": "Internal server error"})
 
+    async def test_d1_error_proxies_to_render_fallback(self):
+        class BrokenDB:
+            def prepare(self, sql):
+                raise RuntimeError("D1 unavailable")
+
+        self.worker.env["DB"] = BrokenDB()
+        self.worker.env["RENDER_FALLBACK_URL"] = "https://render.example"
+        original = entry.fetch
+        calls = []
+
+        class FetchResponse:
+            status = 200
+
+            async def text(self):
+                return json.dumps({"schema": "sportsdataverse-snapshot-v1", "count": 1, "games": [{"gameId": "espn:1"}]})
+
+        async def fake_fetch(url, headers=None):
+            calls.append((url, headers or {}))
+            return FetchResponse()
+
+        entry.fetch = fake_fetch
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                response = await self.worker.fetch(
+                    FakeRequest("https://example.workers.dev/api/snapshot")
+                )
+        finally:
+            entry.fetch = original
+        self.assertEqual(response.status, 200)
+        payload = json.loads(response.body)
+        self.assertTrue(payload["fallback"])
+        self.assertEqual(payload["fallbackSource"], "https://render.example")
+        self.assertEqual(calls[0][0], "https://render.example/api/snapshot")
+        self.assertEqual(calls[0][1].get("x-sdv-fallback-hop"), "cloudflare-to-render")
+
     async def test_fetch_json_wrapper(self):
         class FetchResponse:
             def __init__(self, status, text):

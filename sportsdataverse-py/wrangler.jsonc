@@ -36,6 +36,9 @@
     "ESPN_MAX_LEAGUES_PER_RUN": "3",
     // Leave empty to try site.api.espn.com then site.web.api.espn.com.
     "ESPN_SITE_BASE_URL": "",
-    "MODELING_DATA_LIMIT": "500"
+    "MODELING_DATA_LIMIT": "500",
+    // Render Python service runs the same collector with local SQLite. When a
+    // D1 read fails or returns no games, GET reads proxy to this service.
+    "RENDER_FALLBACK_URL": "https://sportsdataverse-render-worker.onrender.com"
   }
 }

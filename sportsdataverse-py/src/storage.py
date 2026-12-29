@@ -268,7 +268,7 @@ async def save_snapshots(env, snapshots, run, existing=None):
     ]
     try:
         await _write_db(db, changed, run)
-        return "d1"
+        return storage_kind(env)
     except Exception as primary_error:
         fallback_db = get_fallback_db(env)
         if fallback_db is None:
@@ -482,7 +482,7 @@ async def save_odds_ticks(env, ticks, captured_at=None):
         return "memory"
     try:
         await _write_tick_batches_db(db, batches)
-        return "d1"
+        return storage_kind(env)
     except Exception as primary_error:
         fallback_db = get_fallback_db(env)
         if fallback_db is None:

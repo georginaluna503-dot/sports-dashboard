@@ -273,7 +273,7 @@ async def health_payload(env, now_ms=None):
         storage_error = str(exc)
     payload = {
         "ok": True,
-        "service": SERVICE_NAME,
+        "service": env_get(env, "SERVICE_NAME") or SERVICE_NAME,
         "version": VERSION,
         "schema": "sportsdataverse-health-v1",
         "time": int(now_ms) if now_ms is not None else int(time.time() * 1000),

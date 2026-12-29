@@ -94,7 +94,7 @@
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 6,
           requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", sbrProxyToken: retainedSbrToken, sharpFeedUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
-          enableSportsdataverse: true, sportsdataverseUrl: "https://sportsdataverse-py.georginaluna503.workers.dev", sportsdataverseFallbackUrl: "", sportsdataverseToken: retainedDvToken
+          enableSportsdataverse: true, sportsdataverseUrl: "https://sportsdataverse-render-worker.onrender.com", sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev", sportsdataverseToken: retainedDvToken
         });
         state.dataverseClvSample = null;
         if (state.providerSync) { state.providerSync.sportsdataverse = { status: "idle", detail: "Idle · snapshot first" }; state.providerSync.sharpFeed = { status: "idle", detail: "Cloudflare Worker" }; }
