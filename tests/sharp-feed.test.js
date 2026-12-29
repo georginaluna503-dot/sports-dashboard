@@ -108,21 +108,21 @@ test("fetchSharpFeed sends an explicit limit query when requested", async () => 
   assert.equal(seenUrl, "https://w.example/v1/sharp-feed?limit=500", "limit must clamp to the Worker cap");
 });
 
-test("fetchSharpFeed falls back to the Cloudflare Worker when the Fly primary fails", async () => {
+test("fetchSharpFeed falls back to the Cloudflare Worker when the primary fails", async () => {
   const S = loadSharpFeed();
   const calls = [];
   const res = await S.fetchSharpFeed({
-    url: "https://sportsdata-sharp-fallback.fly.dev",
+    url: "https://primary.example",
     fallbackUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
     limit: 5,
     fetchImpl: async (url) => {
       calls.push(url);
-      if (/fly\.dev/.test(url)) return { ok: false, status: 503, json: async () => ({}) };
+      if (/primary\.example/.test(url)) return { ok: false, status: 503, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => ({ events: [feedEvent()] }) };
     }
   });
   assert.deepEqual(calls, [
-    "https://sportsdata-sharp-fallback.fly.dev/v1/sharp-feed?limit=5",
+    "https://primary.example/v1/sharp-feed?limit=5",
     "https://sportsdata-sharp-feed.georginaluna503.workers.dev/v1/sharp-feed?limit=5"
   ]);
   assert.equal(res.viaCloudflareFallback, true);
@@ -489,7 +489,7 @@ test("buildPinnaclePropRows maps event props to matched games and labels Pinnacl
       { player: "Test Guard", market: "Points + Rebounds + Assists", line: 41.5, overOdds: 110, underOdds: -130, capturedAt: 123 }
     ]
   });
-  const feed = { events: [ev], fallback: true, source: "https://sportsdata-sharp-fallback.fly.dev" };
+  const feed = { events: [ev], fallback: true, source: "https://sportsdata-sharp-feed.georginaluna503.workers.dev" };
   const rows = S.buildPinnaclePropRows(feed, [g]);
   assert.equal(rows.length, 2);
   const points = rows.find(r => r.player === "Test Player");
@@ -500,7 +500,7 @@ test("buildPinnaclePropRows maps event props to matched games and labels Pinnacl
   assert.equal(points.overOdds, -115);
   assert.equal(points.underOdds, -105);
   assert.equal(points.quoteTs, ev.sourceQuoteAt, "Pinnacle prop quote time must use the upstream quote timestamp, not worker capture time");
-  assert.match(points.dataSourceLabel, /Fly mirror/);
+  assert.equal(points.dataSourceLabel, "Pinnacle sharp feed");
   assert.ok(S.findSharpEventForGame(feed, g));
 });
 
@@ -546,13 +546,14 @@ test("CLV payload includes a spread signal when opening and latest spread prices
   assert.equal(spread.source, "test");
 });
 
-test("postClvSignals keeps Fly CLV totals when the Worker reports a degraded D1 fallback", async () => {
+test("postClvSignals returns the Worker CLV totals and passes them to onClv", async () => {
   const S = loadSharpFeed();
   let onClvCalls = 0;
+  const clv = { sharp: { n: 1 } };
   const res = await S.postClvSignals("https://w.example", [{ eventKey: "pinnacle:77", market: "moneyline", side: "home", source: "test" }], {
-    fetchImpl: async () => ({ ok: true, json: async () => ({ flyUnavailable: true, clv: { sharp: { n: 1 } } }) }),
+    fetchImpl: async () => ({ ok: true, json: async () => ({ clv }) }),
     onClv: () => { onClvCalls++; }
   });
-  assert.equal(res, null);
-  assert.equal(onClvCalls, 0, "degraded D1 summary must not overwrite Fly CLV totals");
+  assert.deepEqual(res, clv);
+  assert.equal(onClvCalls, 1);
 });

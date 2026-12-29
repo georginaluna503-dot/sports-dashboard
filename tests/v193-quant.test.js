@@ -124,11 +124,11 @@ test("Cloudflare Worker boot snapshot has health metadata and ETag 304 (edge com
   }
 });
 
-test("Fly mirror exposes /v1/snapshot/boot with migration 0017 and cache headers", async () => {
-  const F = await import(pathToFileURL(path.join(root, "sportsdata-worker", "fly_server.mjs")).href);
-  const flySrc = fs.readFileSync(path.join(root, "sportsdata-worker", "fly_server.mjs"), "utf8");
-  assert.match(flySrc, /0017_boot_snapshots\.sql/);
-  if (typeof F.handleFlyRequest !== "function") return;
-  const out = await F.handleFlyRequest("GET", new URL("https://fly.test/v1/snapshot/boot"), {}, null, Date.now()).catch(() => null);
+test("self-hosted mirror exposes /v1/snapshot/boot with migration 0017 and cache headers", async () => {
+  const F = await import(pathToFileURL(path.join(root, "sportsdata-worker", "node_server.mjs")).href);
+  const src = fs.readFileSync(path.join(root, "sportsdata-worker", "node_server.mjs"), "utf8");
+  assert.match(src, /0017_boot_snapshots\.sql/);
+  if (typeof F.handleNodeRequest !== "function") return;
+  const out = await F.handleNodeRequest("GET", new URL("https://selfhosted.test/v1/snapshot/boot"), {}, null, Date.now()).catch(() => null);
   assert.ok(out === null || out.status === 200 || out.status === 500);
 });

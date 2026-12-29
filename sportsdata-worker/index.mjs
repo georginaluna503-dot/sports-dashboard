@@ -221,71 +221,6 @@ function feedCacheTtl(env = {}) {
   return clampInt(env?.FEED_CACHE_TTL_SECONDS, 0, 300, 30);
 }
 
-function sharpFallbackBase(env = {}) {
-  return String(env?.SHARP_FALLBACK_URL || "").trim().replace(/\/+$/, "");
-}
-
-// SHARP_FEED_SOURCE=fly reads the Fly.io mirror first so D1 stays below the
-// free-tier daily row-read limit. D1 stays the archive and the fallback.
-function preferSharpFallback(env = {}) {
-  return String(env?.SHARP_FEED_SOURCE || "").trim().toLowerCase() === "fly" && Boolean(sharpFallbackBase(env));
-}
-
-async function fetchFallbackJson(pathAndQuery, env, deps = {}) {
-  const base = sharpFallbackBase(env);
-  if (!base) return null;
-  const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
-  if (typeof fetchImpl !== "function") return null;
-  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
-  try {
-    const init = { method: "GET", headers: { accept: "application/json" } };
-    if (ctrl) init.signal = ctrl.signal;
-    const res = await fetchImpl(`${base}${pathAndQuery}`, init);
-    if (!res || !res.ok) return null;
-    const text = await res.text();
-    let body;
-    try { body = JSON.parse(text); } catch (_) { return null; }
-    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-    return body;
-  } catch (_) {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-async function proxyFeedFromFallback(url, env, deps = {}) {
-  const base = sharpFallbackBase(env);
-  if (!base) return null;
-  const body = await fetchFallbackJson(`${url.pathname}${url.search}`, env, deps);
-  if (!body) return null;
-  return jsonResponse({ ...body, fallback: true, fallbackSource: base }, 200, { "x-sharp-fallback": "fly" });
-}
-
-async function postFallbackJson(pathAndQuery, payload, env, deps = {}) {
-  const base = sharpFallbackBase(env);
-  if (!base) return null;
-  const fetchImpl = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
-  if (typeof fetchImpl !== "function") return null;
-  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
-  try {
-    const init = { method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(payload || {}) };
-    if (ctrl) init.signal = ctrl.signal;
-    const res = await fetchImpl(`${base}${pathAndQuery}`, init);
-    if (!res || !res.ok) return null;
-    const text = await res.text();
-    let body;
-    try { body = JSON.parse(text); } catch (_) { return null; }
-    return body && typeof body === "object" ? body : null;
-  } catch (_) {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 async function cachedFeedResponse(request, env, ttlSeconds, build) {
   const cache = ttlSeconds > 0 && typeof caches !== "undefined" && caches && caches.default ? caches.default : null;
   if (!cache) return build();
@@ -449,7 +384,7 @@ export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now
     oddsEvents,
     clv,
     latestRun,
-    health: { ok: true, version: SERVICE_VERSION, storage: String(env.SHARP_FEED_SOURCE || "d1"), generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
+    health: { ok: true, version: SERVICE_VERSION, storage: "d1", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
   };
 }
 
@@ -491,47 +426,28 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && (path === "/" || path === "/v1/health")) {
-      const mirrorBase = sharpFallbackBase(env);
-      const useMirror = preferSharpFallback(env);
-      // In fly mode the mirror owns collection and last-run status. Read its
-      // health first so the Worker does not show the old Cloudflare D1 run.
-      const mirror = useMirror ? await fetchFallbackJson("/v1/health", env, deps) : null;
-      let d1LastRun = null;
-      let d1ReadError = null;
-      try { d1LastRun = await store.getLatestRun(); } catch (err) { d1ReadError = String(err?.message || err); }
-      const d1Durable = store.kind === "d1" || store.kind === "d1-failover";
-      const d1Ok = !d1ReadError && (!d1LastRun || d1LastRun.ok !== false);
-      const lastRun = mirror ? (mirror.lastRun ?? null) : d1LastRun;
-      const storage = mirror ? String(mirror.storage || "sqlite") : store.kind;
-      const lastRunOk = mirror ? (!lastRun || lastRun.ok !== false) : (!d1ReadError && (!lastRun || lastRun.ok !== false));
-      const mirrorOk = mirror ? mirror.ok !== false : false;
+      let lastRun = null;
+      let readError = null;
+      try { lastRun = await store.getLatestRun(); } catch (err) { readError = String(err?.message || err); }
+      const durable = store.kind === "d1" || store.kind === "d1-failover";
+      const d1Ok = !readError && (!lastRun || lastRun.ok !== false);
       return jsonResponse({
-        ok: mirror ? (mirrorOk && lastRunOk) : lastRunOk,
+        ok: d1Ok,
         service: SERVICE_NAME,
         version: SERVICE_VERSION,
         generatedAt: new Date(nowMs).toISOString(),
-        storage,
-        durable: mirror ? mirror.durable !== false : (store.kind === "d1" || store.kind === "d1-failover"),
-        fallbackConfigured: Boolean(env && (env.DB_FALLBACK || mirrorBase)),
-        sharpFeedSource: useMirror && mirror ? "fly" : "d1",
-        sharpFallbackUrl: mirrorBase || null,
-        sharpMirror: mirrorBase ? {
-          url: mirrorBase,
-          active: Boolean(mirror),
-          ok: mirrorOk,
-          storage: mirror ? String(mirror.storage || "sqlite") : null,
-          service: mirror?.service || null,
-          generatedAt: mirror?.generatedAt || null,
-          lastRun: mirror ? (mirror.lastRun ?? null) : null
-        } : null,
-        lastRunSource: mirror ? "fly" : "d1",
+        storage: store.kind,
+        durable,
+        fallbackConfigured: Boolean(env && env.DB_FALLBACK),
+        sharpFeedSource: "d1",
+        lastRunSource: "d1",
         d1: {
           storage: store.kind,
-          durable: d1Durable,
+          durable,
           ok: d1Ok,
           lastRunSource: "d1",
-          lastRun: d1LastRun,
-          ...(d1ReadError ? { error: d1ReadError.slice(0, 200) } : {})
+          lastRun,
+          ...(readError ? { error: readError.slice(0, 200) } : {})
         },
         feedCacheTtlSeconds: feedCacheTtl(env),
         lastRun,
@@ -634,10 +550,6 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
 
     if (method === "GET" && path === "/v1/clv/summary") {
-      if (preferSharpFallback(env)) {
-        const proxied = await fetchFallbackJson("/v1/clv/summary", env, deps);
-        if (proxied) return jsonResponse({ ...proxied, fallback: true, fallbackSource: sharpFallbackBase(env) });
-      }
       return jsonResponse(await getClvSummary(store, nowMs));
     }
 
@@ -647,13 +559,6 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const rawList = Array.isArray(body?.signals) ? body.signals : (body && typeof body === "object" ? [body] : []);
       if (!rawList.length) return jsonResponse({ error: "signals array is required" }, 400);
       if (rawList.length > 250) return jsonResponse({ error: "at most 250 signals per request" }, 400);
-      const flyPreferred = preferSharpFallback(env);
-      if (flyPreferred) {
-        const proxied = await postFallbackJson("/v1/clv/signals", body, env, deps);
-        if (proxied) return jsonResponse({ ...proxied, fallback: true, fallbackSource: sharpFallbackBase(env) });
-        // Fly.io is the preferred store, but Cloudflare D1 is the fallback.
-        // Never fail closed when the mirror is down; record locally instead.
-      }
       const results = [];
       let recorded = 0;
       for (const raw of rawList) {
@@ -668,62 +573,42 @@ export async function handleRequest(request, env = {}, deps = {}) {
           results.push({ recorded: false, reason: String(err?.message || err) });
         }
       }
-      const local = { ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) };
-      return jsonResponse(flyPreferred ? { ...local, fallback: true, fallbackSource: "d1", flyUnavailable: true } : local);
+      return jsonResponse({ ok: true, recorded, skipped: results.length - recorded, results: results.slice(0, 12), clv: await getClvSummary(store, nowMs) });
     }
 
     if (method === "GET" && path === "/v1/sharp-feed") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        const mirrorBase = sharpFallbackBase(env);
-        const mirrorBody = preferSharpFallback(env)
-          ? await fetchFallbackJson(`${url.pathname}${url.search}`, env, deps)
+        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+        const provider = String(url.searchParams.get("provider") || "").trim();
+        const feedRows = typeof store.getSharpFeedRows === "function"
+          ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
           : null;
-        const mirrorResponse = () => mirrorBody
-          ? jsonResponse({ ...mirrorBody, fallback: true, fallbackSource: mirrorBase }, 200, { "x-sharp-fallback": "fly" })
-          : null;
-        const mirrorFresh = Number(mirrorBody?.freshCount);
-        const mirrorFreshCount = Number.isFinite(mirrorFresh) ? mirrorFresh : null;
-        const mirrorHasFresh = mirrorFreshCount !== null && mirrorFreshCount > 0;
-        const mirrorLegacyFeed = mirrorFreshCount === null && Array.isArray(mirrorBody?.events) && mirrorBody.events.length > 0;
-        if (mirrorHasFresh || mirrorLegacyFeed) return mirrorResponse();
-        try {
-          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-          const provider = String(url.searchParams.get("provider") || "").trim();
-          const feedRows = typeof store.getSharpFeedRows === "function"
-            ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
-            : null;
-          const events = feedRows
-            ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
-            : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
-          if (typeof store.getSharpProps === "function" && events.length) {
-            try {
-              const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
-              attachPropsToSharpEvents(events, propRows);
-            } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
-          }
-          const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
-          const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
-          const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
-          if (mirrorBody && freshCount <= (mirrorFreshCount ?? 0)) return mirrorResponse();
-          return jsonResponse({
-            schema: "sports-sharp-feed-v1",
-            generatedAt: new Date(nowMs).toISOString(),
-            source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
-            fallback: false,
-            count: events.length,
-            snapshotCount,
-            transitionCount,
-            freshCount,
-            clv: await getClvSummary(store, nowMs),
-            events
-          });
-        } catch (err) {
-          const proxied = mirrorResponse();
-          if (proxied) return proxied;
-          throw err;
+        const events = feedRows
+          ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
+          : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+        if (typeof store.getSharpProps === "function" && events.length) {
+          try {
+            const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
+            attachPropsToSharpEvents(events, propRows);
+          } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
         }
+        const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
+        const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+        const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+        return jsonResponse({
+          schema: "sports-sharp-feed-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
+          fallback: false,
+          count: events.length,
+          snapshotCount,
+          transitionCount,
+          freshCount,
+          clv: await getClvSummary(store, nowMs),
+          events
+        });
       });
     }
 
@@ -743,55 +628,33 @@ export async function handleRequest(request, env = {}, deps = {}) {
           snapshots
         });
       } catch (err) {
-        const proxied = await proxyFeedFromFallback(url, env, deps);
-        if (proxied) return proxied;
         throw err;
       }
     }
 
     if (method === "GET" && path === "/v1/odds-snapshots") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        if (preferSharpFallback(env)) {
-          const proxied = await proxyFeedFromFallback(url, env, deps);
-          if (proxied) return proxied;
-        }
-        try {
-          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-          const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-          const feedRows = typeof store.getOddsFeedRows === "function"
-            ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
-            : null;
-          const events = feedRows
-            ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
-            : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
-          return jsonResponse({
-            schema: "sports-odds-collector-v1",
-            generatedAt: new Date(nowMs).toISOString(),
-            source: "sportsdata-worker scheduled ESPN odds collector",
-            count: events.length,
-            events
-          });
-        } catch (err) {
-          const proxied = await proxyFeedFromFallback(url, env, deps);
-          if (proxied) return proxied;
-          throw err;
-        }
+        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+        const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+        const feedRows = typeof store.getOddsFeedRows === "function"
+          ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
+          : null;
+        const events = feedRows
+          ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
+          : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
+        return jsonResponse({
+          schema: "sports-odds-collector-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-worker scheduled ESPN odds collector",
+          count: events.length,
+          events
+        });
       });
     }
 
     if (method === "GET" && path === "/v1/snapshot/boot") {
-      // Safe fallback to the Fly mirror when it exposes the same endpoint.
-      if (preferSharpFallback(env)) {
-        const proxied = await fetchFallbackJson("/v1/snapshot/boot", env, deps);
-        if (proxied) {
-          const body = JSON.stringify(proxied);
-          const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
-          const inm = String(request.headers.get("if-none-match") || "").replace(/^W\//, "");
-          return bootJsonResponse(request, body, etag, inm);
-        }
-      }
       let payload = null;
       const cached = typeof store.getLatestBootSnapshot === "function"
         ? await store.getLatestBootSnapshot().catch(() => null)

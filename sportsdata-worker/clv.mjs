@@ -309,7 +309,7 @@ export async function getClvSummary(store, nowMs = Date.now()) {
   let signals = [];
   try { signals = await store.getClvSignals({}); } catch (_) { signals = []; }
   const summary = summarizeClvSignals(signals, nowMs);
-  // Retail player props consensus positions (Fly SQLite / D1) graded from
+  // Retail player props consensus positions (Worker D1) graded from
   // ESPN box scores take precedence over ad-hoc player_consensus signals.
   if (typeof store.getPropClvPositions === "function") {
     try {

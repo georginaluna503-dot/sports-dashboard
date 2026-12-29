@@ -1,10 +1,9 @@
 // @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
- * sportsdata-worker/fly_sqlite.mjs — D1-like adapter over node:sqlite
+ * sportsdata-worker/sqlite_store.mjs — D1-like adapter over node:sqlite
  *
- * Lets the Fly.io sharp-feed mirror reuse store.mjs and its SQL without a
- * D1 binding. SQLite has no daily row-read limit, so this mirror keeps the
- * sharp feed available when the Cloudflare D1 free tier is exhausted.
+ * Lets the self-hosted sharp-feed mirror reuse store.mjs and its SQL without a
+ * D1 binding. Used by the optional Render web service.
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import { mkdirSync } from "node:fs";

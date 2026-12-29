@@ -473,8 +473,7 @@
       .then(() => fetchImpl(`${root}/v1/clv/signals`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ signals: payload }) }))
       .then(r => (r && r.ok ? r.json() : null))
       .then(res => {
-        // A D1 fallback summary must not overwrite the Fly CLV totals in the UI.
-        const clv = res && res.clv && !res.flyUnavailable ? res.clv : null;
+        const clv = res && res.clv ? res.clv : null;
         if (clv && typeof options.onClv === "function") { try { options.onClv(clv); } catch (_) {} }
         return clv;
       })
@@ -603,8 +602,7 @@
     const list = Array.isArray(games) ? games : [];
     const events = normalizedEvents(feed);
     const feedState = feed && !Array.isArray(feed) && typeof feed === "object" ? feed : null;
-    const sourceLabel = (feedState?.fallback || /fly/i.test(String(feedState?.source || "")))
-      ? "Pinnacle sharp feed (Fly mirror)" : "Pinnacle sharp feed";
+    const sourceLabel = "Pinnacle sharp feed";
     const maxRows = Math.max(1, Math.min(5000, Number(options.limit) || 2500));
     const rows = [];
     const seen = new Set();

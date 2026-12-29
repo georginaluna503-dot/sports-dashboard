@@ -3,7 +3,7 @@
 Cloudflare Python Worker (`sportsdataverse-py`) that gathers public ESPN scoreboard and odds data for modeling and calculates edge from a model probability and the stored market lines.
 
 - Runs on Cloudflare Workers with the `python_workers` flag. No Python packages are needed.
-- Scheduled cron `*/5 * * * *` (and the Fly loop every 300 seconds) collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
+- Scheduled cron `*/5 * * * *` collects three ESPN leagues per run and rotates through `ESPN_LEAGUES`. Each scoreboard fetch gives teams, records, status, scores, start time, venue, moneyline/spread/total odds (open and close), implied probabilities, and no-vig probabilities.
 - Snapshots are stored in D1 as one JSON row per league in `sdv_model_snapshots` (newest run replaces the old league snapshot, but keeps the last pregame market as a frozen closing line once a game moves to `in` or `post`; the row then has `marketFrozen: true` and `marketCapturedAt`). Only changed markets append ticks to `sdv_odds_tick_batches` (one row per collection run with changes, kept for 14 days). Collector runs are logged in `sdv_collector_runs`. Run `migrations/0002_odds_ticks.sql` on an existing D1 database (or let `CREATE TABLE IF NOT EXISTS` create it on first use). The Worker uses its own D1 database, `sportsdataverse_py`, and creates its tables on first use. The `sdv_` prefix keeps the table names distinct if the database is shared again later.
 - `GET /snapshot.json` returns one compact payload with trimmed games, compact market odds, recent tick trails, and cache headers (`public, max-age=30, stale-while-revalidate=300`) so the GitHub Pages UI loads in under two seconds. `GET /v1/modeling-data` stays the full-detail fallback.
 - The Worker does not have a model. You pass `modelProbability` to `/v1/edge`. A positive result compares your model with the market line; it does not prove an edge.
@@ -96,7 +96,7 @@ curl -s -X POST "https://sportsdataverse-py.georginaluna503.workers.dev/v1/edge"
   -d '{"gameId":"espn:401873139","side":"home","market":"moneyline","modelProbability":0.62}'
 ```
 
-## Failover Worker, Fly.io fallback and row-usage reductions
+## Failover Worker and row-usage reductions
 
 - **Fallback Worker:** `wrangler.fallback.jsonc` deploys a second Worker named `sportsdataverse-py-fallback` on its own D1 database `sportsdataverse_py_fallback`. Create the database, paste its id into the config, apply migrations and deploy:
 
@@ -109,22 +109,13 @@ printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN --config wr
 npx wrangler deploy --config wrangler.fallback.jsonc
 ```
 
-- **Fly.io fallback service:** `fallback_server.py`, `Dockerfile` and `fly.toml` run the same routes on Fly.io with SQLite on a Fly volume. The service collects every 5 minutes (`COLLECT_INTERVAL_SECONDS=300`). Deploy from `sportsdataverse-py`:
-
-```bash
-fly volumes create sportsdataverse_data --region iad --size 1
-fly secrets set COLLECTOR_TOKEN="<your-token>"
-fly deploy
-```
-
-The dashboard default **Sportsdataverse Worker URL** is `https://sportsdataverse-py-fallback.fly.dev`, which serves the compact `/snapshot.json` first. Use either a fallback Worker URL or the Fly URL in the **Sportsdataverse Fallback Worker or Fly URL** field to add a second source; the browser retries that URL only when the primary URL fails.
+The dashboard default **Sportsdataverse Worker URL** is `https://sportsdataverse-py.georginaluna503.workers.dev`, which serves the compact `/snapshot.json` first. Use a fallback Worker URL in the **Sportsdataverse Fallback Worker URL** field to add a second source; the browser retries that URL only when the primary URL fails.
 
 - **Failover D1 database:** create `sportsdataverse_py_fallback`, apply migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The primary Worker reads and writes the fallback only after a primary D1 error.
 - **Fewer rows read:** `collect_all` loads only the selected leagues, `/v1/modeling-data` filters by league/sport in SQL, and `/v1/edge` game mode filters by league when supplied. Schema setup runs once per binding object.
-- **Snapshot fallback:** `SNAPSHOT_FALLBACK_URL` (default `https://sportsdataverse-py-fallback.fly.dev/snapshot.json`) serves `/snapshot.json` when D1 reads fail, for example after the free daily row-read limit. The payload keeps the `sportsdataverse-snapshot-v1` schema and adds `fallback: true` and `fallbackSource`.
-- **Fewer rows written:** unchanged snapshots (same games, ignoring per-run `capturedAt`) are not rewritten. Snapshot upserts and the run insert share one D1 batch when the binding supports it. The Fly SQLite adapter uses the same logic inside one transaction.
+- **Fewer rows written:** unchanged snapshots (same games, ignoring per-run `capturedAt`) are not rewritten. Snapshot upserts and the run insert share one D1 batch when the binding supports it.
 
-`GET /v1/health` reports `storage` (`d1`, `sqlite` or `memory`), `fallbackConfigured` and `snapshotFallbackUrl`.
+`GET /v1/health` reports `storage` (`d1` or `memory`) and `fallbackConfigured`.
 
 ## Deploy
 
@@ -159,7 +150,6 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 - `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 5-minute window.
 - `ESPN_SITE_BASE_URL`: optional comma list of ESPN site API hosts. Empty uses `https://site.api.espn.com` then `https://site.web.api.espn.com`.
 - `MODELING_DATA_LIMIT`: default `limit` for `/v1/modeling-data` (default 500, max 5000).
-- `SNAPSHOT_FALLBACK_URL`: Fly snapshot URL used when D1 reads fail (empty to turn off).
 - `COLLECTOR_TOKEN`: secret for `POST /v1/collect` (set with `wrangler secret put`).
 
 ## Limits and notes
@@ -180,4 +170,4 @@ npm run test:python
 python3 -m unittest discover -s sportsdataverse-py/tests -t sportsdataverse-py -v
 ```
 
-Tests cover odds math, ESPN parsing for both odds shapes, league rotation, host fallback, memory and D1 storage, fallback database failover, SQLite and Fly HTTP fallback, route status codes, edge lookup for moneyline/spread/total/three-way markets, and the Python Worker entrypoint with a stubbed `workers` module.
+Tests cover odds math, ESPN parsing for both odds shapes, league rotation, host fallback, memory and D1 storage, fallback database failover, route status codes, edge lookup for moneyline/spread/total/three-way markets, and the Python Worker entrypoint with a stubbed `workers` module.

@@ -16,9 +16,9 @@ DEFAULT_MAX_LEAGUES_PER_RUN = 3
 DEFAULT_MODELING_LIMIT = 500
 MAX_MODELING_LIMIT = 5000
 DEFAULT_SNAPSHOT_CACHE_TTL_SECONDS = 30
-# Module-level snapshot cache shared by the Fly server and the warm Cloudflare
-# Worker isolate. Repeat cold loads inside the TTL skip D1/SQLite reads and
-# payload rebuilds; collect and clear invalidate it.
+# Module-level snapshot cache shared by the warm Cloudflare Worker isolate.
+# Repeat cold loads inside the TTL skip D1 reads and payload rebuilds; collect
+# and clear invalidate it.
 _SNAPSHOT_CACHE = {"key": None, "expiresAt": 0.0, "payload": None}
 
 
@@ -279,7 +279,6 @@ async def health_payload(env, now_ms=None):
         "time": int(now_ms) if now_ms is not None else int(time.time() * 1000),
         "storage": storage.storage_kind(env),
         "fallbackConfigured": storage.get_fallback_db(env) is not None,
-        "snapshotFallbackUrl": str(env_get(env, "SNAPSHOT_FALLBACK_URL") or "").strip() or None,
         "collectorTokenConfigured": bool(env_get(env, "COLLECTOR_TOKEN")),
         "sources": {
             "espn": {
@@ -506,25 +505,8 @@ async def snapshot_data(env, fetch_json=None, now_ms=None):
         and time.monotonic() < _SNAPSHOT_CACHE["expiresAt"]
     ):
         return _SNAPSHOT_CACHE["payload"]
-    try:
-        snapshots = await storage.load_snapshots(env)
-        ticks = await storage.load_ticks(env)
-    except Exception:
-        # D1 free-tier limits reset at midnight UTC. Keep /snapshot.json
-        # working through the Fly.io fallback service while D1 is unavailable.
-        fallback_url = str(env_get(env, "SNAPSHOT_FALLBACK_URL") or "").strip()
-        if not fallback_url or fetch_json is None:
-            raise
-        payload = await fetch_json(fallback_url)
-        if not isinstance(payload, dict) or not isinstance(payload.get("games"), list):
-            raise
-        result = dict(payload)
-        result["fallback"] = True
-        result["fallbackSource"] = fallback_url
-        result["servedBy"] = SERVICE_NAME
-        if use_cache:
-            _remember_snapshot(cache_key, ttl, result)
-        return result
+    snapshots = await storage.load_snapshots(env)
+    ticks = await storage.load_ticks(env)
     generated = int(now_ms) if now_ms is not None else int(time.time() * 1000)
     payload = snapshot_builder.build_snapshot(snapshots, ticks, generated)
     if use_cache:

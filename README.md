@@ -15,9 +15,9 @@ Current backtest status: **NO PROVEN EDGE**. See the [one-page performance summa
 
 - **ESPN public feeds:** Site v2 and Core v2 scoreboards, odds, and props; Common v3 player stats, standings, injuries, and lineups.
 - **Backtest seed:** `espn-archive-seed.js` contains real completed ESPN games with open and close Core v2 odds. `reports/calibration-report.json` is reproducible from that seed. No synthetic odds are used.
-- **Optional Pinnacle sharp feed:** `sportsdata-worker/` runs a scheduled collector and serves `/v1/sharp-feed`. The Fly mirror is the primary URL; the Cloudflare Worker URL is a fallback. Without it, the dashboard uses public ESPN book quotes and labels them synthetic consensus or single book.
+- **Optional Pinnacle sharp feed:** `sportsdata-worker/` runs a scheduled collector and serves `/v1/sharp-feed` from the Cloudflare Worker. Without it, the dashboard uses public ESPN book quotes and labels them synthetic consensus or single book.
 - **Optional SBR odds:** off by default. When enabled with a stored passphrase, it reads multi-book prices through the SBR Worker proxy. SBR is an undocumented source with no service guarantee.
-- **Optional Sportsdataverse Python Worker:** stores compact ESPN retail open/close snapshots and changed-line ticks. The Fly deployment is primary and the Cloudflare Python Worker is fallback.
+- **Optional Sportsdataverse Python Worker:** stores compact ESPN retail open/close snapshots and changed-line ticks in Cloudflare D1.
 - **BetBetter and PrizePicks:** BetBetter public data or imported JSON; PrizePicks projections imported by the user.
 - **Local browser data:** IndexedDB and localStorage hold the ledger, odds archive, CLV archive, snapshots, and settings. Backups can be exported with a passphrase.
 
@@ -45,7 +45,7 @@ npm run performance:build # rebuild performance.html from the report
 npm run performance:check # verify performance.html matches the report
 ```
 
-Optional feeds are configured in **Data Providers**. Do not commit tokens or secrets. Worker deployments use deployment secrets such as `DASHBOARD_CLOUDFLARE` (Cloudflare) and `FLY_API_TOKEN` (Fly). Apply SQL migrations in `sportsdata-worker/migrations/` before deploying schema changes.
+Optional feeds are configured in **Data Providers**. Do not commit tokens or secrets. Worker deployments use deployment secrets such as `DASHBOARD_CLOUDFLARE` (Cloudflare). Apply SQL migrations in `sportsdata-worker/migrations/` before deploying schema changes.
 
 GitHub Pages deploys the staged site through `.github/workflows/pages.yml`. `scripts/stage-pages-site.js` stages `index.html`, `performance.html`, the service worker, runtime scripts, and the calibration report.
 
@@ -63,8 +63,7 @@ The evaluation protocol is frozen in `reports/evidence-preregistration.json`. Do
 ## Fallback when SBR or Pinnacle feeds fail
 
 - **SBR fails or is unavailable:** the dashboard skips the SBR merge, logs a warning, keeps existing ESPN odds and rows, and marks the source as needing attention. A missing token, locked token, CORS block, proxy error, daily quota limit, or upstream error does not delete ESPN data and does not create book quotes. The sync prompt can be skipped.
-- **Pinnacle sharp feed fails:** when the configured primary is a Fly URL, the browser tries the Cloudflare Worker fallback URL. If both fail, the sync is a no-op for game odds. The dashboard keeps ESPN polling, the local IndexedDB CLV archive, and any stored props. Labels stay synthetic consensus or single book. Stale Pinnacle quotes stay metadata only and never invent a source timestamp.
-- **Worker failover:** if Fly fails, Worker CLV signal writes fall back to D1 and are marked degraded. The dashboard ignores degraded D1 CLV totals so they do not overwrite Fly totals.
+- **Pinnacle sharp feed fails:** the sync is a no-op for game odds. There is no separate Cloudflare Worker fallback because the Worker is the only sharp source. The dashboard keeps ESPN polling, the local IndexedDB CLV archive, and any stored props. Labels stay synthetic consensus or single book. Stale Pinnacle quotes stay metadata only and never invent a source timestamp.
 - **Props:** failed, empty, or unparsed prop fetches never delete stored props. Only a non-empty valid prop list replaces stored rows.
 - **No fabricated data:** no fallback invents odds, pairs, signals, or edge. A feed failure lowers coverage and is shown in Data Providers and Sync Health.
 

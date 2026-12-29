@@ -544,9 +544,7 @@
     const displayedSharpEventKeys = new Set();
     const oddsBookLabel = (name) => /^pinnacle$/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
     const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
-    const sharpFeedSourceLabel = (feedState?.fallback || /fly/i.test(String(feedState?.source || "")))
-      ? "Pinnacle sharp feed (Fly mirror)"
-      : "Pinnacle sharp feed";
+    const sharpFeedSourceLabel = "Pinnacle sharp feed";
     for (const g of state.scores) {
       if (isGameConcluded(g)) continue;
       if (state.sportCat !== "all" && g.sport !== state.sportCat) continue;

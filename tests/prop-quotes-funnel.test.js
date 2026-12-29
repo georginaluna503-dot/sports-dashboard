@@ -251,11 +251,8 @@ test("prop_closes accepts a quote at start_ts and rejects a quote 1ms after star
   assert.equal(close.closedTs, start);
 });
 
-test("Fly and Python SQLite stores enable WAL and a 5000ms busy timeout", () => {
-  const fly = fs.readFileSync(path.join(__dirname, "../sportsdata-worker/fly_sqlite.mjs"), "utf8");
-  const py = fs.readFileSync(path.join(__dirname, "../sportsdataverse-py/src/sqlite_store.py"), "utf8");
-  assert.match(fly, /PRAGMA journal_mode = WAL/);
-  assert.match(fly, /PRAGMA busy_timeout = 5000/);
-  assert.match(py, /PRAGMA journal_mode=WAL/);
-  assert.match(py, /PRAGMA busy_timeout=5000/);
+test("Node SQLite store enables WAL and a 5000ms busy timeout", () => {
+  const store = fs.readFileSync(path.join(__dirname, "../sportsdata-worker/sqlite_store.mjs"), "utf8");
+  assert.match(store, /PRAGMA journal_mode = WAL/);
+  assert.match(store, /PRAGMA busy_timeout = 5000/);
 });

@@ -945,7 +945,7 @@ function buildOddsEvent(first, last, closingCandidate, snapCount, opts) {
   };
 }
 
-/** Attach stored player props to built feed events (Fly and Worker D1 paths). */
+/** Attach stored player props to built feed events (self-hosted and Worker D1 paths). */
 export function attachPropsToSharpEvents(events, propRows) {
   if (!Array.isArray(events) || !events.length || !Array.isArray(propRows) || !propRows.length) return events;
   const byEvent = new Map();
@@ -1026,7 +1026,7 @@ export function buildOddsFeedFromRows(rows, options = {}) {
   return sortAndLimit(events, opts.limit, opts.nowMs);
 }
 
-// The Fly mirror collects Pinnacle sharp snapshots only. Serve those rows in
+// The self-hosted mirror collects Pinnacle sharp snapshots only. Serve those rows in
 // the odds feed shape so /v1/odds-snapshots shows Pinnacle lines instead of an
 // empty ESPN table.
 export function buildOddsFeedFromSharpRows(rows, options = {}) {

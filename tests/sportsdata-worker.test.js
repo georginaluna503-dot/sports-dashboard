@@ -933,7 +933,7 @@ test("feed cache serves repeat reads without another store query", async () => {
   }
 });
 
-test("failover bindings, migrations and Fly fallback files are wired", async () => {
+test("failover bindings, migrations and self-hosted mirror files are wired", async () => {
   const W = await importWorker("index.mjs");
   const noop = () => {};
   const store = W.createStore({ DB: { prepare: noop }, DB_FALLBACK: { prepare: noop } });
@@ -946,9 +946,11 @@ test("failover bindings, migrations and Fly fallback files are wired", async () 
   assert.match(pyConfig, /DB_FALLBACK/);
   const fallbackConfig = fs.readFileSync(path.join(root, "sportsdataverse-py", "wrangler.fallback.jsonc"), "utf8");
   assert.match(fallbackConfig, /sportsdataverse-py-fallback/);
-  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "fly.toml")));
-  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "Dockerfile")));
-  assert.ok(fs.existsSync(path.join(root, "sportsdataverse-py", "fallback_server.py")));
+  assert.ok(fs.existsSync(path.join(root, "sportsdata-worker", "node_server.mjs")));
+  assert.ok(fs.existsSync(path.join(root, "sportsdata-worker", "sqlite_store.mjs")));
+  assert.ok(fs.existsSync(path.join(root, "sportsdata-worker", "Dockerfile.render")));
+  assert.equal(fs.existsSync(path.join(root, "sportsdata-worker", "fly.toml")), false, "Fly config must stay removed");
+  assert.equal(fs.existsSync(path.join(root, "sportsdataverse-py", "fly.toml")), false, "Fly config must stay removed");
 });
 
 test("compact feed rows keep older events past the 5,000 raw-row cap", async () => {
@@ -1712,7 +1714,7 @@ test("migration 0003 removes only pre-fix minor-league Pinnacle rows", () => {
   }
 });
 
-test("sharp feed uses the Fly fallback when D1 hits the daily read limit", async () => {
+test("sharp feed returns 503 JSON when D1 hits the daily read limit", async () => {
   const W = await importWorker("index.mjs");
   const quota = "D1_ERROR: Your account has exceeded D1's free tier daily row read limit.";
   const failing = {
@@ -1720,89 +1722,50 @@ test("sharp feed uses the Fly fallback when D1 hits the daily read limit", async
     async getSharpFeedRows() { throw new Error(quota); },
     async getLatestRun() { return null; }
   };
-  const calls = [];
-  const fetchImpl = async (url) => {
-    calls.push(String(url));
-    return { ok: true, status: 200, text: async () => JSON.stringify({ schema: "sports-sharp-feed-v1", count: 0, events: [] }) };
-  };
-  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
-  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), env, { store: failing, fetchImpl, nowMs: NOW });
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.fallback, true);
-  assert.equal(body.fallbackSource, "https://sharp-fallback.test");
-  assert.deepEqual(calls, ["https://sharp-fallback.test/v1/sharp-feed?limit=5"]);
-  assert.equal(res.headers.get("x-sharp-fallback"), "fly");
-
-  const noFallback = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), {}, { store: failing, nowMs: NOW });
+  let fetchCalls = 0;
+  const fetchImpl = async () => { fetchCalls++; return { ok: true, status: 200, text: async () => "{}" }; };
+  const noFallback = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), {}, { store: failing, fetchImpl, nowMs: NOW });
   assert.equal(noFallback.status, 503, "D1 quota errors must return a clear 503, not an opaque Worker exception");
   const err = await noFallback.json();
   assert.match(err.error, /row read limit/);
   assert.ok(err.retryAt.endsWith("T00:00:00.000Z"));
   assert.ok(Number(noFallback.headers.get("retry-after")) > 0);
+  assert.equal(fetchCalls, 0, "the Worker must not call an external mirror");
 });
 
-test("health and odds snapshots prefer the Fly mirror in fly mode", async () => {
+test("health reports D1 storage and the latest D1 run with no mirror", async () => {
   const W = await importWorker("index.mjs");
-  const flyHealth = {
-    ok: true, service: "sportsdata-sharp-feed-fly", version: "1.2.0",
-    generatedAt: "2026-12-21T17:50:26.918Z", storage: "sqlite", durable: true, fallback: true,
-    lastRun: { id: 11, startedAt: 1, finishedAt: 2, oddsCount: 0, sharpCount: 3, errors: "", warnings: "", ok: true }
-  };
-  const flyOdds = {
-    schema: "sports-odds-collector-v1", generatedAt: "2026-12-21T17:50:26.514Z",
-    source: "sportsdata-sharp-fallback (Fly.io mirror)", fallback: true, count: 0, events: []
-  };
-  const calls = [];
-  const fetchImpl = async (url) => {
-    const u = String(url);
-    calls.push(u);
-    if (u.endsWith("/v1/health")) return { ok: true, status: 200, text: async () => JSON.stringify(flyHealth) };
-    if (u.includes("/v1/odds-snapshots")) return { ok: true, status: 200, text: async () => JSON.stringify(flyOdds) };
-    return { ok: false, status: 404, text: async () => "{}" };
-  };
   let d1Reads = 0;
+  let fetchCalls = 0;
   const d1 = {
     kind: "d1",
-    async getLatestRun() { d1Reads++; return { id: 1318, ok: true }; },
-    async getOddsFeedRows() { d1Reads++; throw new Error("D1_ERROR: row read limit exceeded"); }
+    async getLatestRun() { d1Reads++; return { id: 1318, ok: true }; }
   };
-  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
-
-  const healthRes = await W.handleRequest(new Request("https://worker.test/v1/health"), env, { store: d1, fetchImpl, nowMs: NOW });
+  const env = {};
+  const healthRes = await W.handleRequest(new Request("https://worker.test/v1/health"), env, { store: d1, fetchImpl: async () => { fetchCalls++; return { ok: false, status: 404, text: async () => "{}" }; }, nowMs: NOW });
   assert.equal(healthRes.status, 200);
   const hb = await healthRes.json();
   assert.equal(hb.service, "sportsdata-sharp-feed");
-  assert.equal(hb.lastRun.id, 11);
-  assert.equal(hb.lastRunSource, "fly");
-  assert.equal(hb.sharpFeedSource, "fly");
-  assert.equal(hb.storage, "sqlite");
-  assert.equal(hb.sharpMirror.active, true);
-  assert.equal(hb.sharpMirror.lastRun.id, 11);
-  assert.equal(hb.sharpMirror.storage, "sqlite");
-  assert.equal(hb.d1.storage, "d1", "health must expose the D1 store separately from the Fly mirror");
+  assert.equal(hb.lastRun.id, 1318);
+  assert.equal(hb.lastRunSource, "d1");
+  assert.equal(hb.sharpFeedSource, "d1");
+  assert.equal(hb.storage, "d1");
+  assert.equal(hb.sharpMirror, undefined);
+  assert.equal(hb.d1.storage, "d1");
   assert.equal(hb.d1.lastRun.id, 1318);
   assert.equal(hb.d1.lastRunSource, "d1");
   assert.equal(hb.sbrProxy.configured, false);
   assert.equal(d1Reads, 1, "health reads the latest D1 run once for the D1 row");
-
-  const oddsRes = await W.handleRequest(new Request("https://worker.test/v1/odds-snapshots?limit=1"), env, { store: d1, fetchImpl, nowMs: NOW });
-  assert.equal(oddsRes.status, 200);
-  const ob = await oddsRes.json();
-  assert.equal(ob.schema, "sports-odds-collector-v1");
-  assert.equal(ob.fallback, true);
-  assert.equal(ob.fallbackSource, "https://sharp-fallback.test");
-  assert.ok(calls.includes("https://sharp-fallback.test/v1/odds-snapshots?limit=1"));
-  assert.equal(d1Reads, 1, "odds feed must not read D1 when the Fly mirror answers");
+  assert.equal(fetchCalls, 0, "health must not call an external mirror");
 
   const fallbackRes = await W.handleRequest(new Request("https://worker.test/v1/health"), {}, { store: { kind: "memory", async getLatestRun() { return null; } }, nowMs: NOW });
   const fb = await fallbackRes.json();
   assert.equal(fb.lastRunSource, "d1");
-  assert.equal(fb.sharpMirror, null);
+  assert.equal(fb.sharpMirror, undefined);
 });
 
-test("Fly collector records sharp prop count and run without throwing", async () => {
-  const { collectSharpOnce } = await import("../sportsdata-worker/fly_server.mjs");
+test("self-hosted collector records sharp prop count and run without throwing", async () => {
+  const { collectSharpOnce } = await import("../sportsdata-worker/node_server.mjs");
   const S = await importWorker("store.mjs");
   const store = S.createMemoryStore();
   const out = await collectSharpOnce(
@@ -1816,7 +1779,7 @@ test("Fly collector records sharp prop count and run without throwing", async ()
   assert.ok(run && run.startedAt === NOW, "the collector must still record its run");
 });
 
-test("Worker uses fresh D1 feed when the Fly mirror has 0 fresh quotes", async () => {
+test("sharp feed counts fresh D1 quotes from the store", async () => {
   const W = await importWorker("index.mjs");
   const S = await importWorker("store.mjs");
   const freshAt = NOW - 1000;
@@ -1825,11 +1788,7 @@ test("Worker uses fresh D1 feed when the Fly mirror has 0 fresh quotes", async (
     away: "LAL", home: "BOS", startMs: NOW + 3600000, capturedAt: freshAt, sourceQuoteAt: freshAt,
     source: "s", homeMl: -195, awayMl: 165
   }] });
-  const fetchImpl = async (url) => String(url).includes("/v1/sharp-feed")
-    ? { ok: true, status: 200, text: async () => JSON.stringify({ schema: "sports-sharp-feed-v1", freshCount: 0, count: 1, events: [{ eventKey: "pinnacle:88", capturedAt: NOW - 3600000, sourceQuoteAt: null }] }) }
-    : { ok: false, status: 404, text: async () => "{}" };
-  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
-  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), env, { store, fetchImpl, nowMs: NOW });
+  const res = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed?limit=5"), {}, { store, nowMs: NOW });
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.fallback, false);
@@ -1837,7 +1796,7 @@ test("Worker uses fresh D1 feed when the Fly mirror has 0 fresh quotes", async (
   assert.equal(body.events[0].eventKey, "pinnacle:77");
 });
 
-test("Worker falls back to D1 for CLV signals when the preferred mirror fails", async () => {
+test("Worker records CLV signals in D1", async () => {
   const W = await importWorker("index.mjs");
   const S = await importWorker("store.mjs");
   const base = {
@@ -1846,17 +1805,17 @@ test("Worker falls back to D1 for CLV signals when the preferred mirror fails", 
     capturedAt: NOW - 1000, sourceQuoteAt: NOW - 1000
   };
   const store = S.createMemoryStore({ sharp: [base] });
-  const env = { SHARP_FALLBACK_URL: "https://sharp-fallback.test", SHARP_FEED_SOURCE: "fly" };
+  let fetchCalls = 0;
   const res = await W.handleRequest(new Request("https://worker.test/v1/clv/signals", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ signals: [{ eventKey: "pinnacle:77", market: "moneyline", side: "home", source: "app-model", takenAt: NOW }] })
-  }), env, { store, fetchImpl: async () => ({ ok: false, status: 503, text: async () => "{}" }), nowMs: NOW });
+  }), {}, { store, fetchImpl: async () => { fetchCalls++; return { ok: false, status: 503, text: async () => "{}" }; }, nowMs: NOW });
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.recorded, 1);
-  assert.equal(body.fallback, true);
-  assert.equal(body.fallbackSource, "d1");
-  assert.equal(body.flyUnavailable, true);
+  assert.equal(body.fallback, undefined);
+  assert.equal(body.flyUnavailable, undefined);
+  assert.equal(fetchCalls, 0);
   assert.equal((await store.getClvSignals({})).length, 1);
 });
 
@@ -1936,8 +1895,8 @@ test("spread CLV uses handicap line movement even when prices do not move", asyn
   assert.equal(closedHome.takenLine, -4.5);
 });
 
-test("Fly mirror odds feed serves Pinnacle sharp snapshots", async () => {
-  const { handleFlyRequest } = await import("../sportsdata-worker/fly_server.mjs");
+test("self-hosted odds feed serves Pinnacle sharp snapshots", async () => {
+  const { handleNodeRequest } = await import("../sportsdata-worker/node_server.mjs");
   const rows = [{
     eventKey: "pinnacle:1642215998", provider: "Pinnacle", sport: "hockey", league: "NHL",
     away: "Columbus Blue Jackets", home: "Philadelphia Flyers", startMs: NOW + 3600000, capturedAt: NOW - 5000,
@@ -1946,7 +1905,7 @@ test("Fly mirror odds feed serves Pinnacle sharp snapshots", async () => {
     isFirst: 1, isLast: 1, isClose: 0, totalCount: 1
   }];
   const store = { async getSharpFeedRows() { return rows; } };
-  const out = await handleFlyRequest("GET", new URL("https://fly.test/v1/odds-snapshots?limit=5"), {}, store, NOW);
+  const out = await handleNodeRequest("GET", new URL("https://selfhosted.test/v1/odds-snapshots?limit=5"), {}, store, NOW);
   assert.equal(out.status, 200);
   assert.equal(out.body.schema, "sports-odds-collector-v1");
   assert.equal(out.body.provider, "Pinnacle");
@@ -2047,8 +2006,8 @@ test("parsePinnacleProps recognizes baseball, football and hockey player prop de
   ]);
 });
 
-test("Fly sharp feed attaches stored Pinnacle player props to events", async () => {
-  const { handleFlyRequest } = await import("../sportsdata-worker/fly_server.mjs");
+test("self-hosted sharp feed attaches stored Pinnacle player props to events", async () => {
+  const { handleNodeRequest } = await import("../sportsdata-worker/node_server.mjs");
   const rows = [{
     eventKey: "pinnacle:77", provider: "Pinnacle", sport: "basketball", league: "NBA",
     away: "Los Angeles Lakers", home: "Boston Celtics", startMs: NOW + 3600000, capturedAt: NOW - 5000,
@@ -2059,7 +2018,7 @@ test("Fly sharp feed attaches stored Pinnacle player props to events", async () 
     async getSharpFeedRows() { return rows; },
     async getSharpProps() { return [{ provider: "Pinnacle", eventKey: "pinnacle:77", player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt: NOW - 5000 }]; }
   };
-  const out = await handleFlyRequest("GET", new URL("https://fly.test/v1/sharp-feed?limit=5"), {}, store, NOW);
+  const out = await handleNodeRequest("GET", new URL("https://selfhosted.test/v1/sharp-feed?limit=5"), {}, store, NOW);
   assert.equal(out.status, 200);
   assert.equal(out.body.events.length, 1);
   assert.equal(out.body.events[0].props.length, 1);
@@ -2098,8 +2057,8 @@ test("memory store replaces sharp props per event and serves them by window", as
 });
 
 test("SBR collection maps league keys and collects player prop odds from mocked responses", async () => {
-  const { collectSbrOnce, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
-  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const { collectSbrOnce, applyMigrations } = await import("../sportsdata-worker/node_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/sqlite_store.mjs");
   const S = await importWorker("sbr-store.mjs");
   const db = createSqliteD1(":memory:");
   applyMigrations(db);
@@ -2215,8 +2174,8 @@ test("SBR collection maps league keys and collects player prop odds from mocked 
 });
 
 test("SBR store league filters accept short keys and full league names", async () => {
-  const { applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
-  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const { applyMigrations } = await import("../sportsdata-worker/node_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/sqlite_store.mjs");
   const S = await importWorker("sbr-store.mjs");
   const db = createSqliteD1(":memory:");
   applyMigrations(db);
@@ -2271,8 +2230,8 @@ test("SBR store league filters accept short keys and full league names", async (
 });
 
 test("SBR worker endpoints serve pipeline, odds, props, calibration and models", async () => {
-  const { handleFlyRequest, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
-  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+  const { handleNodeRequest, applyMigrations } = await import("../sportsdata-worker/node_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/sqlite_store.mjs");
   const { createSbrStore } = await import("../sportsdata-worker/sbr-store.mjs");
   const db = createSqliteD1(":memory:");
   applyMigrations(db);
@@ -2312,7 +2271,7 @@ test("SBR worker endpoints serve pipeline, odds, props, calibration and models",
     nowMs: NOW,
     run: { startedAt: NOW - 100, finishedAt: NOW, ok: true, events: 1, lines: 5, props: 1, requests: 11, errors: "", warnings: "" }
   });
-  const get = (path) => handleFlyRequest("GET", new URL("https://fly.test" + path), {}, { store: {} }, NOW, null, { sbrStore });
+  const get = (path) => handleNodeRequest("GET", new URL("https://selfhosted.test" + path), {}, { store: {} }, NOW, null, { sbrStore });
 
   let res = await get("/v1/sbr/pipeline");
   assert.equal(res.status, 200);
@@ -2381,18 +2340,18 @@ test("SBR worker endpoints serve pipeline, odds, props, calibration and models",
   assert.equal((await get("/v1/sbr/models?league=National%20Basketball%20Association")).body.count, 1);
   assert.equal((await get("/v1/sbr/models?league=NFL")).body.count, 0);
 
-  res = await handleFlyRequest("GET", new URL("https://fly.test/v1/sbr/odds"), {}, { store: {} }, NOW, null, {});
+  res = await handleNodeRequest("GET", new URL("https://selfhosted.test/v1/sbr/odds"), {}, { store: {} }, NOW, null, {});
   assert.equal(res.status, 503, "SBR endpoints need an SBR store");
-  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/sbr/collect"), {}, { store: {} }, NOW, null, { sbrStore });
+  res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/sbr/collect"), {}, { store: {} }, NOW, null, { sbrStore });
   assert.equal(res.status, 503, "collect route needs COLLECTOR_TOKEN");
-  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/sbr/collect"), { COLLECTOR_TOKEN: "secret" }, { store: {} }, NOW, null, { sbrStore, collectorToken: "wrong" });
+  res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/sbr/collect"), { COLLECTOR_TOKEN: "secret" }, { store: {} }, NOW, null, { sbrStore, collectorToken: "wrong" });
   assert.equal(res.status, 401);
   db.close();
 });
 
-test("Fly forward picks endpoint stores pregame picks and rejects post-kickoff backfill", async () => {
-  const { handleFlyRequest, applyMigrations } = await import("../sportsdata-worker/fly_server.mjs");
-  const { createSqliteD1 } = await import("../sportsdata-worker/fly_sqlite.mjs");
+test("self-hosted forward picks endpoint stores pregame picks and rejects post-kickoff backfill", async () => {
+  const { handleNodeRequest, applyMigrations } = await import("../sportsdata-worker/node_server.mjs");
+  const { createSqliteD1 } = await import("../sportsdata-worker/sqlite_store.mjs");
   const { createD1Store } = await importWorker("store.mjs");
   const db = createSqliteD1(":memory:");
   applyMigrations(db);
@@ -2406,28 +2365,28 @@ test("Fly forward picks endpoint stores pregame picks and rejects post-kickoff b
     quote: { homeOdds: -150, awayOdds: 130, book: "ESPN" },
     sharpEventKey: "pinnacle:77", sharpHomeMl: -155, sharpAwayMl: 135, sharpCapturedAt: NOW - 30000
   };
-  let res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW, { picks: [basePick] });
+  let res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/forward/picks"), {}, store, NOW, { picks: [basePick] });
   assert.equal(res.status, 200);
   assert.equal(res.body.recorded, 1);
   assert.equal(res.body.skipped, 0);
 
-  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW + 1000, { picks: [basePick] });
+  res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/forward/picks"), {}, store, NOW + 1000, { picks: [basePick] });
   assert.equal(res.body.recorded, 0, "the first write must win and never be overwritten");
   assert.equal(res.body.results[0].reason, "duplicate-game-decision");
 
-  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, kickoffAt, {
+  res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/forward/picks"), {}, store, kickoffAt, {
     picks: [{ ...basePick, eventId: "late-game" }]
   });
   assert.equal(res.body.recorded, 0);
   assert.equal(res.body.results[0].reason, "post-kickoff-retroactive-rejected");
 
-  res = await handleFlyRequest("POST", new URL("https://fly.test/v1/forward/picks"), {}, store, NOW, {
+  res = await handleNodeRequest("POST", new URL("https://selfhosted.test/v1/forward/picks"), {}, store, NOW, {
     picks: [{ ...basePick, eventId: "late-sharp", sharpCapturedAt: kickoffAt + 1000 }]
   });
   assert.equal(res.body.recorded, 0);
   assert.equal(res.body.results[0].reason, "sharp-quote-after-kickoff-rejected");
 
-  res = await handleFlyRequest("GET", new URL("https://fly.test/v1/forward/picks?eventKey=401900001"), {}, store, NOW);
+  res = await handleNodeRequest("GET", new URL("https://selfhosted.test/v1/forward/picks?eventKey=401900001"), {}, store, NOW);
   assert.equal(res.status, 200);
   assert.equal(res.body.schema, "sports-forward-picks-v1");
   assert.equal(res.body.count, 1);

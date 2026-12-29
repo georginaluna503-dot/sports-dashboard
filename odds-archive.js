@@ -306,9 +306,9 @@
         id: eventId, sport: ev.sport || "unknown", league: ev.league || "Unknown",
         away: ev.away || "", awayFull: ev.away || "", home: ev.home || "", homeFull: ev.home || "",
         startTimestamp: ev.startMs ?? null, homeMl, awayMl, drawMl, homeSpread: spread, overUnder: total,
-        allOdds: [book], source: "Pinnacle Sharp Feed (Fly mirror)", quoteTs: ts
+        allOdds: [book], source: "Pinnacle Sharp Feed", quoteTs: ts
       };
-      const rec = buildRecord(game, nowMs, "Pinnacle Sharp Feed (Fly mirror)", {
+      const rec = buildRecord(game, nowMs, "Pinnacle Sharp Feed", {
         archiveKind, capturedAtMs: ts, archiveId: sig,
         isPregame: ev.startMs ? ts < Number(ev.startMs) - 60000 : true
       });

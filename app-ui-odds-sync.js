@@ -146,7 +146,7 @@
       setStatus("syncing", "Fetching...");
       try {
         const timeoutMs = Math.max(2000, Math.min(15000, Number(settings.requestTimeoutMs) || 6500));
-        const feed = await ((globalThis.AppUiBootSnapshot && globalThis.AppUiBootSnapshot.resolveFeed) ? globalThis.AppUiBootSnapshot.resolveFeed({ state: typeof getState === "function" ? getState() : null, url, sharpFeed, timeoutMs, fallbackUrl: /fly\.dev/i.test(url) ? "https://sportsdata-sharp-feed.georginaluna503.workers.dev" : "" }) : sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500, fallbackUrl: /fly\.dev/i.test(url) ? "https://sportsdata-sharp-feed.georginaluna503.workers.dev" : "" }));
+        const feed = await ((globalThis.AppUiBootSnapshot && globalThis.AppUiBootSnapshot.resolveFeed) ? globalThis.AppUiBootSnapshot.resolveFeed({ state: typeof getState === "function" ? getState() : null, url, sharpFeed, timeoutMs }) : sharpFeed.fetchSharpFeed({ url, timeoutMs, limit: 500 }));
         const stats = sharpFeed.applySharpBenchmarkToGames(targetGames, feed, { aggregateMultiBookProviders, nowMs: Date.now() });
         try { const MI = (typeof window !== "undefined" && window.MarketIntegrity) || (typeof globalThis !== "undefined" && globalThis.MarketIntegrity) || null; if (MI && typeof MI.applyMarketDiscrepancies === "function") MI.applyMarketDiscrepancies(typeof getState === "function" ? getState() : null, targetGames, { nowMs: Date.now() }); } catch (_) {}
         // Keep all feed events so the odds table can show Pinnacle lines with no ESPN game.

@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // @ts-check
 /* ═══════════════════════════════════════════════════════════════════════
- * sportsdata-worker/fly_server.mjs — Fly.io mirror for the sharp feed
+ * sportsdata-worker/node_server.mjs — self-hosted mirror for the sharp feed
  *
  * Runs the same Pinnacle collector and D1 store SQL as the Cloudflare
- * sportsdata-sharp-feed Worker, backed by SQLite on a Fly volume. The
- * Cloudflare Worker proxies /v1/sharp-feed here when D1 hits its daily
- * free-tier row-read limit or when SHARP_FEED_SOURCE=fly is set.
+ * sportsdata-sharp-feed Worker, backed by SQLite on a local disk. Used by the
+ * optional Render web service (render.yaml).
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import { createServer } from "node:http";
@@ -16,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createSqliteD1 } from "./fly_sqlite.mjs";
+import { createSqliteD1 } from "./sqlite_store.mjs";
 import {
   attachPropsToSharpEvents, buildOddsFeedFromSharpRows, buildSharpFeedFromRows, clampInt, collectPinnacleSharp, requestBudget
 } from "./providers.mjs";
@@ -33,8 +32,8 @@ import { createSbrStore } from "./sbr-store.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const FLY_SERVICE_NAME = `${SERVICE_NAME}-fly`;
-export const FLY_SERVICE_VERSION = SERVICE_VERSION;
+export const NODE_SERVICE_NAME = `-render`;
+export const NODE_SERVICE_VERSION = SERVICE_VERSION;
 export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
 export const DEFAULT_RETENTION_DAYS = 14;
 
@@ -112,8 +111,8 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
   } catch (_) { /* prop quote tables may be missing on older databases */ }
   return {
     ok: lastRun ? lastRun.ok !== false : true,
-    service: FLY_SERVICE_NAME,
-    version: FLY_SERVICE_VERSION,
+    service: NODE_SERVICE_NAME,
+    version: NODE_SERVICE_VERSION,
     generatedAt: new Date(nowMs).toISOString(),
     storage: "sqlite",
     durable: true,
@@ -151,7 +150,7 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
   };
 }
 
-export async function handleFlyRequest(method, url, env, store, nowMs = Date.now(), body = null, options = {}) {
+export async function handleNodeRequest(method, url, env, store, nowMs = Date.now(), body = null, options = {}) {
   const path = String(url.pathname || "/").replace(/\/+$/, "") || "/";
   const verb = String(method || "GET").toUpperCase();
   const sbrStore = options && options.sbrStore ? options.sbrStore : null;
@@ -346,7 +345,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
         schema: "sports-boot-snapshot-v1", generatedAt: new Date(nowMs).toISOString(), generatedAtMs: nowMs,
         count: sharpEvents.length + oddsEvents.length, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length,
         freshCount, sharpTransitionCount, sharpEvents, oddsEvents, clv, latestRun,
-        health: { ok: true, version: FLY_SERVICE_VERSION, storage: "fly-sqlite", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
+        health: { ok: true, version: NODE_SERVICE_VERSION, storage: "sqlite", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
       };
       try { if (typeof store.saveBootSnapshot === "function") await store.saveBootSnapshot(payload, nowMs); } catch (_) {}
     }
@@ -374,7 +373,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
       body: {
         schema: "sports-sharp-feed-v1",
         generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-sharp-fallback (Fly.io mirror)",
+        source: "sportsdata-render-worker (self-hosted mirror)",
         fallback: true,
         count: events.length,
         snapshotCount,
@@ -419,7 +418,7 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
       body: {
         schema: "sports-odds-collector-v1",
         generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-sharp-fallback (Fly.io mirror, Pinnacle odds)",
+        source: "sportsdata-render-worker (self-hosted mirror, Pinnacle odds)",
         provider: "Pinnacle",
         fallback: true,
         count: events.length,
@@ -617,7 +616,7 @@ export async function collectSharpOnce(env, store, nowMs = Date.now(), fetchImpl
   };
 }
 
-export function createSharpFlyServer({ env = process.env, store, sbrStore = null, nowMs = () => Date.now() } = {}) {
+export function createSharpNodeServer({ env = process.env, store, sbrStore = null, nowMs = () => Date.now() } = {}) {
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
@@ -654,7 +653,7 @@ export function createSharpFlyServer({ env = process.env, store, sbrStore = null
       if (method === "POST" && rawText.trim()) {
         try { body = JSON.parse(rawText); } catch (_) { res.writeHead(400, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Invalid JSON body" })); return; }
       }
-      const out = await handleFlyRequest(method, url, env, store, nowMs(), body, {
+      const out = await handleNodeRequest(method, url, env, store, nowMs(), body, {
         sbrStore,
         collectorToken: req.headers["x-collector-token"],
         fetchImpl: fetch
@@ -715,7 +714,7 @@ async function main() {
   const sbrStore = createSbrStore(db);
   const env = { ...process.env, ESPN_COLLECTION_ENABLED: "false" };
   const port = Number(process.env.PORT || 8080);
-  const server = createSharpFlyServer({ env, store, sbrStore });
+  const server = createSharpNodeServer({ env, store, sbrStore });
   server.listen(port, "0.0.0.0", () => {
     console.log(`sportsdata-sharp-fallback listening on 0.0.0.0:${port} with SQLite at ${sqlitePath}`);
   });

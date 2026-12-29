@@ -46,7 +46,7 @@ test("v1.9.2: Core v2 PropBets skips Pinnacle provider ids without HTTP 400 call
   assert.deepEqual(out, []);
   assert.equal(calls, 0, "must not issue a Core v2 PropBets request for Pinnacle");
   assert.equal(logs.filter(l => l.level === "warn").length, 0, "no WARN for Pinnacle skip");
-  assert.ok(logs.some(l => /skipped: Pinnacle props come from the Fly sharp mirror/.test(l.message)));
+  assert.ok(logs.some(l => /skipped: Pinnacle props come from the sharp feed/.test(l.message)));
   assert.equal(typeof EHO.autoSyncPlayerStatsFromProps, "function", "auto-sync entry point must be exported");
 });
 

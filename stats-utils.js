@@ -363,7 +363,6 @@
   // One shared sharp health verdict for the terminal log and Data Providers.
   function computeSharpHealth(input) {
     const opts = input && typeof input === "object" ? input : {};
-    const fly = opts.fly && typeof opts.fly === "object" ? opts.fly : null;
     const worker = opts.worker && typeof opts.worker === "object" ? opts.worker : null;
     const events = Array.isArray(opts.events) ? opts.events : [];
     const now = finite(opts.nowMs) ?? Date.now();
@@ -377,11 +376,6 @@
     const reasons = [];
     const feedStatus = String(opts.feedStatus || "").toLowerCase();
     if (feedStatus === "error" || feedStatus === "warn") reasons.push(`feed ${feedStatus}`);
-    if (fly && fly.ok === false) reasons.push("Fly mirror unavailable");
-    if (fly && fly.lastRun && fly.lastRun.ok === false) reasons.push("Fly last run failed");
-    const mirror = worker && worker.sharpMirror && typeof worker.sharpMirror === "object" ? worker.sharpMirror : null;
-    if (mirror && mirror.ok === false) reasons.push("mirror unavailable");
-    if (mirror && mirror.lastRun && mirror.lastRun.ok === false) reasons.push("mirror last run failed");
     if (worker && worker.ok === false) reasons.push("Worker unavailable");
     const d1 = worker && worker.d1 && typeof worker.d1 === "object" ? worker.d1 : null;
     if (d1 && d1.ok === false) reasons.push("D1 unavailable");

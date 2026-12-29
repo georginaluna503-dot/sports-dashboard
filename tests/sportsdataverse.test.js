@@ -106,7 +106,7 @@ test("fetchModelingData prefers snapshot.json and falls back to legacy modeling-
   await assert.rejects(() => SD.fetchModelingData({ url: "" }), /empty/);
 });
 
-test("fetchModelingData retries the fallback Worker or Fly URL after a primary failure", async () => {
+test("fetchModelingData retries the fallback Worker URL after a primary failure", async () => {
   const seen = [];
   const payload = await SD.fetchModelingData({
     url: "https://primary.example",
@@ -306,7 +306,7 @@ test("odds sync merges Sportsdataverse retail benchmarks, fills odds, and scores
   assert.ok(w.logs.some(l => /Sportsdataverse: 1 matched, 1 odds filled/.test(l.msg)));
 });
 
-test("odds sync uses the fallback Worker or Fly URL when the primary fails", async () => {
+test("odds sync uses the fallback Worker URL when the primary fails", async () => {
   const seen = [];
   const w = loadOddsSync({
     settings: { sportsdataverseUrl: "https://primary.example", sportsdataverseFallbackUrl: "https://fallback.example" },
@@ -364,8 +364,8 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   const state = sandbox.window.__QUANT_STATE__;
   await waitFor(() => state.isRefreshing === false, 2000);
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py-fallback.fly.dev");
-  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "");
   assert.equal(state.dataSettings.sportsdataverseToken, "");
   assert.match(state.providerSync.sportsdataverse.detail, /snapshot first|No games to match/);
 
@@ -397,11 +397,11 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
 
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py-fallback.fly.dev");
-  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
-  assert.equal(getEl("dsSportsdataverseUrl").value, "https://sportsdataverse-py-fallback.fly.dev");
-  assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(getEl("dsSportsdataverseUrl").value, "https://sportsdataverse-py.georginaluna503.workers.dev");
+  assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "");
   assert.equal(getEl("dsSportsdataverseToken").value, "dv-token");
   assert.equal(getEl("dsSportsdataverseToken").type, "password");
   assert.equal(getEl("dsSettingsFeedback").textContent, "Data settings reset to defaults.");

@@ -2,7 +2,7 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * forward-picks.mjs — immutable server-side pregame forward log
  *
- * The Fly service accepts picks only before kickoff on the server clock.
+ * The self-hosted service accepts picks only before kickoff on the server clock.
  * First write wins; a later request can never overwrite or backdate a pick.
  * ═══════════════════════════════════════════════════════════════════════ */
 

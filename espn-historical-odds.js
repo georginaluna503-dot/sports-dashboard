@@ -882,9 +882,9 @@
       const matchedBook = (game.allOdds || []).find(b => String(b.providerId) === String(pid))
         || (state.providers || []).find(p => String(p.id) === String(pid));
       const providerName = matchedBook?.providerName || matchedBook?.name || PROP_PROVIDER_NAMES[pid] || `Book #${pid}`;
-      // Pinnacle player props come from the Fly sharp mirror; Core v2 PropBets returns HTTP 400 for Pinnacle.
+      // Pinnacle player props come from the sharp feed; Core v2 PropBets returns HTTP 400 for Pinnacle.
       if (/pinnacle/i.test(String(providerName || "")) || String(pid).toLowerCase() === "pinnacle") {
-        logTerminal("CACHE", `Core v2 PropBets ${game.id} skipped: ${providerName} props come from the Fly sharp mirror.`);
+        logTerminal("CACHE", `Core v2 PropBets ${game.id} skipped: ${providerName} props come from the sharp feed.`);
         return [];
       }
       const eventKey = game.espnEventId || game.id;
@@ -2487,7 +2487,7 @@
       const feedUrl = String((state.dataSettings && state.dataSettings.sharpFeedUrl) || (state.settings && state.settings.sharpFeedUrl) || "").trim();
       if (!state._baselineCache) state._baselineCache = { hydratedAt: 0, pushedAt: 0 };
       // Rehydrate cached static player baselines (season/rolling averages) from
-      // Fly SQLite / D1 once per page load instead of re-fetching every prop row.
+      // Worker D1 once per page load instead of re-fetching every prop row.
       if (sf && feedUrl && typeof sf.fetchPlayerBaselines === "function" && !state._baselineCache.hydratedAt) {
         state._baselineCache.hydratedAt = Date.now();
         try {
@@ -2529,7 +2529,7 @@
       await Promise.all(workers);
       await flushPendingGameLogRecords();
       logTerminal("PARSE", `Player Refresh complete: ${resolvedCount}/${uniquePlayers.length} athletes resolved from ESPN API (profile cache ${ratingStore.playerStats.size} keys).`);
-      // Push refreshed static player baselines back to the Fly SQLite / D1 cache.
+      // Push refreshed static player baselines back to the Worker D1 cache.
       if (sf && feedUrl && typeof sf.pushPlayerBaselines === "function" && Date.now() - (state._baselineCache.pushedAt || 0) > 300000) {
         try {
           const baselines = [];
@@ -2828,7 +2828,7 @@
         if (emp) { nvAway = clampProb(emp.probs[0]); nvHome = clampProb(emp.probs[1]); }
       }
       // Model features use only the pregame open quote. The closing line is a
-      // benchmark, never a feature. Pinnacle closes backfilled from the Fly
+      // benchmark, never a feature. Pinnacle closes backfilled from self-hosted mirror
       // sharp feed pair games that have no open/archive quote.
       const openMarketProb = hasValidMl ? clampProb(nvHome) : null;
       const marketNvHome = sharpHomeProb !== null ? clampProb(sharpHomeProb) : openMarketProb;

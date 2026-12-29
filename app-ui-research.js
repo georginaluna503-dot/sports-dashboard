@@ -17,7 +17,7 @@
   let _report = null, _lastCapture = 0;
   const _signalsPosted = new Set();
   const _forwardPosted = new Set();
-  const FORWARD_LOG_FALLBACK_URL = "https://sportsdata-sharp-fallback.fly.dev";
+  const FORWARD_LOG_URL = "https://sportsdata-sharp-feed.georginaluna503.workers.dev";
   const getState = () => (typeof window !== "undefined" && window.__QUANT_STATE__) || {};
   const EVIDENCE_FLOOR = Number.isFinite(Number(FT && FT.EVIDENCE_MIN_GAMES)) ? Number(FT.EVIDENCE_MIN_GAMES) : 500;
   const getSharpFeed = () => (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" ? globalThis.SharpFeed : null);
@@ -62,7 +62,7 @@
     const explicit = String(ds.forwardLogUrl || "").trim();
     if (explicit) return explicit.replace(/\/+$/, "").replace(/\/v1\/forward\/picks$/i, "") + "/v1/forward/picks";
     const raw = String(ds.sharpFeedUrl || (state && state.settings && state.settings.sharpFeedUrl) || "").trim();
-    const base = raw && /fly\.dev/i.test(raw) ? raw : FORWARD_LOG_FALLBACK_URL;
+    const base = raw || FORWARD_LOG_URL;
     return base.replace(/\/+$/, "").replace(/\/v1\/sharp-feed$/i, "") + "/v1/forward/picks";
   }
 
@@ -334,7 +334,7 @@
     const sharpClvCi = Boolean(sharpClv && sharpClv.ciLow !== null && sharpClv.ciLow !== undefined && sharpClv.ciHigh !== null && sharpClv.ciHigh !== undefined);
     const clvCi = Boolean(sharpClvCi || (clv && clv.ciLow !== null && clv.ciLow !== undefined && clv.ciHigh !== null && clv.ciHigh !== undefined));
     const clvReasons = (Array.isArray(evidence.reasons) ? evidence.reasons : []).filter(r => !(clvCi && /^CLV 95% CI unavailable/.test(String(r))));
-    const propClosesInfo = (state.syncHealth?.fly && state.syncHealth.fly.propCloses) || (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
+    const propClosesInfo = (state.syncHealth?.worker && state.syncHealth.worker.propCloses) || null;
     const propClosesFamilies = Array.isArray(propClosesInfo?.byMarketFamily) ? propClosesInfo.byMarketFamily.slice(0, 5).map(f => `${f.market}: ${Number(f.count) || 0}`).join(", ") : "";
     const propClosesHtml = propClosesInfo
       ? `<div class="mt-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] tabular-nums text-indigo-100"><strong>PLAYER PROP CLOSES</strong> · frozen pregame closes ${Number(propClosesInfo.count) || 0}${propClosesFamilies ? ` · ${esc(propClosesFamilies)}` : ""}</div>`

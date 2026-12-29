@@ -176,7 +176,7 @@ describe("App UI integration (DOM stub)", () => {
     state.sharpFeed = {
       generatedAt: "2026-12-21T21:00:00.000Z",
       receivedAt: Date.now(),
-      source: "https://sportsdata-sharp-fallback.fly.dev",
+      source: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
       fallback: true,
       provider: "Pinnacle",
       events: [
@@ -214,7 +214,7 @@ describe("App UI integration (DOM stub)", () => {
     assert.ok(oddsHtml.includes("Monmouth -113"), "feed event home ML must show");
     assert.ok(oddsHtml.includes("Cornell -103"), "feed event away ML must show");
     assert.ok(oddsHtml.includes("NCAAB"), "NCAA basketball feed event must use the NCAAB label");
-    assert.ok(oddsHtml.includes("Pinnacle sharp feed (Fly mirror)"), "sharp feed rows need a clear source label");
+    assert.ok(oddsHtml.includes("Pinnacle sharp feed"), "sharp feed rows need a clear source label");
     assert.ok(oddsHtml.includes("SHARP FEED"), "sharp feed rows need a clear badge");
     assert.equal((oddsHtml.match(/data-game-id="g-sharp-match"/g) || []).length, 1, "matched game Pinnacle row must appear once");
     assert.equal(oddsHtml.includes("LAL @ BOS"), false, "matched feed event must not repeat as a standalone row");
@@ -265,7 +265,7 @@ describe("App UI integration (DOM stub)", () => {
       props: [{ player: "Test Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt }]
     };
     state.scores = [game];
-    state.sharpFeed = { source: "https://sportsdata-sharp-fallback.fly.dev", fallback: true, provider: "Pinnacle", events: [event] };
+    state.sharpFeed = { source: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", fallback: true, provider: "Pinnacle", events: [event] };
     state.sportCat = "all";
     state.leagueFilter = "ALL";
     state.settings.minEdge = -100;
@@ -284,7 +284,7 @@ describe("App UI integration (DOM stub)", () => {
     const propsHtml = getEl("propsTableBody").innerHTML;
     assert.ok(propsHtml.includes("Test Player"), "Pinnacle prop row must render");
     assert.ok(propsHtml.includes("Pinnacle Odds"), "Pinnacle prop row must show the Pinnacle Odds book label");
-    assert.ok(propsHtml.includes("Pinnacle sharp feed (Fly mirror)"), "Pinnacle prop row must show its source");
+    assert.ok(propsHtml.includes("Pinnacle sharp feed"), "Pinnacle prop row must show its source");
   });
 
   it("hides Pinnacle odds across views and persists the toggle", async () => {
@@ -309,7 +309,7 @@ describe("App UI integration (DOM stub)", () => {
       props: [{ player: "Pinnacle Player", market: "Total Points", line: 24.5, overOdds: -115, underOdds: -105, capturedAt }]
     };
     state.scores = [game];
-    state.sharpFeed = { source: "https://sportsdata-sharp-fallback.fly.dev", fallback: true, provider: "Pinnacle", events: [event] };
+    state.sharpFeed = { source: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", fallback: true, provider: "Pinnacle", events: [event] };
     state.sportCat = "all";
     state.leagueFilter = "ALL";
     state.settings.minEdge = -100;
