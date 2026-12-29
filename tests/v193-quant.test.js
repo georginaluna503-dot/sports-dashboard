@@ -101,7 +101,7 @@ test("boot snapshot client validates schema, ETag and single-WARN fallback", asy
   assert.match(logs[0].msg, /BOOT_SNAPSHOT/);
 });
 
-test("Cloudflare Worker boot snapshot has health metadata, ETag 304 and gzip", async () => {
+test("Cloudflare Worker boot snapshot has health metadata and ETag 304 (edge compresses gzip/brotli)", async () => {
   const W = await import(pathToFileURL(path.join(root, "sportsdata-worker", "index.mjs")).href);
   const S = await import(pathToFileURL(path.join(root, "sportsdata-worker", "store.mjs")).href);
   const store = S.createMemoryStore();
@@ -114,8 +114,7 @@ test("Cloudflare Worker boot snapshot has health metadata, ETag 304 and gzip", a
     assert.ok(etag);
     assert.equal(res.headers.get("cache-control"), "public, max-age=30, stale-while-revalidate=120");
     assert.match(res.headers.get("access-control-expose-headers") || "", /etag/);
-    assert.equal(res.headers.get("content-encoding"), "gzip");
-    const payload = JSON.parse(zlib.gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf8"));
+    const payload = await res.json();
     assert.equal(payload.schema, "sports-boot-snapshot-v1");
     assert.equal(payload.health.version, W.SERVICE_VERSION);
     assert.equal(payload.health.storage, "d1");

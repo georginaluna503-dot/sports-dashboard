@@ -158,16 +158,10 @@ const CORS_HEADERS = Object.freeze({
 });
 
 async function bootJsonResponse(request, body, etag, inm) {
+  // Cloudflare negotiates gzip/brotli at the edge; keep the Worker body plain JSON
+  // so the runtime never double-encodes it.
   const baseHeaders = { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, "vary": "accept-encoding" };
   if (inm && inm === etag) return new Response(null, { status: 304, headers: baseHeaders });
-  const accept = String(request && request.headers && request.headers.get ? request.headers.get("accept-encoding") || "" : "");
-  if (/\bgzip\b/i.test(accept) && typeof CompressionStream === "function") {
-    try {
-      const bytes = new TextEncoder().encode(body);
-      const compressed = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
-      return new Response(compressed, { status: 200, headers: { ...baseHeaders, "content-type": "application/json; charset=utf-8", "content-encoding": "gzip" } });
-    } catch (_) {}
-  }
   return new Response(body, { status: 200, headers: { ...baseHeaders, "content-type": "application/json; charset=utf-8" } });
 }
 
@@ -794,7 +788,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         if (proxied) {
           const body = JSON.stringify(proxied);
           const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
-          const inm = String(request.headers.get("if-none-match") || "");
+          const inm = String(request.headers.get("if-none-match") || "").replace(/^W\//, "");
           return bootJsonResponse(request, body, etag, inm);
         }
       }
@@ -813,7 +807,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       }
       const body = JSON.stringify(payload);
       const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
-      const inm = String(request.headers.get("if-none-match") || "");
+      const inm = String(request.headers.get("if-none-match") || "").replace(/^W\//, "");
       return bootJsonResponse(request, body, etag, inm);
     }
 
