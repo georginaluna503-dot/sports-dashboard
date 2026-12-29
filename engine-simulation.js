@@ -186,7 +186,8 @@
   let _injShockCache = null;
   function _injShockIndex() {
     const inj = ratingStore.injuries;
-    if (_injShockCache && _injShockCache.ref === inj && _injShockCache.size === inj.size && _injShockCache.psSize === ratingStore.playerStats.size) return _injShockCache;
+    let firstKey = null; for (const k of inj.keys()) { firstKey = String(k); break; }
+    if (_injShockCache && _injShockCache.ref === inj && _injShockCache.size === inj.size && _injShockCache.psSize === ratingStore.playerStats.size && _injShockCache.firstKey === firstKey) return _injShockCache;
     const byTeam = new Map(), lookup = new Map();
     for (const [pk, entry] of inj.entries()) {
       const sc = String(entry?.statusCode || entry?.status || "").toLowerCase();
@@ -200,7 +201,7 @@
       if (!rec) { rec = { name: teamName, items: [] }; byTeam.set(tk, rec); }
       rec.items.push({ pk, sc, tier, pos: String(entry.position || ratingStore.playerStats.get(pk)?.position || "").toUpperCase(), wSc: tier === "DOUBTFUL" ? 0.5 : 1.0 });
     }
-    _injShockCache = { ref: inj, size: inj.size, psSize: ratingStore.playerStats.size, byTeam, lookup };
+    _injShockCache = { ref: inj, firstKey, size: inj.size, psSize: ratingStore.playerStats.size, byTeam, lookup };
     return _injShockCache;
   }
   function teamInjuryShock(index, teamName, teamKey) {

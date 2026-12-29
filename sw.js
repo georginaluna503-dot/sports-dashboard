@@ -3,7 +3,7 @@
  * HTML/navigation requests are not intercepted (new deploys load directly from
  * the network). Only the content-hashed subresource shell is precached; offline
  * navigation is intentionally not supported. */
-const DEFAULT_VERSION = "12a664f42db4";
+const DEFAULT_VERSION = "721d9ca81b3c";
 const SW_VERSION = (() => {
   try {
     const raw = new URL(self.location.href).searchParams.get("v") || "";

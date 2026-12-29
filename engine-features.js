@@ -702,13 +702,14 @@
 
   // Cache per-team scratch totals for one injury/roster snapshot; avoids scanning
   // every injury for every game during matchup evaluation.
-  let _scratchTeamCache = { key: "", teams: new Map(), avg: new Map() };
+  let _scratchTeamCache = { key: "", teams: new Map(), avg: new Map(), injRef: null, injByTeam: new Map(), injLookup: new Map() };
   function computeRosterScratchEloDelta(sportCat, awayName, homeName) {
     if (!ratingStore.injuries || !ratingStore.injuries.size) {
       return { eloDeltaHome: 0, spreadDeltaHome: 0, awayScratches: 0, homeScratches: 0 };
     }
+    let firstInjKey = null; for (const k of ratingStore.injuries.keys()) { firstInjKey = String(k); break; }
     const cacheKey = `${sportCat}|${ratingStore.injuries.size}|${ratingStore.playerStats.size}|${ratingStore.spforgeAgg?.size || 0}`;
-    if (_scratchTeamCache.key !== cacheKey) _scratchTeamCache = { key: cacheKey, teams: new Map(), avg: new Map() };
+    if (_scratchTeamCache.key !== cacheKey || _scratchTeamCache.injRef !== ratingStore.injuries || _scratchTeamCache.injFirst !== firstInjKey) _scratchTeamCache = { key: cacheKey, teams: new Map(), avg: new Map(), injRef: null, injFirst: firstInjKey, injByTeam: new Map(), injLookup: new Map() };
     const avgCache = _scratchTeamCache.avg;
     const teamAvgVal = (teamName) => {
       if (avgCache.has(teamName)) return avgCache.get(teamName);
@@ -724,15 +725,34 @@
       }
       avgCache.set(teamName, 12.0); return 12.0;
     };
-    const teamScratch = (teamName) => {
-      const teams = _scratchTeamCache.teams;
-      if (teams.has(teamName)) return teams.get(teamName);
-      let loss = 0, cnt = 0;
+    if (_scratchTeamCache.injRef !== ratingStore.injuries) {
+      const byTeam = new Map();
       for (const [pk, inj] of ratingStore.injuries.entries()) {
         const w = normalizeInjuryStatus(inj?.statusCode || inj?.status || "").weight;
         if (w <= 0) continue;
         const injTeam = inj?.team || "";
-        if (!teamNamesMatch(injTeam, teamName)) continue;
+        const tk = canonicalTeamKey(injTeam);
+        if (!tk) continue;
+        let rec = byTeam.get(tk);
+        if (!rec) { rec = { name: injTeam, items: [] }; byTeam.set(tk, rec); }
+        rec.items.push({ pk, inj, w, injTeam });
+      }
+      _scratchTeamCache.injRef = ratingStore.injuries; _scratchTeamCache.injFirst = firstInjKey; _scratchTeamCache.injByTeam = byTeam; _scratchTeamCache.injLookup = new Map();
+    }
+    const scratchInjForTeam = (teamName) => {
+      const lk = _scratchTeamCache.injLookup;
+      if (lk.has(teamName)) return lk.get(teamName);
+      let rec = _scratchTeamCache.injByTeam.get(canonicalTeamKey(teamName)) || null;
+      if (!rec) { for (const cand of _scratchTeamCache.injByTeam.values()) { if (teamNamesMatch(cand.name, teamName)) { rec = cand; break; } } }
+      lk.set(teamName, rec); return rec;
+    };
+    const teamScratch = (teamName) => {
+      const teams = _scratchTeamCache.teams;
+      if (teams.has(teamName)) return teams.get(teamName);
+      let loss = 0, cnt = 0;
+      const recInj = scratchInjForTeam(teamName);
+      if (recInj) for (const item of recInj.items) {
+        const pk = item.pk, inj = item.inj, injTeam = item.injTeam, w = item.w;
         const pEntry = ratingStore.playerStats.get(pk)
           || ratingStore.playerStats.get(canonicalPlayerKey(pk))
           || ratingStore.playerStats.get(canonicalPlayerKey(inj?.player || ""));
