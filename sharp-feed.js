@@ -516,14 +516,14 @@
       if (ctrl) init.signal = ctrl.signal;
       const res = await fetchImpl(url, init);
       if (res && res.status === 304) return { ok: true, notModified: true, etag: String(options.etag || ""), payload: null };
-      if (!res || !res.ok) { const e = new Error(`Boot snapshot HTTP ${res ? res.status : "error"}`); e.status = res ? res.status : 0; throw e; }
+      if (!res || !res.ok) { const e = new Error(`Boot snapshot HTTP ${res ? res.status : "error"}`); /** @type {any} */ (e).status = res ? res.status : 0; throw e; }
       const json = await res.json();
       if (!json || json.schema !== "sports-boot-snapshot-v1") throw new Error("Boot snapshot invalid schema");
       const etag = res.headers && typeof res.headers.get === "function" ? (res.headers.get("etag") || "") : "";
       const generatedAtMs = Number(json.generatedAtMs) || Date.parse(json.generatedAt || "") || 0;
       return { ok: true, notModified: false, etag, payload: json, fetchedAt: Date.now(), ageMs: generatedAtMs ? Date.now() - generatedAtMs : Infinity };
     } catch (err) {
-      if (err && err.name === "AbortError") { const e = new Error(`Boot snapshot timeout after ${timeoutMs}ms`); e.status = 0; throw e; }
+      if (err && err.name === "AbortError") { const e = new Error(`Boot snapshot timeout after ${timeoutMs}ms`); /** @type {any} */ (e).status = 0; throw e; }
       throw err;
     } finally { if (timer) clearTimeout(timer); }
   }
