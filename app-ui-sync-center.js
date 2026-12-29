@@ -102,15 +102,16 @@
       if (degraded) { healthFailures += 1; healthBackoffUntil = Date.now() + Math.min(5 * 60 * 1000, 30 * 1000 * Math.pow(2, Math.min(6, healthFailures - 1))); }
       else { healthFailures = 0; healthBackoffUntil = 0; }
       state.syncHealth = { ...prev, checkedAt: Date.now(), worker, dataverse: dv, errors, sharp: sharpHealth, degraded, backoffUntil: healthBackoffUntil };
-      const sharpOk = sharpHealth.status === "ok";
-      const logSig = `${degraded ? "warn" : "ok"}|${worker ? "w" : "-"}|${dv ? "d" : "-"}|${sharpHealth.code}|${healthFailures}`;
-      if (logSig !== lastHealthLogSig || !degraded) {
+      const sharpOk = sharpHealth.status === "ok" || String(sharpHealth.code || "").toUpperCase() === "OK";
+      const shouldWarn = !sharpOk;
+      const logSig = `${shouldWarn ? "warn" : "ok"}|${worker ? "w" : "-"}|${dv ? "d" : "-"}|${sharpHealth.code}|${healthFailures}`;
+      if (logSig !== lastHealthLogSig || !shouldWarn) {
         lastHealthLogSig = logSig;
-        logTerminal(errors.length || !sharpOk || !workerOk ? "WARN" : "SYNC",
-          degraded
+        logTerminal(shouldWarn ? "WARN" : "SYNC",
+          shouldWarn
             ? `Sharp sources degraded${worker ? "" : " · Worker unavailable"}; using local CLV & odds archive + ESPN consensus fallback. Next health check in ${Math.round((healthBackoffUntil - Date.now()) / 1000)}s.`
             : `Sync health OK: worker ok, sharp feed ${sharpHealth.code}, sportsdataverse ${dv ? "ok" : "unavailable"}.`,
-          degraded ? "warn" : "info");
+          shouldWarn ? "warn" : "info");
       }
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       if (typeof renderDataSourcesTab === "function") renderDataSourcesTab();

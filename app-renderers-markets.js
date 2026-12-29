@@ -678,7 +678,7 @@
             <div class="font-semibold text-slate-200">${hasHitRate ? `${Number(p.hitRate).toFixed(0)}%` : "—"}</div>
             <div class="text-[10px] text-slate-400">${escapeHtml(p.sampleLabel || "—")}</div>
           </td>
-          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${tierBadge}${statusBadgeHtml}${blockHtml}${tierLegsHtml}</td>
+          <td class="px-3 py-3 text-center" data-label="Play Rec">${sigBadge}${paperBadge}${marketPriorBadge}${tierBadge} ${statusBadgeHtml}${blockHtml}${tierLegsHtml}</td>
           <td class="px-4 py-3 text-right font-semibold ${evCls} tabular-nums" data-label="EV %"><div>${hasEv ? `${evNum >= 0 ? "+" : ""}${evNum.toFixed(1)}%` : "—"}${hasEv && p.weakEv && !p.isOut ? ` <span class="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-300" title="${escapeHtml(p.evQualityLabel || "")}">WEAK</span>` : ""}</div><button type="button" data-log-prop-id="${escapeHtml(p.id)}" class="btn-log-prop mt-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/30">+ Log</button><button type="button" data-explain-prop-id="${escapeHtml(p.id)}" class="btn-explain-prop mt-1 ml-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 hover:bg-indigo-500/30" title="Why this prop? Factor attribution">Why</button></td>
         </tr>
       `;

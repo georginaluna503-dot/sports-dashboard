@@ -48,7 +48,7 @@
     saves: "SAVES", save: "SAVES", goalie_saves: "SAVES", total_saves: "SAVES"
   };
 
-  const DISCRETE = new Set(["3PM", "AST", "TD", "ATD", "SO", "SOG", "BLK", "STL", "HR", "HITS", "REC"]);
+  const DISCRETE = new Set(["3PM", "AST", "TD", "ATD", "SO", "SOG", "BLK", "STL", "HR", "HITS", "REC", "PTS", "GOALS", "REB", "TO"]);
   const HIGH_COUNT = new Set(["PTS", "REB", "PRA", "PR", "PA", "PASS_YDS", "RUSH_YDS", "REC_YDS", "TB"]);
   const CV_PRIOR = { PTS: 0.36, REB: 0.38, AST: 0.45, PRA: 0.32, PR: 0.35, PA: 0.35, PASS_YDS: 0.30, RUSH_YDS: 0.42, REC_YDS: 0.40, TB: 0.40, HR: 0.9, HITS: 0.5, REC: 0.5 };
   const ANCHOR_STALE_MS = 24 * 60 * 60000;
@@ -733,7 +733,11 @@
       if (tier === "LADDER_MODEL") {
         if (!row.benchmarkTag) row.benchmarkTag = `LADDER: ${plan.legs}`;
         if (Number.isFinite(sideEv)) row.evPct = Number(sideEv.toFixed(1));
-        if (Number.isFinite(sideFair)) { row.chosenProb = Number(sideFair.toFixed(4)); row.marketFairProb = Number(sideFair.toFixed(4)); }
+        if (Number.isFinite(prob)) { row.chosenProb = Number(prob.toFixed(4)); }
+        // Mkt Fair must reflect the actual vig-removed market implied probability
+        // (the milestone's own retail odds), not a copy of the model probability.
+        if (Number.isFinite(row.impliedProb)) { row.marketFairProb = Number(row.impliedProb.toFixed(4)); }
+        else if (Number.isFinite(sideFair)) { row.marketFairProb = Number(sideFair.toFixed(4)); }
         if (plan.mu !== undefined) { row.projection = Number(plan.mu.toFixed(2)); row.dist = "LADDER_MODEL"; row.pricingMethod = "LADDER_MODEL"; }
         if (row.signal !== "OVER" && row.signal !== "UNDER") { if (side && Number.isFinite(sideEv) && sideEv >= minEv) { row.signal = side; row.playRec = `PLAY ${side}`; row.primaryBlockReason = null; row.blockReasons = []; row.paperBlocked = false; } else { row.sideLean = side; row.paperLean = side; if (!row.signal) row.signal = "PASS"; } }
       }

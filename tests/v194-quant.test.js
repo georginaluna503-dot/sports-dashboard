@@ -25,9 +25,9 @@ function loadQuantEngine() {
 test("v1.9.4 version label and bundle cache bust are present", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const plan = JSON.parse(fs.readFileSync(path.join(root, "scripts", "app-build.json"), "utf8"));
-  assert.ok(html.includes("Version: QuantEngine v1.9.4-quant"));
+  assert.ok(html.includes("Version: QuantEngine v1.9.5-quant"));
   assert.ok(html.includes(`app.bundle.js?v=${plan.version}`));
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "1.9.4-quant"'));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "1.9.5-quant"'));
   assert.ok(html.includes('id="playerStatsSyncProgress"'));
   assert.ok(/id="playerStatsSyncProgress"[^>]*aria-label="Player stats sync progress"[^>]*aria-valuenow="0"/.test(html));
 });
