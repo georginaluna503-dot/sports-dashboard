@@ -5,12 +5,13 @@ import { Pool } from "pg";
 import { attachDatabasePool } from "@neon/functions";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const SERVICE_NAME = "sportsdataverse-neon";
 const SNAPSHOT_BUCKET = "sportsdataverse";
 const SNAPSHOT_KEY = "snapshots/latest.json";
 const SNAPSHOT_SCHEMA = "sportsdataverse-snapshot-v1";
 const TICKS_SCHEMA = "sportsdataverse-ticks-v1";
+const ENRICHMENT_SCHEMA = "sportsdataverse-enrichment-v1";
 const CLOUDFLARE_FALLBACK_URL = "https://sportsdataverse-py.georginaluna503.workers.dev";
 const TICK_FIELDS = [
   "capturedAt", "homeMl", "awayMl", "drawMl", "spread",
@@ -88,6 +89,14 @@ function ensureSchema(): Promise<void> {
         captured_at BIGINT PRIMARY KEY,
         tick_count INTEGER NOT NULL DEFAULT 0,
         payload_json JSONB NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sportsdataverse.model_enrichments (
+        league TEXT PRIMARY KEY,
+        sport TEXT NOT NULL DEFAULT '',
+        captured_at BIGINT NOT NULL,
+        game_count INTEGER NOT NULL DEFAULT 0,
+        payload_json JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `).then(() => undefined).catch((err) => {
       schemaReady = null;
@@ -533,6 +542,9 @@ async function buildSnapshot(nowMs = Date.now()): Promise<Any> {
     if (!byGame.has(id)) byGame.set(id, []);
     byGame.get(id)!.push(tick);
   }
+  const enrichment = buildEnrichmentData(snapshots, nowMs, {}, 5000);
+  const enrichedByKey = new Map<string, Any>();
+  for (const item of enrichment.games) enrichedByKey.set(`${item.league}|${item.gameId}`, item);
   const games: Any[] = [];
   let tickCount = 0;
   for (const snap of snapshots) {
@@ -544,6 +556,8 @@ async function buildSnapshot(nowMs = Date.now()): Promise<Any> {
         game.ticks = trail.map(tickArray);
         tickCount += trail.length;
       }
+      const enriched = enrichedByKey.get(`${snap.league}|${game.gameId}`);
+      if (enriched && enriched.model) { game.model = enriched.model; game.modelEdgePct = enriched.modelEdgePct; }
       games.push(game);
     }
   }
@@ -556,6 +570,7 @@ async function buildSnapshot(nowMs = Date.now()): Promise<Any> {
     tickCount,
     tickFields: TICK_FIELDS,
     snapshots: snapshots.map(metaOf),
+    enrichment: { schema: ENRICHMENT_SCHEMA, generatedAt: nowMs, summary: enrichment.summary, teams: enrichment.teams },
     games
   };
 }
@@ -594,6 +609,14 @@ async function collectAll(nowMs: number): Promise<Any> {
          ON CONFLICT (league) DO UPDATE SET sport = EXCLUDED.sport, league_label = EXCLUDED.league_label,
            captured_at = EXCLUDED.captured_at, game_count = EXCLUDED.game_count, payload_json = EXCLUDED.payload_json, updated_at = NOW()`,
         [snap.league, snap.sport, snap.label, snap.capturedAt, snap.gameCount, JSON.stringify({ games: snap.games })]
+      );
+      const leagueEnrichment = buildEnrichmentData([snap], finished, { league: snap.league }, 5000);
+      await pool.query(
+        `INSERT INTO sportsdataverse.model_enrichments (league, sport, captured_at, game_count, payload_json, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (league) DO UPDATE SET sport = EXCLUDED.sport, captured_at = EXCLUDED.captured_at,
+           game_count = EXCLUDED.game_count, payload_json = EXCLUDED.payload_json, updated_at = NOW()`,
+        [snap.league, snap.sport, finished, leagueEnrichment.count, JSON.stringify({ summary: leagueEnrichment.summary, teams: leagueEnrichment.teams, games: leagueEnrichment.games })]
       );
     }
     await pool.query(
@@ -716,6 +739,174 @@ function computeEdge(payload: Any, snapshots?: Any[]): Any {
   return { schema: "sportsdataverse-edge-v1", mode: "direct", market: "direct", side: null, line: null, ...edgeResult(prob, p, fair, used) };
 }
 
+function enrichmentAmericanToProb(price: Any): number | null {
+  const n = parseAmerican(price);
+  if (n === null) return null;
+  return n < 0 ? Math.abs(n) / (Math.abs(n) + 100) : 100 / (n + 100);
+}
+
+function enrichmentProbToAmerican(prob: number | null): number | null {
+  if (prob === null || !Number.isFinite(prob) || prob <= 0 || prob >= 1) return null;
+  return Math.round(prob >= 0.5 ? (-100 * prob) / (1 - prob) : (100 * (1 - prob)) / prob);
+}
+
+function enrichmentNoVig(raw: Record<string, number | null>): Record<string, number> {
+  const valid: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw || {})) if (v !== null && Number.isFinite(v) && v > 0) valid[k] = v;
+  const total = Object.values(valid).reduce((sum, v) => sum + v, 0);
+  const out: Record<string, number> = {};
+  if (total <= 0) return out;
+  for (const [k, v] of Object.entries(valid)) out[k] = v / total;
+  return out;
+}
+
+function enrichmentMarket(market: Any): Any {
+  if (!market || typeof market !== "object") return null;
+  const ml = market.moneyline || {};
+  const sp = market.spread || {};
+  const tot = market.total || {};
+  const mlPrices: Record<string, Any> = { home: ml.home ?? null, away: ml.away ?? null, draw: ml.draw ?? null };
+  const mlImplied: Record<string, number | null> = {};
+  for (const [side, price] of Object.entries(mlPrices)) mlImplied[side] = enrichmentAmericanToProb(price);
+  const mlValid: Record<string, number | null> = {};
+  for (const [side, p] of Object.entries(mlImplied)) if (p !== null) mlValid[side] = p;
+  const mlFair = enrichmentNoVig(mlValid);
+  const mlFairOdds: Record<string, number | null> = {};
+  for (const [side, p] of Object.entries(mlFair)) mlFairOdds[side] = enrichmentProbToAmerican(p);
+  const mlCount = Object.keys(mlValid).length;
+  const hold = mlCount >= 2 ? Object.values(mlValid).reduce((s: number, v) => s + Number(v), 0) - 1 : null;
+  const movement: Record<string, number> = {};
+  const openPrices: Record<string, Any> = { home: ml.openHome ?? null, away: ml.openAway ?? null, draw: ml.openDraw ?? null };
+  for (const side of ["home", "away", "draw"]) {
+    const cur = mlImplied[side];
+    const open = enrichmentAmericanToProb(openPrices[side]);
+    if (cur !== null && open !== null) movement[`${side}ProbDelta`] = Number(round(cur - open, 5));
+  }
+  const spreadPrices: Record<string, Any> = { home: sp.homeOdds ?? null, away: sp.awayOdds ?? null };
+  const spreadImplied: Record<string, number | null> = {};
+  const spreadValid: Record<string, number | null> = {};
+  for (const [side, price] of Object.entries(spreadPrices)) { const p = enrichmentAmericanToProb(price); spreadImplied[side] = p; if (p !== null) spreadValid[side] = p; }
+  const spreadFair = enrichmentNoVig(spreadValid);
+  const totalPrices: Record<string, Any> = { over: tot.overOdds ?? null, under: tot.underOdds ?? null };
+  const totalImplied: Record<string, number | null> = {};
+  const totalValid: Record<string, number | null> = {};
+  for (const [side, price] of Object.entries(totalPrices)) { const p = enrichmentAmericanToProb(price); totalImplied[side] = p; if (p !== null) totalValid[side] = p; }
+  const totalFair = enrichmentNoVig(totalValid);
+  const roundMap = (map: Record<string, number | null>) => Object.fromEntries(Object.entries(map).filter(([, v]) => v !== null).map(([k, v]) => [k, Number(round(v, 5))]));
+  const fairOddsMap = (map: Record<string, number>) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, enrichmentProbToAmerican(v)]));
+  return {
+    provider: String(market.provider || ""),
+    moneyline: { prices: mlPrices, implied: roundMap(mlImplied), fair: roundMap(mlFair), fairOdds: mlFairOdds, holdPct: hold === null ? null : round(hold * 100, 3) },
+    movement,
+    spread: { line: toNum(sp.line), prices: spreadPrices, implied: roundMap(spreadImplied), fair: roundMap(spreadFair), fairOdds: fairOddsMap(spreadFair) },
+    total: { line: toNum(tot.line), prices: totalPrices, implied: roundMap(totalImplied), fair: roundMap(totalFair), fairOdds: fairOddsMap(totalFair) },
+    complete: mlCount > 0 && (toNum(sp.line) !== null || toNum(tot.line) !== null),
+    holdPct: hold === null ? null : round(hold * 100, 3)
+  };
+}
+
+function enrichmentTeamKey(team: Any): string {
+  return String(team?.abbreviation || team?.shortName || team?.name || "").trim();
+}
+
+function buildEnrichmentTeams(snapshots: Any[]): Any[] {
+  const rows = new Map<string, Any>();
+  const completed: Any[] = [];
+  for (const snap of snapshots) {
+    for (const game of snap?.games || []) {
+      const hs = toNum(game?.score?.home);
+      const as = toNum(game?.score?.away);
+      if (!game?.completed || hs === null || as === null) continue;
+      completed.push({ start: toNum(game.startMs) || 0, league: String(snap.league || ""), game, hs, as });
+    }
+  }
+  completed.sort((a, b) => a.start - b.start || String(a.game?.gameId || "").localeCompare(String(b.game?.gameId || "")));
+  for (const item of completed) {
+    for (const [side, team, own, other] of [["home", item.game.homeTeam, item.hs, item.as], ["away", item.game.awayTeam, item.as, item.hs]] as Any[]) {
+      const key = enrichmentTeamKey(team);
+      if (!key) continue;
+      const rowKey = `${item.league}|${key}`;
+      if (!rows.has(rowKey)) rows.set(rowKey, { league: item.league, key, name: String(team?.name || team?.shortName || team?.abbreviation || ""), abbreviation: String(team?.abbreviation || ""), games: 0, wins: 0, losses: 0, draws: 0, pointsFor: 0, pointsAgainst: 0, homeGames: 0, awayGames: 0, form: [] });
+      const row = rows.get(rowKey);
+      row.games += 1;
+      if (side === "home") row.homeGames += 1; else row.awayGames += 1;
+      row.pointsFor += own; row.pointsAgainst += other;
+      if (own > other) { row.wins += 1; row.form.push("W"); }
+      else if (own < other) { row.losses += 1; row.form.push("L"); }
+      else { row.draws += 1; row.form.push("D"); }
+    }
+  }
+  const out: Any[] = [];
+  for (const row of rows.values()) {
+    const games = row.games || 1;
+    const margin = (row.pointsFor - row.pointsAgainst) / games;
+    const winPct = (row.wins + 0.5 * row.draws) / games;
+    out.push({ ...row, avgPointsFor: Number(round(row.pointsFor / games, 2)), avgPointsAgainst: Number(round(row.pointsAgainst / games, 2)), avgMargin: Number(round(margin, 2)), winPct: Number(round(winPct, 4)), rating: Number(round(1500 + winPct * 200 + margin * 20, 1)), form: row.form.slice(-5) });
+  }
+  out.sort((a, b) => String(a.league).localeCompare(String(b.league)) || b.rating - a.rating || String(a.key).localeCompare(String(b.key)));
+  return out;
+}
+
+function enrichGameModel(game: Any, teamIndex: Map<string, Any>): Any {
+  if (!game || typeof game !== "object") return null;
+  const league = String(game.league || "");
+  const homeKey = enrichmentTeamKey(game.homeTeam);
+  const awayKey = enrichmentTeamKey(game.awayTeam);
+  const homeStats = teamIndex.get(`${league}|${homeKey}`) || null;
+  const awayStats = teamIndex.get(`${league}|${awayKey}`) || null;
+  const market = enrichmentMarket(game.market);
+  let model: Any = null;
+  if (homeStats && awayStats) {
+    const diff = (Number(homeStats.rating || 1500) + 45) - Number(awayStats.rating || 1500);
+    const homeProb = 1 / (1 + Math.pow(10, -diff / 400));
+    model = { modelHomeProbability: Number(round(homeProb, 5)), modelAwayProbability: Number(round(1 - homeProb, 5)), ratingDiff: Number(round(diff, 1)) };
+  }
+  const fairHome = market?.moneyline?.fair?.home;
+  const modelEdgePct = model && fairHome !== undefined && fairHome !== null ? Number(round((model.modelHomeProbability - Number(fairHome)) * 100, 3)) : null;
+  const out: Any = {
+    gameId: String(game.gameId || ""), league, sport: String(game.sport || ""), leagueLabel: String(game.leagueLabel || ""),
+    name: String(game.name || ""), startMs: game.startMs ?? null, status: String(game.status || ""), completed: Boolean(game.completed),
+    homeTeam: { name: String(game.homeTeam?.name || ""), shortName: String(game.homeTeam?.shortName || ""), abbreviation: String(game.homeTeam?.abbreviation || "") },
+    awayTeam: { name: String(game.awayTeam?.name || ""), shortName: String(game.awayTeam?.shortName || ""), abbreviation: String(game.awayTeam?.abbreviation || "") },
+    market, model, modelEdgePct
+  };
+  if (game.score && (game.score.home !== null || game.score.away !== null)) out.score = { home: game.score.home, away: game.score.away };
+  if (homeStats) out.homeStats = { games: homeStats.games, wins: homeStats.wins, losses: homeStats.losses, draws: homeStats.draws, winPct: homeStats.winPct, avgMargin: homeStats.avgMargin, rating: homeStats.rating, form: homeStats.form };
+  if (awayStats) out.awayStats = { games: awayStats.games, wins: awayStats.wins, losses: awayStats.losses, draws: awayStats.draws, winPct: awayStats.winPct, avgMargin: awayStats.avgMargin, rating: awayStats.rating, form: awayStats.form };
+  return out;
+}
+
+function buildEnrichmentData(snapshots: Any[], nowMs: number, filters: Any = {}, limit = 500): Any {
+  const teams = buildEnrichmentTeams(snapshots);
+  const teamIndex = new Map<string, Any>();
+  for (const row of teams) teamIndex.set(`${row.league}|${row.key}`, row);
+  const games: Any[] = [];
+  for (const snap of snapshots) for (const game of snap?.games || []) {
+    const enriched = enrichGameModel(game, teamIndex);
+    if (enriched) games.push(enriched);
+  }
+  games.sort((a, b) => Number(a.startMs || 0) - Number(b.startMs || 0) || String(a.gameId).localeCompare(String(b.gameId)));
+  const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
+  const totalMatched = games.length;
+  const sliced = games.slice(0, cap);
+  const holds = sliced.map((g) => g.market?.holdPct).filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+  const edges = sliced.map((g) => g.modelEdgePct).filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+  return {
+    schema: ENRICHMENT_SCHEMA, generatedAt: nowMs, count: sliced.length, totalMatched, filters: filters || {},
+    summary: {
+      leagues: Array.from(new Set(sliced.map((g) => g.league).filter(Boolean))).sort(),
+      games: sliced.length,
+      gamesWithOdds: sliced.filter((g) => g.market).length,
+      gamesCompleted: sliced.filter((g) => g.completed).length,
+      teams: teams.length,
+      averageHoldPct: holds.length ? Number(round(holds.reduce((s, v) => s + v, 0) / holds.length, 3)) : null,
+      averageModelEdgePct: edges.length ? Number(round(edges.reduce((s, v) => s + v, 0) / edges.length, 3)) : null
+    },
+    teams,
+    games: sliced
+  };
+}
+
 function parseQuery(search: string): URLSearchParams {
   return new URLSearchParams(search || "");
 }
@@ -758,6 +949,7 @@ async function health(): Promise<Any> {
     fallbackSource: process.env.CLOUDFLARE_FALLBACK_URL || CLOUDFLARE_FALLBACK_URL,
     sources: { espn: { leagues: envList(process.env.ESPN_LEAGUES).map((l) => `${l.sport}/${l.league}`), maxLeaguesPerRun: Number(process.env.ESPN_MAX_LEAGUES_PER_RUN) || 3 } },
     snapshot: { path: "/api/snapshot", schema: SNAPSHOT_SCHEMA },
+    enrichment: { path: "/v1/enrichment", schema: ENRICHMENT_SCHEMA, worker: "neon-typescript" },
     snapshots: snapshots.map(metaOf), lastRun, ...(storageError ? { storageError } : {})
   };
 }
@@ -821,6 +1013,26 @@ export default async function handler(request: Request): Promise<Response> {
       }
       return json({ schema: "sportsdataverse-modeling-data-v1", generatedAt: Date.now(), count: sliced.length, totalMatched: games.length, filters: { league, sport, status, gameId, limit }, snapshots: meta, games: sliced });
     }
+    if (path === "/v1/enrichment") {
+      if (method !== "GET") return json({ error: "Method not allowed" }, 405);
+      const league = query.get("league");
+      const sport = query.get("sport");
+      const status = query.get("status");
+      const gameId = query.get("gameId");
+      const limit = Math.max(1, Math.min(5000, Number(query.get("limit") || process.env.ENRICHMENT_LIMIT || 500) || 500));
+      let snapshots = await loadSnapshots(league);
+      if (sport) snapshots = snapshots.filter((s) => String(s.sport).toLowerCase() === sport.toLowerCase());
+      const filtered = snapshots.map((snap) => ({
+        ...snap,
+        games: (snap.games || []).filter((game: Any) => (!status || String(game.status || "").toLowerCase() === status.toLowerCase()) && (!gameId || String(game.gameId) === gameId))
+      })).filter((snap) => snap.games.length > 0 || (!status && !gameId));
+      let payload = buildEnrichmentData(filtered, Date.now(), { league, sport, status, gameId, limit }, limit);
+      if (!payload.count) {
+        const remote = await fallbackRead(path, url.search, request.headers);
+        if (remote && typeof remote === "object") payload = fallbackEnvelope(remote, process.env.CLOUDFLARE_FALLBACK_URL || CLOUDFLARE_FALLBACK_URL);
+      }
+      return json(payload);
+    }
     if (path === "/v1/ticks") {
       if (method !== "GET") return json({ error: "Method not allowed" }, 405);
       const gameId = query.get("gameId"); const league = query.get("league");
@@ -860,7 +1072,7 @@ export default async function handler(request: Request): Promise<Response> {
       if (configured && request.headers.get("x-collector-token") !== configured) return json({ error: "Unauthorized" }, 401);
       await ensureSchema();
       const counts = await pool.query("SELECT (SELECT COUNT(*) FROM sportsdataverse.model_snapshots) AS snapshots, (SELECT COUNT(*) FROM sportsdataverse.collector_runs) AS runs");
-      await pool.query("DELETE FROM sportsdataverse.model_snapshots; DELETE FROM sportsdataverse.collector_runs; DELETE FROM sportsdataverse.odds_tick_batches;");
+      await pool.query("DELETE FROM sportsdataverse.model_snapshots; DELETE FROM sportsdataverse.collector_runs; DELETE FROM sportsdataverse.odds_tick_batches; DELETE FROM sportsdataverse.model_enrichments;");
       return json({ ok: true, cleared: true, snapshots: Number(counts.rows[0]?.snapshots || 0), runs: Number(counts.rows[0]?.runs || 0) });
     }
     return json({ error: "Not found" }, 404);

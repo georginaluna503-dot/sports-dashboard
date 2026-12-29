@@ -64,11 +64,12 @@ Public Neon Function URLs:
 | Workload | Assigned provider | Why this provider fits | Kept? |
 | --- | --- | --- | --- |
 | ESPN retail snapshot collection, compact snapshot, modeling data, ticks, edge | Neon Function `sportsdataverse` + Neon Postgres + Object Storage, with a 5-minute schedule trigger | Durable relational store, private blob store, serverless function, no local disk loss. Fits the existing TypeScript code better than Render Python. | Yes, primary |
-| Sportsdataverse read fallback | Cloudflare Worker `sportsdataverse-py` (D1 + cron) | Cheap edge read path; keeps D1 and its existing Python code as a safety net. It points back to Neon when D1 is empty or fails. | Yes, fallback only |
+| Model and team enrichment (implied / no-vig probabilities, hold, line movement, team ratings and form, model home/away probabilities, model edge) | Neon Function `sportsdataverse` TypeScript enrichment (primary) + Cloudflare Python Worker `sportsdataverse-py` `/v1/enrichment` (fallback) | Neon Functions run JavaScript/TypeScript (Node.js 24), not Python. The TypeScript path stores enrichment in `sportsdataverse.model_enrichments` and includes a summary plus per-game model in the compact snapshot. The Python Worker keeps the same `sportsdataverse-enrichment-v1` contract as a fallback. | Yes, both |
+| Sportsdataverse read fallback | Cloudflare Worker `sportsdataverse-py` (D1 + cron + Python enrichment) | Cheap edge read path; keeps D1 and its existing Python code as a safety net. It points back to Neon when D1 is empty or fails. | Yes, fallback only |
 | Client dashboard data sync (state, IndexedDB, safe localStorage) | Neon Function `clientsync` + Postgres metadata + private `uploads` bucket | Static GitHub Pages cannot write to a server. Postgres holds query metadata; Object Storage holds full JSON snapshots. Private bucket avoids public exposure. | Yes, new |
 | Sharp feed, SBR proxy, props evaluation, MCP | Cloudflare Worker `sportsdata-sharp-feed` (edge primary) | Existing D1 + cron edge worker works well near users and already holds the sharp feed pipeline. | Yes, primary |
 | Sharp/props fallback mirror | Render service `sportsdata-render-worker` (Docker, node:sqlite in `/tmp`) | Node runtime runs the shared `engine-*.js` and `quant-engine.js` modules without porting. Render supports long-running processes and Docker. | Yes, fallback mirror |
-| Heavy model, prop pricing, backtest math | Browser Web Worker `quant-worker.js` | Keeps private browser data local, avoids server compute cost, and keeps UI responsive. | Yes, browser worker |
+| Heavy model, prop pricing, backtest math | Browser Web Worker `quant-worker.js` via `quant-worker-client.js` | Keeps private browser data local, avoids server compute cost, and keeps UI responsive. The client now lazy-spawns one worker, caps the pending queue at 128 tasks, stops an idle worker after 45 seconds, and respawns it on demand. | Yes, browser worker |
 | Static site caching | Service Worker `sw.js` | Caches dashboard assets for offline/static load. No cross-origin API caching. | Yes |
 | Sportsdataverse on Render Python (`sportsdataverse-render-worker`) | Removed | Duplicate collector; free Render instance uses ephemeral `/tmp` SQLite, so data can be lost on restart/sleep. Neon gives durable storage and a real schedule. | Removed |
 | Neon `hello` example function | Removed | Unused after the two real functions were deployed. | Removed |
@@ -76,14 +77,22 @@ Public Neon Function URLs:
 ## Client sync behavior
 
 - `scripts/build-neon-config.js` writes public function URLs into `neon-config.js` from env or `.env.local`. It never writes secrets.
-- `neon-sync.js` gathers `AppUiBackup.buildBackupPayload()`, all rows from the known IndexedDB databases (`SportsAnalyticsDB`, `sports_dashboard_pit_v1`, `sports_dashboard_odds_archive_v1`), and non-sensitive localStorage keys. It drops keys that look like secrets, tokens, passphrases, passwords, API keys or collector tokens.
-- Sync runs after a full ESPN refresh, after an odds refresh, and once after startup. It is debounced and uses idle time (`requestIdleCallback` with timeout) so it does not compete with data fetches or prop evaluation.
-- Each sync sends `POST /api/sync` with `{ clientId, capturedAt, payload }`. The Function writes `clients/{clientId}/{capturedAt}.json` to the private `uploads` bucket and inserts metadata into `public.client_sync_snapshots`.
+- `neon-sync.js` gathers `AppUiBackup.buildBackupPayload()`, all non-secret IndexedDB databases and stores (including `SportsAnalyticsDB`, `sports_dashboard_pit_v1`, `sports_dashboard_odds_archive_v1`, `apexquant_athlete_ids`, `player_stats_bg_sync`, and any other non-secret database exposed by `indexedDB.databases()`), non-sensitive localStorage keys, and non-sensitive sessionStorage keys. It drops keys that look like secrets, tokens, passphrases, passwords, API keys or collector tokens. `SportsAnalyticsSecretsDB` is excluded.
+- Sync runs after a full ESPN refresh, after an odds refresh, once after startup, every 5 minutes while the page is visible and online, when the page becomes hidden, and when the browser comes back online. It is debounced and uses idle time (`requestIdleCallback` with timeout) so it does not compete with data fetches or prop evaluation. Only one sync runs at a time.
+- Each sync sends `POST /api/sync` with `{ clientId, capturedAt, payload }`. The Function writes `clients/{clientId}/{capturedAt}.json` to the private `uploads` bucket and inserts metadata into `public.client_sync_snapshots`. If the payload hash matches the latest snapshot for that client, the Function refreshes the timestamp and skips a new blob write (`deduped: true`).
 - Read routes: `GET /api/sync?clientId=...&limit=20`, `GET /api/sync/latest?clientId=...`, `GET /api/sync/object?clientId=...&key=...`.
+
+## Model enrichment
+
+- Neon route `GET /v1/enrichment?league=&sport=&status=&gameId=&limit=` returns schema `sportsdataverse-enrichment-v1` with per-game implied and no-vig probabilities, fair odds, hold percentage, line movement, team rating/form stats, model home/away probabilities, and model edge percentage.
+- Each collection run stores per-league enrichment in `sportsdataverse.model_enrichments`.
+- The compact `/api/snapshot` includes an `enrichment` summary and team list, plus per-game `model` and `modelEdgePct` fields.
+- Cloudflare Python Worker route `GET /v1/enrichment` computes the same schema from D1 when available and proxies to Neon when D1 is empty or fails.
+- Enrichment is research information only. It does not place bets or guarantee edge.
 
 ## Verification
 
-- Live Neon Functions tested: `/v1/health`, `/v1/collect`, `/api/snapshot`, `/v1/modeling-data`, `/v1/edge`, `/health`, `POST /api/sync`, `GET /api/sync`, `GET /api/sync/latest`.
-- Cloudflare `sportsdataverse-py` redeployed with `NEON_FALLBACK_URL` pointing to the Neon Sportsdataverse Function.
+- Live Neon Functions tested: `/v1/health`, `/v1/collect`, `/v1/enrichment`, `/api/snapshot`, `/v1/modeling-data`, `/v1/edge`, `/health`, `POST /api/sync` (new and deduped), `GET /api/sync`, `GET /api/sync/latest`.
+- Cloudflare `sportsdataverse-py` redeployed with `NEON_FALLBACK_URL` pointing to the Neon Sportsdataverse Function and `/v1/enrichment` added; live fallback returned HTTP 200 with `fallback: true`.
 - Neon `hello` Function deleted; Render `sportsdataverse-render-worker` service deleted.
 - Node tests and Python tests run after the changes; see the final report.

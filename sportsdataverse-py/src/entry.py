@@ -10,7 +10,7 @@ from workers import Response, WorkerEntrypoint, fetch
 import service
 
 
-READ_PATHS = ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot", "/v1/modeling-data", "/v1/ticks")
+READ_PATHS = ("/snapshot.json", "/v1/snapshot.json", "/api/snapshot", "/v1/modeling-data", "/v1/enrichment", "/v1/ticks")
 
 
 def _empty_read(clean_path, payload):
@@ -90,6 +90,8 @@ class Default(WorkerEntrypoint):
         if clean_path in ("/", "/v1/health") and method == "GET" and status == 200 and isinstance(payload, dict):
             payload = {
                 **payload,
+                "neonFallbackConfigured": bool(fallback_base),
+                "neonFallbackUrl": fallback_base or None,
                 "renderFallbackConfigured": bool(fallback_base),
                 "renderFallbackUrl": fallback_base or None,
             }

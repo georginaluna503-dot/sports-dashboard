@@ -14,7 +14,7 @@
   const DEFAULT_WORKER_URL = "./quant-worker.js?v=" + BUILD_VERSION;
 
   /**
-   * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any, getSCE?: () => any }} [deps]
+   * @param {{ Worker?: any, workerUrl?: string, getQE?: () => any, getEHO?: () => any, getSCE?: () => any, idleTimeoutMs?: number, maxPending?: number }} [deps]
    */
   function createQuantWorkerClient(deps = {}) {
     const WorkerCtor = deps.Worker || (root && root.Worker) || null;
@@ -22,15 +22,42 @@
     const getQE = typeof deps.getQE === "function" ? deps.getQE : () => (root && root.QuantEngine) || null;
     const getEHO = typeof deps.getEHO === "function" ? deps.getEHO : () => (root && root.EspnHistoricalOdds) || null;
     const getSCE = typeof deps.getSCE === "function" ? deps.getSCE : () => (root && root.SharpClvEvaluator) || null;
+    const idleTimeoutMs = deps.idleTimeoutMs === undefined ? 45000 : Math.max(0, Number(deps.idleTimeoutMs) || 0);
+    const maxPending = Math.max(1, Math.floor(Number(deps.maxPending) || 128));
     let worker = null;
     let workerBroken = false;
     let seq = 0;
+    let idleTimer = null;
+    let workerSpawns = 0;
+    let tasksCompleted = 0;
     /** @type {Map<number, { resolve: (v: any) => void, reject: (e: any) => void, task: string, payload: any }>} */
     const pending = new Map();
 
     // If the Worker dies, finish queued tasks on the main thread instead of
     // failing the caller. Later requests also run locally until terminate().
+    function clearIdleTimer() {
+      if (idleTimer) { try { clearTimeout(idleTimer); } catch (_) {} idleTimer = null; }
+    }
+
+    function stopWorker() {
+      clearIdleTimer();
+      try { worker && worker.terminate && worker.terminate(); } catch (_) {}
+      worker = null;
+    }
+
+    function scheduleIdleStop() {
+      clearIdleTimer();
+      if (!idleTimeoutMs || !worker || pending.size > 0) return;
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (pending.size === 0 && worker) stopWorker();
+      }, idleTimeoutMs);
+      const anyTimer = /** @type {any} */ (idleTimer);
+      if (anyTimer && typeof anyTimer.unref === "function") anyTimer.unref();
+    }
+
     function fallbackPending() {
+      clearIdleTimer();
       const entries = Array.from(pending.values());
       pending.clear();
       for (const entry of entries) {
@@ -92,26 +119,30 @@
 
     function ensureWorker() {
       if (!WorkerCtor || workerBroken) return null;
-      if (worker) return worker;
+      if (worker) { clearIdleTimer(); return worker; }
       try {
+        clearIdleTimer();
         worker = new WorkerCtor(workerUrl);
+        workerSpawns += 1;
         worker.onmessage = (event) => {
           const msg = event && event.data && typeof event.data === "object" ? event.data : {};
           const id = msg.id;
           if (id === undefined || id === null || !pending.has(id)) return;
           const entry = pending.get(id);
           pending.delete(id);
+          tasksCompleted += 1;
           if (msg.ok) entry.resolve(unwrapPortfolioEnvelope(msg.result));
           else entry.reject(new Error(msg.error || "Quant worker task failed"));
+          if (pending.size === 0) scheduleIdleStop();
         };
         worker.onerror = () => {
           workerBroken = true;
-          try { worker && worker.terminate && worker.terminate(); } catch (_) {}
-          worker = null;
+          stopWorker();
           fallbackPending();
         };
       } catch (_) {
         worker = null;
+        clearIdleTimer();
         return null;
       }
       return worker;
@@ -124,11 +155,13 @@
      */
     function request(task, payload = {}) {
       return new Promise((resolve, reject) => {
+        if (pending.size >= maxPending) { reject(new Error("Quant worker queue is full")); return; }
         const w = ensureWorker();
         if (!w) {
           try { resolve(unwrapPortfolioEnvelope(runLocal(task, payload))); } catch (err) { reject(err); }
           return;
         }
+        clearIdleTimer();
         const id = ++seq;
         pending.set(id, { resolve, reject, task, payload });
         try {
@@ -136,8 +169,7 @@
         } catch (err) {
           pending.delete(id);
           workerBroken = true;
-          try { worker && worker.terminate && worker.terminate(); } catch (_) {}
-          worker = null;
+          stopWorker();
           try { resolve(unwrapPortfolioEnvelope(runLocal(task, payload))); } catch (localErr) { reject(localErr || err); }
         }
       });
@@ -146,9 +178,12 @@
     function terminate() {
       for (const entry of pending.values()) entry.reject(new Error("Quant worker terminated"));
       pending.clear();
-      try { worker && worker.terminate && worker.terminate(); } catch (_) {}
-      worker = null;
+      stopWorker();
       workerBroken = false;
+    }
+
+    function stats() {
+      return { available: Boolean(WorkerCtor), workerAlive: Boolean(worker), workerBroken, pending: pending.size, maxPending, idleTimeoutMs, workerSpawns, tasksCompleted };
     }
 
     return {
@@ -162,6 +197,7 @@
       walkForwardBacktest: (payload = {}) => request("walk-forward-backtest", payload),
       sharpClv: (payload = {}) => request("sharp-clv", payload),
       terminate,
+      stats,
       isWorkerBroken: () => workerBroken
     };
   }

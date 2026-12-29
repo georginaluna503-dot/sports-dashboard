@@ -6,11 +6,12 @@ import time
 from urllib.parse import parse_qs
 
 import collector
+import enrichment
 import odds
 import snapshot as snapshot_builder
 import storage
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SERVICE_NAME = "sportsdataverse-py"
 DEFAULT_MAX_LEAGUES_PER_RUN = 3
 DEFAULT_MODELING_LIMIT = 500
@@ -294,6 +295,11 @@ async def health_payload(env, now_ms=None):
             "path": "/snapshot.json",
             "schema": snapshot_builder.SNAPSHOT_SCHEMA,
         },
+        "enrichment": {
+            "path": "/v1/enrichment",
+            "schema": enrichment.ENRICHMENT_SCHEMA,
+            "worker": "python",
+        },
         "snapshots": [_snapshot_meta(snapshot) for snapshot in snapshots],
         "lastRun": last_run,
     }
@@ -494,6 +500,60 @@ async def modeling_data(env, query, now_ms=None):
     }
 
 
+async def enrichment_data(env, query, now_ms=None):
+    league = _query_value(query, "league")
+    sport = _query_value(query, "sport")
+    status = _query_value(query, "status")
+    game_id = _query_value(query, "gameId")
+    limit = _int_env(
+        _query_value(query, "limit"),
+        _int_env(
+            env_get(env, "ENRICHMENT_LIMIT"),
+            enrichment.DEFAULT_ENRICHMENT_LIMIT,
+            1,
+            enrichment.MAX_ENRICHMENT_LIMIT,
+        ),
+        1,
+        enrichment.MAX_ENRICHMENT_LIMIT,
+    )
+    snapshots = await storage.load_snapshots(
+        env,
+        leagues=[league] if league else None,
+        sport=sport,
+    )
+    filtered = []
+    for snapshot in snapshots:
+        if not isinstance(snapshot, dict):
+            continue
+        if league and str(snapshot.get("league", "")).lower() != league.lower():
+            continue
+        if sport and str(snapshot.get("sport", "")).lower() != sport.lower():
+            continue
+        games = []
+        for game in snapshot.get("games") or []:
+            if not isinstance(game, dict):
+                continue
+            if status and str(game.get("status", "")).lower() != status.lower():
+                continue
+            if game_id and str(game.get("gameId")) != game_id:
+                continue
+            games.append(game)
+        filtered.append({**snapshot, "games": games})
+    generated = int(now_ms) if now_ms is not None else int(time.time() * 1000)
+    return enrichment.build_enrichment(
+        filtered,
+        generated,
+        filters={
+            "league": league,
+            "sport": sport,
+            "status": status,
+            "gameId": game_id,
+            "limit": limit,
+        },
+        limit=limit,
+    )
+
+
 async def snapshot_data(env, fetch_json=None, now_ms=None):
     ttl = _snapshot_cache_ttl(env)
     use_cache = now_ms is None and ttl > 0
@@ -552,6 +612,11 @@ async def route(method, path, query_string, headers, body, env, fetch_json, now_
         if verb != "GET":
             return 405, {"error": "Method not allowed"}
         return 200, await snapshot_data(env, fetch_json=fetch_json, now_ms=now_ms)
+
+    if clean_path == "/v1/enrichment":
+        if verb != "GET":
+            return 405, {"error": "Method not allowed"}
+        return 200, await enrichment_data(env, query, now_ms=now_ms)
 
     if clean_path == "/v1/ticks":
         if verb != "GET":

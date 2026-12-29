@@ -16,10 +16,18 @@
   const CLIENT_ID_KEY = "sa_neon_sync_client_id";
   const SYNC_TIMEOUT_MS = 30000;
   const SENSITIVE_LOCAL_KEY = /(secret|token|passphrase|password|apikey|api_key|proxy_token|collector)/i;
-  const KNOWN_IDB = ["SportsAnalyticsDB", "sports_dashboard_pit_v1", "sports_dashboard_odds_archive_v1"];
+  const KNOWN_IDB = [
+    "SportsAnalyticsDB",
+    "sports_dashboard_pit_v1",
+    "sports_dashboard_odds_archive_v1",
+    "apexquant_athlete_ids",
+    "player_stats_bg_sync"
+  ];
+  const SECRET_IDB = /secret/i;
   let initialized = false;
   let syncTimer = null;
   let inFlight = null;
+  let lastStatus = { status: "idle", detail: "Idle", lastSyncAt: 0 };
 
   function getConfig() {
     try {
@@ -34,13 +42,13 @@
 
   function setStatus(status, detail) {
     const state = getState();
-    if (state) {
-      state.neonSync = {
-        status,
-        detail: String(detail || ""),
-        lastSyncAt: status === "ok" ? Date.now() : (state.neonSync && state.neonSync.lastSyncAt) || 0
-      };
-    }
+    const previous = (state && state.neonSync) || lastStatus;
+    lastStatus = {
+      status,
+      detail: String(detail || ""),
+      lastSyncAt: status === "ok" ? Date.now() : (previous && previous.lastSyncAt) || 0
+    };
+    if (state) state.neonSync = { ...lastStatus };
     try { if (typeof root.dispatchEvent === "function" && typeof CustomEvent === "function") root.dispatchEvent(new CustomEvent("neon-sync-status", { detail: { status, detail } })); } catch (_) {}
   }
 
@@ -60,10 +68,10 @@
     }
   }
 
-  function readLocalStorage() {
+  function readWebStorage(storage) {
     const out = {};
     try {
-      const ls = root.localStorage;
+      const ls = storage || root.localStorage;
       if (!ls) return out;
       for (let i = 0; i < ls.length; i++) {
         const key = ls.key(i);
@@ -74,6 +82,9 @@
     } catch (_) {}
     return out;
   }
+
+  function readLocalStorage() { return readWebStorage(root.localStorage); }
+  function readSessionStorage() { return readWebStorage(root.sessionStorage); }
 
   function idbGetAll(store) {
     return new Promise((resolve) => {
@@ -142,10 +153,13 @@
       if (typeof indexedDB.databases === "function") {
         const dbs = await indexedDB.databases();
         const existing = (dbs || []).map(d => d && d.name).filter(n => typeof n === "string");
-        names = KNOWN_IDB.filter(n => existing.includes(n));
+        // Sync every non-secret dashboard database, plus known legacy names.
+        const all = Array.from(new Set([...existing, ...KNOWN_IDB]));
+        names = all.filter(n => !SECRET_IDB.test(n));
       }
     } catch (_) {}
     for (const name of names) {
+      if (SECRET_IDB.test(name)) continue;
       const data = await readOneDb(name);
       if (data) out[name] = data;
     }
@@ -162,6 +176,7 @@
         href: typeof location !== "undefined" ? String(location.href || "") : ""
       },
       localStorage: readLocalStorage(),
+      sessionStorage: readSessionStorage(),
       indexedDb: await readAllIndexedDb()
     };
     try {
@@ -207,7 +222,7 @@
         if (!res || !res.ok || !json || json.ok !== true) {
           throw new Error((json && json.error) || `Neon clientsync HTTP ${res ? res.status : "error"}`);
         }
-        const detail = `${Number(json.byteSize) || body.length} bytes · snapshot ${json.id}`;
+        const detail = `${Number(json.byteSize) || body.length} bytes · snapshot ${json.id}${json.deduped ? " (unchanged)" : ""}`;
         setStatus("ok", detail);
         return json;
       } catch (err) {
@@ -238,13 +253,35 @@
 
   function getStatus() {
     const state = getState();
-    return state && state.neonSync ? { ...state.neonSync } : { status: "idle", detail: "Idle", lastSyncAt: 0 };
+    return state && state.neonSync ? { ...state.neonSync } : { ...lastStatus };
   }
 
   function init() {
     if (initialized) return api;
     initialized = true;
+    if (typeof document === "undefined") return api;
     if (typeof setTimeout === "function") setTimeout(() => scheduleSync(1500), 5000);
+    // Periodic sync catches ledger/settings/import changes that do not refresh feeds.
+    if (typeof setInterval === "function") {
+      const timer = setInterval(() => {
+        try {
+          if (document.visibilityState === "hidden") return;
+          if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+          scheduleSync(1500);
+        } catch (_) {}
+      }, 5 * 60 * 1000);
+      const anyTimer = /** @type {any} */ (timer);
+      if (anyTimer && typeof anyTimer.unref === "function") anyTimer.unref();
+    }
+    try {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") scheduleSync(0);
+      });
+    } catch (_) {}
+    try {
+      root.addEventListener("online", () => scheduleSync(1500));
+      root.addEventListener("pagehide", () => { try { scheduleSync(0); } catch (_) {} });
+    } catch (_) {}
     return api;
   }
 

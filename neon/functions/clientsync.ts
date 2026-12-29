@@ -96,6 +96,9 @@ function summarize(payload: Record<string, any>): Record<string, any> {
   if (payload.localStorage && typeof payload.localStorage === "object") {
     summary.localStorageKeys = Object.keys(payload.localStorage).length;
   }
+  if (payload.sessionStorage && typeof payload.sessionStorage === "object") {
+    summary.sessionStorageKeys = Object.keys(payload.sessionStorage).length;
+  }
   return summary;
 }
 
@@ -151,6 +154,20 @@ export default async function handler(request: Request): Promise<Response> {
         const objectKey = `clients/${clientId}/${capturedAt}.json`;
         const sha256 = createHash("sha256").update(raw).digest("hex");
         const summary = summarize(payload);
+        // Resource control: if the client data did not change, refresh the timestamp
+        // on the latest row and skip a new Object Storage write.
+        const latest = await pool.query(
+          "SELECT id, client_id, captured_at_ms, object_key, byte_size, sha256, summary, created_at FROM public.client_sync_snapshots WHERE client_id = $1 ORDER BY captured_at_ms DESC, id DESC LIMIT 1",
+          [clientId]
+        );
+        if (latest.rows[0] && latest.rows[0].sha256 === sha256) {
+          const updated = await pool.query(
+            "UPDATE public.client_sync_snapshots SET captured_at_ms = $1 WHERE id = $2 RETURNING id, client_id, captured_at_ms, object_key, byte_size, sha256, summary, created_at",
+            [Math.round(capturedAt), latest.rows[0].id]
+          );
+          const meta = rowMeta(updated.rows[0]);
+          return json({ ok: true, deduped: true, ...meta, clientId, capturedAt: meta.capturedAt }, 200);
+        }
         await getS3().send(new PutObjectCommand({
           Bucket: BUCKET,
           Key: objectKey,
@@ -163,7 +180,7 @@ export default async function handler(request: Request): Promise<Response> {
           [clientId, Math.round(capturedAt), objectKey, bytes, sha256, JSON.stringify(summary)]
         );
         return json({
-          ok: true, id: Number(inserted.rows[0].id), clientId, capturedAt: Math.round(capturedAt),
+          ok: true, deduped: false, id: Number(inserted.rows[0].id), clientId, capturedAt: Math.round(capturedAt),
           objectKey, byteSize: bytes, sha256, summary, createdAt: inserted.rows[0].created_at
         }, 201);
       }

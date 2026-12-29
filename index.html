@@ -1968,7 +1968,7 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
                     <button id="btnClearSportsdataverseDb" type="button" class="flex-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25">Clear Sportsdataverse DB</button>
                   </div>
                 </div>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">The dashboard loads the Neon Sportsdataverse Function (<span class="font-semibold text-slate-400">br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech</span>) as the primary source. It stores ESPN retail open/close odds snapshots and changed-line ticks in Neon Postgres and Object Storage. When a Neon read fails or is empty, it falls back to the Cloudflare Python Worker (<span class="font-semibold text-slate-400">sportsdataverse-py.georginaluna503.workers.dev</span>), and the browser also retries that URL as a second source. The Cloudflare Worker keeps its D1 store as fallback and points back to Neon when its D1 read fails. The browser loads one compact <span class="font-semibold text-slate-400">/snapshot.json</span> first and falls back to `/v1/modeling-data`. The dashboard freezes the last pregame line when a game starts and uses it for retail CLV. Clear removes the stored snapshots, runs, and ticks; the next Neon cron run refills them within 5 minutes. If the primary URL fails, the browser retries the fallback Worker URL. The collector token is sent only to the primary URL, saved encrypted in this browser, and left out of backups. Client dashboard data is also synced to the Neon clientsync Function (Postgres metadata + private Object Storage blobs).</div>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">The dashboard loads the Neon Sportsdataverse Function (<span class="font-semibold text-slate-400">br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech</span>) as the primary source. It stores ESPN retail open/close odds snapshots, changed-line ticks, and model enrichment in Neon Postgres and Object Storage. When a Neon read fails or is empty, it falls back to the Cloudflare Python Worker (<span class="font-semibold text-slate-400">sportsdataverse-py.georginaluna503.workers.dev</span>), and the browser also retries that URL as a second source. The Cloudflare Worker keeps its D1 store as fallback and points back to Neon when its D1 read fails. The browser loads one compact <span class="font-semibold text-slate-400">/snapshot.json</span> first and falls back to `/v1/modeling-data`. The dashboard freezes the last pregame line when a game starts and uses it for retail CLV. Clear removes the stored snapshots, runs, and ticks; the next Neon cron run refills them within 5 minutes. If the primary URL fails, the browser retries the fallback Worker URL. The collector token is sent only to the primary URL, saved encrypted in this browser, and left out of backups. Client dashboard data is also synced to the Neon clientsync Function (Postgres metadata + private Object Storage blobs).</div>
               </div>
             </div>
             <div id="dsSettingsFeedback" class="mt-2.5 text-[11px] text-slate-400">Dynamic settings active and persisted in IndexedDB.</div>
@@ -2273,11 +2273,11 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=e0f40f139682"></script>
+<script defer src="./app.bundle.js?v=2de45da19321"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=e0f40f139682").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=2de45da19321").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
