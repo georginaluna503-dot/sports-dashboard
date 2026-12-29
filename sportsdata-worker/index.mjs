@@ -210,6 +210,39 @@ function parseSince(raw, fallback) {
   return Number.isFinite(ms) ? ms : fallback;
 }
 
+function sharpFallbackBase(env = {}) {
+  const value = String(env?.SHARP_FALLBACK_URL ?? env?.SHARP_WORKER_FALLBACK_URL ?? "").trim().replace(/\/+$/, "");
+  if (!value || /^(off|none|disabled|false|0)$/i.test(value)) return "";
+  return value;
+}
+
+async function proxySharpFallback(url, env, fetchImpl) {
+  const base = sharpFallbackBase(env);
+  if (!base || typeof fetchImpl !== "function") return null;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+  try {
+    const res = await fetchImpl(`${base}${url.pathname}${url.search}`, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: controller?.signal
+    });
+    if (!res || !res.ok) return null;
+    let payload = null;
+    if (typeof res.json === "function") payload = await res.json();
+    else if (typeof res.text === "function") {
+      const text = await res.text();
+      payload = text ? JSON.parse(text) : null;
+    }
+    if (!payload || typeof payload !== "object") return null;
+    return jsonResponse({ ...payload, fallback: true, fallbackSource: base }, 200);
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function createStore(env = {}, deps = {}) {
   if (deps.store) return deps.store;
   const primary = env && env.DB ? createD1Store(env.DB) : createMemoryStore();
@@ -408,6 +441,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = String(request.method || "GET").toUpperCase();
+  const fallbackFetch = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
 
   // SBR proxy paths keep their own strict Origin allowlist CORS. The root path
   // accepts SBR POSTs so one Worker base URL works for both dashboard fields;
@@ -439,6 +473,8 @@ export async function handleRequest(request, env = {}, deps = {}) {
         storage: store.kind,
         durable,
         fallbackConfigured: Boolean(env && env.DB_FALLBACK),
+        sharpFallbackConfigured: Boolean(sharpFallbackBase(env)),
+        sharpFallbackUrl: sharpFallbackBase(env) || null,
         sharpFeedSource: "d1",
         lastRunSource: "d1",
         d1: {
@@ -544,13 +580,29 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 500));
       const eventId = String(url.searchParams.get("eventId") || url.searchParams.get("eventKey") || "").trim();
       const settledOnly = ["1", "true"].includes(String(url.searchParams.get("settled") || "").toLowerCase());
-      const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
-      const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
-      return jsonResponse({ schema: "sports-prop-clv-positions-v1", generatedAt: new Date(nowMs).toISOString(), count: positions.length, summary: summarizePropClvPositions(all, nowMs), positions });
+      try {
+        const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
+        const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
+        if (!positions.length && sharpFallbackBase(env)) {
+          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          if (proxied) return proxied;
+        }
+        return jsonResponse({ schema: "sports-prop-clv-positions-v1", generatedAt: new Date(nowMs).toISOString(), count: positions.length, summary: summarizePropClvPositions(all, nowMs), positions });
+      } catch (err) {
+        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        if (proxied) return proxied;
+        throw err;
+      }
     }
 
     if (method === "GET" && path === "/v1/clv/summary") {
-      return jsonResponse(await getClvSummary(store, nowMs));
+      try {
+        return jsonResponse(await getClvSummary(store, nowMs));
+      } catch (err) {
+        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        if (proxied) return proxied;
+        throw err;
+      }
     }
 
     if (method === "POST" && (path === "/v1/clv/signals" || path === "/v1/clv/signal")) {
@@ -578,37 +630,47 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
     if (method === "GET" && path === "/v1/sharp-feed") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-        const provider = String(url.searchParams.get("provider") || "").trim();
-        const feedRows = typeof store.getSharpFeedRows === "function"
-          ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
-          : null;
-        const events = feedRows
-          ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
-          : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
-        if (typeof store.getSharpProps === "function" && events.length) {
-          try {
-            const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
-            attachPropsToSharpEvents(events, propRows);
-          } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
+        try {
+          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+          const provider = String(url.searchParams.get("provider") || "").trim();
+          const feedRows = typeof store.getSharpFeedRows === "function"
+            ? await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs })
+            : null;
+          const events = feedRows
+            ? buildSharpFeedFromRows(feedRows, { nowMs, sinceMs, sport, provider, limit })
+            : buildSharpFeed(await store.getSharpSnapshots({ sinceMs, provider: provider || undefined, limit: 5000 }), { nowMs, sinceMs, sport, provider, limit });
+          if (typeof store.getSharpProps === "function" && events.length) {
+            try {
+              const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
+              attachPropsToSharpEvents(events, propRows);
+            } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
+          }
+          if (!events.length && sharpFallbackBase(env)) {
+            const proxied = await proxySharpFallback(url, env, fallbackFetch);
+            if (proxied) return proxied;
+          }
+          const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
+          const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+          const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+          return jsonResponse({
+            schema: "sports-sharp-feed-v1",
+            generatedAt: new Date(nowMs).toISOString(),
+            source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
+            fallback: false,
+            count: events.length,
+            snapshotCount,
+            transitionCount,
+            freshCount,
+            clv: await getClvSummary(store, nowMs),
+            events
+          });
+        } catch (err) {
+          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          if (proxied) return proxied;
+          throw err;
         }
-        const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
-        const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
-        const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
-        return jsonResponse({
-          schema: "sports-sharp-feed-v1",
-          generatedAt: new Date(nowMs).toISOString(),
-          source: "sportsdata-worker (sportsdata-mcp Pinnacle Arcadia port)",
-          fallback: false,
-          count: events.length,
-          snapshotCount,
-          transitionCount,
-          freshCount,
-          clv: await getClvSummary(store, nowMs),
-          events
-        });
       });
     }
 
@@ -620,6 +682,10 @@ export async function handleRequest(request, env = {}, deps = {}) {
         const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
         const provider = String(url.searchParams.get("provider") || "").trim();
         const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
+        if (!snapshots.length && sharpFallbackBase(env)) {
+          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          if (proxied) return proxied;
+        }
         return jsonResponse({
           schema: "sports-sharp-history-v1",
           generatedAt: new Date(nowMs).toISOString(),
@@ -628,29 +694,41 @@ export async function handleRequest(request, env = {}, deps = {}) {
           snapshots
         });
       } catch (err) {
+        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        if (proxied) return proxied;
         throw err;
       }
     }
 
     if (method === "GET" && path === "/v1/odds-snapshots") {
       return await cachedFeedResponse(request, env, feedCacheTtl(env), async () => {
-        const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-        const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-        const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-        const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-        const feedRows = typeof store.getOddsFeedRows === "function"
-          ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
-          : null;
-        const events = feedRows
-          ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
-          : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
-        return jsonResponse({
-          schema: "sports-odds-collector-v1",
-          generatedAt: new Date(nowMs).toISOString(),
-          source: "sportsdata-worker scheduled ESPN odds collector",
-          count: events.length,
-          events
-        });
+        try {
+          const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+          const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+          const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+          const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+          const feedRows = typeof store.getOddsFeedRows === "function"
+            ? await store.getOddsFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, limit, nowMs })
+            : null;
+          const events = feedRows
+            ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
+            : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
+          if (!events.length && sharpFallbackBase(env)) {
+            const proxied = await proxySharpFallback(url, env, fallbackFetch);
+            if (proxied) return proxied;
+          }
+          return jsonResponse({
+            schema: "sports-odds-collector-v1",
+            generatedAt: new Date(nowMs).toISOString(),
+            source: "sportsdata-worker scheduled ESPN odds collector",
+            count: events.length,
+            events
+          });
+        } catch (err) {
+          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          if (proxied) return proxied;
+          throw err;
+        }
       });
     }
 
@@ -664,9 +742,17 @@ export async function handleRequest(request, env = {}, deps = {}) {
         payload = cached.payload;
       } else {
         payload = await buildBootSnapshot(env, store, nowMs, deps);
+        if (Number(payload?.count || 0) === 0 && sharpFallbackBase(env)) {
+          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          if (proxied) return proxied;
+        }
         if (typeof store.saveBootSnapshot === "function") {
           try { await store.saveBootSnapshot(payload, nowMs); } catch (_) {}
         }
+      }
+      if (Number(payload?.count || 0) === 0 && sharpFallbackBase(env)) {
+        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        if (proxied) return proxied;
       }
       const body = JSON.stringify(payload);
       const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;

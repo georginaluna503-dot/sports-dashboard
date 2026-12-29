@@ -153,7 +153,7 @@ function buildHostState(payload) {
 /**
  * Evaluate props with the shared quant engine inside the Worker.
  * @param {any} payload
- * @param {{ QE?: any }} [deps]
+ * @param {{ QE?: any, source?: string }} [deps]
  */
 export async function evaluatePropsPayload(payload, deps = {}) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -215,7 +215,7 @@ export async function evaluatePropsPayload(payload, deps = {}) {
     } catch (_) { biasDiagnostic = null; }
     return {
       schema: PROPS_EVAL_SCHEMA,
-      source: "cloudflare-worker",
+      source: String(deps.source || "cloudflare-worker"),
       generatedAt: new Date().toISOString(),
       durationMs: Date.now() - startedAt,
       counts: { props: props.length, betBetterProps: betBetterProps.length },

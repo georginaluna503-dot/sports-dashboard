@@ -2,7 +2,11 @@ FROM node:24-slim
 
 WORKDIR /app
 
-COPY . .
+# The shared quant engine lives at the repo root. Copy the Render server and
+# the engine modules it loads so POST /v1/props/evaluate runs on Render.
+COPY sportsdata-worker ./sportsdata-worker
+COPY quant-engine.js stats-utils.js sport-models.js prop-calibration.js ml-ratings.js sim-models.js sim-tennis.js calibration.js betting-math.js kelly-optimizer.js market-integrity.js archive-analytics.js prop-correlations.js uncertainty.js ./
+COPY engine-*.js ./
 
 ENV PORT=8080 \
     SQLITE_PATH=/tmp/sportsdata-render.sqlite \
@@ -22,6 +26,8 @@ ENV PORT=8080 \
     SBR_LEAGUES=NBA,NFL,MLB,NHL \
     SBR_LOOKAHEAD_HOURS=72 \
     SBR_LOOKBEHIND_HOURS=6
+
+WORKDIR /app/sportsdata-worker
 
 EXPOSE 8080
 

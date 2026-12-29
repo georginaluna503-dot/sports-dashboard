@@ -29,13 +29,16 @@ import { getForwardPicks, recordForwardPicks } from "./forward-picks.mjs";
 import { collectSbrData, resolveSbrConfig } from "./sbr-client.mjs";
 import { handleSbrProxy } from "./sbr-proxy.mjs";
 import { createSbrStore } from "./sbr-store.mjs";
-import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
+import { evaluatePropsPayload, PROPS_EVAL_SCHEMA } from "./props.mjs";
+import { SERVICE_VERSION } from "./version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const NODE_SERVICE_NAME = `-render`;
+export const NODE_SERVICE_NAME = "sportsdata-render-worker";
 export const NODE_SERVICE_VERSION = SERVICE_VERSION;
 export const DEFAULT_FEED_LOOKBACK_DAYS = 14;
 export const DEFAULT_RETENTION_DAYS = 14;
+export const DEFAULT_SHARP_WORKER_FALLBACK_URL = "https://sportsdata-sharp-feed.georginaluna503.workers.dev";
+export const PROPS_EVAL_MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 const MIGRATIONS = [
   "0001_init.sql",
@@ -92,6 +95,60 @@ function parseSince(raw, fallback) {
   return Number.isFinite(ms) ? ms : fallback;
 }
 
+export function sharpWorkerFallbackBase(env = {}) {
+  const configured = env?.SHARP_WORKER_FALLBACK_URL ?? env?.SHARP_FALLBACK_URL;
+  const raw = configured === undefined ? DEFAULT_SHARP_WORKER_FALLBACK_URL : configured;
+  const value = String(raw ?? "").trim().replace(/\/+$/, "");
+  if (!value || /^(off|none|disabled|false|0)$/i.test(value)) return "";
+  return value;
+}
+
+function sharpWorkerFallbackConfigured(env = {}, options = {}) {
+  return Boolean(options?.fetchImpl || String(env?.SHARP_WORKER_FALLBACK_URL ?? env?.SHARP_FALLBACK_URL ?? "").trim());
+}
+
+async function fetchSharpWorkerJson(url, env, options = {}) {
+  const base = sharpWorkerFallbackBase(env);
+  if (!base) return null;
+  const fetchImpl = options?.fetchImpl || (typeof fetch === "function" ? fetch : null);
+  if (typeof fetchImpl !== "function") return null;
+  const target = `${base}${url.pathname}${url.search}`;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutMs = clampInt(env?.SHARP_FALLBACK_TIMEOUT_MS, 500, 30000, 6000);
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchImpl(target, { method: "GET", headers: { accept: "application/json" }, signal: controller?.signal });
+    if (!res || !res.ok) return null;
+    if (typeof res.json === "function") {
+      const parsed = await res.json();
+      return parsed && typeof parsed === "object" ? parsed : null;
+    }
+    if (typeof res.text === "function") {
+      const text = await res.text();
+      if (!text) return null;
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function proxySharpWorker(url, env, options = {}) {
+  const base = sharpWorkerFallbackBase(env);
+  if (!base) return null;
+  const body = await fetchSharpWorkerJson(url, env, options);
+  if (!body) return null;
+  return {
+    status: 200,
+    body: { ...body, fallback: true, fallbackSource: base },
+    headers: { "x-sharp-fallback": "render-to-sharp-worker" }
+  };
+}
+
 async function healthPayload(env, store, nowMs, sbrStore = null) {
   const lastRun = await store.getLatestRun();
   let sbrStatus = null;
@@ -117,6 +174,15 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
     storage: "sqlite",
     durable: true,
     fallback: true,
+    fallbackConfigured: Boolean(sharpWorkerFallbackBase(env)),
+    sharpWorkerFallbackUrl: sharpWorkerFallbackBase(env) || null,
+    propsEvaluation: {
+      enabled: true,
+      endpoint: "POST /v1/props/evaluate",
+      runtime: "render",
+      maxProps: 5000,
+      maxBodyBytes: PROPS_EVAL_MAX_BODY_BYTES
+    },
     feedCacheTtlSeconds: clampInt(env?.FEED_CACHE_TTL_SECONDS, 0, 300, 30),
     lastRun,
     providers: {
@@ -145,7 +211,7 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
     endpoints: [
       "/v1/health", "/v1/snapshot/boot", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
       "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect",
-      "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines"
+      "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/props/evaluate"
     ]
   };
 }
@@ -155,6 +221,20 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
   const verb = String(method || "GET").toUpperCase();
   const sbrStore = options && options.sbrStore ? options.sbrStore : null;
   if (verb === "OPTIONS") return { status: 204, body: null };
+  if (path === "/v1/props" || path.startsWith("/v1/props/")) {
+    if (path !== "/v1/props/evaluate") return { status: 404, body: { error: "Not found" } };
+    if (verb !== "POST") return { status: 405, body: { error: "Method not allowed" }, headers: { allow: "POST" } };
+    if (options?.contentType !== undefined && !String(options.contentType || "").toLowerCase().includes("application/json")) {
+      return { status: 415, body: { error: "Content-Type must be application/json" } };
+    }
+    try {
+      const result = await evaluatePropsPayload(body, { QE: options?.QE, source: NODE_SERVICE_NAME });
+      return { status: 200, body: result };
+    } catch (err) {
+      const status = Number(err?.status) >= 400 && Number(err?.status) <= 599 ? Number(err.status) : 500;
+      return { status, body: { schema: PROPS_EVAL_SCHEMA, error: String(err?.message || err) } };
+    }
+  }
   if (verb === "POST" && path === "/v1/sbr/collect") {
     const expected = String(env?.COLLECTOR_TOKEN || "").trim();
     if (!expected) return { status: 503, body: { error: "COLLECTOR_TOKEN is not configured" } };
@@ -216,7 +296,13 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
   if (verb !== "GET") return { status: 405, body: { error: "Method not allowed" } };
 
   if (path === "/v1/clv/summary") {
-    return { status: 200, body: await getClvSummary(store, nowMs) };
+    try {
+      return { status: 200, body: await getClvSummary(store, nowMs) };
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   if (path === "/v1/prop-clv/positions") {
@@ -266,11 +352,28 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
     const limit = clampInt(url.searchParams.get("limit"), 1, 2000, 500);
     const sinceMs = url.searchParams.get("since") ? parseSince(url.searchParams.get("since"), 0) : 0;
     const eventKey = String(url.searchParams.get("eventKey") || url.searchParams.get("eventId") || "").trim();
-    return getForwardPicks(store, { limit, sinceMs, eventKey: eventKey || undefined, nowMs });
+    try {
+      const local = await getForwardPicks(store, { limit, sinceMs, eventKey: eventKey || undefined, nowMs });
+      if (sharpWorkerFallbackConfigured(env, options) && local?.body && Number(local.body.count || 0) === 0) {
+        const proxied = await proxySharpWorker(url, env, options);
+        if (proxied) return proxied;
+      }
+      return local;
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   if (path === "/" || path === "/v1/health") {
-    return { status: 200, body: await healthPayload(env, store, nowMs, sbrStore) };
+    try {
+      return { status: 200, body: await healthPayload(env, store, nowMs, sbrStore) };
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   if (path === "/v1/sbr/pipeline" || path === "/v1/sbr/status") {
@@ -347,6 +450,10 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
         freshCount, sharpTransitionCount, sharpEvents, oddsEvents, clv, latestRun,
         health: { ok: true, version: NODE_SERVICE_VERSION, storage: "sqlite", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
       };
+      if (Number(payload?.count || 0) === 0 && sharpWorkerFallbackConfigured(env, options)) {
+        const proxied = await proxySharpWorker(url, env, options);
+        if (proxied) return proxied;
+      }
       try { if (typeof store.saveBootSnapshot === "function") await store.saveBootSnapshot(payload, nowMs); } catch (_) {}
     }
     const bodyText = JSON.stringify(payload);
@@ -355,76 +462,106 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
   }
 
   if (path === "/v1/sharp-feed") {
-    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-    const provider = String(url.searchParams.get("provider") || "").trim();
-    const rows = await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs });
-    const events = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit });
-    if (typeof store.getSharpProps === "function" && events.length) {
-      const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
-      attachPropsToSharpEvents(events, propRows);
-    }
-    const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
-    const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
-    const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
-    return {
-      status: 200,
-      body: {
-        schema: "sports-sharp-feed-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-render-worker (self-hosted mirror)",
-        fallback: true,
-        count: events.length,
-        snapshotCount,
-        transitionCount,
-        freshCount,
-        clv: await getClvSummary(store, nowMs),
-        events
+    try {
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+      const provider = String(url.searchParams.get("provider") || "").trim();
+      const rows = await store.getSharpFeedRows({ sinceMs, sport, provider, limit, nowMs });
+      const events = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport, provider, limit });
+      if (typeof store.getSharpProps === "function" && events.length) {
+        const propRows = await store.getSharpProps({ sinceMs, provider: provider || undefined });
+        attachPropsToSharpEvents(events, propRows);
       }
-    };
+      if (!events.length && sharpWorkerFallbackConfigured(env, options)) {
+        const proxied = await proxySharpWorker(url, env, options);
+        if (proxied) return proxied;
+      }
+      const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
+      const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+      const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+      return {
+        status: 200,
+        body: {
+          schema: "sports-sharp-feed-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-render-worker (self-hosted mirror)",
+          fallback: false,
+          count: events.length,
+          snapshotCount,
+          transitionCount,
+          freshCount,
+          clv: await getClvSummary(store, nowMs),
+          events
+        }
+      };
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   if (path === "/v1/sharp-history") {
     const eventKey = String(url.searchParams.get("eventKey") || "").trim();
     if (!eventKey) return { status: 400, body: { error: "eventKey is required" } };
-    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-    const provider = String(url.searchParams.get("provider") || "").trim();
-    const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
-    return {
-      status: 200,
-      body: {
-        schema: "sports-sharp-history-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        eventKey,
-        count: snapshots.length,
-        snapshots
+    try {
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const provider = String(url.searchParams.get("provider") || "").trim();
+      const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
+      if (!snapshots.length && sharpWorkerFallbackConfigured(env, options)) {
+        const proxied = await proxySharpWorker(url, env, options);
+        if (proxied) return proxied;
       }
-    };
+      return {
+        status: 200,
+        body: {
+          schema: "sports-sharp-history-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          eventKey,
+          count: snapshots.length,
+          snapshots
+        }
+      };
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   if (path === "/v1/odds-snapshots") {
-    const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
-    const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
-    const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
-    const eventKey = String(url.searchParams.get("eventKey") || "").trim();
-    // This mirror collects Pinnacle only, so the odds feed is built from the
-    // Pinnacle sharp snapshots. The ESPN odds table here stays empty.
-    const rows = await store.getSharpFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, provider: "pinnacle", limit, nowMs });
-    const events = buildOddsFeedFromSharpRows(rows, { nowMs, sinceMs, sport, eventKey: eventKey || undefined, limit });
-    return {
-      status: 200,
-      body: {
-        schema: "sports-odds-collector-v1",
-        generatedAt: new Date(nowMs).toISOString(),
-        source: "sportsdata-render-worker (self-hosted mirror, Pinnacle odds)",
-        provider: "Pinnacle",
-        fallback: true,
-        count: events.length,
-        events
+    try {
+      const sinceMs = parseSince(url.searchParams.get("since"), nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000);
+      const limit = clampInt(url.searchParams.get("limit"), 1, 500, 200);
+      const sport = String(url.searchParams.get("sport") || "").trim().toLowerCase();
+      const eventKey = String(url.searchParams.get("eventKey") || "").trim();
+      // This mirror collects Pinnacle only, so the odds feed is built from the
+      // Pinnacle sharp snapshots. The ESPN odds table here stays empty.
+      const rows = await store.getSharpFeedRows({ sinceMs, eventKey: eventKey || undefined, sport, provider: "pinnacle", limit, nowMs });
+      const events = buildOddsFeedFromSharpRows(rows, { nowMs, sinceMs, sport, eventKey: eventKey || undefined, limit });
+      if (!events.length && sharpWorkerFallbackConfigured(env, options)) {
+        const proxied = await proxySharpWorker(url, env, options);
+        if (proxied) return proxied;
       }
-    };
+      return {
+        status: 200,
+        body: {
+          schema: "sports-odds-collector-v1",
+          generatedAt: new Date(nowMs).toISOString(),
+          source: "sportsdata-render-worker (self-hosted mirror, Pinnacle odds)",
+          provider: "Pinnacle",
+          fallback: false,
+          count: events.length,
+          events
+        }
+      };
+    } catch (err) {
+      const proxied = await proxySharpWorker(url, env, options);
+      if (proxied) return proxied;
+      throw err;
+    }
   }
 
   return { status: 404, body: { error: "Not found" } };
@@ -625,12 +762,13 @@ export function createSharpNodeServer({ env = process.env, store, sbrStore = nul
       let body = null;
       let rawText = "";
       if (method === "POST") {
+        const maxBodyBytes = path === "/v1/props/evaluate" ? PROPS_EVAL_MAX_BODY_BYTES : 512 * 1024;
         const chunks = [];
         let size = 0;
         for await (const chunk of req) {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           size += buf.length;
-          if (size > 512 * 1024) { res.writeHead(413, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Request body too large" })); return; }
+          if (size > maxBodyBytes) { res.writeHead(413, { ...CORS_HEADERS, "content-type": "application/json" }); res.end(JSON.stringify({ error: "Request body too large" })); return; }
           chunks.push(buf);
         }
         rawText = Buffer.concat(chunks).toString("utf8");
@@ -656,6 +794,7 @@ export function createSharpNodeServer({ env = process.env, store, sbrStore = nul
       const out = await handleNodeRequest(method, url, env, store, nowMs(), body, {
         sbrStore,
         collectorToken: req.headers["x-collector-token"],
+        contentType: req.headers["content-type"] || "",
         fetchImpl: fetch
       });
       const outHeaders = out.headers && typeof out.headers === "object" ? out.headers : {};

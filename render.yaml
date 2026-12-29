@@ -4,8 +4,10 @@ services:
     runtime: docker
     plan: free
     region: virginia
+    branch: main
     dockerfilePath: ./sportsdata-worker/Dockerfile.render
-    dockerContext: ./sportsdata-worker
+    # Root context includes quant-engine.js and engine-*.js for props math.
+    dockerContext: .
     healthCheckPath: /v1/health
     autoDeploy: true
     envVars:
@@ -35,6 +37,8 @@ services:
         value: "60"
       - key: PROVIDER_TIMEOUT_MS
         value: "8000"
+      - key: SHARP_WORKER_FALLBACK_URL
+        value: "https://sportsdata-sharp-feed.georginaluna503.workers.dev"
       - key: SBR_ENABLED
         value: "1"
       - key: SBR_INCLUDE_PROPS
