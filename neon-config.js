@@ -4,6 +4,7 @@
   "branch": "production",
   "sportsdataverseUrl": "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech",
   "clientsyncUrl": "https://br-damp-sun-bngcps21-clientsync.compute.c-10.us-east-2.aws.neon.tech",
+  "sharpfeedUrl": "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
   "cloudflareFallbackUrl": "https://sportsdataverse-py.georginaluna503.workers.dev"
 });
 })(typeof globalThis !== "undefined" ? globalThis : this);

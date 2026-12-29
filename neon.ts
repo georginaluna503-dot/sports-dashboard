@@ -18,12 +18,22 @@ export default defineConfig({
       name: "Dashboard client data sync",
       source: "neon/functions/clientsync.ts",
     },
+    sharpfeed: {
+      name: "Sharp feed API and durable Postgres store",
+      source: "neon/functions/sharpfeed.ts",
+    },
   },
   triggers: {
     "sportsdataverse-collect": {
       type: "schedule",
       function: "sportsdataverse",
       cron: "*/5 * * * *",
+      functionPath: "/v1/collect",
+    },
+    "sharpfeed-collect": {
+      type: "schedule",
+      function: "sharpfeed",
+      cron: "* * * * *",
       functionPath: "/v1/collect",
     },
   },

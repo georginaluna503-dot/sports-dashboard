@@ -1128,10 +1128,9 @@ test("minute cron runs sharp each minute and ESPN only every fifth minute", asyn
   assert.equal(res10.sharpCount, 1);
   assert.ok(calls10.some(c => c.url.includes("espn.test")));
   const wrangler = fs.readFileSync(path.join(root, "sportsdata-worker", "wrangler.jsonc"), "utf8");
-  assert.match(wrangler, /"crons":\s*\["\* \* \* \* \*"\]/);
-  assert.match(wrangler, /"MAX_FETCH_REQUESTS":\s*"20"/);
-  assert.match(wrangler, /"ESPN_MAX_LEAGUES_PER_RUN":\s*"3"/);
-  assert.match(wrangler, /"PINNACLE_MAX_MATCHUPS":\s*"14"/);
+  assert.match(wrangler, /"NEON_SHARP_URL":\s*"https:\/\/br-damp-sun-bngcps21-sharpfeed\./);
+  assert.equal(/"d1_databases"/.test(wrangler), false, "Cloudflare D1 must stay retired for sharp data");
+  assert.equal(/"crons"/.test(wrangler), false, "Cloudflare collector cron must stay retired");
 });
 
 function mcpPost(body, path = "/mcp") {

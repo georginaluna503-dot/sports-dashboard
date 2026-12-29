@@ -38,17 +38,17 @@ test("sync panel lists every data source and database and marks missing Pinnacle
   const summary = getEl("syncStatusSummary").innerHTML;
   for (const name of [
     "ESPN Site API v2", "ESPN Core API v2", "ESPN Common API v3", "BetBetter Modeling API",
-    "Sportsbook Review (SBR) Odds", "Pinnacle Sharp Feed", "Cloudflare Sharp Worker",
+    "Sportsbook Review (SBR) Odds", "Pinnacle Sharp Feed", "Neon Sharpfeed Function",
     "Sportsdataverse Python Worker", "Cloudflare Props Worker", "PrizePicks Local JSON",
     "Browser IndexedDB (SportsAnalyticsDB)", "Browser localStorage",
-    "Cloudflare D1 (sharp Worker)", "Sportsdataverse D1/SQLite", "Local CLV"
+    "Neon Postgres (sharp feed)", "Sportsdataverse D1/SQLite", "Local CLV"
   ]) {
     assert.ok(body.includes(name), `sync panel must list ${name}`);
   }
   assert.match(body, /0 Pinnacle player props/);
   assert.match(body, /Passphrase required/);
   assert.match(body, /storage d1/);
-  assert.match(body, /Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?last run ok/, "the D1 row must show its own last run");
+  assert.match(body, /Neon Postgres \(sharp feed\)<\/td>[\s\S]*?last run ok/, "the D1 row must show its own last run");
   assert.ok(body.includes(new Date(d1Finished).toLocaleTimeString("en-US", { hour12: false })), "the D1 row must show the D1 last-run time, not health-check time");
   assert.match(summary, /Pinnacle player props: 0 \(missing\)/);
   assert.match(summary, /Sources:/);
@@ -75,7 +75,7 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
     fetch: async (url) => {
       const u = String(url);
       calls.push(u);
-      if (u === "https://sportsdata-sharp-feed.georginaluna503.workers.dev/v1/health") {
+      if (u === "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech/v1/health") {
         return jsonResponse({
           ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "d1", durable: true,
           sharpFeedSource: "d1", generatedAt: new Date().toISOString(),
@@ -95,7 +95,7 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
   state.sharpFeed = { source: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", receivedAt: Date.now(), events: [] };
   dispatch(getEl("btnRefreshSyncHealth"), "click");
   await waitFor(() => state.syncHealth && state.syncHealth.checkedAt > 0, 800);
-  assert.ok(calls.some(u => u.includes("sportsdata-sharp-feed") && u.endsWith("/v1/health")));
+  assert.ok(calls.some(u => u.includes("br-damp-sun-bngcps21-sharpfeed") && u.endsWith("/v1/health")));
   assert.ok(calls.some(u => u.includes("br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech/v1/health")));
   assert.equal(calls.some(u => /fly\.dev/.test(u)), false, "no Fly request may be made");
   assert.equal(state.syncHealth.worker.storage, "d1");
@@ -105,7 +105,7 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
   const body = getEl("syncStatusPanelBody").innerHTML;
   assert.match(body, /sportsdata-sharp-feed v1\.2\.0/);
   assert.match(body, /22 games · 3 leagues ok/);
-  assert.match(body, /Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?last run ok/);
+  assert.match(body, /Neon Postgres \(sharp feed\)<\/td>[\s\S]*?last run ok/);
 });
 
 test("Pinnacle sync row shows the server fresh count once and keeps sharp CLV progress", async () => {
@@ -149,7 +149,7 @@ test("D1 row shows no last sync when D1 has no recorded run", async () => {
   };
   sandbox.window.AppRenderers.renderDataSourcesTab();
   const body = getEl("syncStatusPanelBody").innerHTML;
-  const d1Row = body.match(/Cloudflare D1 \(sharp Worker\)<\/td>[\s\S]*?<\/tr>/);
+  const d1Row = body.match(/Neon Postgres \(sharp feed\)<\/td>[\s\S]*?<\/tr>/);
   assert.ok(d1Row, "D1 row must render");
   assert.match(d1Row[0], /<td class="px-2 py-2 text-slate-400">—<\/td>/, "D1 row must not show health-check time when D1 has no run");
   assert.match(d1Row[0], /last run none/);

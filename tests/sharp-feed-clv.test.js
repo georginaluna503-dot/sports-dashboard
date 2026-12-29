@@ -212,8 +212,8 @@ test("Data Providers settings sync, save and reset the sharp feed fields", () =>
   const { sandbox, getEl } = app;
   const state = sandbox.window.__QUANT_STATE__;
   assert.equal(state.dataSettings.enableSharpFeed, true);
-  assert.equal(state.dataSettings.sharpFeedUrl, "https://sportsdata-sharp-feed.georginaluna503.workers.dev");
-  assert.equal(state.providerSync.sharpFeed.detail, "Cloudflare Worker");
+  assert.equal(state.dataSettings.sharpFeedUrl, "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech");
+  assert.equal(state.providerSync.sharpFeed.detail, "Neon Sharp Feed");
 
   getEl("dsEnableSharpFeed").checked = false;
   getEl("dsSharpFeedUrl").value = "  https://w.example  ";
@@ -223,9 +223,9 @@ test("Data Providers settings sync, save and reset the sharp feed fields", () =>
 
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(state.dataSettings.enableSharpFeed, true);
-  assert.equal(state.dataSettings.sharpFeedUrl, "https://sportsdata-sharp-feed.georginaluna503.workers.dev");
+  assert.equal(state.dataSettings.sharpFeedUrl, "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech");
   assert.equal(getEl("dsEnableSharpFeed").checked, true);
-  assert.equal(getEl("dsSharpFeedUrl").value, "https://sportsdata-sharp-feed.georginaluna503.workers.dev");
+  assert.equal(getEl("dsSharpFeedUrl").value, "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech");
 
   getEl("dsEnableSharpFeed").checked = false;
   getEl("dsSharpFeedUrl").value = "https://w2.example";
@@ -233,7 +233,7 @@ test("Data Providers settings sync, save and reset the sharp feed fields", () =>
   assert.equal(state.dataSettings.sharpFeedUrl, "https://w2.example");
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(getEl("dsEnableSharpFeed").checked, true);
-  assert.equal(getEl("dsSharpFeedUrl").value, "https://sportsdata-sharp-feed.georginaluna503.workers.dev");
+  assert.equal(getEl("dsSharpFeedUrl").value, "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech");
 });
 
 test("browser sharp CLV uses three-way no-vig math matching the Worker", async () => {

@@ -17,7 +17,7 @@
   let _report = null, _lastCapture = 0;
   const _signalsPosted = new Set();
   const _forwardPosted = new Set();
-  const FORWARD_LOG_URL = "https://sportsdata-sharp-feed.georginaluna503.workers.dev";
+  const FORWARD_LOG_URL = (typeof window !== "undefined" && window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sharpfeedUrl) || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech";
   const getState = () => (typeof window !== "undefined" && window.__QUANT_STATE__) || {};
   const EVIDENCE_FLOOR = Number.isFinite(Number(FT && FT.EVIDENCE_MIN_GAMES)) ? Number(FT.EVIDENCE_MIN_GAMES) : 500;
   const getSharpFeed = () => (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" ? globalThis.SharpFeed : null);

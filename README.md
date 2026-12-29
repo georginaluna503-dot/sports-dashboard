@@ -15,7 +15,7 @@ Current backtest status: **NO PROVEN EDGE**. See the [one-page performance summa
 
 - **ESPN public feeds:** Site v2 and Core v2 scoreboards, odds, and props; Common v3 player stats, standings, injuries, and lineups.
 - **Backtest seed:** `espn-archive-seed.js` contains real completed ESPN games with open and close Core v2 odds. `reports/calibration-report.json` is reproducible from that seed. No synthetic odds are used.
-- **Optional Pinnacle sharp feed:** `sportsdata-worker/` runs a scheduled collector and serves `/v1/sharp-feed` from the Cloudflare Worker. Without it, the dashboard uses public ESPN book quotes and labels them synthetic consensus or single book.
+- **Pinnacle sharp feed on Neon:** the Neon Function `sharpfeed` stores the Pinnacle sharp feed, boot snapshot, CLV and player baselines in Neon Postgres and serves `/v1/sharp-feed`, `/v1/snapshot/boot`, `/v1/clv/summary`, `/v1/prop-clv/positions`, `/v1/player-baselines` and `POST /v1/props/evaluate`. A one-minute Neon cron mirrors payloads from the Render sharp collector (`sportsdata-sharp-render-worker`). Cloudflare D1 is no longer used for sharp data; the Cloudflare Worker only proxies SBR odds and `/mcp`.
 - **Optional SBR odds:** off by default. When enabled with a stored passphrase, it reads multi-book prices through the SBR Worker proxy. SBR is an undocumented source with no service guarantee.
 - **Sportsdataverse on Neon:** the Neon Function `sportsdataverse` collects ESPN retail open/close snapshots and changed-line ticks into Neon Postgres and Object Storage on a 5-minute trigger. It also returns model enrichment at `/v1/enrichment` (implied/no-vig probabilities, hold, line movement, team ratings/form, model home/away probabilities, model edge) and stores it in `sportsdataverse.model_enrichments`; the compact snapshot includes the enrichment summary and per-game model fields. Neon Functions run TypeScript, not Python. The Cloudflare Python Worker (`sportsdataverse-py`) is the fallback, keeps its D1 store, and offers the same `/v1/enrichment` contract with Python enrichment; both sides use an `x-sdv-fallback-hop` guard to prevent fallback loops.
 - **Client data sync on Neon:** the Neon Function `clientsync` stores client dashboard snapshots (sanitized state, all non-secret IndexedDB databases and stores, safe localStorage and sessionStorage) as private Object Storage JSON blobs plus query metadata in Neon Postgres. Browser sync is debounced, runs on idle time after refreshes, every 5 minutes while visible, and when the page hides or returns online. Repeated identical payloads refresh metadata and skip a new blob write.
@@ -73,7 +73,7 @@ The evaluation protocol is frozen in `reports/evidence-preregistration.json`. Do
 ## Known limitations
 
 - The backtest sample is not large enough to claim an edge. The paired Brier power gate needs about 7,437 games for a 0.50 percentage point effect at 80% power.
-- Realized CLV in the committed report uses ESPN closing odds as a proxy. It is not sharp-book CLV. Sharp-book CLV depends on the optional Worker staying scheduled, D1 retention, and Pinnacle staying reachable.
+- Realized CLV in the committed report uses ESPN closing odds as a proxy. It is not sharp-book CLV. Sharp-book CLV depends on the Neon `sharpfeed` Function, the Render sharp collector, and Pinnacle staying reachable.
 - Opening and closing prices come from the first and last pregame snapshots captured by this app or Worker. They are not official book opening or closing lines.
 - Public ESPN data can be late, stale, incomplete, or blocked. SBR is undocumented and can block CORS or change without notice. Pinnacle can return challenge pages or rate limits.
 - Thin leagues and small prop samples stay visible but are labelled THIN or underpowered. They can have wide confidence intervals.
@@ -91,5 +91,5 @@ The evaluation protocol is frozen in `reports/evidence-preregistration.json`. Do
 ## More detail
 
 - [MODEL_CARD.md](MODEL_CARD.md): model methods, evaluation gates, data quality labels, and hard limits.
-- [sportsdata-worker/README.md](sportsdata-worker/README.md): Worker routes, D1 storage, and deployment notes.
+- [sportsdata-worker/README.md](sportsdata-worker/README.md): Worker routes, SBR proxy and Neon sharpfeed proxy notes.
 - [docs/model-history-v1.25.md](docs/model-history-v1.25.md): earlier research and security changes.

@@ -18,6 +18,9 @@
   const CACHE_KEY = "apexquant_espn_dashboard_v3";
   const SHORT_CACHE_TTL_MS = 30000;
   const ESPN_SCOREBOARD_LIMIT = 200;
+  const NEON_CFG = (typeof globalThis !== "undefined" && globalThis.__NEON_CONFIG__) || (typeof window !== "undefined" && window.__NEON_CONFIG__) || {};
+  const DEFAULT_SHARPFEED_URL = String(NEON_CFG.sharpfeedUrl || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech").replace(/\/+$/, "");
+  const DEFAULT_SPORTSDATAVERSE_URL = String(NEON_CFG.sportsdataverseUrl || "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech").replace(/\/+$/, "");
 
   const SPORT_CONFIG = {
     basketball: { sport: "basketball", league: "nba", label: "NBA", badge: "NBA" },
@@ -152,7 +155,7 @@
         espnStats: { status: "idle", detail: "Idle" },
         betbetter: { status: "idle", detail: "Idle" },
         sbrWorker: { status: "idle", detail: "Idle · token required" },
-        sharpFeed: { status: "idle", detail: "Cloudflare Worker" },
+        sharpFeed: { status: "idle", detail: "Neon Sharp Feed" },
         sportsdataverse: { status: "idle", detail: "Idle · snapshot first" },
         propsEval: { status: "idle", detail: "Local fallback" }
       },
@@ -189,9 +192,9 @@
         enablePrizePicks: true,
         enableSbr: false,
         enableSharpFeed: true,
-        sharpFeedUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
+        sharpFeedUrl: DEFAULT_SHARPFEED_URL,
         enableSportsdataverse: true,
-        sportsdataverseUrl: "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech",
+        sportsdataverseUrl: DEFAULT_SPORTSDATAVERSE_URL,
         sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev",
         sportsdataverseToken: "",
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",

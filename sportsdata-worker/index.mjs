@@ -216,6 +216,40 @@ function sharpFallbackBase(env = {}) {
   return value;
 }
 
+// Cloudflare D1 is retired for sharp data. When NEON_SHARP_URL is set, all
+// sharp/CLV/boot/props routes proxy to the Neon sharpfeed Function. The SBR
+// proxy and MCP tool endpoints still run in this Worker.
+async function proxyNeonSharp(request, url, env, fetchImpl) {
+  const base = String(env?.NEON_SHARP_URL || "").trim().replace(/\/+$/, "");
+  if (!base || typeof fetchImpl !== "function") return null;
+  const targetPath = url.pathname === "/" ? "/v1/health" : url.pathname;
+  const headers = new Headers();
+  for (const name of ["accept", "content-type", "if-none-match", "x-collector-token"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  let bodyText;
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try { bodyText = await request.clone().text(); } catch (_) { bodyText = undefined; }
+  }
+  try {
+    const res = await fetchImpl(`${base}${targetPath}${url.search}`, { method: request.method, headers, body: bodyText });
+    if (!res) return null;
+    const outHeaders = new Headers();
+    try {
+      for (const [k, v] of res.headers) {
+        if (/^(content-type|cache-control|etag|vary|x-feed-stale|x-feed-age-ms)$/i.test(k)) outHeaders.set(k, v);
+      }
+    } catch (_) {}
+    outHeaders.set("access-control-allow-origin", "*");
+    outHeaders.set("x-sharp-proxy", "cloudflare-to-neon");
+    const body = typeof res.arrayBuffer === "function" ? await res.arrayBuffer() : await res.text();
+    return new Response(body, { status: res.status || 200, headers: outHeaders });
+  } catch (_) {
+    return null;
+  }
+}
+
 async function proxySharpFallback(url, env, fetchImpl, disabled = false) {
   if (disabled) return null;
   const base = sharpFallbackBase(env);
@@ -474,6 +508,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
   }
 
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
+
+  // Neon is the sharp data backend. Only SBR proxy paths and MCP stay local.
+  if (env && env.NEON_SHARP_URL && path !== "/mcp" && path !== "/v1/mcp") {
+    const proxied = await proxyNeonSharp(request, url, env, fallbackFetch);
+    if (proxied) return proxied;
+  }
 
   try {
     if ((path === "/mcp" || path === "/v1/mcp") && method !== "OPTIONS") {
