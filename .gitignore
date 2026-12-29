@@ -6,3 +6,6 @@ SBR_PROXY_TOKEN.txt
 .dev.vars
 __pycache__/
 *.pyc
+.neon
+.env.local
+_site/

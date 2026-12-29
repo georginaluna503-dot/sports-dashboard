@@ -17,7 +17,9 @@ Current backtest status: **NO PROVEN EDGE**. See the [one-page performance summa
 - **Backtest seed:** `espn-archive-seed.js` contains real completed ESPN games with open and close Core v2 odds. `reports/calibration-report.json` is reproducible from that seed. No synthetic odds are used.
 - **Optional Pinnacle sharp feed:** `sportsdata-worker/` runs a scheduled collector and serves `/v1/sharp-feed` from the Cloudflare Worker. Without it, the dashboard uses public ESPN book quotes and labels them synthetic consensus or single book.
 - **Optional SBR odds:** off by default. When enabled with a stored passphrase, it reads multi-book prices through the SBR Worker proxy. SBR is an undocumented source with no service guarantee.
-- **Optional Sportsdataverse Python service:** runs on Render (`sportsdataverse-render-worker`) and stores compact ESPN retail open/close snapshots and changed-line ticks in local SQLite. The Cloudflare Python Worker (`sportsdataverse-py`) is the fallback and keeps its own D1 store. Render and Cloudflare fall back to each other on failed or empty reads.
+- **Sportsdataverse on Neon:** the Neon Function `sportsdataverse` collects ESPN retail open/close snapshots and changed-line ticks into Neon Postgres and Object Storage on a 5-minute trigger. The Cloudflare Python Worker (`sportsdataverse-py`) is the fallback and keeps its D1 store; both sides use an `x-sdv-fallback-hop` guard to prevent fallback loops.
+- **Client data sync on Neon:** the Neon Function `clientsync` stores client dashboard snapshots (sanitized state, IndexedDB stores, safe localStorage) as private Object Storage JSON blobs plus query metadata in Neon Postgres. Browser sync is debounced and runs on idle time after refreshes.
+- **Architecture and worker audit:** see [docs/neon-architecture.md](docs/neon-architecture.md).
 - **BetBetter and PrizePicks:** BetBetter public data or imported JSON; PrizePicks projections imported by the user.
 - **Local browser data:** IndexedDB and localStorage hold the ledger, odds archive, CLV archive, snapshots, and settings. Backups can be exported with a passphrase.
 
@@ -27,7 +29,7 @@ Requirements: Node.js 22.5 or newer for scripts and tests. Python 3 is optional 
 
 ```bash
 npm ci
-npm run bundle:build
+npm run build
 python3 -m http.server 8000
 ```
 
@@ -38,6 +40,7 @@ Useful commands:
 ```bash
 npm test                  # full Node test suite
 npm run typecheck         # TypeScript check on JSDoc modules
+npm run build             # generate Neon config and build bundle
 npm run bundle:check      # verify app and worker bundles are current
 npm run report:generate   # rebuild reports/calibration-report.json from the seed
 npm run report:check      # calibration regression and evidence gate check

@@ -191,7 +191,7 @@
         enableSharpFeed: true,
         sharpFeedUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
         enableSportsdataverse: true,
-        sportsdataverseUrl: "https://sportsdataverse-render-worker.onrender.com",
+        sportsdataverseUrl: "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech",
         sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev",
         sportsdataverseToken: "",
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",

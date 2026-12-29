@@ -13,8 +13,9 @@ test("startup bundle is current and index, service worker and build hash agree",
   const out = build.computeOutputs();
   assert.deepEqual(build.checkOutputs().stale, [], "run npm run bundle:build after changing any runtime JS or vendor file");
   assert.match(out.version, /^[a-f0-9]{12}$/);
-  assert.equal(out.scripts.length, 90, "all startup scripts must be bundled");
-  assert.equal(out.scripts[0], "kelly-optimizer.js", "worker-safe dependency order must keep KellyOptimizer first");
+  assert.equal(out.scripts.length, 92, "all startup scripts must be bundled");
+  assert.equal(out.scripts[0], "neon-config.js", "public Neon function URLs must load before app modules");
+  assert.equal(out.scripts[1], "kelly-optimizer.js", "worker-safe dependency order must keep KellyOptimizer first among math modules");
   assert.equal(out.scripts[out.scripts.length - 1], "app-ui-ux.js", "UI UX layer must stay last");
 
   const bundle = fs.readFileSync(path.join(root, "app.bundle.js"), "utf8");

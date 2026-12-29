@@ -364,7 +364,7 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
   const state = sandbox.window.__QUANT_STATE__;
   await waitFor(() => state.isRefreshing === false, 2000);
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-render-worker.onrender.com");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech");
   assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(state.dataSettings.sportsdataverseToken, "");
   assert.match(state.providerSync.sportsdataverse.detail, /snapshot first|No games to match/);
@@ -397,10 +397,10 @@ test("Data Providers settings sync, save, reset, and clear the Sportsdataverse D
 
   dispatch(getEl("btnResetDataSettings"), "click");
   assert.equal(state.dataSettings.enableSportsdataverse, true);
-  assert.equal(state.dataSettings.sportsdataverseUrl, "https://sportsdataverse-render-worker.onrender.com");
+  assert.equal(state.dataSettings.sportsdataverseUrl, "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech");
   assert.equal(state.dataSettings.sportsdataverseFallbackUrl, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(state.dataSettings.sportsdataverseToken, "dv-token");
-  assert.equal(getEl("dsSportsdataverseUrl").value, "https://sportsdataverse-render-worker.onrender.com");
+  assert.equal(getEl("dsSportsdataverseUrl").value, "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech");
   assert.equal(getEl("dsSportsdataverseFallbackUrl").value, "https://sportsdataverse-py.georginaluna503.workers.dev");
   assert.equal(getEl("dsSportsdataverseToken").value, "dv-token");
   assert.equal(getEl("dsSportsdataverseToken").type, "password");

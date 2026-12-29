@@ -1,4 +1,5 @@
 [
+  "neon-config.js",
   "kelly-optimizer.js",
   "import-export.js",
   "sport-models.js",
@@ -86,6 +87,7 @@
   "app-ui-research.js",
   "app-ui.js",
   "app-ui-backup.js",
+  "neon-sync.js",
   "app-ui-simple.js",
   "app-ui-mobile.js",
   "app-ui-ux.js"

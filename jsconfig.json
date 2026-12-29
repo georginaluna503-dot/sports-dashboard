@@ -32,6 +32,7 @@
     "ledger-risk-gate.js",
     "kelly-optimizer.js",
     "ml-ratings.js",
+    "neon-sync.js",
     "pick-attribution.js",
     "prop-calibration.js",
     "prop-correlations.js",

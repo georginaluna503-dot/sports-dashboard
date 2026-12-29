@@ -37,8 +37,8 @@
     // Leave empty to try site.api.espn.com then site.web.api.espn.com.
     "ESPN_SITE_BASE_URL": "",
     "MODELING_DATA_LIMIT": "500",
-    // Render Python service runs the same collector with local SQLite. When a
-    // D1 read fails or returns no games, GET reads proxy to this service.
-    "RENDER_FALLBACK_URL": "https://sportsdataverse-render-worker.onrender.com"
+    // Neon Sportsdataverse Function is the primary store. When a D1 read fails
+    // or returns no games, GET reads proxy to the Neon Function.
+    "NEON_FALLBACK_URL": "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech"
   }
 }

@@ -83,7 +83,7 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
           d1: { storage: "d1", durable: true, ok: true, lastRun: { id: 1318, ok: true, finishedAt: Date.now() - 5000, sharpCount: 11 } }
         });
       }
-      if (u === "https://sportsdataverse-render-worker.onrender.com/v1/health") {
+      if (u === "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech/v1/health") {
         return jsonResponse({ ok: true, storage: "d1", lastRun: { ok: true, finishedAt: Date.now() - 2000, gameCount: 22, leaguesOk: 3 } });
       }
       return jsonResponse({}, 404);
@@ -96,7 +96,7 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
   dispatch(getEl("btnRefreshSyncHealth"), "click");
   await waitFor(() => state.syncHealth && state.syncHealth.checkedAt > 0, 800);
   assert.ok(calls.some(u => u.includes("sportsdata-sharp-feed") && u.endsWith("/v1/health")));
-  assert.ok(calls.some(u => u.includes("sportsdataverse-render-worker.onrender.com/v1/health")));
+  assert.ok(calls.some(u => u.includes("br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech/v1/health")));
   assert.equal(calls.some(u => /fly\.dev/.test(u)), false, "no Fly request may be made");
   assert.equal(state.syncHealth.worker.storage, "d1");
   assert.equal(state.syncHealth.worker.d1.storage, "d1");

@@ -158,6 +158,7 @@
         fin.run("domRender", () => { if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } try { renderAll(); } catch (_) {} });
         await fin.runAsync("kpi", async () => { await prewarmDixonColesModels(); runEspnCalibration({ log: true }); if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { const th = nowMs(); try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} hydrateMs = nowMs() - th; tHydrated = nowMs(); } if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(1800); } catch (_) {} } else if (state) { let spin = 0; while (state.marketsEvaluating && spin++ < 75) await new Promise(r => setTimeout(r, 20)); } if (typeof commitFinalKpiSnapshot === "function") { try { commitFinalKpiSnapshot(); } catch (_) {} } if (state) { state.isRefreshing = false; state._kpiFinalizing = false; } setIsRefreshing(false); try { renderAll(); } catch (_) {} });
         await fin.runAsync("idbWrite", async () => { saveDataCache(); if (typeof flushDataCache === "function") { try { await flushDataCache(); } catch (_) {} } try { const OA = globalThis.OddsArchive; const cfg = state.dataSettings?.archiveRetention || {}; const cap = Math.min(Number(cfg.maxRecords) || 3500, 3500); if (OA && typeof OA.getSummary === "function" && typeof OA.pruneArchive === "function" && state.dataSettings?.archiveAutoPrune !== false && (OA.getSummary()?.recordCount || 0) > cap) { await OA.pruneArchive({ maxRecords: cap, maxAgeDays: cfg.maxAgeDays ?? 180 }); } } catch (_) {} });
+        try { globalThis.NeonSync?.scheduleSync?.(1500); } catch (_) {}
         const tFinal = nowMs(), finSpans = fin.snapshot(), finTxt = FZ.formatSpans(finSpans); if (state) state.lastFinalizeTimings = finSpans;
         if (state && state.finalKpiSnapshot) state.finalKpiSnapshot.syncedAt = Date.now();
         const r = (v) => Math.round(v);
@@ -238,6 +239,7 @@
         renderProviderSyncBadge();
         if (state) state.isRefreshing = false;
         setIsRefreshing(false); saveDataCache(); renderAll();
+        try { globalThis.NeonSync?.scheduleSync?.(1500); } catch (_) {}
         const summary = `Last odds refresh ${fmtMs(nowMs() - tStart)} · ${liveHits} feeds · ${updatedBooks} games · props (${propsLabel(evalSource, evalRequests)})`;
         if (state) state.lastSyncSummary = summary;
         setTerminalProgress(100, `ML & Odds refreshed (${liveHits} feeds · ${updatedBooks} games)`, true);

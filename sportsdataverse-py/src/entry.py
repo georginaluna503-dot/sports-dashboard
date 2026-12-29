@@ -64,7 +64,7 @@ class Default(WorkerEntrypoint):
         except Exception as exc:
             print(f"sportsdataverse-py request failed: {exc!r}")
             status, payload, route_failed = 500, {"error": "Internal server error"}, True
-        fallback_base = str(service.env_get(self.env, "RENDER_FALLBACK_URL") or "").strip().rstrip("/")
+        fallback_base = str(service.env_get(self.env, "NEON_FALLBACK_URL") or service.env_get(self.env, "RENDER_FALLBACK_URL") or "").strip().rstrip("/")
         hop_header = None
         try:
             hop_header = request.headers.get("x-sdv-fallback-hop")
@@ -80,7 +80,7 @@ class Default(WorkerEntrypoint):
             target = fallback_base + clean_path + (f"?{url.query}" if url.query else "")
             try:
                 remote = await fetch_json(
-                    target, extra_headers={"x-sdv-fallback-hop": "cloudflare-to-render"}
+                    target, extra_headers={"x-sdv-fallback-hop": "cloudflare-to-neon"}
                 )
                 if isinstance(remote, dict):
                     payload = {**remote, "fallback": True, "fallbackSource": fallback_base}

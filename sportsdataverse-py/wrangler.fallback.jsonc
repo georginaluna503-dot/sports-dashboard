@@ -24,6 +24,6 @@
     "ESPN_MAX_LEAGUES_PER_RUN": "3",
     "ESPN_SITE_BASE_URL": "",
     "MODELING_DATA_LIMIT": "500",
-    "RENDER_FALLBACK_URL": "https://sportsdataverse-render-worker.onrender.com"
+    "NEON_FALLBACK_URL": "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech"
   }
 }

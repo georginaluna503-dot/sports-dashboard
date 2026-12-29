@@ -109,11 +109,11 @@ printf '%s' "<your-token>" | npx wrangler secret put COLLECTOR_TOKEN --config wr
 npx wrangler deploy --config wrangler.fallback.jsonc
 ```
 
-- **Render Python service:** `render_server.py` runs the same collector and routes as a Render Python web service (`sportsdataverse-render-worker`) with local SQLite (`SQLITE_PATH`). It collects every `COLLECT_INTERVAL_SECONDS` (default 300) and serves `/api/snapshot`, `/v1/modeling-data`, `/v1/ticks`, `/v1/edge`, `/v1/collect`, `/v1/clear` and `/v1/health`. When its local read is empty or fails, it proxies GET reads to `CLOUDFLARE_FALLBACK_URL` (default `https://sportsdataverse-py.georginaluna503.workers.dev`) and returns `fallback: true` with `fallbackSource`.
+- **Neon primary service:** the Neon Function `sportsdataverse` runs the same collector and routes with Neon Postgres and Object Storage. It collects every 5 minutes and serves `/api/snapshot`, `/v1/modeling-data`, `/v1/ticks`, `/v1/edge`, `/v1/collect`, `/v1/clear` and `/v1/health`. When a local read is empty, it proxies GET reads to the Cloudflare Worker (`https://sportsdataverse-py.georginaluna503.workers.dev`) and returns `fallback: true` with `fallbackSource`.
 
-- **Cloudflare fallback Worker:** the Cloudflare Worker `sportsdataverse-py` keeps D1 as its primary store. When a D1 read fails or returns no games, it proxies GET reads to `RENDER_FALLBACK_URL` (`https://sportsdataverse-render-worker.onrender.com`) and returns `fallback: true`. A shared `x-sdv-fallback-hop` header stops a fallback loop.
+- **Cloudflare fallback Worker:** the Cloudflare Worker `sportsdataverse-py` keeps D1 as its fallback store. When a D1 read fails or returns no games, it proxies GET reads to `NEON_FALLBACK_URL` (`https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech`) and returns `fallback: true`. A shared `x-sdv-fallback-hop` header stops a fallback loop.
 
-The dashboard defaults are **Sportsdataverse Service URL** = `https://sportsdataverse-render-worker.onrender.com` and **Sportsdataverse Fallback Worker URL** = `https://sportsdataverse-py.georginaluna503.workers.dev`. The browser uses the compact `/snapshot.json` first and retries the fallback URL when the primary URL fails.
+The dashboard defaults are **Sportsdataverse Service URL** = `https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech` and **Sportsdataverse Fallback Worker URL** = `https://sportsdataverse-py.georginaluna503.workers.dev`. The browser uses the compact `/snapshot.json` first and retries the fallback URL when the primary URL fails. The old Render Python service was removed; see [docs/neon-architecture.md](../docs/neon-architecture.md).
 
 - **Failover D1 database:** create `sportsdataverse_py_fallback`, apply migrations, then uncomment the `DB_FALLBACK` entry in `wrangler.jsonc`. The primary Worker reads and writes the fallback only after a primary D1 error.
 - **Fewer rows read:** `collect_all` loads only the selected leagues, `/v1/modeling-data` filters by league/sport in SQL, and `/v1/edge` game mode filters by league when supplied. Schema setup runs once per binding object.
@@ -154,10 +154,10 @@ CLOUDFLARE_API_TOKEN="$DASHBOARD_CLOUDFLARE" npx wrangler deploy
 - `ESPN_MAX_LEAGUES_PER_RUN`: leagues fetched per scheduled or manual run (default 3, range 1-20). Leagues rotate in order each 5-minute window.
 - `ESPN_SITE_BASE_URL`: optional comma list of ESPN site API hosts. Empty uses `https://site.api.espn.com` then `https://site.web.api.espn.com`.
 - `MODELING_DATA_LIMIT`: default `limit` for `/v1/modeling-data` (default 500, max 5000).
-- `RENDER_FALLBACK_URL` (Cloudflare Worker): Render service URL used when a D1 read fails or is empty. Default `https://sportsdataverse-render-worker.onrender.com`.
+- `NEON_FALLBACK_URL` (Cloudflare Worker): Neon Function URL used when a D1 read fails or is empty. Default `https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech`. `RENDER_FALLBACK_URL` is still read as an older alias if set.
 - `COLLECTOR_TOKEN`: secret for `POST /v1/collect` (set with `wrangler secret put`).
 
-Render service environment (`render.yaml`): `SERVICE_NAME`, `SQLITE_PATH`, `COLLECT_ENABLED`, `COLLECT_INTERVAL_SECONDS`, `ESPN_LEAGUES`, `ESPN_MAX_LEAGUES_PER_RUN`, `ESPN_SITE_BASE_URL`, `MODELING_DATA_LIMIT`, and `CLOUDFLARE_FALLBACK_URL`. Render starts the service with `python3 sportsdataverse-py/render_server.py` and no extra Python packages.
+The Render Python service and its local SQLite adapter were removed. The Cloudflare Python Worker remains the edge fallback, and the Neon Sportsdataverse Function is the primary service.
 
 ## Limits and notes
 

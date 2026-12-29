@@ -202,7 +202,7 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["fallback"])
         self.assertEqual(payload["fallbackSource"], "https://render.example")
         self.assertEqual(calls[0][0], "https://render.example/api/snapshot")
-        self.assertEqual(calls[0][1].get("x-sdv-fallback-hop"), "cloudflare-to-render")
+        self.assertEqual(calls[0][1].get("x-sdv-fallback-hop"), "cloudflare-to-neon")
 
     async def test_fetch_json_wrapper(self):
         class FetchResponse:
