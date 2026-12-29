@@ -86,7 +86,7 @@
             cacheStore.setSharpFeed({ events: feed.events, generatedAt: feed.generatedAt, receivedAt: feed.receivedAt, source: "boot-snapshot", fallback: false, provider: "Pinnacle", clv: feed.clv, freshCount: feed.freshCount, transitionCount: feed.transitionCount, snapshotCount: feed.snapshotCount, matched: 0, applied: 0 });
           }
         } catch (_) {}
-        try { if (typeof log === "function") log("PARSE", `Boot snapshot hydrated in ${state && state.lastBootSnapshot ? state.lastBootSnapshot.ms : 0} ms: ${feed.events.length} sharp events, ${feed.oddsCount} odds events (age ${Math.max(0, Math.round(ageMs / 1000))}s).`); } catch (_) {}
+        try { if (typeof log === "function") log("PARSE", `BOOT_SNAPSHOT hit (${state && state.lastBootSnapshot ? state.lastBootSnapshot.ms : 0} ms, age ${Math.max(0, Math.round(ageMs / 1000))} s): ${feed.events.length} sharp events, ${feed.oddsCount} odds events.`); } catch (_) {}
         return feed;
       })
       .catch((err) => {

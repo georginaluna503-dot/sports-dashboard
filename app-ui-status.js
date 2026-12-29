@@ -27,6 +27,7 @@
     let _termRenderScheduled = false;
     let _termLastRenderAt = 0;
     let _lastRenderedTermSeq = 0;
+    let _termFullRenderNeeded = false;
     const _warnFallback = [], _pinnedFallback = new Set();
     if (TB && typeof TB.loadSession === "function") TB.loadSession();
     if (state && !state.terminalFilter) state.terminalFilter = "all";
@@ -167,17 +168,19 @@
       };
       let list = [];
       if (filter === "warn") {
+        // The WARN/ERR ring holds unique keys with ×count, so render it from
+        // scratch each time. This keeps exactly N DOM rows for N unique keys.
         list = warnEntries().map(e => ({ ...e, seq: 0 }));
-        if (forceReset || !list.length) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
-        if (!list.length || !forceReset) { if (forceReset) box.innerHTML = ""; }
+        box.innerHTML = ""; _lastRenderedTermSeq = 0; _termFullRenderNeeded = false;
       } else if (filter === "pinned") {
         const rings = warnEntries().filter(e => TB ? TB.isPinned(e.key) : _pinnedFallback.has(e.key));
         const infos = (state.terminalLogs || []).filter(e => e && (e.level === "warn" || e.level === "error") && (TB ? TB.isPinned(logKey(e)) : _pinnedFallback.has(logKey(e)))).map(e => ({ ...e, key: logKey(e), count: 1 }));
         list = [...rings, ...infos];
         if (forceReset || box.childElementCount) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
       } else {
-        if (forceReset || !state.terminalLogs.length) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
-        list = (forceReset ? state.terminalLogs.slice() : state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq));
+        const needFull = forceReset || _termFullRenderNeeded || !state.terminalLogs.length;
+        if (needFull) { box.innerHTML = ""; _lastRenderedTermSeq = 0; _termFullRenderNeeded = false; }
+        list = needFull ? state.terminalLogs.slice() : state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
       }
       if (!list.length) return;
       const frag = document.createDocumentFragment();
@@ -190,7 +193,7 @@
         const rep = Number(entry.count) > 1 ? ` <span class="text-rose-300 font-bold">×${Number(entry.count)}</span>` : "";
         div.innerHTML = `<button type="button" data-terminal-pin="${escapeHtml(key)}" data-terminal-pinned="${pinned ? "1" : "0"}" title="Pin log entry" class="mr-0.5 rounded px-0.5 text-[10px] ${pinned ? "text-amber-300" : "text-slate-600 hover:text-slate-300"}">${pinned ? "UNPIN" : "PIN"}</button><span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>${rep}`;
         frag.appendChild(div);
-        _lastRenderedTermSeq = entry.seq || _lastRenderedTermSeq;
+        if ((entry.seq || 0) > _lastRenderedTermSeq) _lastRenderedTermSeq = entry.seq;
       }
       box.appendChild(frag);
       while (box.childElementCount > 200) box.removeChild(box.firstElementChild);
@@ -214,12 +217,34 @@
     }
     function logTerminal(tag, message, level = "info") {
       const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
-      const entry = { seq: ++_termLogSeq, ts, tag, message, level };
-      state.terminalLogs.push(entry);
-      if (state.terminalLogs.length > 200) state.terminalLogs.shift();
-      if (level === "warn" || level === "error") {
-        if (TB) TB.push(entry); else { const last = _warnFallback[_warnFallback.length - 1]; if (last && last.tag === tag && last.message === message && last.level === level) last.count++; else { _warnFallback.push({ ...entry, key: logKey(entry), count: 1 }); if (_warnFallback.length > 200) _warnFallback.shift(); } }
+      const entry = { seq: ++_termLogSeq, ts, tag, message, level, count: 1 };
+      const isWarn = level === "warn" || level === "error";
+      if (isWarn) {
+        const key = logKey(entry);
+        let existing = null;
+        for (let i = state.terminalLogs.length - 1; i >= 0; i--) {
+          const e = state.terminalLogs[i];
+          if (e && (e.level === "warn" || e.level === "error") && logKey(e) === key) { existing = e; break; }
+        }
+        if (existing) {
+          existing.count = (Number(existing.count) || 1) + 1;
+          existing.ts = ts;
+          existing.seq = entry.seq;
+          _termFullRenderNeeded = true;
+        } else {
+          state.terminalLogs.push(entry);
+          if (state.terminalLogs.length > 200) state.terminalLogs.shift();
+        }
+        if (TB) TB.push(entry); else {
+          let found = null;
+          for (let i = _warnFallback.length - 1; i >= 0; i--) if (_warnFallback[i].key === key) { found = _warnFallback[i]; break; }
+          if (found) found.count++;
+          else { _warnFallback.push({ ...entry, key, count: 1 }); if (_warnFallback.length > 200) _warnFallback.shift(); }
+        }
         syncWarnBadge();
+      } else {
+        state.terminalLogs.push(entry);
+        if (state.terminalLogs.length > 200) state.terminalLogs.shift();
       }
       if (_termRenderScheduled) return;
       _termRenderScheduled = true;

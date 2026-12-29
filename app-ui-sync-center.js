@@ -42,7 +42,7 @@
     async function getJson(url, timeoutMs = 5000) {
       if (typeof fetch !== "function") throw new Error("fetch unavailable");
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
       try {
         const res = await fetch(url, { method: "GET", headers: { accept: "application/json" }, signal: ctrl ? ctrl.signal : undefined });
         if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "?"}`);

@@ -51,6 +51,6 @@
     "PROVIDER_TIMEOUT_MS": "8000",
     // Render mirror fallback. D1 is primary; the Worker proxies to Render only
     // when a D1 read fails or returns no rows.
-    "SHARP_FALLBACK_URL": "https://sportsdata-render-worker.onrender.com"
+    "SHARP_FALLBACK_URL": "https://sportsdata-sharp-render-worker.onrender.com"
   }
 }

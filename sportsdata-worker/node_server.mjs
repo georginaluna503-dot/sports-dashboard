@@ -425,6 +425,12 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
     return { status: 200, body: result };
   }
 
+  const feedFreshness = (events) => {
+    let latest = 0;
+    for (const e of (Array.isArray(events) ? events : [])) { const ts = Number(e && (e.sourceQuoteAt ?? e.latest?.sourceQuoteAt)); if (Number.isFinite(ts) && ts > latest) latest = ts; }
+    const ageMs = events.length && latest > 0 ? Math.max(0, nowMs - latest) : null;
+    return { latestQuoteAt: latest || null, ageMs, stale: Boolean(events.length && (ageMs === null || ageMs > 5 * 60 * 1000)) };
+  };
   if (path === "/v1/snapshot/boot") {
     let payload = null;
     let cached = null;
@@ -446,10 +452,11 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
       try { latestRun = typeof store.getLatestRun === "function" ? await store.getLatestRun() : null; } catch (_) { latestRun = null; }
       const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
       const sharpTransitionCount = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+      const fresh = feedFreshness(sharpEvents);
       payload = {
         schema: "sports-boot-snapshot-v1", generatedAt: new Date(nowMs).toISOString(), generatedAtMs: nowMs,
         count: sharpEvents.length + oddsEvents.length, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length,
-        freshCount, sharpTransitionCount, sharpEvents, oddsEvents, clv, latestRun,
+        freshCount, sharpTransitionCount, stale: fresh.stale, ageMs: fresh.ageMs, latestQuoteAt: fresh.latestQuoteAt, sharpEvents, oddsEvents, clv, latestRun,
         health: { ok: true, version: NODE_SERVICE_VERSION, storage: "sqlite", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
       };
       if (Number(payload?.count || 0) === 0 && sharpWorkerFallbackConfigured(env, options)) {
@@ -460,7 +467,7 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
     }
     const bodyText = JSON.stringify(payload);
     const etag = `"${createHash("sha256").update(bodyText).digest("hex").slice(0, 32)}"`;
-    return { status: 200, body: payload, headers: { etag, "cache-control": "public, max-age=30, stale-while-revalidate=120", vary: "accept-encoding" } };
+    return { status: 200, body: payload, headers: { etag, "cache-control": "public, max-age=30, stale-while-revalidate=120", vary: "accept-encoding", "x-feed-stale": payload && payload.stale ? "true" : "false", "x-feed-age-ms": payload && payload.ageMs !== null && payload.ageMs !== undefined ? String(payload.ageMs) : "unknown" } };
   }
 
   if (path === "/v1/sharp-feed") {
@@ -482,6 +489,7 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
       const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
       const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
       const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+      const fresh = feedFreshness(events);
       return {
         status: 200,
         body: {
@@ -493,9 +501,13 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
           snapshotCount,
           transitionCount,
           freshCount,
+          stale: fresh.stale,
+          ageMs: fresh.ageMs,
+          latestQuoteAt: fresh.latestQuoteAt,
           clv: await getClvSummary(store, nowMs),
           events
-        }
+        },
+        headers: { "x-feed-stale": fresh.stale ? "true" : "false", "x-feed-age-ms": fresh.ageMs === null ? "unknown" : String(fresh.ageMs) }
       };
     } catch (err) {
       const proxied = await proxySharpWorker(url, env, options);

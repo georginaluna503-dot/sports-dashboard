@@ -131,7 +131,7 @@
     const runLimited = typeof withSlot === "function" ? withSlot : (fn) => fn();
     logTerminal("REQ", `GET ${url}`);
     const txt = await runLimited(async () => {
-      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort("timeout"), timeoutMs);
       try {
         if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
         const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
@@ -1620,6 +1620,14 @@
     return out;
   }
 
+  // Redundant raw payload blobs are never needed after evaluation. Cached rows
+  // keep only compact normalized fields used for render and re-evaluation.
+  const CACHE_PROP_DROP_KEYS = new Set([
+    "equation", "dist", "exactPmf", "posteriorCi", "contextMeta", "raw", "rawProp", "rawEvent",
+    "rawResponse", "payload", "event", "eventJson", "marketData", "bookOdds", "rawBooks",
+    "sourceItem", "original", "ladderRows", "altLines", "propQuotes", "quoteSnapshot", "debug",
+    "extras", "bookPrices", "allBooks", "distribution", "posterior", "mcmc", "samples", "quotes"
+  ]);
   function compactPropsForCache(list, limit = 3000) {
     const rows = (Array.isArray(list) ? list : []).filter(p => p && typeof p === "object").slice();
     rows.sort((a, b) => {
@@ -1630,11 +1638,15 @@
     });
     return rows.slice(0, limit).map(p => {
       const copy = { ...p };
-      // Drop superseded heavy computation artifacts; the evaluator rebuilds them.
-      delete copy.equation; delete copy.dist; delete copy.exactPmf; delete copy.posteriorCi;
-      if (Array.isArray(copy.recentVals)) copy.recentVals = copy.recentVals.slice(-8);
-      if (copy.contextMeta && typeof copy.contextMeta === "object") {
-        try { const s = JSON.stringify(copy.contextMeta); if (s.length > 400) copy.contextMeta = null; } catch (_) { copy.contextMeta = null; }
+      for (const k of Object.keys(copy)) {
+        if (CACHE_PROP_DROP_KEYS.has(k)) { delete copy[k]; continue; }
+        if (k === "recentVals" && Array.isArray(copy[k])) { copy[k] = copy[k].slice(-8); continue; }
+        const v = copy[k];
+        if (v && typeof v === "object") {
+          let sz = 0; try { sz = JSON.stringify(v).length; } catch (_) { sz = 9999; }
+          if (sz > 240) delete copy[k];
+          else if (Array.isArray(v) && v.length > 16) copy[k] = v.slice(0, 16);
+        }
       }
       return copy;
     });
@@ -1736,10 +1748,33 @@
         settings: state.settings,
         dataSettings: redactDataSettings(state.dataSettings)
       };
+      // Keep the whole IndexedDB cache under 10 MB even after Props ready.
+      const MAX_IDB_CACHE_BYTES = 9500000;
+      let cacheBytes = 0;
+      try { cacheBytes = JSON.stringify(idbPayload).length; } catch (_) { cacheBytes = 0; }
+      if (cacheBytes > MAX_IDB_CACHE_BYTES && idbPayload.props.length) {
+        for (let pass = 0; pass < 6 && cacheBytes > MAX_IDB_CACHE_BYTES && idbPayload.props.length > 1; pass++) {
+          const ratio = Math.max(0.35, (MAX_IDB_CACHE_BYTES / cacheBytes) * 0.92);
+          const keep = Math.max(1, Math.floor(idbPayload.props.length * ratio));
+          if (keep >= idbPayload.props.length) break;
+          idbPayload.props = idbPayload.props.slice(0, keep);
+          try { cacheBytes = JSON.stringify(idbPayload).length; } catch (_) { break; }
+        }
+        idbPayload.propsPipeline = { ...idbPayload.propsPipeline, cached: idbPayload.props.length, cap: idbPayload.props.length < compactProps.length ? idbPayload.props.length : idbPayload.propsPipeline.cap };
+      }
+      if (cacheBytes > MAX_IDB_CACHE_BYTES) {
+        idbPayload.pregameSnapshots = {}; idbPayload.marketSteamHistory = {}; idbPayload.teamHistory = {}; idbPayload.slowFeedCache = {};
+        try { cacheBytes = JSON.stringify(idbPayload).length; } catch (_) {}
+      }
+      if (cacheBytes > MAX_IDB_CACHE_BYTES) {
+        idbPayload.playerStats = idbPayload.playerStats.slice(0, 250); idbPayload.betLedger = idbPayload.betLedger.slice(-100);
+        try { cacheBytes = JSON.stringify(idbPayload).length; } catch (_) {}
+      }
+      try { state.lastIdbBytes = Math.max(0, cacheBytes); } catch (_) {}
       const lsPayload = {
         ...idbPayload,
         scores: state.scores.slice(-200),
-        props: compactProps.slice(0, 140),
+        props: idbPayload.props.slice(0, 140),
         betBetterProps: compactBbProps.slice(0, 80),
         betLedger: (state.betLedger || []).slice(-200),
         playerStats: compactPlayers.slice(0, 120),

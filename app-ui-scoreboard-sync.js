@@ -160,8 +160,10 @@
             }
           }
         } catch (err) {
-          failedLeagueKeys.add(leagueKeyFor(cfg));
-          if (isToday) logTerminal("WARN", `${cfg.label} Scoreboard (${err.message}).`, "warn");
+          failedLeagueKeys.add(leagueKeyFor(cfg)); const msg = String(err && err.message ? err.message : err || "");
+          // Expected cancellation/timeout aborts are not provider failures.
+          if ((err && err.name === "AbortError") || /signal is aborted|aborted without reason|superseded/i.test(msg)) { logTerminal("PARSE", `${cfg.label} Scoreboard request cancelled (superseded).`); return; }
+          if (isToday) logTerminal("WARN", `${cfg.label} Scoreboard (${msg}).`, "warn");
         }
       };
       const todayTasks = scoreboardTasks.filter(t => t.isToday);

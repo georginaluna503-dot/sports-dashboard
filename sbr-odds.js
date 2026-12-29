@@ -186,7 +186,7 @@
         if (config.proxyUrl && url === config.proxyUrl) recordWorkerUsage(1);
         if (typeof options.onRequest === "function") options.onRequest(url);
         const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
         try {
           const headers = { "content-type": "application/json" };
           if (config.proxyUrl && url === config.proxyUrl && config.proxyToken) {

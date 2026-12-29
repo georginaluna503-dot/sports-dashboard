@@ -38,17 +38,25 @@
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(ring.slice(-SESSION_KEEP)));
     } catch (_) {}
   }
+  function normalizeMessage(message) {
+    return String(message || "").replace(/\s+/g, " ").trim();
+  }
   function push(entry) {
     if (!entry || (entry.level !== "warn" && entry.level !== "error")) return null;
     const tag = String(entry.tag || "WARN"), message = String(entry.message || ""), level = entry.level === "error" ? "error" : "warn";
-    const key = `${tag}|${level}|${message}`;
-    const last = ring[ring.length - 1];
-    if (last && last.key === key) {
-      last.count += 1;
-      last.ts = entry.ts || last.ts;
-      last.pinned = last.pinned || pinned.has(key);
+    const key = `${tag}|${level}|${normalizeMessage(message)}`;
+    // Collapse repeats anywhere in the ring, not only at the tail. The DOM row
+    // then updates its ×N badge in place instead of appending a duplicate row.
+    let existing = null;
+    for (let i = ring.length - 1; i >= 0; i--) {
+      if (ring[i].key === key) { existing = ring[i]; break; }
+    }
+    if (existing) {
+      existing.count += 1;
+      existing.ts = entry.ts || existing.ts;
+      existing.pinned = existing.pinned || pinned.has(key);
       persist();
-      return last;
+      return existing;
     }
     const rec = { key, ts: entry.ts || "", tag, message, level, count: 1, pinned: pinned.has(key) };
     ring.push(rec);

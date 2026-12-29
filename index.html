@@ -1060,7 +1060,7 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
                 <span>Resolved ESPN Profiles: <span id="parsedPlayersCount" class="font-semibold text-emerald-400 tabular-nums">0</span></span>
                 <button id="btnOpenPrizePicks" type="button" class="rounded-full border border-purple-500/40 bg-purple-500/15 px-3 py-1 text-[11px] font-semibold text-purple-300 hover:bg-purple-500/25 transition">Import PrizePicks JSON</button>
                 <button id="btnRefreshAllProps" type="button" class="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25 transition">Sync ESPN Player Stats</button>
-                <span id="playerStatsSyncProgress" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums" role="status" aria-live="polite">Idle</span>
+                <span id="playerStatsSyncProgress" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300 tabular-nums" role="status" aria-live="polite" aria-label="Player stats sync progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">Idle</span>
                 <button id="btnPausePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Pause</button>
                 <button id="btnResumePlayerStatsSync" type="button" class="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40" disabled>Resume</button>
               </div>
@@ -2051,7 +2051,7 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.3-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.4-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2273,11 +2273,11 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=2de45da19321"></script>
+<script defer src="./app.bundle.js?v=1392bc324232"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=2de45da19321").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1392bc324232").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

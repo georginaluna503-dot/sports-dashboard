@@ -153,7 +153,7 @@ const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
   "access-control-allow-headers": "content-type, accept, if-none-match, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
-  "access-control-expose-headers": "etag, mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
+  "access-control-expose-headers": "etag, mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset, x-feed-stale, x-feed-age-ms",
   "access-control-max-age": "86400"
 });
 
@@ -378,6 +378,21 @@ export async function collectOnce(env = {}, deps = {}) {
   };
 }
 
+export const FEED_STALE_AFTER_MS = 5 * 60 * 1000;
+
+// A transient upstream 503 must serve the last stored D1 state with an explicit
+// stale flag and age instead of reporting live fresh data.
+export function feedFreshness(events, nowMs) {
+  const list = Array.isArray(events) ? events : [];
+  let latest = 0;
+  for (const e of list) {
+    const ts = Number(e && (e.sourceQuoteAt ?? e.latest?.sourceQuoteAt));
+    if (Number.isFinite(ts) && ts > latest) latest = ts;
+  }
+  const ageMs = list.length && latest > 0 ? Math.max(0, nowMs - latest) : null;
+  return { latestQuoteAt: latest || null, ageMs, stale: Boolean(list.length && (ageMs === null || ageMs > FEED_STALE_AFTER_MS)) };
+}
+
 export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now(), deps = {}) {
   const s = store || createStore(env, deps);
   const sinceMs = nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000;
@@ -405,6 +420,7 @@ export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now
   try { latestRun = await s.getLatestRun(); } catch (_) { latestRun = null; }
   const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
   const sharpTransitionCount = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+  const fresh = feedFreshness(sharpEvents, nowMs);
   return {
     schema: "sports-boot-snapshot-v1",
     generatedAt: new Date(nowMs).toISOString(),
@@ -414,6 +430,9 @@ export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now
     oddsCount: oddsEvents.length,
     freshCount,
     sharpTransitionCount,
+    stale: fresh.stale,
+    ageMs: fresh.ageMs,
+    latestQuoteAt: fresh.latestQuoteAt,
     sharpEvents,
     oddsEvents,
     clv,
@@ -656,6 +675,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
           const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
           const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+          const fresh = feedFreshness(events, nowMs);
           return jsonResponse({
             schema: "sports-sharp-feed-v1",
             generatedAt: new Date(nowMs).toISOString(),
@@ -665,9 +685,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
             snapshotCount,
             transitionCount,
             freshCount,
+            stale: fresh.stale,
+            ageMs: fresh.ageMs,
+            latestQuoteAt: fresh.latestQuoteAt,
             clv: await getClvSummary(store, nowMs),
             events
-          });
+          }, 200, { "x-feed-stale": fresh.stale ? "true" : "false", "x-feed-age-ms": fresh.ageMs === null ? "unknown" : String(fresh.ageMs) });
         } catch (err) {
           const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
@@ -759,7 +782,13 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const body = JSON.stringify(payload);
       const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
       const inm = String(request.headers.get("if-none-match") || "").replace(/^W\//, "");
-      return bootJsonResponse(request, body, etag, inm);
+      const bootRes = await bootJsonResponse(request, body, etag, inm);
+      try {
+        const h = new Headers(bootRes.headers);
+        h.set("x-feed-stale", payload && payload.stale ? "true" : "false");
+        h.set("x-feed-age-ms", payload && payload.ageMs !== null && payload.ageMs !== undefined ? String(payload.ageMs) : "unknown");
+        return new Response(bootRes.body, { status: bootRes.status, headers: h });
+      } catch (_) { return bootRes; }
     }
 
     if (path === "/v1/props" || path.startsWith("/v1/props/")) {

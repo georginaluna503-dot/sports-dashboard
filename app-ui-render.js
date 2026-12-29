@@ -50,33 +50,29 @@
   function applyDashboardLanguage(lang = state.lang) {
     if (_I18N?.applyDashboardLanguage) return _I18N.applyDashboardLanguage(lang, (c) => { state.lang = c; });
   }
-  function renderCalibrationKpis() {
-    if (CAL && typeof CAL.renderCalibrationKpis === "function") {
-      CAL.renderCalibrationKpis(ratingStore.calibration?.probCal, document);
-    }
-  }
+  function renderCalibrationKpis() { if (CAL && typeof CAL.renderCalibrationKpis === "function") CAL.renderCalibrationKpis(ratingStore.calibration?.probCal, document); }
   function collectFilteredMarkets(evaluatedMarkets) {
     const hasNum = ((typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null)).hasNum;
     return (Array.isArray(evaluatedMarkets) ? evaluatedMarkets : []).filter(m => { if (state.sportCat !== "all" && m.sport !== state.sportCat) return false; if (state.leagueFilter !== "ALL" && String(m.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false; if (state.filters.playingSoonOnly && !isGamePlayingSoon(m, 3) && !isGameLive(m)) return false; if (m.bestEdgePct < state.settings.minEdge) return false; if (Number(state.filters.minWinProb) > 0 && Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) < Number(state.filters.minWinProb)) return false; const ouF = state.filters.teamOu || "ALL"; if (ouF === "TEAM_REC" && Math.max(m.homeOuProb, m.awayOuProb) < 0.55) return false; if (ouF === "TEAM_OVER" && m.homeOuSide !== "OVER" && m.awayOuSide !== "OVER") return false; if (ouF === "TEAM_UNDER" && m.homeOuSide !== "UNDER" && m.awayOuSide !== "UNDER") return false; if (ouF === "GAME_REC" && !(hasNum(m.gameOuProb) && Number(m.gameOuProb) >= 0.55)) return false; if (state.filters.marketSearch && state.filters.marketSearch.trim()) { const tokens = state.filters.marketSearch.trim().toLowerCase().split(/\s+/); const hay = `${m.away} ${m.awayFull} ${m.home} ${m.homeFull} ${m.league} ${m.espnLeague || ""} ${m.sport} ${SPORT_CONFIG[m.sport]?.label || ""} ${m.bookName || ""} ${m.mlRecTeam || ""} ${m.spRecTeam || ""}`.toLowerCase(); if (!tokens.every(tok => hay.includes(tok))) return false; } return true; });
   }
-  // One finalKpiSnapshot object commits all game KPI DOM nodes together.
+  function kpiFilterSignature() { const s = state || {}, f = s.filters || {}; return [s.sportCat || "all", s.leagueFilter || "ALL", s.settings && s.settings.minEdge, f.playingSoonOnly ? 1 : 0, f.minWinProb || 0, f.teamOu || "ALL", f.marketSearch || ""].join("|"); }
+  // One finalKpiSnapshot object commits all KPI DOM nodes; memoized by (dataVersion, activeFilterKey).
   function commitFinalKpiSnapshot() {
-    const rows = typeof evaluateAllMatchups === "function" ? evaluateAllMatchups(state.scores) : (state._lastEvaluatedMarkets || []), fm = collectFilteredMarkets(rows);
-    const clearFavorites = fm.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length, topWinProb = fm.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0);
-    const cal = (ratingStore.calibration && ratingStore.calibration.probCal) || {}, brier = cal.brierCal === null || cal.brierCal === undefined ? null : Number(cal.brierCal), ece = cal.eceCal === null || cal.eceCal === undefined ? null : Number(cal.eceCal), calibrationGames = Number(cal.sampleCount) || 0;
-    const finalKpiSnapshot = { gamesAnalyzed: fm.length, clearFavorites, topWinProb, brier, ece, calibrationGames };
-    state._lastEvaluatedMarkets = rows; state.marketsEvaluating = false; state._lastKpiGames = finalKpiSnapshot.gamesAnalyzed;
+    const cal = (ratingStore.calibration && ratingStore.calibration.probCal) || {}, cacheKey = `${state.lastUpdated || 0}:${(state.scores || []).length}:${(state.props || []).length}:${Number(cal.sampleCount) || 0}|${kpiFilterSignature()}`;
+    let finalKpiSnapshot;
+    if (state._kpiCache && state._kpiCache.key === cacheKey && state._kpiCache.snapshot) { finalKpiSnapshot = { ...state._kpiCache.snapshot }; } else {
+      const rows = typeof evaluateAllMatchups === "function" ? evaluateAllMatchups(state.scores) : (Array.isArray(state._lastEvaluatedMarkets) ? state._lastEvaluatedMarkets : []), fm = collectFilteredMarkets(rows);
+      let clearFavorites = 0, topWinProb = 0; for (let i = 0; i < fm.length; i++) { const m = fm[i], mx = Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0); if (mx >= 0.55) clearFavorites++; if (mx > topWinProb) topWinProb = mx; }
+      const brier = cal.brierCal === null || cal.brierCal === undefined ? null : Number(cal.brierCal), ece = cal.eceCal === null || cal.eceCal === undefined ? null : Number(cal.eceCal), calibrationGames = Number(cal.sampleCount) || 0;
+      finalKpiSnapshot = { gamesAnalyzed: fm.length, clearFavorites, topWinProb, brier, ece, calibrationGames }; if (typeof evaluateAllMatchups === "function") state._lastEvaluatedMarkets = rows; state._kpiCache = { key: cacheKey, snapshot: finalKpiSnapshot };
+    }
+    state.marketsEvaluating = false; state._lastKpiGames = finalKpiSnapshot.gamesAnalyzed;
     if (typeof document !== "undefined") { const gEl = document.getElementById("kpiGames"), fEl = document.getElementById("kpiEvPicks"), tEl = document.getElementById("kpiTopEdge"); if (gEl) gEl.textContent = String(finalKpiSnapshot.gamesAnalyzed); if (fEl) fEl.textContent = String(finalKpiSnapshot.clearFavorites); if (tEl) tEl.textContent = finalKpiSnapshot.topWinProb > 0 ? `Top Win Prob: ${(finalKpiSnapshot.topWinProb * 100).toFixed(1)}%` : "Top Win Prob: —"; renderCalibrationKpis(); }
     state.finalKpiSnapshot = { ...finalKpiSnapshot, committedAt: Date.now() };
     return state.finalKpiSnapshot;
   }
   function renderAll() {
-    document.querySelectorAll(".sport-pill").forEach(btn => {
-      const active = btn.dataset.sport === state.sportCat;
-      btn.className = active
-        ? "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#A8C7FA] px-3 py-1.5 text-[#062E6F] text-xs font-semibold transition"
-        : "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white";
-    });
+    document.querySelectorAll(".sport-pill").forEach(btn => { const active = btn.dataset.sport === state.sportCat; btn.className = active ? "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#A8C7FA] px-3 py-1.5 text-[#062E6F] text-xs font-semibold transition" : "sport-pill shrink-0 whitespace-nowrap rounded-full bg-[#282A31] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"; });
     const leagueBox = document.getElementById("leaguePills");
     if (leagueBox) {
       const visibleLeagues = state.sportCat === "all" ? ALL_ESPN_LEAGUES : ALL_ESPN_LEAGUES.filter(l => l.sportCat === state.sportCat);
@@ -253,9 +249,11 @@
     });
     const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
     const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length); }
-    const _me = Boolean(state && (state.marketsEvaluating || state._kpiFinalizing));
-    const _ke = document.getElementById("kpiEvPicks"), _kt = document.getElementById("kpiTopEdge");
-    if (_me) { if (_ke) _ke.textContent = "Finalizing KPIs…"; if (_kt) _kt.textContent = "Top Win Prob: —"; } else { if (_ke) _ke.textContent = String(filteredMarkets.filter(m => Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0) >= 0.55).length); const _tp = filteredMarkets.reduce((mx, m) => Math.max(mx, m.mlHomeProb ?? 0, m.mlAwayProb ?? 0), 0); if (_kt) _kt.textContent = _tp > 0 ? `Top Win Prob: ${(_tp * 100).toFixed(1)}%` : "Top Win Prob: —"; }
+    const _me = Boolean(state && (state.marketsEvaluating || state._kpiFinalizing)), _ke = document.getElementById("kpiEvPicks"), _kt = document.getElementById("kpiTopEdge"), _prevKpi = state && state.finalKpiSnapshot;
+    const _hasPrevKpi = Boolean(_prevKpi && Number.isFinite(Number(_prevKpi.clearFavorites)) && Number.isFinite(Number(_prevKpi.topWinProb)));
+    if (_me && !_hasPrevKpi) { if (_ke) _ke.textContent = "Finalizing KPIs…"; if (_kt) _kt.textContent = "Top Win Prob: —"; }
+    else if (_me && _hasPrevKpi) { if (_ke) _ke.textContent = String(_prevKpi.clearFavorites); if (_kt) _kt.textContent = Number(_prevKpi.topWinProb) > 0 ? `Top Win Prob: ${(Number(_prevKpi.topWinProb) * 100).toFixed(1)}%` : "Top Win Prob: —"; }
+    else { let _cf = 0, _tp = 0; for (let i = 0; i < filteredMarkets.length; i++) { const m = filteredMarkets[i], mx = Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0); if (mx >= 0.55) _cf++; if (mx > _tp) _tp = mx; } if (_ke) _ke.textContent = String(_cf); if (_kt) _kt.textContent = _tp > 0 ? `Top Win Prob: ${(_tp * 100).toFixed(1)}%` : "Top Win Prob: —"; }
     const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
     const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
     state._propsGroupedBy = state.filters.propGroup || "none"; state._propsGroupedByMatch = state._propsGroupedBy === "match";

@@ -112,7 +112,7 @@
 
   async function fetchOneModelingData(url, options, fetchImpl, timeoutMs) {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
     try {
       const init = { method: "GET", headers: { accept: "application/json" }, cache: "no-store" };
       if (ctrl) init.signal = ctrl.signal;
@@ -183,7 +183,7 @@
     if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
     const timeoutMs = timeoutConfig(options.timeoutMs, 8000);
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
     try {
       const init = {
         method: "POST",

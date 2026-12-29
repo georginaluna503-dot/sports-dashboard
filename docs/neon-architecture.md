@@ -43,10 +43,11 @@ Neon project: `autumn-cloud-73378597` · branch `production` (`br-damp-sun-bngcp
 
 Other data providers:
 +---------------------------------+  +---------------------------------+
-| Cloudflare sportsdata-sharp-    |  | Render sportsdata-render-worker |
-| feed (primary edge worker)      |  | (Docker Node fallback mirror)   |
-| sharp feed / SBR / props / MCP  |  | sharp feed + props fallback     |
-| D1 sportsdata_collector         |  | /tmp SQLite mirror              |
+| Cloudflare sportsdata-sharp-    |  | Render sportsdata-sharp-render- |
+| feed (primary edge worker)      |  | worker + sportsdata-render-worker|
+| sharp feed / SBR / props / MCP  |  | (Docker Node fallback mirrors)  |
+| D1 sportsdata_collector         |  | sharp feed + props fallback     |
+| stale fallback + D1 proxy       |  | /tmp SQLite mirror              |
 +---------------------------------+  +---------------------------------+
 +---------------------------------+  +---------------------------------+
 | ESPN public feeds (scores, odds |  | BetBetter / PrizePicks          |
@@ -68,7 +69,8 @@ Public Neon Function URLs:
 | Sportsdataverse read fallback | Cloudflare Worker `sportsdataverse-py` (D1 + cron + Python enrichment) | Cheap edge read path; keeps D1 and its existing Python code as a safety net. It points back to Neon when D1 is empty or fails. | Yes, fallback only |
 | Client dashboard data sync (state, IndexedDB, safe localStorage) | Neon Function `clientsync` + Postgres metadata + private `uploads` bucket | Static GitHub Pages cannot write to a server. Postgres holds query metadata; Object Storage holds full JSON snapshots. Private bucket avoids public exposure. | Yes, new |
 | Sharp feed, SBR proxy, props evaluation, MCP | Cloudflare Worker `sportsdata-sharp-feed` (edge primary) | Existing D1 + cron edge worker works well near users and already holds the sharp feed pipeline. | Yes, primary |
-| Sharp/props fallback mirror | Render service `sportsdata-render-worker` (Docker, node:sqlite in `/tmp`) | Node runtime runs the shared `engine-*.js` and `quant-engine.js` modules without porting. Render supports long-running processes and Docker. | Yes, fallback mirror |
+| Sharp feed fallback mirror | Render service `sportsdata-sharp-render-worker` (Docker, node:sqlite in `/tmp`) | Cloudflare `SHARP_FALLBACK_URL` points here. When Cloudflare D1 is empty or fails, `/v1/sharp-feed` and `/v1/snapshot/boot` proxy to Render. The Render server sets `stale` and `x-feed-stale` headers when cached quotes are older than 5 minutes, so a transient Pinnacle 503 never wipes the last sharp state. | Yes, fallback mirror |
+| Props evaluation fallback mirror | Render service `sportsdata-render-worker` (Docker, node:sqlite in `/tmp`) | Node runtime runs the shared `engine-*.js` and `quant-engine.js` modules without porting. Render supports long-running processes and Docker. | Yes, fallback mirror |
 | Heavy model, prop pricing, backtest math | Browser Web Worker `quant-worker.js` via `quant-worker-client.js` | Keeps private browser data local, avoids server compute cost, and keeps UI responsive. The client now lazy-spawns one worker, caps the pending queue at 128 tasks, stops an idle worker after 45 seconds, and respawns it on demand. | Yes, browser worker |
 | Static site caching | Service Worker `sw.js` | Caches dashboard assets for offline/static load. No cross-origin API caching. | Yes |
 | Sportsdataverse on Render Python (`sportsdataverse-render-worker`) | Removed | Duplicate collector; free Render instance uses ephemeral `/tmp` SQLite, so data can be lost on restart/sleep. Neon gives durable storage and a real schedule. | Removed |

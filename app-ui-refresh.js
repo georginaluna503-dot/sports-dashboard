@@ -188,9 +188,9 @@
         try { globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); } catch (_) {}
         if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {
-        if (abortController) { try { abortController.abort(); } catch (_) {} }
+        if (abortController) { try { abortController.abort("superseded"); } catch (_) {} }
         persistRefreshCache();
-        logTerminal("WARN", `ESPN Sync error: ${err.message}`, "warn");
+        logTerminal((err && err.name === "AbortError") ? "PARSE" : "WARN", (err && err.name === "AbortError") ? "Sync cancelled (superseded)" : `ESPN Sync error: ${err.message}`, (err && err.name === "AbortError") ? "info" : "warn");
         try { const ps = providersStore.getProviderSync(); let changed = false; for (const key of ["espnSite", "espnCore", "espnStats", "propsEval"]) if (ps && ps[key] && ps[key].status === "syncing") { ps[key] = { status: "warn", detail: "Sync interrupted" }; changed = true; } if (changed) renderProviderSyncBadge(); } catch (_) {}
         const failSummary = `Last sync failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
         if (state) state.lastSyncSummary = failSummary;
@@ -246,9 +246,9 @@
         setSyncStatus("ok", `Odds Updated (${new Date().toLocaleTimeString()})`, summary);
         logTerminal("PARSE", `ML & Odds refresh complete: ${liveHits} scoreboards, ${updatedBooks} multi-book odds lines.`);
       } catch (err) {
-        if (abortController) { try { abortController.abort(); } catch (_) {} }
+        if (abortController) { try { abortController.abort("superseded"); } catch (_) {} }
         persistRefreshCache();
-        logTerminal("WARN", `ML & Odds refresh error: ${err.message}`, "warn");
+        logTerminal((err && err.name === "AbortError") ? "PARSE" : "WARN", (err && err.name === "AbortError") ? "ML & Odds refresh cancelled (superseded)" : `ML & Odds refresh error: ${err.message}`, (err && err.name === "AbortError") ? "info" : "warn");
         const failSummary = `Last odds refresh failed after ${fmtMs(nowMs() - tStart)}: ${err && err.message ? err.message : err}`;
         if (state) state.lastSyncSummary = failSummary;
         setSyncStatus("warn", "Odds Refresh Error", failSummary);

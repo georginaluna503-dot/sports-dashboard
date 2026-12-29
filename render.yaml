@@ -1,5 +1,49 @@
 services:
   - type: web
+    name: sportsdata-sharp-render-worker
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    dockerfilePath: ./sportsdata-worker/Dockerfile.render
+    # Root context includes quant-engine.js and engine-*.js for props math.
+    dockerContext: .
+    healthCheckPath: /v1/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SQLITE_PATH
+        value: "/tmp/sportsdata-sharp-render.sqlite"
+      - key: COLLECT_ENABLED
+        value: "1"
+      - key: COLLECT_INTERVAL_SECONDS
+        value: "60"
+      - key: ESPN_COLLECTION_ENABLED
+        value: "false"
+      - key: MAX_FETCH_REQUESTS
+        value: "64"
+      - key: PINNACLE_SPORTS
+        value: "Basketball,Baseball,Soccer,Football,Hockey,Tennis,MMA,Boxing"
+      - key: PINNACLE_MAX_SPORTS
+        value: "5"
+      - key: PINNACLE_MAX_MATCHUPS
+        value: "28"
+      - key: SHARP_LOOKAHEAD_HOURS
+        value: "168"
+      - key: RETENTION_DAYS
+        value: "14"
+      - key: PRUNE_INTERVAL_MINUTES
+        value: "60"
+      - key: PROVIDER_TIMEOUT_MS
+        value: "8000"
+      # This service is the Cloudflare D1 fallback target. Keep the Cloudflare
+      # hop URL empty so Cloudflare can fall back to Render without a loop.
+      - key: SHARP_WORKER_FALLBACK_URL
+        value: ""
+      - key: SBR_ENABLED
+        value: "0"
+  - type: web
     name: sportsdata-render-worker
     runtime: docker
     plan: free

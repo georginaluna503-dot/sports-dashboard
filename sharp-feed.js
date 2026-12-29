@@ -508,7 +508,7 @@
     if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
     const timeoutMs = Math.max(500, Math.min(10000, finiteNum(options.timeoutMs) ?? 3500));
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
     try {
       const headers = { accept: "application/json" };
       if (options.etag) headers["if-none-match"] = String(options.etag);
@@ -548,7 +548,7 @@
         requestUrl += `${requestUrl.includes("?") ? "&" : "?"}limit=${limit}`;
       }
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
       try {
         const init = { method: "GET", headers: { accept: "application/json" }, cache: "no-store" };
         if (ctrl) init.signal = ctrl.signal;
@@ -657,7 +657,7 @@
     if (options.player) qs.set("player", String(options.player));
     if (options.since) qs.set("since", String(options.since));
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), Math.max(1000, Number(options.timeoutMs) || 6000)) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), Math.max(1000, Number(options.timeoutMs) || 6000)) : null;
     try {
       const res = await fetchImpl(`${root}/v1/player-baselines?${qs.toString()}`, { headers: { accept: "application/json" }, cache: "no-store", signal: ctrl?.signal });
       if (!res || !res.ok) return { baselines: [] };

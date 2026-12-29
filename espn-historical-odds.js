@@ -233,7 +233,7 @@
           if (circuit.openUntil && circuit.openUntil <= Date.now()) circuit.openUntil = 0;
           try {
             return await runWithRequestSlot(async () => {
-              const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+              const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort("timeout"), timeoutMs);
               try {
                 if (!isValidHttpUrl(url)) throw new Error("Invalid URL scheme");
                 const rawProxy = String(state.dataSettings?.corsProxyUrl || "").trim();
@@ -1887,6 +1887,17 @@
     return hm ? hm[1] : null;
   }
 
+  // ESPN Common v3 accepts only numeric athlete IDs in /athletes/{id}/stats.
+  // A display name in that path returns HTTP 500, so every ID is guarded.
+  const NUMERIC_ATHLETE_ID_RE = /^\d+$/;
+  function isValidEspnAthleteId(value) {
+    return NUMERIC_ATHLETE_ID_RE.test(String(value === null || value === undefined ? "" : value).trim());
+  }
+  // Session-only negative lookup cache: a player without a numeric ID is not
+  // retried again and again during the same browser session.
+  const _negativeAthleteIdLookups = new Set();
+  function negativeAthleteKey(playerKey, teamKey) { return `${playerKey}|${teamKey || ""}`; }
+
   /* ── Athlete ID cache (playerName + team -> espnAthleteId, 7-day TTL) ── */
   const ATHLETE_ID_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const ATHLETE_ID_CACHE_LS_KEY = "sa_athlete_id_cache_v1";
@@ -2131,7 +2142,8 @@
   }
   function rememberAthleteId(playerName, teamHint, athleteId, displayName = "", now = Date.now()) {
     const pk = canonicalPlayerKey(playerName);
-    if (!pk || !athleteId) return null;
+    if (!pk || !isValidEspnAthleteId(athleteId)) return null;
+    try { _negativeAthleteIdLookups.delete(negativeAthleteKey(pk, canonicalTeamKey(teamHint || ""))); } catch (_) {}
     const key = athleteIdCacheKey(pk, canonicalTeamKey(teamHint || ""));
     const rec = { key, playerKey: pk, athleteId: String(athleteId), name: String(displayName || playerName || ""), savedAt: now };
     _athleteIdMem.set(key, rec);
@@ -2252,6 +2264,8 @@
     const perReqTimeout = Math.max(4000, Math.min(20000, Number(state.dataSettings?.requestTimeoutMs) || 12000));
     const pk = canonicalPlayerKey(cleanName), known = KNOWN_ESPN_ATHLETE_IDS[pk];
     const teamKey = canonicalTeamKey(teamHint || "");
+    const negKey = negativeAthleteKey(pk, teamKey);
+    const reportOutcome = (status) => { if (typeof options.onOutcome === "function") { try { options.onOutcome(status); } catch (_) {} } };
     if (!options.skipCache) {
       const cached = await readGameLogCache(pk);
       if (cached) {
@@ -2263,7 +2277,16 @@
         }
       }
     }
-    let athId = espnAthleteIdHint || ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId || ratingStore.playerStats.get(pk)?.espnAthleteId || known?.id || getCachedAthleteId(pk, teamHint);
+    // Never trust a hint blindly: rows sometimes carry a display name such as
+    // "Viggo Bjorck" in the athlete id field. Only numeric IDs may reach a URL.
+    const numericHint = isValidEspnAthleteId(espnAthleteIdHint) ? String(espnAthleteIdHint).trim() : null;
+    const numericProfileId = [ratingStore.playerStats.get(`${sportCat}|${pk}`)?.espnAthleteId, ratingStore.playerStats.get(pk)?.espnAthleteId, known?.id]
+      .map(v => (isValidEspnAthleteId(v) ? String(v).trim() : null)).find(Boolean) || null;
+    let athId = numericHint || numericProfileId || getCachedAthleteId(pk, teamHint);
+    if (!athId && _negativeAthleteIdLookups.has(negKey)) {
+      reportOutcome("skippedNoId");
+      return false;
+    }
     const norm = normalizeEspnLeagueSlug(leagueCode, sportCat);
     const sp = known?.sport || norm.sport, lg = known?.league || norm.league;
     const collectedSamples = [];
@@ -2336,7 +2359,16 @@
         }
       } catch (_) {}
     }
-    if (!athId) { logTerminal("WARN", `No ESPN Athlete ID found for ${cleanName}`, "warn"); return false; }
+    if (!isValidEspnAthleteId(athId)) {
+      // No numeric ID: skip Common v3 cleanly and remember the miss for this session.
+      athId = null;
+      _negativeAthleteIdLookups.add(negKey);
+      logTerminal("PARSE", `Player stats skipped (no numeric ESPN athlete ID): ${cleanName}.`);
+      reportOutcome("skippedNoId");
+      return false;
+    }
+    athId = String(athId).trim();
+    let sawHttpError = false;
 
     let resolvedAny = false;
     const curYr = new Date().getFullYear();
@@ -2349,6 +2381,7 @@
     const mainStatsPromise = settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/stats`, perReqTimeout, { label: `${sp}/${lg} stats` }));
     const overviewPromise = settleFetch(fetchJsonWithRetry(`${baseAthleteUrl}/overview`, perReqTimeout, { label: `${sp}/${lg} overview` }));
     const curGlRes = await curGlPromise;
+    if (curGlRes.status === "rejected") sawHttpError = true;
     // Read the season list from the current game log so winter leagues (NBA/NHL)
     // request the real prior season and players without one skip the request.
     const curGlValue = curGlRes.status === "fulfilled" ? curGlRes.value : null;
@@ -2375,6 +2408,7 @@
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} (${lg.toUpperCase()} Current GL): ${imported} stats, GP=${gpCount}`); }
     }
     const [mainStatsRes, overviewRes] = await Promise.all([mainStatsPromise, overviewPromise]);
+    if (mainStatsRes.status === "rejected" || overviewRes.status === "rejected") sawHttpError = true;
     if (mainStatsRes.status === "fulfilled" && mainStatsRes.value) {
       const { imported, gp } = parseEspnAthleteStatsJson(mainStatsRes.value, cleanName, sp, lg.toUpperCase(), athId, false, collector);
       if (imported > 0) { resolvedAny = true; logTerminal("PARSE", `${cleanName} Season & Last-Season Avgs: ${imported} metrics${gp ? `, GP=${gp}` : ""}`); }
@@ -2476,6 +2510,8 @@
       if (options && options.batchLogs === true) _pendingGameLogRecords.push(record);
       else await writeGameLogCache(record);
     }
+    if (!resolvedAny && sawHttpError) _negativeAthleteIdLookups.add(negKey);
+    reportOutcome(resolvedAny ? "synced" : (sawHttpError ? "httpError" : "unresolved"));
     return resolvedAny;
   }
 
@@ -3672,7 +3708,12 @@
     const resumeBtn = (typeof document !== "undefined") ? document.getElementById("btnResumePlayerStatsSync") : null;
     const setProgress = (text) => {
       const msg = String(text || "");
-      if (progressEl) progressEl.textContent = msg;
+      const frac = msg.match(/(\d+)\s*\/\s*(\d+)/);
+      const pct = frac && Number(frac[2]) > 0 ? Math.round((Number(frac[1]) / Number(frac[2])) * 100) : (/^Complete/i.test(msg) ? 100 : 0);
+      if (progressEl) {
+        progressEl.textContent = msg;
+        if (typeof progressEl.setAttribute === "function") progressEl.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, pct))));
+      }
       if (typeof opts.onProgress === "function") try { opts.onProgress(msg); } catch (_) {}
     };
     // dedup by athleteId
@@ -3716,7 +3757,7 @@
     if (pauseBtn) pauseBtn.onclick = () => { paused = true; syncButtons(true, true); setProgress(`Paused ${done} / ${stale.length}`); };
     if (resumeBtn) resumeBtn.onclick = () => { paused = false; syncButtons(true, false); setProgress(`Syncing ${done} / ${stale.length}…`); };
     const checkAbort = () => abort || (signal && signal.aborted);
-    let done = 0, errors = 0;
+    let done = 0, errors = 0, synced = 0, skippedNoId = 0, httpErrors = 0, unresolved = 0;
     let cursor = 0;
     const writeBuffer = [];
     const batchSize = Math.max(1, Math.min(10, concurrency * 2));
@@ -3739,24 +3780,36 @@
         if (checkAbort()) break;
         const idx = cursor++;
         const t = stale[idx];
-        let attempt = 0, ok = false;
+        const rawHint = String(t.espnAthleteId || t.athleteId || "").trim();
+        const hintId = isValidEspnAthleteId(rawHint) ? rawHint : "";
+        let attempt = 0, ok = false, outcome = null, skipNoId = false, unresolvedOnly = false;
         while (!ok && attempt < 4 && !checkAbort()) {
+          outcome = null;
           try {
             if (typeof refreshEspnSinglePlayer === "function") {
-              await refreshEspnSinglePlayer(t.cleanPlayer || t.player, t.sport, t.league, t.team, t.espnAthleteId || t.athleteId, { skipCache: false, batchLogs: true });
+              await refreshEspnSinglePlayer(t.cleanPlayer || t.player, t.sport, t.league, t.team, hintId, { skipCache: false, batchLogs: true, onOutcome: (o) => { outcome = o; } });
             }
-            ok = true;
+            if (outcome === null || outcome === "synced") { ok = true; break; }
+            if (outcome === "skippedNoId") { skipNoId = true; break; }
+            if (outcome === "unresolved") { unresolvedOnly = true; break; }
+            attempt++;
+            await new Promise((r) => setTimeout(r, Math.min(15000, 250 * Math.pow(2, attempt))));
           } catch (_) {
+            outcome = "httpError";
             attempt++;
             const delay = Math.min(30000, 250 * Math.pow(2, attempt));
             await new Promise((r) => setTimeout(r, delay));
           }
         }
-        if (!ok) errors++;
-        // batched IndexedDB write
-        try { await enqueueWrite({ athleteId: t._athleteId, lastSync: Date.now(), data: null }); } catch (_) {}
+        if (ok) synced++;
+        else if (skipNoId) skippedNoId++;
+        else if (unresolvedOnly) unresolved++;
+        else if (outcome === "httpError") httpErrors++;
+        else errors++;
+        // A negative lookup is not written: the next page load may resolve it once.
+        if (!skipNoId && !unresolvedOnly) { try { await enqueueWrite({ athleteId: t._athleteId, lastSync: Date.now(), data: null }); } catch (_) {} }
         done++;
-        setProgress(`Syncing ${done} / ${stale.length}…${errors ? ` (${errors} err)` : ""}`);
+        setProgress(`Syncing ${done} / ${stale.length}…${(httpErrors + errors) ? ` (${httpErrors + errors} err)` : ""}`);
         await new Promise((r) => setTimeout(r, pauseMs));
       }
     };
@@ -3768,8 +3821,11 @@
     else setProgress(`Complete: ${done} / ${stale.length}`);
     syncButtons(false, false);
     try { if (db && typeof db.close === "function") db.close(); } catch (_) {}
-    if (typeof opts.onComplete === "function") try { opts.onComplete({ total: list.length, synced: done, skippedFresh: list.length - stale.length, errors }); } catch (_) {}
-    return { total: list.length, synced: done, skippedFresh: list.length - stale.length, errors };
+    try {
+      logTerminal("PARSE", `Player stats sync: ${synced} synced, ${skippedNoId} skippedNoId, ${httpErrors} httpErrors${unresolved ? `, ${unresolved} unresolved` : ""}${errors ? `, ${errors} errors` : ""}.`);
+    } catch (_) {}
+    if (typeof opts.onComplete === "function") try { opts.onComplete({ total: list.length, synced, skippedNoId, httpErrors, unresolved, skippedFresh: list.length - stale.length, errors }); } catch (_) {}
+    return { total: list.length, synced, skippedNoId, httpErrors, unresolved, skippedFresh: list.length - stale.length, errors };
   }
 
   // Auto-start background ESPN player stats sync for all active evaluated props
@@ -3787,7 +3843,7 @@
       const name = String(p.player || "").trim();
       const id = String(p.espnAthleteId || p.athleteId || "").trim();
       if (!id && !name) continue;
-      targets.push({ athleteId: id || name, espnAthleteId: id, player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
+      targets.push({ athleteId: id || name, espnAthleteId: isValidEspnAthleteId(id) ? id : "", player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
     }
     if (!targets.length) return null;
     const run = backgroundSyncPlayerStats(targets, {
