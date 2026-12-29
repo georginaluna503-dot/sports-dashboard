@@ -104,6 +104,7 @@ export function sharpWorkerFallbackBase(env = {}) {
 }
 
 function sharpWorkerFallbackConfigured(env = {}, options = {}) {
+  if (options?.fallbackDisabled) return false;
   return Boolean(options?.fetchImpl || String(env?.SHARP_WORKER_FALLBACK_URL ?? env?.SHARP_FALLBACK_URL ?? "").trim());
 }
 
@@ -117,7 +118,7 @@ async function fetchSharpWorkerJson(url, env, options = {}) {
   const timeoutMs = clampInt(env?.SHARP_FALLBACK_TIMEOUT_MS, 500, 30000, 6000);
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    const res = await fetchImpl(target, { method: "GET", headers: { accept: "application/json" }, signal: controller?.signal });
+    const res = await fetchImpl(target, { method: "GET", headers: { accept: "application/json", "x-sharp-fallback-hop": "render-to-cloudflare" }, signal: controller?.signal });
     if (!res || !res.ok) return null;
     if (typeof res.json === "function") {
       const parsed = await res.json();
@@ -138,6 +139,7 @@ async function fetchSharpWorkerJson(url, env, options = {}) {
 }
 
 async function proxySharpWorker(url, env, options = {}) {
+  if (options?.fallbackDisabled) return null;
   const base = sharpWorkerFallbackBase(env);
   if (!base) return null;
   const body = await fetchSharpWorkerJson(url, env, options);
@@ -795,6 +797,7 @@ export function createSharpNodeServer({ env = process.env, store, sbrStore = nul
         sbrStore,
         collectorToken: req.headers["x-collector-token"],
         contentType: req.headers["content-type"] || "",
+        fallbackDisabled: Boolean(req.headers["x-sharp-fallback-hop"]),
         fetchImpl: fetch
       });
       const outHeaders = out.headers && typeof out.headers === "object" ? out.headers : {};

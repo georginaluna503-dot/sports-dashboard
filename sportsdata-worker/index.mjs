@@ -216,7 +216,8 @@ function sharpFallbackBase(env = {}) {
   return value;
 }
 
-async function proxySharpFallback(url, env, fetchImpl) {
+async function proxySharpFallback(url, env, fetchImpl, disabled = false) {
+  if (disabled) return null;
   const base = sharpFallbackBase(env);
   if (!base || typeof fetchImpl !== "function") return null;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -224,7 +225,7 @@ async function proxySharpFallback(url, env, fetchImpl) {
   try {
     const res = await fetchImpl(`${base}${url.pathname}${url.search}`, {
       method: "GET",
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", "x-sharp-fallback-hop": "cloudflare-to-render" },
       signal: controller?.signal
     });
     if (!res || !res.ok) return null;
@@ -442,6 +443,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = String(request.method || "GET").toUpperCase();
   const fallbackFetch = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
+  const fallbackHopBlocked = Boolean(request.headers?.get?.("x-sharp-fallback-hop"));
 
   // SBR proxy paths keep their own strict Origin allowlist CORS. The root path
   // accepts SBR POSTs so one Worker base URL works for both dashboard fields;
@@ -584,12 +586,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
         const positions = await store.getPropClvPositions({ limit, eventId: eventId || undefined, settledOnly });
         const all = eventId || settledOnly ? await store.getPropClvPositions({ limit: 100000 }) : positions;
         if (!positions.length && sharpFallbackBase(env)) {
-          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
         }
         return jsonResponse({ schema: "sports-prop-clv-positions-v1", generatedAt: new Date(nowMs).toISOString(), count: positions.length, summary: summarizePropClvPositions(all, nowMs), positions });
       } catch (err) {
-        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
         if (proxied) return proxied;
         throw err;
       }
@@ -599,7 +601,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       try {
         return jsonResponse(await getClvSummary(store, nowMs));
       } catch (err) {
-        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
         if (proxied) return proxied;
         throw err;
       }
@@ -648,7 +650,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
             } catch (_) { /* prop table missing or unreadable must not fail the sharp feed */ }
           }
           if (!events.length && sharpFallbackBase(env)) {
-            const proxied = await proxySharpFallback(url, env, fallbackFetch);
+            const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
             if (proxied) return proxied;
           }
           const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
@@ -667,7 +669,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
             events
           });
         } catch (err) {
-          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
           throw err;
         }
@@ -683,7 +685,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         const provider = String(url.searchParams.get("provider") || "").trim();
         const snapshots = await store.getSharpSnapshots({ sinceMs, eventKey, provider: provider || undefined, limit });
         if (!snapshots.length && sharpFallbackBase(env)) {
-          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
         }
         return jsonResponse({
@@ -694,7 +696,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           snapshots
         });
       } catch (err) {
-        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
         if (proxied) return proxied;
         throw err;
       }
@@ -714,7 +716,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
             ? buildOddsFeedFromRows(feedRows, { nowMs, sinceMs, sport, eventKey, limit })
             : buildOddsFeed(await store.getOddsSnapshots({ sinceMs, eventKey: eventKey || undefined, limit: 5000 }), { nowMs, sinceMs, sport, eventKey, limit });
           if (!events.length && sharpFallbackBase(env)) {
-            const proxied = await proxySharpFallback(url, env, fallbackFetch);
+            const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
             if (proxied) return proxied;
           }
           return jsonResponse({
@@ -725,7 +727,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
             events
           });
         } catch (err) {
-          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
           throw err;
         }
@@ -743,7 +745,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       } else {
         payload = await buildBootSnapshot(env, store, nowMs, deps);
         if (Number(payload?.count || 0) === 0 && sharpFallbackBase(env)) {
-          const proxied = await proxySharpFallback(url, env, fallbackFetch);
+          const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
           if (proxied) return proxied;
         }
         if (typeof store.saveBootSnapshot === "function") {
@@ -751,7 +753,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
         }
       }
       if (Number(payload?.count || 0) === 0 && sharpFallbackBase(env)) {
-        const proxied = await proxySharpFallback(url, env, fallbackFetch);
+        const proxied = await proxySharpFallback(url, env, fallbackFetch, fallbackHopBlocked);
         if (proxied) return proxied;
       }
       const body = JSON.stringify(payload);
