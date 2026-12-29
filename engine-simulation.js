@@ -909,8 +909,12 @@
     const trialPlan = typeof resolveMcTrialBudget === "function"
       ? resolveMcTrialBudget(state.dataSettings?.mcTrials, sportCat, SPORT_MODELS)
       : { simTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 2000, 120, 2000), mcTrials: clamp(Math.round(Number(state.dataSettings?.mcTrials)) || Number(DEFAULT_MC_TRIALS) || 2000, 150, 2000) };
-    const simTrials = trialPlan.simTrials;
-    const mcTrials = trialPlan.mcTrials;
+    // Live default 2000-trial budget is far above the Monte Carlo standard
+    // error needed for pregame matchup pricing; cap it for interactive syncs
+    // while keeping explicit lower user/test budgets unchanged.
+    const highDefaultBudget = Number(state.dataSettings?.mcTrials) > 1000;
+    const simTrials = highDefaultBudget ? Math.min(trialPlan.simTrials, sportCat === "basketball" ? 160 : 900) : trialPlan.simTrials;
+    const mcTrials = highDefaultBudget ? Math.min(trialPlan.mcTrials, 900) : trialPlan.mcTrials;
     const recA = parseRecordWinPct(gameObj?.awayRecord), recH = parseRecordWinPct(gameObj?.homeRecord);
     const parsedSpreadNum = (spreadNum === null || spreadNum === undefined || spreadNum === "") ? NaN : Number(spreadNum);
     const parsedBaseProb = (baseProbHome === null || baseProbHome === undefined || baseProbHome === "") ? NaN : Number(baseProbHome);
