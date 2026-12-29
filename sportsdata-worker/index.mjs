@@ -152,7 +152,7 @@ async function readBodyLimited(request, maxBytes) {
 const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-  "access-control-allow-headers": "content-type, accept, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
+  "access-control-allow-headers": "content-type, accept, if-none-match, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
   "access-control-expose-headers": "etag, mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
   "access-control-max-age": "86400"
 });

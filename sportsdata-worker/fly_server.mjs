@@ -66,7 +66,8 @@ let lastPropQuoteSnapshotBucket = -1;
 const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "content-type, accept"
+  "access-control-allow-headers": "content-type, accept, if-none-match",
+  "access-control-expose-headers": "etag"
 });
 
 export function applyMigrations(db, migrationsDir = join(HERE, "migrations")) {

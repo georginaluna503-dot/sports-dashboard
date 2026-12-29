@@ -63,6 +63,7 @@
     return null;
   }
   function addPinned(entry) {
+    if (typeof entry === "string") entry = { key: entry, message: " " };
     if (!entry || !entry.message) return false;
     const key = String(entry.key || `${entry.tag || "WARN"}|${entry.level === "error" ? "error" : "warn"}|${entry.message}`);
     if (pinned.has(key)) { pinned.delete(key); return false; }

@@ -2273,11 +2273,11 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=10fa69d3d0d9"></script>
+<script defer src="./app.bundle.js?v=1f81cb9adee7"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=10fa69d3d0d9").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=1f81cb9adee7").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
