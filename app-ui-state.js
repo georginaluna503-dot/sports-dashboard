@@ -316,12 +316,22 @@
     }
     return fallback;
   }
+  const _fmtGameDateTimeCache = new Map();
   function fmtGameDateTime(ts, isoStr = "", fallbackStatus = "") {
+    const cacheKey = `${ts ?? ""}|${isoStr ?? ""}|${fallbackStatus ?? ""}`;
+    const hit = _fmtGameDateTimeCache.get(cacheKey);
+    if (hit !== undefined) return hit;
     const d = parseSafeDate(ts, isoStr);
-    if (!d) return fallbackStatus || "Date TBD";
-    const datePart = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-    const timePart = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-    return `${datePart} · ${timePart}`;
+    let out;
+    if (!d) out = fallbackStatus || "Date TBD";
+    else {
+      const datePart = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+      const timePart = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      out = `${datePart} · ${timePart}`;
+    }
+    if (_fmtGameDateTimeCache.size > 2500) _fmtGameDateTimeCache.clear();
+    _fmtGameDateTimeCache.set(cacheKey, out);
+    return out;
   }
   function debounce(fn, delayMs = 100) {
     let timer = null;
