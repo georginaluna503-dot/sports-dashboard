@@ -24,6 +24,7 @@
       applyTheme,
       buildTeamAndPropFeatureStore,
       clearDataCache,
+      clearTerminalLogs,
       debounce,
       evaluateAllProps,
       fetchBetBetterFeeds,
@@ -243,9 +244,9 @@
         try { localStorage.setItem("sa_dashboard_lang", lang); } catch {}
         applyDashboardLanguage(lang);
       });
-      document.getElementById("btnToggleTerminal").addEventListener("click", () => { state.terminalVisible = !state.terminalVisible; renderAll(); });
+      document.getElementById("btnToggleTerminal").addEventListener("click", () => { state.terminalVisible = !state.terminalVisible; renderAll(); renderTerminal(true); });
       document.getElementById("btnCloseTerminal").addEventListener("click", () => { state.terminalVisible = false; renderAll(); });
-      document.getElementById("btnClearTerminal").addEventListener("click", () => { state.terminalLogs = []; renderTerminal(true); });
+      document.getElementById("btnClearTerminal").addEventListener("click", () => { if (typeof clearTerminalLogs === "function") clearTerminalLogs(); else { state.terminalLogs = []; renderTerminal(true); } });
 
       document.getElementById("btnAutoRefresh").addEventListener("click", () => { toggleAutoRefresh(); });
 

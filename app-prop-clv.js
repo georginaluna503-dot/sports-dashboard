@@ -12,7 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
   const DB_NAME = "SportsAnalyticsDB";
-  const DB_VERSION = 4;
+  const DB_VERSION = 5;
   const STORE = "propClvSnapshots";
   const TARGET = 7500;
   const CACHE = new Map();
@@ -48,7 +48,7 @@
       if (typeof indexedDB === "undefined") { resolve(null); return; }
       try {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "canonicalKey" }); };
+        req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains("cacheStore")) db.createObjectStore("cacheStore"); if (!db.objectStoreNames.contains("playerGameLogs")) db.createObjectStore("playerGameLogs", { keyPath: "playerKey" }); if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "canonicalKey" }); };
         req.onsuccess = () => { _idb = req.result; try { _idb.onversionchange = () => { _idb.close(); _idb = null; }; } catch (_) {} resolve(_idb); };
         req.onerror = () => resolve(null);
       } catch (_) { resolve(null); }

@@ -3,8 +3,7 @@
  *
  * Developer Notes:
  * - Owns the main refresh lock and coordinates the split sync modules.
- * - Scoreboard fetch, odds enrichment, feed pipeline and cache hydration
- *   live in their own modules under window.AppUi* namespaces.
+ * - Scoreboard fetch, odds enrichment, feed pipeline and cache hydration live in their own modules under window.AppUi* namespaces.
  * - Reads and writes refresh data only through the refresh store.
  * ═══════════════════════════════════════════════════════════════════════ */
 // @ts-check
@@ -12,8 +11,9 @@
   if (typeof module === "object" && module.exports) { module.exports = factory(); } else { root.AppUiRefresh = factory(); }
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function() {
   "use strict";
+  const FZ = (typeof globalThis !== "undefined" && globalThis.AppUiFinalize) || (typeof window !== "undefined" && window.AppUiFinalize) || (typeof require === "function" ? require("./app-ui-finalize.js") : null);
   function createRefreshTools(ctx) {
-    const { autoGradeBetLedger, buildTeamAndPropFeatureStore, commitFinalKpiSnapshot, commitSnapshot, dedupeFuturesList, dedupePropsList, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge, resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore, seedRatingsFromGames, setPropsSyncBadge, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state, waitForKpiStable } = ctx;
+    const { autoGradeBetLedger, buildTeamAndPropFeatureStore, cacheStore, commitFinalKpiSnapshot, commitSnapshot, dedupeFuturesList, dedupePropsList, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, flushDataCache, getClientClvSummary, getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal, oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers, renderAll, renderProviderSyncBadge, resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, scoresStore, seedRatingsFromGames, setPropsSyncBadge, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state, waitForKpiStable } = ctx;
     const phase = (p) => { try { if (typeof setSyncPhase === "function") setSyncPhase(p); else if (state) state.syncPhase = String(p || "IDLE").toUpperCase(); } catch (_) {} };
     let isRefreshing = false, propsHydrationTimer = null, propsHydrationStarted = false; const canDeferProps = Boolean(oddsSyncTools && typeof oddsSyncTools.fetchPropsForGames === "function");
     const getIsRefreshing = () => isRefreshing, setIsRefreshing = (v) => { isRefreshing = v; };
@@ -84,7 +84,7 @@
       setSyncStatus("syncing", "Syncing ESPN: scoreboards...", "Stage 1/6 · Fetching league scoreboards");
       providersStore.setProviderSync({ ...providersStore.getProviderSync(), espnSite: { status: "syncing", detail: "Fetching..." }, espnCore: { status: "syncing", detail: "Fetching..." }, espnStats: { status: "syncing", detail: "Pending..." }, propsEval: { status: "syncing", detail: "Pending..." } });
       renderProviderSyncBadge();
-      const tStart = nowMs(); let releaseFeedBackground = () => {};
+      const tStart = nowMs(); let releaseFeedBackground = () => {}; try { globalThis.AppUiBootSnapshot?.start?.({ url: String(settingsStore.getDataSettings().sharpFeedUrl || ""), state, cacheStore, logTerminal, fetchImpl: typeof fetch === "function" ? fetch : null, etagStore: typeof sessionStorage !== "undefined" ? sessionStorage : null }); } catch (_) {}
       let commitTimer = null;
       const scheduleCommit = () => { if (commitTimer || typeof setTimeout !== "function") return; commitTimer = setTimeout(() => { commitTimer = null; if (!state || state.isRefreshing !== true) return; try { renderAll(); } catch (_) {} }, 450); };
       let lazyPropsGames = []; const abortController = typeof AbortController === "function" ? new AbortController() : null;
@@ -151,29 +151,26 @@
           const df = state._propDropFunnel; if (df && typeof df === "object") logTerminal("MODEL", `Prop funnel: workerFetched ${df.workerFetched} → normalized ${df.normalized} → eventMatched ${df.eventMatched} → priced ${df.priced} → blocked ${df.blocked} → activeEvaluated ${df.activeEvaluated} · hiddenPinnacle ${df.hiddenPinnacle}`);
         }
         setSyncStatus("syncing", "Finalizing KPIs…", `Stage 6/6 · Props ${fmtMs(tEval - tTracked)} (${propsLabel(evalSource, evalRequests)}) · finalizing KPIs`); setTerminalProgress(96, "Saving cache & rendering dashboard...", true);
-        buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); scoresStore.setLastUpdated(Date.now()); seedRatingsFromGames(scoresStore.getScores());
-        if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } if (state) state.isRefreshing = false; setIsRefreshing(false); saveDataCache();
-        await prewarmDixonColesModels(); runEspnCalibration({ log: true }); recordClientOddsSnapshots(scoresStore.getScores()); if (typeof autoGradeBetLedger === "function") autoGradeBetLedger();
-        const tHydrateStart = nowMs(); try { renderAll(); } catch (_) {} if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} }
-        const tHydrated = nowMs();         if (state) state._kpiFinalizing = true; setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
-        const clvSum = getClientClvSummary(); if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`);
-        const tFinalizeStart = nowMs();
-        // Finish Moneylines & Spreads probabilities before flipping to Synced so
-        // GAMES ANALYZED, CLEAR FAVORITES and CALIBRATION commit together.
-        const finishKpiPass = async () => { if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(30000); } catch (_) {} } else { let spin = 0; while (state && state.marketsEvaluating && spin++ < 1500) await new Promise(resolve => setTimeout(resolve, 20)); } if (typeof setTimeout === "function") await new Promise(resolve => setTimeout(resolve, 0)); try { renderAll(); } catch (_) {} await (typeof waitForKpiStable === "function" ? waitForKpiStable(30000) : Promise.resolve()); try { renderAll(); } catch (_) {} };
-        await finishKpiPass(); if (typeof commitFinalKpiSnapshot === "function") { try { commitFinalKpiSnapshot(); } catch (_) {} } if (state) state._kpiFinalizing = false; saveDataCache(); const tFinal = nowMs();
+        const tFinalizeStart = nowMs(); const fin = FZ.start(); let tHydrated = nowMs(), hydrateMs = 0; if (state) state._kpiFinalizing = true; setSyncStatus("syncing", "Finalizing KPIs…", "Finalizing KPIs… model probability & calibration pass");
+        fin.run("clvMatch", () => { const clvSum = getClientClvSummary(); if (clvSum.totalGames > 0) logTerminal("CLV", `Client snapshots: ${clvSum.totalGames}G tracked, ${clvSum.frozenClosingLines} closing lines frozen.`); });
+        fin.run("merge", () => { buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps()); scoresStore.setLastUpdated(Date.now()); seedRatingsFromGames(scoresStore.getScores()); });
+        fin.run("dedupe", () => { if (!state) return; if (typeof dedupePropsList === "function") { state.props = dedupePropsList(state.props); state.betBetterProps = dedupePropsList(state.betBetterProps); } if (typeof dedupeProvidersList === "function") state.providers = dedupeProvidersList(state.providers); if (typeof dedupeFuturesList === "function") state.futures = dedupeFuturesList(state.futures); });
+        fin.run("domRender", () => { if (commitTimer) { clearTimeout(commitTimer); commitTimer = null; } if (state) state.isRefreshing = false; setIsRefreshing(false); try { renderAll(); } catch (_) {} });
+        await fin.runAsync("kpi", async () => { await prewarmDixonColesModels(); runEspnCalibration({ log: true }); if (!canDeferProps && settingsStore.getDataSettings().enableEspnStats) { const th = nowMs(); try { await schedulePropStatsHydration(0, { managed: true }); } catch (_) {} hydrateMs = nowMs() - th; tHydrated = nowMs(); } if (typeof waitForKpiStable === "function") { try { await waitForKpiStable(1800); } catch (_) {} } else if (state) { let spin = 0; while (state.marketsEvaluating && spin++ < 75) await new Promise(r => setTimeout(r, 20)); } try { renderAll(); } catch (_) {} if (typeof commitFinalKpiSnapshot === "function") { try { commitFinalKpiSnapshot(); } catch (_) {} } if (state) state._kpiFinalizing = false; });
+        await fin.runAsync("idbWrite", async () => { saveDataCache(); if (typeof flushDataCache === "function") { try { await flushDataCache(); } catch (_) {} } });
+        const tFinal = nowMs(), finSpans = fin.snapshot(), finTxt = FZ.formatSpans(finSpans); if (state) state.lastFinalizeTimings = finSpans;
         if (state && state.finalKpiSnapshot) state.finalKpiSnapshot.syncedAt = Date.now();
         const r = (v) => Math.round(v);
         const timings = {
           fetchMs: r(tTracked - tStart), scoreboardMs: r(tBoards - tStart), parallelStagesMs: r(tStages - tStagesStart), oddsMs: r(oddsDurationMs), feedsMs: r(feedsDurationMs), requestLimit: r(limiterStats.limit), requestPeak: r(limiterStats.peak),
-          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tFinalizeStart), hydrationMs: r(tHydrated - tHydrateStart), stabilizeMs: r(Math.max(0, tFinalizeStart - tHydrated)), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests, propsDeferred: canDeferProps
+          requestQueueMax: r(limiterStats.maxQueue), requests: r(limiterStats.requests), summariesMs: r(tSummaries - tStages), setupMs: r(tTrackedStart - tSummaries), trackedPlayersMs: r(tTracked - tTrackedStart), evaluateMs: r(tEval - tTracked), finalizeMs: r(tFinal - tFinalizeStart), finalize: finSpans, hydrationMs: r(hydrateMs), stabilizeMs: r(Math.max(0, tFinalizeStart - tHydrated)), totalMs: r(tFinal - tStart), propsSource: evalSource || "local", propsRequests: evalRequests, propsDeferred: canDeferProps
         };
         if (state) state.lastSyncTimings = timings;
         const propsTxt = timings.propsSource === "worker" ? `Worker, ${timings.propsRequests} request${timings.propsRequests === 1 ? "" : "s"}` : "local fallback";
-        const summary = `Last sync ${timings.totalMs} ms · scoreboards ${timings.scoreboardMs} · odds ${timings.oddsMs} · feeds ${timings.feedsMs} · players ${timings.trackedPlayersMs} · props ${timings.evaluateMs} (${propsTxt}) · profiles ${timings.hydrationMs} · stabilize ${timings.stabilizeMs} · finalize ${timings.finalizeMs} (phases disjoint)`;
+        const summary = `Last sync ${timings.totalMs} ms · scoreboards ${timings.scoreboardMs} · odds ${timings.oddsMs} · feeds ${timings.feedsMs} · players ${timings.trackedPlayersMs} · props ${timings.evaluateMs} (${propsTxt}) · profiles ${timings.hydrationMs} · stabilize ${timings.stabilizeMs} · finalize ${timings.finalizeMs} (${finTxt}) (phases disjoint)`;
         if (state) state.lastSyncSummary = summary;
         if (typeof logTerminal === "function") {
-          logTerminal("PERF", `Sync timing (disjoint phases): fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), hydrate ${timings.hydrationMs} ms, stabilize ${timings.stabilizeMs} ms, finalize ${timings.finalizeMs} ms, total ${timings.totalMs} ms`);
+          logTerminal("PERF", `Sync timing (disjoint phases): fetch ${timings.fetchMs} ms (scores ${timings.scoreboardMs}, parallel stages ${timings.parallelStagesMs}: odds ${timings.oddsMs}, feeds ${timings.feedsMs}; requests ${timings.requests}, peak ${timings.requestPeak}/${timings.requestLimit}, queue max ${timings.requestQueueMax}; summaries ${timings.summariesMs}, setup ${timings.setupMs}, players ${timings.trackedPlayersMs}), evaluate ${timings.evaluateMs} ms (props ${propsTxt}), hydrate ${timings.hydrationMs} ms, stabilize ${timings.stabilizeMs} ms, finalize ${timings.finalizeMs} ms (${finTxt}), total ${timings.totalMs} ms`);
         }
         setTerminalProgress(100, `ESPN Sync complete (${scoresStore.getScores().length}G · ${propsStore.getProps().length}P)`, true);
         // Settle sync badges so nothing stays on Pending/loading after Synced.
@@ -186,6 +183,7 @@
         if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready");
         setSyncStatus(scoresStore.getScores().length > 0 ? "ok" : "warn", scoresStore.getScores().length > 0 ? `Synced (${new Date().toLocaleTimeString()})` : "Sync: 0 live events", summary);
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
+        FZ.runDeferred([() => recordClientOddsSnapshots(scoresStore.getScores()), () => { if (typeof autoGradeBetLedger === "function") autoGradeBetLedger(); }]);
         try { globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); } catch (_) {}
         if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {

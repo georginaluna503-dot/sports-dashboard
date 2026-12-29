@@ -33,7 +33,7 @@
   const statusTools = window.AppUiStatus.createStatusTools(wire({
     state, ALL_ESPN_LEAGUES, escapeHtml
   }));
-  const { logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus, setSyncPhase, setPropsSyncBadge } = statusTools;
+  const { logTerminal, setTerminalProgress, renderTerminal, renderProviderSyncBadge, setSyncStatus, setSyncPhase, setPropsSyncBadge, clearTerminalLogs } = statusTools;
 
   const QE = window.QuantEngine;
   const EHO = window.EspnHistoricalOdds;
@@ -65,7 +65,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
-    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics, loadDurableLedger,
+    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, flushDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics, loadDurableLedger,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
@@ -160,7 +160,7 @@
   const waitForKpiStable = async (ms = 30000) => { try { if (QE && typeof QE.whenMatchupsEvalIdle === "function") await Promise.race([QE.whenMatchupsEvalIdle(), new Promise(r => setTimeout(r, ms))]); } catch (_) {} };
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, commitFinalKpiSnapshot, dedupeFuturesList, dedupePropsList,
-    dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
+    cacheStore, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, flushDataCache, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
     renderAll, commitSnapshot: () => { try { renderAll(); } catch (_) {} }, waitForKpiStable, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, setPropsSyncBadge,
     scoresStore, seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state
@@ -259,7 +259,7 @@
 
   const eventsControls = window.AppUiEventsControls.createControlBindings(wire({
     applyDashboardLanguage, applyMobileViewState, applyTheme, buildTeamAndPropFeatureStore,
-    cacheStore, clearDataCache, debounce, downloadJsonFile, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
+    cacheStore, clearDataCache, clearTerminalLogs, debounce, downloadJsonFile, evaluateAllProps, fetchBetBetterFeeds, fetchEspnHistoricalBacktest,
     logTerminal, oddsArchive: window.OddsArchive, refreshAllTrackedPlayers, refreshFromEspn, refreshOddsOnly, renderAll, renderBacktestPanel,
     renderResearchAuditPanel, renderTerminal, runEspnCalibration, runEspnWalkForwardBacktest, saveDataCache, state,
     sportsDataverse: window.SportsDataverse, toggleAutoRefresh

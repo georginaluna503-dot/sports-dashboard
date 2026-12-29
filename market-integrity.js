@@ -586,6 +586,66 @@
    * travel spots, confirmed starters/goalies/QBs and timestamped scratches.
    * Unavailable inputs stay explicitly null instead of being invented.
    */
+  // Cache lineup/injury team summaries per Map size so each evaluation pass
+  // does not rescan every athlete for every game.
+  let _ctxTeamCache = null;
+  function _ctxSummaryForTeam(rs, teamName) {
+    const lineups = rs && rs.lineups, injuries = rs && rs.injuries;
+    const ls = lineups && typeof lineups.size === "number" ? lineups.size : 0;
+    const is = injuries && typeof injuries.size === "number" ? injuries.size : 0;
+    const key = `${ls}|${is}`;
+    if (!_ctxTeamCache || _ctxTeamCache.key !== key || _ctxTeamCache.lineups !== lineups || _ctxTeamCache.injuries !== injuries) {
+      const lineupsByTeam = new Map(), injuriesByTeam = new Map();
+      try {
+        for (const [pk, entry] of (lineups && typeof lineups.entries === "function" ? lineups.entries() : [])) {
+          if (!entry) continue;
+          const status = String(entry.status || "").toLowerCase();
+          const role = String(entry.role || "").toLowerCase();
+          if (!(status === "confirmed" || status === "starting" || role.includes("starter") || role.includes("goalie") || role.includes("qb"))) continue;
+          const pStat = rs.playerStats && typeof rs.playerStats.get === "function" ? rs.playerStats.get(pk) : null;
+          const pos = String(entry.position || pStat?.position || "").toUpperCase();
+          const teamKey = normTeam(entry.team);
+          if (!teamKey) continue;
+          let rec = lineupsByTeam.get(teamKey);
+          if (!rec) { rec = { starters: 0, goalies: 0, qb: 0 }; lineupsByTeam.set(teamKey, rec); }
+          rec.starters++; if (/GOALIE|GOALTENDER|^G$|^G\b/.test(pos) || role.includes("goalie")) rec.goalies++; if (/^QB\b/.test(pos) || role.includes("qb")) rec.qb++;
+        }
+        for (const [, inj] of (injuries && typeof injuries.entries === "function" ? injuries.entries() : [])) {
+          if (!inj) continue;
+          const sc = String(inj.statusCode || inj.status || "").toLowerCase();
+          if (!/^(out|out_first_half|injured_list|suspended|doubtful|questionable)$/.test(sc)) continue;
+          const teamKey = normTeam(inj.team);
+          if (!teamKey) continue;
+          let rec = injuriesByTeam.get(teamKey);
+          if (!rec) { rec = { out: 0, scratchTs: 0, lateScratches: [] }; injuriesByTeam.set(teamKey, rec); }
+          rec.out++;
+          const ts = timestamp(inj.updatedAt ?? inj.timestamp ?? inj.observedAt ?? inj.reportedAt);
+          if (ts) rec.scratchTs = Math.max(rec.scratchTs, ts);
+          rec.lateScratches.push({ player: inj.player || "", team: inj.team || "", status: sc, timestamp: ts });
+        }
+      } catch (_) {}
+      _ctxTeamCache = { key, lineups, injuries, lineupsByTeam, injuriesByTeam, lookup: new Map() };
+    }
+    const cache = _ctxTeamCache;
+    const target = normTeam(teamName);
+    if (!target) return { lineups: { starters: 0, goalies: 0, qb: 0 }, injuries: { out: 0, scratchTs: 0, lateScratches: [] } };
+    let hit = cache.lookup.get(target);
+    if (hit) return hit;
+    const lb = { starters: 0, goalies: 0, qb: 0 }, ib = { out: 0, scratchTs: 0, lateScratches: [] };
+    for (const [tk, rec] of cache.lineupsByTeam) {
+      if (teamMatches(tk, target)) { lb.starters += rec.starters; lb.goalies += rec.goalies; lb.qb += rec.qb; }
+    }
+    for (const [tk, rec] of cache.injuriesByTeam) {
+      if (teamMatches(tk, target)) {
+        ib.out += rec.out; ib.scratchTs = Math.max(ib.scratchTs, rec.scratchTs);
+        for (const s of rec.lateScratches) ib.lateScratches.push({ ...s, team: teamName });
+      }
+    }
+    hit = { lineups: lb, injuries: ib };
+    cache.lookup.set(target, hit);
+    return hit;
+  }
+  function resetContextIndexCache() { _ctxTeamCache = null; }
   function contextSignalsForGame(game, opts = {}) {
     const o = opts && typeof opts === "object" ? opts : {};
     const restHomeRaw = firstFinite(o.restH, game && (game.homeRestHours ?? game.restH));
@@ -633,39 +693,10 @@
     rest.awayGamesLast4Days = awayRecent;
     rest.homeThreeInFour = homeRecent !== null ? homeRecent >= 2 : Boolean(game && game.homeThreeInFour);
     rest.awayThreeInFour = awayRecent !== null ? awayRecent >= 2 : Boolean(game && game.awayThreeInFour);
-    let homeStarters = 0, awayStarters = 0, homeGoalies = 0, awayGoalies = 0, homeQb = 0, awayQb = 0;
-    try {
-      for (const [pk, entry] of (rs.lineups && typeof rs.lineups.entries === "function" ? rs.lineups.entries() : [])) {
-        if (!entry) continue;
-        const status = String(entry.status || "").toLowerCase();
-        const role = String(entry.role || "").toLowerCase();
-        if (!(status === "confirmed" || status === "starting" || role.includes("starter") || role.includes("goalie") || role.includes("qb"))) continue;
-        const pStat = rs.playerStats && typeof rs.playerStats.get === "function" ? rs.playerStats.get(pk) : null;
-        const pos = String(entry.position || pStat?.position || "").toUpperCase();
-        const isGoalie = /GOALIE|GOALTENDER|^G$|^G\b/.test(pos) || role.includes("goalie");
-        const isQb = /^QB\b/.test(pos) || role.includes("qb");
-        if (teamMatches(entry.team, homeName)) {
-          homeStarters++; if (isGoalie) homeGoalies++; if (isQb) homeQb++;
-        } else if (teamMatches(entry.team, awayName)) {
-          awayStarters++; if (isGoalie) awayGoalies++; if (isQb) awayQb++;
-        }
-      }
-    } catch (_) {}
-    let homeOut = 0, awayOut = 0, homeScratchTs = 0, awayScratchTs = 0;
-    const lateScratches = [];
-    try {
-      for (const [, inj] of (rs.injuries && typeof rs.injuries.entries === "function" ? rs.injuries.entries() : [])) {
-        if (!inj) continue;
-        const sc = String(inj.statusCode || inj.status || "").toLowerCase();
-        if (!/^(out|out_first_half|injured_list|suspended|doubtful|questionable)$/.test(sc)) continue;
-        const ts = timestamp(inj.updatedAt ?? inj.timestamp ?? inj.observedAt ?? inj.reportedAt);
-        const isHome = teamMatches(inj.team, homeName), isAway = teamMatches(inj.team, awayName);
-        if (!isHome && !isAway) continue;
-        if (isHome) { homeOut++; if (ts) homeScratchTs = Math.max(homeScratchTs, ts); }
-        if (isAway) { awayOut++; if (ts) awayScratchTs = Math.max(awayScratchTs, ts); }
-        lateScratches.push({ player: inj.player || "", team: isHome ? homeName : awayName, status: sc, timestamp: ts });
-      }
-    } catch (_) {}
+    const homeCtx = _ctxSummaryForTeam(rs, homeName), awayCtx = _ctxSummaryForTeam(rs, awayName);
+    const homeStarters = homeCtx.lineups.starters, awayStarters = awayCtx.lineups.starters, homeGoalies = homeCtx.lineups.goalies, awayGoalies = awayCtx.lineups.goalies, homeQb = homeCtx.lineups.qb, awayQb = awayCtx.lineups.qb;
+    const homeOut = homeCtx.injuries.out, awayOut = awayCtx.injuries.out, homeScratchTs = homeCtx.injuries.scratchTs, awayScratchTs = awayCtx.injuries.scratchTs;
+    const lateScratches = [...homeCtx.injuries.lateScratches, ...awayCtx.injuries.lateScratches];
     const lineups = {
       homeConfirmedStarters: homeStarters, awayConfirmedStarters: awayStarters,
       confirmed: homeStarters > 0 || awayStarters > 0,
@@ -697,7 +728,7 @@
     timestamp, probability, sourceAgeMinutes, sanitizeMarketLines,
     calculateLatencyHaircut, observedConsensus, priorHistory,
     selectBestExecutableLine, validateMarketCoherence,
-    devigPair, softBookLagForGame, contextSignalsForGame,
+    devigPair, softBookLagForGame, contextSignalsForGame, resetContextIndexCache,
     findMarketDiscrepancyForGame, scanMarketDiscrepancies, scoreDiscrepancyClv,
     recordMarketDiscrepancies, applyMarketDiscrepancies
   });

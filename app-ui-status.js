@@ -22,10 +22,50 @@
       escapeHtml
     } = ctx;
 
+    const TB = (typeof globalThis !== "undefined" && globalThis.AppUiTerminalBuffer) || (typeof window !== "undefined" && window.AppUiTerminalBuffer) || (typeof require === "function" ? (() => { try { return require("./app-ui-terminal-buffer.js"); } catch (_) { return null; } })() : null);
     let _termLogSeq = 0;
     let _termRenderScheduled = false;
     let _termLastRenderAt = 0;
     let _lastRenderedTermSeq = 0;
+    const _warnFallback = [], _pinnedFallback = new Set();
+    if (TB && typeof TB.loadSession === "function") TB.loadSession();
+    if (state && !state.terminalFilter) state.terminalFilter = "all";
+    function logKey(entry) { return `${entry && entry.tag || "WARN"}|${entry && entry.level === "error" ? "error" : "warn"}|${entry && entry.message || ""}`; }
+    function warnEntries() { return TB ? TB.list() : _warnFallback.slice(); }
+    function syncWarnBadge() {
+      const n = TB ? TB.count() : _warnFallback.length;
+      if (state) state.terminalWarnCount = n;
+      const badge = typeof document !== "undefined" && document.getElementById ? document.getElementById("terminalErrorBadge") : null;
+      if (badge) {
+        badge.textContent = n ? String(n) : "";
+        if (badge.classList) badge.classList.toggle("hidden", !n);
+        else badge.hidden = !n;
+      }
+      const cnt = typeof document !== "undefined" && document.getElementById ? document.getElementById("terminalWarnCount") : null;
+      if (cnt) cnt.textContent = n ? String(n) : "";
+    }
+    function updateTerminalFilterUi() {
+      const f = (state && state.terminalFilter) || "all";
+      if (typeof document === "undefined" || !document.querySelectorAll) return;
+      document.querySelectorAll("[data-terminal-filter]").forEach(btn => {
+        const on = btn.getAttribute && btn.getAttribute("data-terminal-filter") === f;
+        if (btn.setAttribute) btn.setAttribute("aria-pressed", on ? "true" : "false");
+        if (btn.classList) { btn.classList.toggle("bg-sky-500/20", on); btn.classList.toggle("text-sky-200", on); btn.classList.toggle("text-slate-400", !on); }
+      });
+    }
+    let _termUiBound = false;
+    function ensureTerminalUiBound() {
+      if (_termUiBound || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+      _termUiBound = true;
+      document.addEventListener("click", (e) => {
+        const t = e && e.target; if (!t || typeof t.closest !== "function") return;
+        const fb = t.closest("[data-terminal-filter]");
+        if (fb) { setTerminalFilter(fb.getAttribute("data-terminal-filter")); return; }
+        const pin = t.closest("[data-terminal-pin]");
+        if (pin) { toggleTerminalPin(pin.getAttribute("data-terminal-pin")); return; }
+      });
+    }
+    if (TB && typeof TB.count === "function" && state) state.terminalWarnCount = TB.count();
 
     function renderProviderSyncBadge() {
       const el = document.getElementById("providerSyncBadge");
@@ -118,30 +158,37 @@
     function renderTerminal(forceReset = false) {
       const box = document.getElementById("terminalOutput");
       if (!box) return;
-      if (forceReset || !state.terminalLogs.length) {
-        box.innerHTML = "";
-        _lastRenderedTermSeq = 0;
-      }
+      ensureTerminalUiBound(); updateTerminalFilterUi();
+      const filter = (state && state.terminalFilter) || "all";
       const tagColors = {
-        REQ: "bg-sky-500/20 text-sky-300",
-        RES: "bg-indigo-500/20 text-indigo-300",
-        PARSE: "bg-emerald-500/20 text-emerald-300",
-        CACHE: "bg-amber-500/20 text-amber-300",
-        ENGINE: "bg-purple-500/20 text-purple-300",
-        PERF: "bg-cyan-500/20 text-cyan-300",
-        MODEL: "bg-violet-500/20 text-violet-300",
-        DATA: "bg-teal-500/20 text-teal-300",
-        DB: "bg-lime-500/20 text-lime-300",
-        WARN: "bg-rose-500/20 text-rose-300"
+        REQ: "bg-sky-500/20 text-sky-300", RES: "bg-indigo-500/20 text-indigo-300", PARSE: "bg-emerald-500/20 text-emerald-300",
+        CACHE: "bg-amber-500/20 text-amber-300", ENGINE: "bg-purple-500/20 text-purple-300", PERF: "bg-cyan-500/20 text-cyan-300",
+        MODEL: "bg-violet-500/20 text-violet-300", DATA: "bg-teal-500/20 text-teal-300", DB: "bg-lime-500/20 text-lime-300", WARN: "bg-rose-500/20 text-rose-300"
       };
-      const newEntries = state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
-      if (!newEntries.length) return;
+      let list = [];
+      if (filter === "warn") {
+        list = warnEntries().map(e => ({ ...e, seq: 0 }));
+        if (forceReset || !list.length) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
+        if (!list.length || !forceReset) { if (forceReset) box.innerHTML = ""; }
+      } else if (filter === "pinned") {
+        const rings = warnEntries().filter(e => TB ? TB.isPinned(e.key) : _pinnedFallback.has(e.key));
+        const infos = (state.terminalLogs || []).filter(e => e && (e.level === "warn" || e.level === "error") && (TB ? TB.isPinned(logKey(e)) : _pinnedFallback.has(logKey(e)))).map(e => ({ ...e, key: logKey(e), count: 1 }));
+        list = [...rings, ...infos];
+        if (forceReset || box.childElementCount) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
+      } else {
+        if (forceReset || !state.terminalLogs.length) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
+        list = (forceReset ? state.terminalLogs.slice() : state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq));
+      }
+      if (!list.length) return;
       const frag = document.createDocumentFragment();
-      for (const entry of newEntries) {
+      for (const entry of list) {
         const cls = tagColors[entry.tag] || ((entry.level === "warn" || entry.level === "error") ? tagColors.WARN : "bg-slate-800 text-slate-300");
+        const key = filter === "all" ? logKey(entry) : entry.key;
+        const pinned = TB ? TB.isPinned(key) : _pinnedFallback.has(key);
         const div = document.createElement("div");
         div.className = "break-words";
-        div.innerHTML = `<span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>`;
+        const rep = Number(entry.count) > 1 ? ` <span class="text-rose-300 font-bold">×${Number(entry.count)}</span>` : "";
+        div.innerHTML = `<button type="button" data-terminal-pin="${escapeHtml(key)}" title="Pin log entry" class="mr-0.5 rounded px-0.5 text-[10px] ${pinned ? "text-amber-300" : "text-slate-600 hover:text-slate-300"}">${pinned ? "UNPIN" : "PIN"}</button><span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>${rep}`;
         frag.appendChild(div);
         _lastRenderedTermSeq = entry.seq || _lastRenderedTermSeq;
       }
@@ -150,19 +197,37 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function setTerminalFilter(filter) {
+      const next = ["all", "warn", "pinned"].includes(String(filter)) ? String(filter) : "all";
+      if (state) state.terminalFilter = next;
+      renderTerminal(true);
+    }
+    function toggleTerminalPin(key) {
+      const k = String(key || ""); if (!k) return;
+      if (TB) TB.addPinned({ key: k }); else { if (_pinnedFallback.has(k)) _pinnedFallback.delete(k); else _pinnedFallback.add(k); }
+      renderTerminal(true);
+    }
+    function clearTerminalLogs() {
+      state.terminalLogs = [];
+      if (TB) TB.clear(); else _warnFallback.length = 0;
+      _lastRenderedTermSeq = 0; syncWarnBadge(); renderTerminal(true);
+    }
     function logTerminal(tag, message, level = "info") {
       const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
-      state.terminalLogs.push({ seq: ++_termLogSeq, ts, tag, message, level });
+      const entry = { seq: ++_termLogSeq, ts, tag, message, level };
+      state.terminalLogs.push(entry);
       if (state.terminalLogs.length > 200) state.terminalLogs.shift();
+      if (level === "warn" || level === "error") {
+        if (TB) TB.push(entry); else { const last = _warnFallback[_warnFallback.length - 1]; if (last && last.tag === tag && last.message === message && last.level === level) last.count++; else { _warnFallback.push({ ...entry, key: logKey(entry), count: 1 }); if (_warnFallback.length > 200) _warnFallback.shift(); } }
+        syncWarnBadge();
+      }
       if (_termRenderScheduled) return;
       _termRenderScheduled = true;
       const run = () => { _termRenderScheduled = false; _termLastRenderAt = Date.now(); renderTerminal(); };
       if (typeof setTimeout === "function") {
         const delay = Math.max(0, 100 - (Date.now() - _termLastRenderAt));
         setTimeout(run, delay);
-      } else {
-        run();
-      }
+      } else { run(); }
     }
     function setTerminalProgress(pct, label = "", active = true) {
       const wrap = document.getElementById("terminalProgressWrap");
@@ -187,7 +252,13 @@
       setSyncStatus,
       setSyncDetail,
       setPropsSyncBadge,
-      setSyncPhase
+      setSyncPhase,
+      setTerminalFilter,
+      toggleTerminalPin,
+      clearTerminalLogs,
+      getTerminalWarnBuffer: () => warnEntries().slice(),
+      getTerminalWarnCount: () => (TB ? TB.count() : _warnFallback.length),
+      syncTerminalWarnBadge: syncWarnBadge
     });
   }
 

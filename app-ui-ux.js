@@ -803,7 +803,7 @@
     }
     const badge = _el("terminalErrorBadge");
     if (badge) {
-      const errors = (Array.isArray(state.terminalLogs) ? state.terminalLogs : []).filter(l => l && (l.level === "error" || l.level === "warn")).length;
+      const errors = typeof state.terminalWarnCount === "number" ? state.terminalWarnCount : (Array.isArray(state.terminalLogs) ? state.terminalLogs : []).filter(l => l && (l.level === "error" || l.level === "warn")).length;
       badge.textContent = errors ? String(errors) : "";
       badge.classList?.toggle?.("hidden", !errors);
     }

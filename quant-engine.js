@@ -137,15 +137,44 @@
   function getSportHfa(sportCat) {
     return (SPORT_MODELS[sportCat] || SPORT_MODELS.other).hfaElo;
   }
+  // Pre-index completed games per team so rest-day lookups are not O(games^2).
+  const _restIndexCache = new WeakMap();
+  function _restTimesForTeam(teamName, gamesList) {
+    const list = gamesList || [];
+    let idx = _restIndexCache.get(list);
+    if (!idx || idx.len !== list.length) {
+      const raw = [];
+      for (const g of list) {
+        if (!g || !isGameConcluded(g)) continue;
+        const gm = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
+        if (!Number.isFinite(gm)) continue;
+        const hN = normalizeTeamKey(g.homeFull || g.home), aN = normalizeTeamKey(g.awayFull || g.away);
+        raw.push({ gm, names: [hN, aN].filter(Boolean) });
+      }
+      idx = { len: list.length, raw, byTeam: new Map() };
+      _restIndexCache.set(list, idx);
+    }
+    const tk = normalizeTeamKey(teamName);
+    if (!tk) return [];
+    let times = idx.byTeam.get(tk);
+    if (!times) {
+      times = [];
+      for (const r of idx.raw) {
+        for (const n of r.names) {
+          if (n === tk || n.includes(tk) || tk.includes(n)) { times.push(r.gm); break; }
+        }
+      }
+      times.sort((a, b) => a - b);
+      idx.byTeam.set(tk, times);
+    }
+    return times;
+  }
   function findLastRestHours(teamName, beforeTs, gamesList = state.scores) {
     const targetMs = Number(beforeTs) > 0 ? Number(beforeTs) : Date.now();
-    let bestMs = -Infinity;
-    for (const g of gamesList || []) {
-      if (!isGameConcluded(g)) continue;
-      if (!teamsMatchFuzzy(g.homeFull || g.home, teamName) && !teamsMatchFuzzy(g.awayFull || g.away, teamName)) continue;
-      const gm = Number(g.startTimestamp) > 0 ? Number(g.startTimestamp) : Date.parse(g.date || "");
-      if (Number.isFinite(gm) && gm < targetMs - 6 * 3600000 && gm > bestMs) bestMs = gm;
-    }
+    const cutoff = targetMs - 6 * 3600000;
+    const times = _restTimesForTeam(teamName, gamesList);
+    let lo = 0, hi = times.length - 1, bestMs = -Infinity;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (times[mid] < cutoff) { bestMs = times[mid]; lo = mid + 1; } else hi = mid - 1; }
     if (!Number.isFinite(bestMs)) return 72;
     return clamp((targetMs - bestMs) / 3600000, 12, 240);
   }
@@ -1233,7 +1262,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "1.9.2-quant",
+    version: "1.9.3-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,

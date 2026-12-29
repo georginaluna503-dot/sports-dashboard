@@ -153,9 +153,23 @@ const CORS_HEADERS = Object.freeze({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
   "access-control-allow-headers": "content-type, accept, mcp-session-id, mcp-protocol-version, last-event-id, x-collector-token",
-  "access-control-expose-headers": "mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
+  "access-control-expose-headers": "etag, mcp-session-id, mcp-protocol-version, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
   "access-control-max-age": "86400"
 });
+
+async function bootJsonResponse(request, body, etag, inm) {
+  const baseHeaders = { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, "vary": "accept-encoding" };
+  if (inm && inm === etag) return new Response(null, { status: 304, headers: baseHeaders });
+  const accept = String(request && request.headers && request.headers.get ? request.headers.get("accept-encoding") || "" : "");
+  if (/\bgzip\b/i.test(accept) && typeof CompressionStream === "function") {
+    try {
+      const bytes = new TextEncoder().encode(body);
+      const compressed = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+      return new Response(compressed, { status: 200, headers: { ...baseHeaders, "content-type": "application/json; charset=utf-8", "content-encoding": "gzip" } });
+    } catch (_) {}
+  }
+  return new Response(body, { status: 200, headers: { ...baseHeaders, "content-type": "application/json; charset=utf-8" } });
+}
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -426,6 +440,8 @@ export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now
   try { clv = await getClvSummary(s, nowMs); } catch (_) { clv = null; }
   let latestRun = null;
   try { latestRun = await s.getLatestRun(); } catch (_) { latestRun = null; }
+  const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+  const sharpTransitionCount = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
   return {
     schema: "sports-boot-snapshot-v1",
     generatedAt: new Date(nowMs).toISOString(),
@@ -433,10 +449,13 @@ export async function buildBootSnapshot(env = {}, store = null, nowMs = Date.now
     count: sharpEvents.length + oddsEvents.length,
     sharpCount: sharpEvents.length,
     oddsCount: oddsEvents.length,
+    freshCount,
+    sharpTransitionCount,
     sharpEvents,
     oddsEvents,
     clv,
-    latestRun
+    latestRun,
+    health: { ok: true, version: SERVICE_VERSION, storage: String(env.SHARP_FEED_SOURCE || "d1"), generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
   };
 }
 
@@ -776,10 +795,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           const body = JSON.stringify(proxied);
           const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
           const inm = String(request.headers.get("if-none-match") || "");
-          if (inm && inm === etag) {
-            return new Response(null, { status: 304, headers: { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag } });
-          }
-          return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, ...CORS_HEADERS } });
+          return bootJsonResponse(request, body, etag, inm);
         }
       }
       let payload = null;
@@ -798,10 +814,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       const body = JSON.stringify(payload);
       const etag = `"${(await sha256Hex(body)).slice(0, 32)}"`;
       const inm = String(request.headers.get("if-none-match") || "");
-      if (inm && inm === etag) {
-        return new Response(null, { status: 304, headers: { ...CORS_HEADERS, "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag } });
-      }
-      return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30, stale-while-revalidate=120", "etag": etag, ...CORS_HEADERS } });
+      return bootJsonResponse(request, body, etag, inm);
     }
 
     if (path === "/v1/props" || path.startsWith("/v1/props/")) {

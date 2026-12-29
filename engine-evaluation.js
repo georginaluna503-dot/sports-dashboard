@@ -972,6 +972,7 @@
 
   function evaluateAllMatchups(gamesList = state.scores, options = {}) {
     const cal = ratingStore.calibration.probCal || {};
+    if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const force = Boolean(options && options.force);
     if (!force && isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length) {
@@ -1010,6 +1011,7 @@
   function evaluateAllMatchupsProgressive(options = {}) {
     const gamesList = options.gamesList || state.scores;
     const cal = ratingStore.calibration.probCal || {};
+    if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const force = Boolean(options.force);
     const hasCachedForKey = isDefaultList && _matchupsEvalCache.key === cacheKey && _matchupsEvalCache.rows.length > 0;
@@ -1063,6 +1065,7 @@
   }
 
   async function evaluateAllMatchupsAsync(gamesList = state.scores, options = {}) {
+    if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const cal = ratingStore.calibration.probCal || {};
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const doneKey = isDefaultList ? cacheKey : "";

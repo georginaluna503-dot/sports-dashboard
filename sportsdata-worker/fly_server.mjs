@@ -10,6 +10,8 @@
  * ═══════════════════════════════════════════════════════════════════════ */
 
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,7 +54,8 @@ const MIGRATIONS = [
   "0013_prop_clv_positions.sql",
   "0014_player_baselines.sql",
   "0015_prop_close_alias.sql",
-  "0016_prop_quotes_closes.sql"
+  "0016_prop_quotes_closes.sql",
+  "0017_boot_snapshots.sql"
 ];
 
 // Snapshot two-sided pregame prop quotes every 5 minutes. Closes are frozen
@@ -140,7 +143,7 @@ async function healthPayload(env, store, nowMs, sbrStore = null) {
     propQuotes: propQuoteCount,
     propCloses,
     endpoints: [
-      "/v1/health", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
+      "/v1/health", "/v1/snapshot/boot", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary",
       "POST /v1/clv/signals", "GET /v1/forward/picks", "POST /v1/forward/picks", "/v1/sbr/pipeline", "/v1/sbr/odds", "/v1/sbr/props", "/v1/sbr/calibration", "/v1/sbr/models", "POST /v1/sbr/collect",
       "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "/v1/player-baselines", "POST /v1/player-baselines"
     ]
@@ -315,6 +318,40 @@ export async function handleFlyRequest(method, url, env, store, nowMs = Date.now
     const limit = clampInt(url.searchParams.get("limit"), 1, 500, 100);
     const result = await sbrStore.getSbrModels({ league, sport, limit, nowMs });
     return { status: 200, body: result };
+  }
+
+  if (path === "/v1/snapshot/boot") {
+    let payload = null;
+    let cached = null;
+    try { cached = typeof store.getLatestBootSnapshot === "function" ? await store.getLatestBootSnapshot() : null; } catch (_) { cached = null; }
+    const cacheAge = cached && Number.isFinite(Number(cached.builtAt)) ? nowMs - Number(cached.builtAt) : Infinity;
+    if (cached && cached.payload && cacheAge < 60000) payload = cached.payload;
+    else {
+      const sinceMs = nowMs - DEFAULT_FEED_LOOKBACK_DAYS * 86400000;
+      let sharpEvents = [], oddsEvents = [], clv = null, latestRun = null;
+      try {
+        const rows = await store.getSharpFeedRows({ sinceMs, sport: "", provider: "", limit: 200, nowMs });
+        sharpEvents = buildSharpFeedFromRows(rows, { nowMs, sinceMs, sport: "", provider: "", limit: 200 });
+        try {
+          if (typeof store.getSharpProps === "function" && sharpEvents.length) attachPropsToSharpEvents(sharpEvents, await store.getSharpProps({ sinceMs }));
+        } catch (_) {}
+        oddsEvents = buildOddsFeedFromSharpRows(rows.filter(r => String(r.provider || "").toLowerCase() === "pinnacle"), { nowMs, sinceMs, sport: "", eventKey: "", limit: 200 });
+      } catch (_) {}
+      try { clv = await getClvSummary(store, nowMs); } catch (_) { clv = null; }
+      try { latestRun = typeof store.getLatestRun === "function" ? await store.getLatestRun() : null; } catch (_) { latestRun = null; }
+      const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+      const sharpTransitionCount = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
+      payload = {
+        schema: "sports-boot-snapshot-v1", generatedAt: new Date(nowMs).toISOString(), generatedAtMs: nowMs,
+        count: sharpEvents.length + oddsEvents.length, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length,
+        freshCount, sharpTransitionCount, sharpEvents, oddsEvents, clv, latestRun,
+        health: { ok: true, version: FLY_SERVICE_VERSION, storage: "fly-sqlite", generatedAtMs: nowMs, sharpCount: sharpEvents.length, oddsCount: oddsEvents.length, freshCount, sharpTransitionCount, latestRunOk: latestRun ? Boolean(latestRun.ok) : null }
+      };
+      try { if (typeof store.saveBootSnapshot === "function") await store.saveBootSnapshot(payload, nowMs); } catch (_) {}
+    }
+    const bodyText = JSON.stringify(payload);
+    const etag = `"${createHash("sha256").update(bodyText).digest("hex").slice(0, 32)}"`;
+    return { status: 200, body: payload, headers: { etag, "cache-control": "public, max-age=30, stale-while-revalidate=120", vary: "accept-encoding" } };
   }
 
   if (path === "/v1/sharp-feed") {
@@ -621,13 +658,20 @@ export function createSharpFlyServer({ env = process.env, store, sbrStore = null
         collectorToken: req.headers["x-collector-token"],
         fetchImpl: fetch
       });
-      const headers = { ...CORS_HEADERS, "cache-control": "no-store" };
-      if (out.body === null) {
-        res.writeHead(out.status, headers);
+      const outHeaders = out.headers && typeof out.headers === "object" ? out.headers : {};
+      const headers = { ...CORS_HEADERS, "cache-control": "no-store", ...outHeaders };
+      if (out.body === null || (headers.etag && String(req.headers["if-none-match"] || "") === String(headers.etag))) {
+        res.writeHead(out.body === null ? out.status : 304, headers);
         res.end();
         return;
       }
       const text = JSON.stringify(out.body);
+      if (path === "/v1/snapshot/boot" && /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""))) {
+        const gz = gzipSync(Buffer.from(text));
+        res.writeHead(out.status, { ...headers, "content-type": "application/json; charset=utf-8", "content-encoding": "gzip" });
+        res.end(gz);
+        return;
+      }
       res.writeHead(out.status, { ...headers, "content-type": "application/json; charset=utf-8" });
       res.end(text);
     } catch (err) {

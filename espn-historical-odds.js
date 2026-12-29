@@ -1920,7 +1920,7 @@
   const GAME_LOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
   const GAME_LOG_CACHE_DB = "SportsAnalyticsDB";
   const GAME_LOG_CACHE_STORE = "playerGameLogs";
-  const GAME_LOG_CACHE_VERSION = 3;
+  const GAME_LOG_CACHE_VERSION = 5;
   function _openGameLogCacheDb() {
     return new Promise(resolve => {
       if (typeof indexedDB === "undefined" || !indexedDB) { resolve(null); return; }
@@ -1930,6 +1930,7 @@
           const db = req.result;
           if (db && db.objectStoreNames && !db.objectStoreNames.contains("cacheStore")) db.createObjectStore("cacheStore");
           if (db && db.objectStoreNames && !db.objectStoreNames.contains(GAME_LOG_CACHE_STORE)) db.createObjectStore(GAME_LOG_CACHE_STORE, { keyPath: "playerKey" });
+          if (db && db.objectStoreNames && !db.objectStoreNames.contains("propClvSnapshots")) db.createObjectStore("propClvSnapshots", { keyPath: "canonicalKey" });
         };
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);

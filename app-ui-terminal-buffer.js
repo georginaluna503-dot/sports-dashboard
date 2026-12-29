@@ -1,0 +1,86 @@
+/* ═══════════════════════════════════════════════════════════════════════
+ * app-ui-terminal-buffer.js — Persistent WARN/ERR Ring Buffer (UMD)
+ *
+ * Developer Notes:
+ * - Keeps a bounded 200-entry WARN/ERROR ring that INFO chatter cannot evict.
+ * - Collapses repeats with a count, persists last 50 entries to sessionStorage.
+ * ═══════════════════════════════════════════════════════════════════════ */
+(function(root, factory) {
+  if (typeof module === "object" && module.exports) { module.exports = factory(); }
+  else { root.AppUiTerminalBuffer = factory(); }
+})(typeof globalThis !== "undefined" ? globalThis : this, function() {
+  "use strict";
+  const MAX_ENTRIES = 200;
+  const SESSION_KEEP = 50;
+  const SESSION_KEY = "sa_terminal_warn_buffer_v1";
+  let ring = [];
+  let pinned = new Set();
+
+  function loadSession() {
+    try {
+      if (typeof sessionStorage === "undefined" || !sessionStorage) return [];
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (!raw) return [];
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      ring = list.filter(e => e && e.message).slice(-MAX_ENTRIES).map(e => ({
+        key: String(e.key || `${e.tag}|${e.message}`), ts: e.ts || "", tag: e.tag || "WARN",
+        message: String(e.message), level: e.level === "error" ? "error" : "warn",
+        count: Math.max(1, Number(e.count) || 1), pinned: Boolean(e.pinned)
+      }));
+      for (const e of ring) if (e.pinned) pinned.add(e.key);
+      return ring;
+    } catch (_) { return []; }
+  }
+  function persist() {
+    try {
+      if (typeof sessionStorage === "undefined" || !sessionStorage) return;
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(ring.slice(-SESSION_KEEP)));
+    } catch (_) {}
+  }
+  function push(entry) {
+    if (!entry || (entry.level !== "warn" && entry.level !== "error")) return null;
+    const tag = String(entry.tag || "WARN"), message = String(entry.message || ""), level = entry.level === "error" ? "error" : "warn";
+    const key = `${tag}|${level}|${message}`;
+    const last = ring[ring.length - 1];
+    if (last && last.key === key) {
+      last.count += 1;
+      last.ts = entry.ts || last.ts;
+      last.pinned = last.pinned || pinned.has(key);
+      persist();
+      return last;
+    }
+    const rec = { key, ts: entry.ts || "", tag, message, level, count: 1, pinned: pinned.has(key) };
+    ring.push(rec);
+    while (ring.length > MAX_ENTRIES) ring.shift();
+    persist();
+    return rec;
+  }
+  function list() { return ring.slice(); }
+  function byKey(key) {
+    const k = String(key || "");
+    for (let i = ring.length - 1; i >= 0; i--) if (ring[i].key === k) return ring[i];
+    return null;
+  }
+  function addPinned(entry) {
+    if (!entry || !entry.message) return false;
+    const key = String(entry.key || `${entry.tag || "WARN"}|${entry.level === "error" ? "error" : "warn"}|${entry.message}`);
+    if (pinned.has(key)) { pinned.delete(key); return false; }
+    pinned.add(key);
+    for (const e of ring) if (e.key === key) e.pinned = true;
+    persist();
+    return true;
+  }
+  function isPinned(key) { return pinned.has(String(key || "")); }
+  function pinnedEntries() {
+    const out = [];
+    const seen = new Set();
+    for (const e of ring) if (pinned.has(e.key)) { out.push(e); seen.add(e.key); }
+    return { entries: out, seen };
+  }
+  function clear() { ring = []; pinned = new Set(); try { if (typeof sessionStorage !== "undefined" && sessionStorage) sessionStorage.removeItem(SESSION_KEY); } catch (_) {} }
+  function count() { return ring.length; }
+  function totalOccurrences() { return ring.reduce((n, e) => n + (e.count || 1), 0); }
+
+  return Object.freeze({ MAX_ENTRIES, SESSION_KEEP, SESSION_KEY, loadSession, push, list, byKey, addPinned, isPinned, pinnedEntries, clear, count, totalOccurrences });
+});

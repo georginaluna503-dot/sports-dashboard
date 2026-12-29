@@ -700,43 +700,53 @@
     return { eloAdj: logitAdj * 95, logitAdj };
   }
 
+  // Cache per-team scratch totals for one injury/roster snapshot; avoids scanning
+  // every injury for every game during matchup evaluation.
+  let _scratchTeamCache = { key: "", teams: new Map(), avg: new Map() };
   function computeRosterScratchEloDelta(sportCat, awayName, homeName) {
     if (!ratingStore.injuries || !ratingStore.injuries.size) {
       return { eloDeltaHome: 0, spreadDeltaHome: 0, awayScratches: 0, homeScratches: 0 };
     }
-    const aKey = canonicalTeamKey(awayName), hKey = canonicalTeamKey(homeName);
+    const cacheKey = `${sportCat}|${ratingStore.injuries.size}|${ratingStore.playerStats.size}|${ratingStore.spforgeAgg?.size || 0}`;
+    if (_scratchTeamCache.key !== cacheKey) _scratchTeamCache = { key: cacheKey, teams: new Map(), avg: new Map() };
+    const avgCache = _scratchTeamCache.avg;
     const teamAvgVal = (teamName) => {
+      if (avgCache.has(teamName)) return avgCache.get(teamName);
       const key = canonicalTeamKey(teamName);
       const direct = ratingStore.spforgeAgg?.get?.(`${sportCat}|${key}`);
-      if (Number.isFinite(direct) && direct > 0) return direct;
+      if (Number.isFinite(direct) && direct > 0) { avgCache.set(teamName, direct); return direct; }
       if (ratingStore.spforgeAgg?.size) {
         const prefix = `${sportCat}|`;
         for (const [aggKey, val] of ratingStore.spforgeAgg) {
           if (!aggKey.startsWith(prefix) || aggKey.startsWith(`${prefix}p:`)) continue;
-          if (teamNamesMatch(aggKey.slice(prefix.length), teamName) && Number.isFinite(val) && val > 0) return val;
+          if (teamNamesMatch(aggKey.slice(prefix.length), teamName) && Number.isFinite(val) && val > 0) { avgCache.set(teamName, val); return val; }
         }
       }
-      return 12.0;
+      avgCache.set(teamName, 12.0); return 12.0;
     };
-    let lossA = 0, lossH = 0, cntA = 0, cntH = 0;
-    for (const [pk, inj] of ratingStore.injuries.entries()) {
-      const w = normalizeInjuryStatus(inj?.statusCode || inj?.status || "").weight;
-      if (w <= 0) continue;
-      const injTeam = inj?.team || "";
-      const matchesAway = teamNamesMatch(injTeam, awayName);
-      const matchesHome = teamNamesMatch(injTeam, homeName);
-      if (!matchesAway && !matchesHome) continue;
-      const pEntry = ratingStore.playerStats.get(pk)
-        || ratingStore.playerStats.get(canonicalPlayerKey(pk))
-        || ratingStore.playerStats.get(canonicalPlayerKey(inj?.player || ""));
-      const rawVal = pEntry ? computePlayerCompositeValue(pEntry) : 0;
-      const pVal = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : teamAvgVal(injTeam);
-      const baseAvg = Math.max(4.0, teamAvgVal(injTeam));
-      const starRatio = clamp(pVal / baseAvg, 0.5, 2.6);
-      const impactElo = w * starRatio * (sportCat === "basketball" ? 24 : (sportCat === "football" ? 20 : 14));
-      if (matchesAway) { lossA += impactElo; cntA++; }
-      else if (matchesHome) { lossH += impactElo; cntH++; }
-    }
+    const teamScratch = (teamName) => {
+      const teams = _scratchTeamCache.teams;
+      if (teams.has(teamName)) return teams.get(teamName);
+      let loss = 0, cnt = 0;
+      for (const [pk, inj] of ratingStore.injuries.entries()) {
+        const w = normalizeInjuryStatus(inj?.statusCode || inj?.status || "").weight;
+        if (w <= 0) continue;
+        const injTeam = inj?.team || "";
+        if (!teamNamesMatch(injTeam, teamName)) continue;
+        const pEntry = ratingStore.playerStats.get(pk)
+          || ratingStore.playerStats.get(canonicalPlayerKey(pk))
+          || ratingStore.playerStats.get(canonicalPlayerKey(inj?.player || ""));
+        const rawVal = pEntry ? computePlayerCompositeValue(pEntry) : 0;
+        const pVal = Number.isFinite(rawVal) && rawVal > 0 ? rawVal : teamAvgVal(injTeam);
+        const baseAvg = Math.max(4.0, teamAvgVal(injTeam));
+        const starRatio = clamp(pVal / baseAvg, 0.5, 2.6);
+        loss += w * starRatio * (sportCat === "basketball" ? 24 : (sportCat === "football" ? 20 : 14));
+        cnt++;
+      }
+      const rec = { loss, cnt }; teams.set(teamName, rec); return rec;
+    };
+    const awayRec = teamScratch(awayName), homeRec = teamScratch(homeName);
+    const lossA = awayRec.loss, lossH = homeRec.loss, cntA = awayRec.cnt, cntH = homeRec.cnt;
     const eloDeltaHome = clamp(lossA - lossH, -85, 85);
     const eloPerPt = sportCat === "basketball" ? 28 : (sportCat === "football" ? 26 : 45);
     return {

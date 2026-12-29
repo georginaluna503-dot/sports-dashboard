@@ -271,14 +271,14 @@
     const liveDotEl = document.getElementById("liveNavDot");
     if (liveDotEl) liveDotEl.className = liveNavCount ? "h-2 w-2 rounded-full bg-emerald-400 animate-pulse" : "h-2 w-2 rounded-full bg-slate-500";
     if (state.activeTab === "live") renderLiveScoresTab();
-    else if (state.activeTab === "markets") { renderMarketsTable(filteredMarkets); renderCharts(filteredMarkets); }
+    else if (state.activeTab === "markets") { renderMarketsTable(filteredMarkets); (globalThis.AppUiFinalize?.scheduleIdle || ((f) => setTimeout(f, 0)))(() => renderCharts(filteredMarkets)); }
     else if (state.activeTab === "props") renderPropsTable(filteredProps);
     else if (state.activeTab === "betbetter") renderBetBetterPage(evaluatedMarkets);
     else if (state.activeTab === "calendar") renderCalendarTab();
     else if (state.activeTab === "recap") renderRecapAndStandingsTab();
     else if (state.activeTab === "golf") renderGolfTab();
     else if (state.activeTab === "futures") renderFuturesTab();
-    else if (state.activeTab === "lab") { renderLab(); renderCharts(filteredMarkets); }
+    else if (state.activeTab === "lab") { renderLab(); (globalThis.AppUiFinalize?.scheduleIdle || ((f) => setTimeout(f, 0)))(() => renderCharts(filteredMarkets)); }
     else if (state.activeTab === "ledger") renderBetLedger();
     else if (state.activeTab === "sources") { renderDataSourcesTab(); window.ComplianceCredits?.renderComplianceSection(document.getElementById("complianceCreditsSection")); }
     else if (state.activeTab === "intel") window.AppRenderersIntel?.renderIntelPanel?.();

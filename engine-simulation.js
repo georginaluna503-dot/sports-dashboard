@@ -233,10 +233,37 @@
    * that finished before the target kickoff count, so no same-game boxscore or
    * play-by-play can leak into the prediction.
    */
+  const _pregamePriorCache = new WeakMap();
+  function _pregamePriorFor(scores, sportCat, targetLeague) {
+    const list = Array.isArray(scores) ? scores : [];
+    let cache = _pregamePriorCache.get(list);
+    if (!cache || cache.len !== list.length) { cache = { len: list.length, byKey: new Map() }; _pregamePriorCache.set(list, cache); }
+    const key = `${sportCat}|${targetLeague}`;
+    let prior = cache.byKey.get(key);
+    if (prior) return prior;
+    prior = [];
+    for (const g of list) {
+      if (!g || typeof g !== "object" || !isCompletedScoreGame(g)) continue;
+      const tsRaw = Number(g.startTimestamp ?? g.dateMs ?? g.completedAt ?? g.endTimestamp);
+      const ts = Number.isFinite(tsRaw) && tsRaw > 0 ? tsRaw : null;
+      if (ts === null) continue;
+      if (g.sport && String(g.sport).toLowerCase() !== sportCat) continue;
+      if (g.league && targetLeague && String(g.league).toLowerCase() !== targetLeague) continue;
+      const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
+      if (!adv) continue;
+      prior.push({
+        g, adv, ts, id: String(g.id ?? g.espnEventId ?? ""),
+        gHome: teamIdentityKeys([g.homeFull, g.home, g.homeTeam, g.homeName]),
+        gAway: teamIdentityKeys([g.awayFull, g.away, g.awayTeam, g.awayName])
+      });
+    }
+    prior.sort((a, b) => b.ts - a.ts);
+    cache.byKey.set(key, prior);
+    return prior;
+  }
   function computePregameRollingAdvanced({ awayName, homeName, sportCat, leagueCode, gameObj, scores }) {
     const empty = { soccer: null, basketball: null, signature: "none" };
     if (sportCat !== "soccer" && sportCat !== "basketball") return empty;
-    const list = Array.isArray(scores) ? scores : [];
     const targetId = gameObj?.id === null || gameObj?.id === undefined ? "" : String(gameObj.id);
     const targetTsRaw = Number(gameObj?.startTimestamp ?? gameObj?.dateMs ?? gameObj?.kickoffAt);
     const targetTs = Number.isFinite(targetTsRaw) && targetTsRaw > 0 ? targetTsRaw : null;
@@ -247,30 +274,18 @@
     const targetLeague = String(leagueCode || gameObj?.league || "").toLowerCase();
     const homeSamples = { xgFor: [], xgAgainst: [], pace: [] };
     const awaySamples = { xgFor: [], xgAgainst: [], pace: [] };
-    const prior = [];
-    for (const g of list) {
-      if (!g || typeof g !== "object") continue;
-      if (targetId && String(g.id ?? g.espnEventId ?? "") === targetId) continue;
-      if (!isCompletedScoreGame(g)) continue;
-      const tsRaw = Number(g.startTimestamp ?? g.dateMs ?? g.completedAt ?? g.endTimestamp);
-      const ts = Number.isFinite(tsRaw) && tsRaw > 0 ? tsRaw : null;
-      if (ts === null || ts >= targetTs) continue;
-      if (g.sport && String(g.sport).toLowerCase() !== sportCat) continue;
-      if (g.league && targetLeague && String(g.league).toLowerCase() !== targetLeague) continue;
-      const adv = g.advancedSummary && typeof g.advancedSummary === "object" ? g.advancedSummary : null;
-      if (!adv) continue;
-      prior.push({ g, adv, ts });
-    }
-    prior.sort((a, b) => b.ts - a.ts);
+    const prior = _pregamePriorFor(scores, sportCat, targetLeague);
     const maxGames = 10;
     for (const item of prior) {
+      if (item.ts >= targetTs) continue;
       const g = item.g, adv = item.adv;
-      const gHome = teamIdentityKeys([g.homeFull, g.home, g.homeTeam, g.homeName]);
-      const gAway = teamIdentityKeys([g.awayFull, g.away, g.awayTeam, g.awayName]);
+      if (targetId && item.id === targetId) continue;
+      const gHome = item.gHome, gAway = item.gAway;
       const matchesHome = identityKeysOverlap(homeKeys, gHome);
       const matchesAway = identityKeysOverlap(awayKeys, gAway);
       const targetHomeAsAway = identityKeysOverlap(homeKeys, gAway);
       const targetAwayAsHome = identityKeysOverlap(awayKeys, gHome);
+      if ((sportCat === "soccer" ? homeSamples.xgFor.length : homeSamples.pace.length) >= maxGames && (sportCat === "soccer" ? awaySamples.xgFor.length : awaySamples.pace.length) >= maxGames) break;
       if (sportCat === "soccer") {
         const xgH = Number(adv.homeExpectedGoals), xgA = Number(adv.awayExpectedGoals);
         if (!Number.isFinite(xgH) || !Number.isFinite(xgA) || xgH < 0 || xgA < 0) continue;

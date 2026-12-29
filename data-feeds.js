@@ -868,7 +868,8 @@
     if (_idbConn) return Promise.resolve(_idbConn);
     return new Promise((resolve, reject) => {
       if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
-      const req = indexedDB.open(IDB_NAME, 4);
+      // Version 5 creates every shared store no matter which module opens the DB first.
+      const req = indexedDB.open(IDB_NAME, 5);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
@@ -1531,15 +1532,21 @@
       if (changed) _host.syncDataSettingsForm();
     }
   }
-  let _pendingIdbPayload = null;
+  let _pendingIdbPayload = null, _pendingLsPayload = null;
   function flushPendingIdbWrite() {
     if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+    _pendingLsPayload = null;
     if (_pendingIdbPayload) {
       const payload = _pendingIdbPayload;
       _pendingIdbPayload = null;
       return idbWritePayload(payload);
     }
     return Promise.resolve(false);
+  }
+  // Awaitable cache flush used by finalize so finalize.idbWrite measures the real write.
+  function flushDataCache() {
+    const p = flushPendingIdbWrite();
+    return Promise.resolve(p).then((ok) => { if (ok) updateCacheUi(); return ok; });
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
@@ -1588,7 +1595,7 @@
     return out;
   }
 
-  function compactPlayerStatsForCache(entries, limit = 600) {
+  function compactPlayerStatsForCache(entries, limit = 450) {
     const out = [];
     for (const kv of entries || []) {
       if (!Array.isArray(kv) || !kv[0] || !kv[1]) continue;
@@ -1600,7 +1607,7 @@
         for (const field of ["avg", "sd", "count", "curSeasonAvg", "lastSeasonAvg", "rSpecific", "source"]) {
           if (stat[field] !== undefined) slim[field] = stat[field];
         }
-        if (Array.isArray(stat.recentVals)) slim.recentVals = stat.recentVals.slice(-12);
+        if (Array.isArray(stat.recentVals)) slim.recentVals = stat.recentVals.slice(-8);
         if (Object.keys(slim).length) stats[statKey] = slim;
       }
       out.push([kv[0], {
@@ -1623,7 +1630,12 @@
     });
     return rows.slice(0, limit).map(p => {
       const copy = { ...p };
-      delete copy.equation;
+      // Drop superseded heavy computation artifacts; the evaluator rebuilds them.
+      delete copy.equation; delete copy.dist; delete copy.exactPmf; delete copy.posteriorCi;
+      if (Array.isArray(copy.recentVals)) copy.recentVals = copy.recentVals.slice(-8);
+      if (copy.contextMeta && typeof copy.contextMeta === "object") {
+        try { const s = JSON.stringify(copy.contextMeta); if (s.length > 400) copy.contextMeta = null; } catch (_) { copy.contextMeta = null; }
+      }
       return copy;
     });
   }
@@ -1680,23 +1692,26 @@
         state.propsPipeline = { fetched: Number.isFinite(Number(prevPipe.fetched)) ? Number(prevPipe.fetched) : (state.props.length + (state.betBetterProps || []).length), active: state.props.length + (state.betBetterProps || []).length, rawCoreV2: Number.isFinite(Number(prevPipe.rawCoreV2)) ? Number(prevPipe.rawCoreV2) : null, cached: compactProps.length, cap: 3000 }; }
       const compactPlayers = compactPlayerStatsForCache(ratingStore.playerStats.entries(), 600);
       const compactLeagueStats = compactLeagueStatsForCache(state.leagueStats);
+      const slimStandings = (state.standings || []).map(r => ({ sport: r.sport, league: r.league, team: r.team, teamFull: r.teamFull, wins: r.wins, losses: r.losses, ties: r.ties, winPct: r.winPct, homeWinPct: r.homeWinPct, awayWinPct: r.awayWinPct, lastTenWinPct: r.lastTenWinPct, streakNum: r.streakNum, pf: r.pf, pa: r.pa }));
+      const slowKeys = Object.keys(state.slowFeedCache && typeof state.slowFeedCache === "object" ? state.slowFeedCache : {}).slice(0, 120);
+      const slimSlowFeed = {}; for (const k of slowKeys) slimSlowFeed[k] = state.slowFeedCache[k];
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
         propsEvalVersion: state.propsEvalVersion || "props-eval-v2",
         propsPipeline: state.propsPipeline || null,
-        scores: state.scores.slice(-1500), props: compactProps,
+        scores: state.scores.slice(-800), props: compactProps,
         betBetterProps: compactBbProps,
         betLedger: (state.betLedger || []).slice(),
         providers: (state.providers || []).slice(), futures: (state.futures || []).slice(),
         golfTournaments: (state.golfTournaments || []).slice(0, 12),
-        standings: (state.standings || []).slice(),
-        news: (state.news || []).slice(),
-        slowFeedCache: state.slowFeedCache || {},
+        standings: slimStandings,
+        news: (state.news || []).slice(0, 80),
+        slowFeedCache: slimSlowFeed,
         betBetterRankings: (state.betBetterRankings || []).slice(0, 500),
         betBetterPredictions: (state.betBetterPredictions || []).slice(0, 500),
         playerStats: compactPlayers,
-        injuries: Array.from(ratingStore.injuries.entries()).slice(0, 1000),
-        lineups: Array.from(ratingStore.lineups.entries()).slice(0, 1000),
+        injuries: Array.from(ratingStore.injuries.entries()).slice(0, 600),
+        lineups: Array.from(ratingStore.lineups.entries()).slice(0, 600),
         teamEfficiency: Array.from((ratingStore.teamEfficiency || new Map()).entries()).slice(0, 400),
         teamHistory: state.teamHistory || {},
         leagueStats: compactLeagueStats,
@@ -1714,7 +1729,7 @@
             defMap: Array.from(dc.defMap?.entries?.() || [])
           }])
         ),
-        pregameSnapshots: state.pregameSnapshots,
+        pregameSnapshots: compactSnapshotsForCache(state.pregameSnapshots, 120),
         marketSteamHistory: steamHistoryForCache(400, 30),
         backtestResults: state.backtestResults,
         intelShadowResult: state.intelShadowResult || null,
@@ -1732,10 +1747,10 @@
         pregameSnapshots: compactSnapshotsForCache(idbPayload.pregameSnapshots, 60),
         marketSteamHistory: steamHistoryForCache(100, 10)
       };
-      _pendingIdbPayload = idbPayload;
+      _pendingIdbPayload = idbPayload; _pendingLsPayload = lsPayload;
       if (_idbSaveTimer) clearTimeout(_idbSaveTimer);
       _idbSaveTimer = setTimeout(() => {
-        try { localStorage.setItem(getCacheKey(), JSON.stringify(lsPayload)); } catch (_) {}
+        if (_pendingLsPayload) { const ls = _pendingLsPayload; _pendingLsPayload = null; try { localStorage.setItem(getCacheKey(), JSON.stringify(ls)); } catch (_) {} }
         flushPendingIdbWrite().then(ok => {
           if (ok) {
             updateCacheUi();
@@ -1845,7 +1860,7 @@
 
   async function clearDataCache() {
     if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
-    _pendingIdbPayload = null;
+    _pendingIdbPayload = null; _pendingLsPayload = null;
     try { localStorage.removeItem(getCacheKey()); } catch (_) {}
     await idbClearPayload();
     if (typeof getQE().resetEngine === "function") {
@@ -3044,6 +3059,7 @@
     hydrateSecureSecrets,
     hydrateDataSettingsFromStorage,
     flushPendingIdbWrite,
+    flushDataCache,
     loadDurableLedger,
     saveDataCache,
     loadDataCache,

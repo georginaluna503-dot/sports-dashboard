@@ -493,6 +493,42 @@
     return `${cleaned}/v1/sharp-feed`;
   }
 
+  function buildBootSnapshotUrl(base) {
+    const raw = String(base || "").trim();
+    if (!raw) return "";
+    let cleaned = raw.replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(cleaned)) return "";
+    if (/\/v1\/snapshot\/boot$/i.test(cleaned)) return cleaned;
+    cleaned = cleaned.replace(/\/v1\/(?:sharp-feed|props\/evaluate)$/i, "").replace(/\/v1$/i, "");
+    return `${cleaned}/v1/snapshot/boot`;
+  }
+  async function fetchBootSnapshot(options = {}) {
+    const url = buildBootSnapshotUrl(options.url || options.baseUrl);
+    if (!url) throw new Error("Boot snapshot URL is empty");
+    const fetchImpl = options.fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
+    const timeoutMs = Math.max(500, Math.min(10000, finiteNum(options.timeoutMs) ?? 3500));
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const headers = { accept: "application/json" };
+      if (options.etag) headers["if-none-match"] = String(options.etag);
+      const init = { method: "GET", headers, cache: "default" };
+      if (ctrl) init.signal = ctrl.signal;
+      const res = await fetchImpl(url, init);
+      if (res && res.status === 304) return { ok: true, notModified: true, etag: String(options.etag || ""), payload: null };
+      if (!res || !res.ok) { const e = new Error(`Boot snapshot HTTP ${res ? res.status : "error"}`); e.status = res ? res.status : 0; throw e; }
+      const json = await res.json();
+      if (!json || json.schema !== "sports-boot-snapshot-v1") throw new Error("Boot snapshot invalid schema");
+      const etag = res.headers && typeof res.headers.get === "function" ? (res.headers.get("etag") || "") : "";
+      const generatedAtMs = Number(json.generatedAtMs) || Date.parse(json.generatedAt || "") || 0;
+      return { ok: true, notModified: false, etag, payload: json, fetchedAt: Date.now(), ageMs: generatedAtMs ? Date.now() - generatedAtMs : Infinity };
+    } catch (err) {
+      if (err && err.name === "AbortError") { const e = new Error(`Boot snapshot timeout after ${timeoutMs}ms`); e.status = 0; throw e; }
+      throw err;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
   async function fetchSharpFeed(options = {}) {
     const url = buildSharpFeedUrl(options.url || options.baseUrl);
     if (!url) throw new Error("Sharp feed URL is empty");
@@ -654,7 +690,7 @@
   }
 
   return Object.freeze({
-    DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, fetchSharpFeed, applySharpBenchmarkToGames,
+    DEFAULT_SHARP_QUOTE_MAX_AGE_MS, buildSharpFeedUrl, buildBootSnapshotUrl, fetchBootSnapshot, fetchSharpFeed, applySharpBenchmarkToGames,
     fetchPlayerBaselines, pushPlayerBaselines,
     buildSharpClvRows, buildClvSignalPayload, postClvSignals, chosenSideOfGame,
     normalizeSharpEvent, matchSharpEventToGame, teamNamesMatch, canonicalTeamKey, normalizeSport,
