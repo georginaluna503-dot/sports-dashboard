@@ -744,6 +744,7 @@
 
 
   function resetEngine() {
+    try { if (typeof resetSignatureCache === "function") resetSignatureCache(); } catch (_) {}
     _evalModule.resetCaches();
     ratingStore.elo.clear();
     ratingStore.glicko2.clear();
@@ -980,7 +981,7 @@
   const {
     computeSituationalModifiers, runEnsembleSimulationForMatchup, simulateFootballSim,
     simulateFbSimCore, simulateBasketSim, simulateZenGM, runGameMonteCarloSimulator,
-    radicalInverse, acklamNormalQuantile, createHaltonQmcSampler
+    radicalInverse, acklamNormalQuantile, createHaltonQmcSampler, resetSignatureCache
   } = _simModule;
 
   const _evalModule = _EVAL.createEvaluation({
@@ -1001,6 +1002,7 @@
     getLedgerExecutionFeedback,
     snapshotEngineState,
     logMath,
+    resetSignatureCache,
     detectMarketSteamMove, teamNamesMatch: _MATH.teamNamesMatch, normalizeInjuryStatus: _MATH.normalizeInjuryStatus
   });
   const {

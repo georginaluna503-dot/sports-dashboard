@@ -150,6 +150,7 @@
     getLedgerExecutionFeedback,
     expectedValueAsianQuarterLine,
     detectMarketSteamMove,
+    resetSignatureCache,
     spreadCoverProb,
     state,
     toPointsShare
@@ -972,6 +973,7 @@
 
   function evaluateAllMatchups(gamesList = state.scores, options = {}) {
     const cal = ratingStore.calibration.probCal || {};
+    if (typeof resetSignatureCache === "function") { try { resetSignatureCache(); } catch (_) {} }
     if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const force = Boolean(options && options.force);
@@ -1011,6 +1013,7 @@
   function evaluateAllMatchupsProgressive(options = {}) {
     const gamesList = options.gamesList || state.scores;
     const cal = ratingStore.calibration.probCal || {};
+    if (typeof resetSignatureCache === "function") { try { resetSignatureCache(); } catch (_) {} }
     if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
     const force = Boolean(options.force);
@@ -1065,6 +1068,7 @@
   }
 
   async function evaluateAllMatchupsAsync(gamesList = state.scores, options = {}) {
+    if (typeof resetSignatureCache === "function") { try { resetSignatureCache(); } catch (_) {} }
     if (typeof MI !== "undefined" && MI && typeof MI.resetContextIndexCache === "function") { try { MI.resetContextIndexCache(); } catch (_) {} }
     const cal = ratingStore.calibration.probCal || {};
     const { isDefaultList, cacheKey } = buildMatchupCacheKey(gamesList, cal);
@@ -1107,6 +1111,7 @@
   }
 
     function resetCaches() {
+      if (typeof resetSignatureCache === "function") { try { resetSignatureCache(); } catch (_) {} }
       _matchupJobSeq++;
       _matchupsEvalJob = null;
       _matchupsEvalOnDone = null;

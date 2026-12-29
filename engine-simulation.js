@@ -193,16 +193,28 @@
     return h.toString(36);
   }
 
+  // Hash the shared standings/predictions/scores/content signatures once per
+  // evaluation pass instead of once per game (removes an O(games^2) hot loop).
+  let _sigMemo = null;
+  function _sharedSimSignatures() {
+    const standings = state.standings || [], preds = state.betBetterPredictions || [], scores = state.scores || [];
+    const version = getEngineVersion();
+    if (_sigMemo && _sigMemo.version === version && _sigMemo.standings === standings && _sigMemo.preds === preds && _sigMemo.scores === scores && _sigMemo.standingsLen === standings.length && _sigMemo.predsLen === preds.length && _sigMemo.scoresLen === scores.length) return _sigMemo;
+    const standingsSig = hashSimCacheParts(standings.map(s => `${s?.sport || ""},${s?.team || s?.teamFull || ""},${s?.wins ?? ""},${s?.losses ?? ""},${s?.ties ?? ""},${s?.winPct ?? ""},${s?.homeWinPct ?? ""},${s?.awayWinPct ?? ""},${s?.lastTenWinPct ?? ""},${s?.streakNum ?? ""},${s?.pf ?? ""},${s?.pa ?? ""}`).sort());
+    const predsSig = hashSimCacheParts(preds.map(p => `${p?.sportCat || ""},${p?.home || p?.home_team || ""},${p?.away || p?.away_team || ""},${p?.win_prob ?? p?.prob ?? ""}`).sort());
+    const scoresSig = hashSimCacheParts(scores.slice(-200).map(g => `${g?.id || ""},${g?.statusState || ""},${g?.completed ? 1 : 0},${g?.homeScore ?? ""},${g?.awayScore ?? ""},${g?.startTimestamp ?? ""}`).sort());
+    _sigMemo = { version, standings, preds, scores, standingsLen: standings.length, predsLen: preds.length, scoresLen: scores.length, standingsSig, predsSig, scoresSig, contentSig: _cacheContentSignature() };
+    return _sigMemo;
+  }
+  function resetSignatureCache() { _sigMemo = null; }
   function buildMatchupCacheKey({
     sportCat, leagueCode, aNorm, hNorm, isNeutral, parsedBaseProb, baseProbIsWinProb,
     parsedSpreadNum, gameObj, simTrials, mcTrials, rosterScratch, pregameAdv
   }) {
     const wKey = gameObj?.weather ? `${gameObj.weather.tempF ?? ""}_${gameObj.weather.windMph ?? ""}_${gameObj.weather.precip ? 1 : 0}_${gameObj.weather.isIndoor ? 1 : 0}_${gameObj.weather.isHighAltitude ? 1 : 0}` : "";
     const gameSig = `${gameObj?.id || ""}:${gameObj?.startTimestamp ?? ""}:${gameObj?.date ?? ""}:${gameObj?.statusState || ""}:${gameObj?.completed ? 1 : 0}:${gameObj?.homeScore ?? ""}:${gameObj?.awayScore ?? ""}:${gameObj?.neutralSite ? 1 : 0}`;
-    const standingsSig = hashSimCacheParts((state.standings || []).map(s => `${s?.sport || ""},${s?.team || s?.teamFull || ""},${s?.wins ?? ""},${s?.losses ?? ""},${s?.ties ?? ""},${s?.winPct ?? ""},${s?.homeWinPct ?? ""},${s?.awayWinPct ?? ""},${s?.lastTenWinPct ?? ""},${s?.streakNum ?? ""},${s?.pf ?? ""},${s?.pa ?? ""}`).sort());
-    const predsSig = hashSimCacheParts((state.betBetterPredictions || []).map(p => `${p?.sportCat || ""},${p?.home || p?.home_team || ""},${p?.away || p?.away_team || ""},${p?.win_prob ?? p?.prob ?? ""}`).sort());
-    const scoresSig = hashSimCacheParts((state.scores || []).slice(-200).map(g => `${g?.id || ""},${g?.statusState || ""},${g?.completed ? 1 : 0},${g?.homeScore ?? ""},${g?.awayScore ?? ""},${g?.startTimestamp ?? ""}`).sort());
-    return `${getEngineVersion()}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${gameSig}|${standingsSig}|${predsSig}|${scoresSig}|${_cacheContentSignature()}|${simTrials}:${mcTrials}|${Number(rosterScratch.eloDeltaHome) || 0}|${pregameAdv && pregameAdv.signature ? pregameAdv.signature : "no-pregame-adv"}`;
+    const shared = _sharedSimSignatures();
+    return `${shared.version}|${sportCat}|${leagueCode || ""}|${aNorm}|${hNorm}|${isNeutral ? 1 : 0}|${Number.isFinite(parsedBaseProb) ? parsedBaseProb.toFixed(4) : "na"}|${baseProbIsWinProb ? "wp" : "ps"}|${Number.isFinite(parsedSpreadNum) ? parsedSpreadNum : "na"}|${gameObj?.overUnder ?? "na"}|${gameObj?.awayRecord || ""}|${gameObj?.homeRecord || ""}|${wKey}|${gameSig}|${shared.standingsSig}|${shared.predsSig}|${shared.scoresSig}|${shared.contentSig}|${simTrials}:${mcTrials}|${Number(rosterScratch.eloDeltaHome) || 0}|${pregameAdv && pregameAdv.signature ? pregameAdv.signature : "no-pregame-adv"}`;
   }
 
   function teamIdentityKeys(names) {
@@ -1124,6 +1136,7 @@
       runGameMonteCarloSimulator,
       computeSituationalModifiers,
       runEnsembleSimulationForMatchup,
+      resetSignatureCache,
       ...qmcExports
     });
   }
