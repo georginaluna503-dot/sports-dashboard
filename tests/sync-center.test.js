@@ -25,8 +25,8 @@ test("sync panel lists every data source and database and marks missing Pinnacle
   const d1Finished = Date.now() - 3600000;
   state.syncHealth = {
     checkedAt: Date.now(),
-    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "d1", durable: true, sharpFeedSource: "d1", generatedAt: new Date().toISOString(), lastRun: { ok: true, sharpCount: 2 }, d1: { storage: "d1", durable: true, ok: true, lastRun: { ok: true, finishedAt: d1Finished, sharpCount: 11 } }, sbrProxy: { configured: true } },
-    dataverse: { ok: true, storage: "d1", lastRun: { ok: true, finishedAt: Date.now() - 4000, gameCount: 22, leaguesOk: 3 } },
+    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "neon-postgres", durable: true, sharpFeedSource: "neon-postgres", generatedAt: new Date().toISOString(), lastRun: { ok: true, sharpCount: 2 }, d1: { storage: "neon-postgres", durable: true, ok: true, lastRun: { ok: true, finishedAt: d1Finished, sharpCount: 11 } }, sbrProxy: { configured: true } },
+    dataverse: { ok: true, storage: "neon-postgres", lastRun: { ok: true, finishedAt: Date.now() - 4000, gameCount: 22, leaguesOk: 3 } },
     sbrResult: null
   };
   state.providerSync.espnSite = { status: "ok", detail: "100% (26/26)" };
@@ -41,13 +41,13 @@ test("sync panel lists every data source and database and marks missing Pinnacle
     "Sportsbook Review (SBR) Odds", "Pinnacle Sharp Feed", "Neon Sharpfeed Function",
     "Sportsdataverse Python Worker", "Cloudflare Props Worker", "PrizePicks Local JSON",
     "Browser IndexedDB (SportsAnalyticsDB)", "Browser localStorage",
-    "Neon Postgres (sharp feed)", "Sportsdataverse D1/SQLite", "Local CLV"
+    "Neon Postgres (sharp feed)", "Neon Postgres", "Local CLV"
   ]) {
     assert.ok(body.includes(name), `sync panel must list ${name}`);
   }
   assert.match(body, /0 Pinnacle player props/);
   assert.match(body, /Passphrase required/);
-  assert.match(body, /storage d1/);
+  assert.match(body, /storage neon-postgres/);
   assert.match(body, /Neon Postgres \(sharp feed\)<\/td>[\s\S]*?last run ok/, "the D1 row must show its own last run");
   assert.ok(body.includes(new Date(d1Finished).toLocaleTimeString("en-US", { hour12: false })), "the D1 row must show the D1 last-run time, not health-check time");
   assert.match(summary, /Pinnacle player props: 0 \(missing\)/);
@@ -77,14 +77,14 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
       calls.push(u);
       if (u === "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech/v1/health") {
         return jsonResponse({
-          ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "d1", durable: true,
-          sharpFeedSource: "d1", generatedAt: new Date().toISOString(),
+          ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "neon-postgres", durable: true,
+          sharpFeedSource: "neon-postgres", generatedAt: new Date().toISOString(),
           lastRun: { id: 7, ok: true, sharpCount: 3 }, sbrProxy: { configured: true },
-          d1: { storage: "d1", durable: true, ok: true, lastRun: { id: 1318, ok: true, finishedAt: Date.now() - 5000, sharpCount: 11 } }
+          d1: { storage: "neon-postgres", durable: true, ok: true, lastRun: { id: 1318, ok: true, finishedAt: Date.now() - 5000, sharpCount: 11 } }
         });
       }
       if (u === "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech/v1/health") {
-        return jsonResponse({ ok: true, storage: "d1", lastRun: { ok: true, finishedAt: Date.now() - 2000, gameCount: 22, leaguesOk: 3 } });
+        return jsonResponse({ ok: true, storage: "neon-postgres", lastRun: { ok: true, finishedAt: Date.now() - 2000, gameCount: 22, leaguesOk: 3 } });
       }
       return jsonResponse({}, 404);
     }
@@ -98,8 +98,8 @@ test("Check Sync Health fetches worker and Sportsdataverse health and updates th
   assert.ok(calls.some(u => u.includes("br-damp-sun-bngcps21-sharpfeed") && u.endsWith("/v1/health")));
   assert.ok(calls.some(u => u.includes("br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech/v1/health")));
   assert.equal(calls.some(u => /fly\.dev/.test(u)), false, "no Fly request may be made");
-  assert.equal(state.syncHealth.worker.storage, "d1");
-  assert.equal(state.syncHealth.worker.d1.storage, "d1");
+  assert.equal(state.syncHealth.worker.storage, "neon-postgres");
+  assert.equal(state.syncHealth.worker.d1.storage, "neon-postgres");
   assert.equal(state.syncHealth.fly, undefined);
   assert.equal(state.syncHealth.dataverse.lastRun.gameCount, 22);
   const body = getEl("syncStatusPanelBody").innerHTML;
@@ -127,7 +127,7 @@ test("Pinnacle sync row shows the server fresh count once and keeps sharp CLV pr
     clv: { sharp: { n: 0, targetGames: 7500, open: 42 } }
   };
   state.providerSync.sharpFeed = { status: "ok", detail: "108 matched · 1 fresh · Pinnacle · sharp CLV 0/7500" };
-  state.syncHealth = { checkedAt: now, worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", lastRun: { ok: true }, d1: { storage: "d1", durable: true, ok: true, lastRun: null } }, dataverse: null, sbrResult: null };
+  state.syncHealth = { checkedAt: now, worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", lastRun: { ok: true }, d1: { storage: "neon-postgres", durable: true, ok: true, lastRun: null } }, dataverse: null, sbrResult: null };
   sandbox.window.AppRenderers.renderDataSourcesTab();
   const body = getEl("syncStatusPanelBody").innerHTML;
   const row = body.match(/Pinnacle Sharp Feed<\/td>[\s\S]*?<\/tr>/);
@@ -144,7 +144,7 @@ test("D1 row shows no last sync when D1 has no recorded run", async () => {
   const state = sandbox.window.__QUANT_STATE__;
   state.syncHealth = {
     checkedAt: Date.now(),
-    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "d1", durable: true, sharpFeedSource: "d1", generatedAt: new Date().toISOString(), lastRun: { ok: true }, d1: { storage: "d1", durable: true, ok: true, lastRun: null } },
+    worker: { ok: true, service: "sportsdata-sharp-feed", version: "1.2.0", storage: "neon-postgres", durable: true, sharpFeedSource: "neon-postgres", generatedAt: new Date().toISOString(), lastRun: { ok: true }, d1: { storage: "neon-postgres", durable: true, ok: true, lastRun: null } },
     dataverse: null, sbrResult: null
   };
   sandbox.window.AppRenderers.renderDataSourcesTab();
