@@ -62,7 +62,7 @@
         const fb = t.closest("[data-terminal-filter]");
         if (fb) { setTerminalFilter(fb.getAttribute("data-terminal-filter")); return; }
         const pin = t.closest("[data-terminal-pin]");
-        if (pin) { toggleTerminalPin(pin.getAttribute("data-terminal-pin")); return; }
+        if (pin) { const pk = pin.getAttribute("data-terminal-pin"); if (TB && typeof TB.setPinned === "function") { TB.setPinned(pk, pin.getAttribute("data-terminal-pinned") !== "1"); renderTerminal(true); } else { toggleTerminalPin(pk); } return; }
       });
     }
     if (TB && typeof TB.count === "function" && state) state.terminalWarnCount = TB.count();
@@ -188,7 +188,7 @@
         const div = document.createElement("div");
         div.className = "break-words";
         const rep = Number(entry.count) > 1 ? ` <span class="text-rose-300 font-bold">×${Number(entry.count)}</span>` : "";
-        div.innerHTML = `<button type="button" data-terminal-pin="${escapeHtml(key)}" title="Pin log entry" class="mr-0.5 rounded px-0.5 text-[10px] ${pinned ? "text-amber-300" : "text-slate-600 hover:text-slate-300"}">${pinned ? "UNPIN" : "PIN"}</button><span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>${rep}`;
+        div.innerHTML = `<button type="button" data-terminal-pin="${escapeHtml(key)}" data-terminal-pinned="${pinned ? "1" : "0"}" title="Pin log entry" class="mr-0.5 rounded px-0.5 text-[10px] ${pinned ? "text-amber-300" : "text-slate-600 hover:text-slate-300"}">${pinned ? "UNPIN" : "PIN"}</button><span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>${rep}`;
         frag.appendChild(div);
         _lastRenderedTermSeq = entry.seq || _lastRenderedTermSeq;
       }

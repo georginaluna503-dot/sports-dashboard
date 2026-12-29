@@ -62,15 +62,28 @@
     for (let i = ring.length - 1; i >= 0; i--) if (ring[i].key === k) return ring[i];
     return null;
   }
-  function addPinned(entry) {
+  function resolvePinKey(entry) {
     if (typeof entry === "string") entry = { key: entry, message: " " };
-    if (!entry || !entry.message) return false;
-    const key = String(entry.key || `${entry.tag || "WARN"}|${entry.level === "error" ? "error" : "warn"}|${entry.message}`);
-    if (pinned.has(key)) { pinned.delete(key); return false; }
-    pinned.add(key);
-    for (const e of ring) if (e.key === key) e.pinned = true;
+    if (!entry || !entry.message) return "";
+    return String(entry.key || `${entry.tag || "WARN"}|${entry.level === "error" ? "error" : "warn"}|${entry.message}`);
+  }
+  function setPinned(entry, on) {
+    const key = resolvePinKey(entry);
+    if (!key) return false;
+    if (on) {
+      pinned.add(key);
+      for (const e of ring) if (e.key === key) e.pinned = true;
+    } else {
+      pinned.delete(key);
+      for (const e of ring) if (e.key === key) e.pinned = false;
+    }
     persist();
-    return true;
+    return Boolean(on);
+  }
+  function addPinned(entry) {
+    const key = resolvePinKey(entry);
+    if (!key) return false;
+    return setPinned(key, !pinned.has(key));
   }
   function isPinned(key) { return pinned.has(String(key || "")); }
   function pinnedEntries() {
@@ -83,5 +96,5 @@
   function count() { return ring.length; }
   function totalOccurrences() { return ring.reduce((n, e) => n + (e.count || 1), 0); }
 
-  return Object.freeze({ MAX_ENTRIES, SESSION_KEEP, SESSION_KEY, loadSession, push, list, byKey, addPinned, isPinned, pinnedEntries, clear, count, totalOccurrences });
+  return Object.freeze({ MAX_ENTRIES, SESSION_KEEP, SESSION_KEY, loadSession, push, list, byKey, addPinned, setPinned, isPinned, pinnedEntries, clear, count, totalOccurrences });
 });
