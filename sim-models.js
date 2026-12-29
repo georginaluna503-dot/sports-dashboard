@@ -311,7 +311,15 @@
     const nTrials = Math.max(120, Math.min(2500, Number(trials) || 1000));
     const simSeed = seedKey || `basketsim|${projTotal}|${expectedMargin}`;
     const drawCtx = createSimDrawContext(simSeed, 1, useQmc);
-    const rng = drawCtx.rng;
+    // Local inlinable copy of the mulberry32 stream keeps the exact same draws
+    // while avoiding a held closure call on every possession (~60M calls/sync).
+    let _rngState = seededHash(String(simSeed || "sim")) >>> 0;
+    const rng = () => {
+      _rngState = (_rngState + 0x6D2B79F5) | 0;
+      let t = Math.imul(_rngState ^ (_rngState >>> 15), 1 | _rngState);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
     const lg = String(leagueCode || "").toUpperCase();
     const basePoss = /WNBA|EURO|ACB|BBL|NBL/.test(lg) ? 78 : (/NCAAB|NCAAM|NCAAW|MBB|WBB|COLLEGE/.test(lg) ? 68 : 99);
     const meanH = Math.max(45, (projTotal + expectedMargin) * 0.5);

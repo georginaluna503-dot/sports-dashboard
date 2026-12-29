@@ -29,36 +29,28 @@
     const q = 1 - p, p2 = p * p, q2 = q * q;
     return clampProb(Math.pow(p, 4) * (1 + 4 * q + 10 * q2) + (20 * Math.pow(p, 3) * Math.pow(q, 3)) * (p2 / Math.max(1e-9, p2 + q2)));
   }
+  function _binom(n, k) {
+    if (k < 0 || k > n) return 0;
+    let r = 1;
+    const kk = Math.min(k, n - k);
+    for (let i = 1; i <= kk; i++) r = (r * (n - kk + i)) / i;
+    return r;
+  }
   function tennisTiebreakProb(p) {
     const q = 1 - p;
-    const dp = Array.from({ length: 8 }, () => new Float64Array(8));
-    dp[0][0] = 1;
     let pWin = 0;
+    for (let b = 0; b <= 5; b++) pWin += _binom(6 + b, b) * Math.pow(p, 7) * Math.pow(q, b);
     const pDeuce = (p * p) / Math.max(1e-9, p * p + q * q);
-    for (let a = 0; a <= 6; a++) {
-      for (let b = 0; b <= 6; b++) {
-        const cur = dp[a][b]; if (!cur) continue;
-        if (a === 6 && b === 6) { pWin += cur * pDeuce; continue; }
-        if (a + 1 === 7 && b <= 5) pWin += cur * p; else if (a + 1 <= 6) dp[a + 1][b] += cur * p;
-        if (b + 1 <= 6) dp[a][b + 1] += cur * q;
-      }
-    }
+    pWin += _binom(12, 6) * Math.pow(p, 6) * Math.pow(q, 6) * pDeuce;
     return clampProb(pWin);
   }
   function tennisSuperTiebreakProb(p, targetPts = 10) {
     const q = 1 - p, N = Math.max(7, Math.min(15, Math.round(Number(targetPts) || 10)));
-    const dp = Array.from({ length: N + 1 }, () => new Float64Array(N + 1));
-    dp[0][0] = 1;
     let pWin = 0;
+    const pN = Math.pow(p, N);
+    for (let b = 0; b <= N - 2; b++) pWin += _binom(N - 1 + b, b) * pN * Math.pow(q, b);
     const pDeuce = (p * p) / Math.max(1e-9, p * p + q * q);
-    for (let a = 0; a <= N - 1; a++) {
-      for (let b = 0; b <= N - 1; b++) {
-        const cur = dp[a][b]; if (!cur) continue;
-        if (a === N - 1 && b === N - 1) { pWin += cur * pDeuce; continue; }
-        if (a + 1 === N && b <= N - 2) pWin += cur * p; else if (a + 1 <= N - 1) dp[a + 1][b] += cur * p;
-        if (b + 1 <= N - 1) dp[a][b + 1] += cur * q;
-      }
-    }
+    pWin += _binom(2 * N - 2, N - 1) * Math.pow(p, N - 1) * Math.pow(q, N - 1) * pDeuce;
     return clampProb(pWin);
   }
   function tennisTwoServerSetProb(pPointServerA, pPointServerB, useSuperTb = false) {
