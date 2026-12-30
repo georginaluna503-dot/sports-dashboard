@@ -95,6 +95,16 @@
     state
   } = ctx;
   const logProps = typeof logMath === "function" ? logMath : () => {};
+  const COMBO_COMPONENT_KEYS = Object.freeze({
+    pra: ["points", "rebounds", "assists"],
+    pts_rebs: ["points", "rebounds"],
+    pts_asts: ["points", "assists"],
+    rebs_asts: ["rebounds", "assists"],
+    blks_stls: ["blocks", "steals"],
+    goal_assist: ["goals", "assists"],
+    rush_rec_yards: ["rushing_yards", "receiving_yards"]
+  });
+  const ONE_SIDED_SCORER_RE = /\b(?:first|last|anytime)\s+(?:goal\s*scor(?:er)?|goalscorer|td|touchdown(?:\s+scorer)?)\b/i;
   function recordPropDropFunnel(source, rawCount, rows) {
     const list = Array.isArray(rows) ? rows : [];
     const counts = { source: String(source || "local"), workerFetched: Math.max(0, Number(rawCount) || 0), normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, activeEvaluated: 0, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {} };
@@ -386,12 +396,13 @@
   function computePropProjMin(p, profile, periodScale, minProfile) {
     const mp = minProfile || scaleProfileForPeriod(getPlayerStatProfile(p.player, "MIN", p.sport), periodScale);
     const healthy = getHealthyMinutes(mp?.recentVals || []);
-    if (healthy.length < 3) return (Number.isFinite(Number(mp?.curSeasonAvg)) ? Number(Number(mp.curSeasonAvg).toFixed(1)) : null);
+    const seasonAvgRaw = Number.isFinite(Number(mp?.curSeasonAvg)) ? Number(mp.curSeasonAvg) : (Number.isFinite(Number(mp?.avg)) ? Number(mp.avg) : null);
+    if (healthy.length < 3) return seasonAvgRaw !== null ? Number(seasonAvgRaw.toFixed(1)) : null;
     const l5 = healthy.slice(-Math.min(5, healthy.length));
     const l10 = healthy.slice(-Math.min(10, healthy.length));
     const l5Avg = l5.reduce((a, b) => a + b, 0) / Math.max(1, l5.length);
     const l10Avg = l10.reduce((a, b) => a + b, 0) / Math.max(1, l10.length);
-    const seasonAvg = Number.isFinite(Number(mp?.curSeasonAvg)) ? Number(mp.curSeasonAvg) : (healthy.reduce((a, b) => a + b, 0) / healthy.length);
+    const seasonAvg = seasonAvgRaw !== null ? seasonAvgRaw : (healthy.reduce((a, b) => a + b, 0) / healthy.length);
     return Number((0.5 * l5Avg + 0.3 * l10Avg + 0.2 * seasonAvg).toFixed(1));
   }
   function computePropRateShrink(p, profile, minProfile, periodScale) {
@@ -462,9 +473,14 @@
     const teamInj = ratingStore.teamInjuries.get(canonicalTeamKey(resolvedTeam || "")) || { outCount: 0, doubtfulCount: 0 };
     const injCode = String(inj?.statusCode || "").toLowerCase();
     const injNorm = typeof normalizeInjuryStatus === "function" ? normalizeInjuryStatus(inj?.statusCode || inj?.status || "") : null;
-    const isOut = injNorm ? injNorm.tier === "OUT" : /^(out|out_first_half|injured_list|suspended)$/.test(injCode);
-    const isDoubtful = injNorm ? injNorm.tier === "DOUBTFUL" : injCode === "doubtful";
-    const isQuestionable = injNorm ? injNorm.tier === "QUESTIONABLE" : /^(questionable|game_time_decision|day_to_day)$/.test(injCode);
+    const propInjRaw = String(p.injuryStatus || p.injury || p.injuryCode || p.playerStatus || "").trim();
+    const propInjNorm = propInjRaw && typeof normalizeInjuryStatus === "function" ? normalizeInjuryStatus(propInjRaw) : null;
+    const injTierRank = { OUT: 3, DOUBTFUL: 2, QUESTIONABLE: 1, NONE: 0 };
+    const effInjTier = [injNorm && injNorm.tier, propInjNorm && propInjNorm.tier].filter(Boolean).sort((a, b) => (injTierRank[b] || 0) - (injTierRank[a] || 0))[0] || "NONE";
+    const isOut = p.isOut === true || (effInjTier === "OUT") || (!injNorm && !propInjNorm && /^(out|out_first_half|injured_list|suspended)$/.test(injCode));
+    const isDoubtful = p.isDoubtful === true || (effInjTier === "DOUBTFUL") || (!injNorm && !propInjNorm && injCode === "doubtful");
+    const isQuestionable = p.isQuestionable === true || (effInjTier === "QUESTIONABLE") || (!injNorm && !propInjNorm && /^(questionable|game_time_decision|day_to_day|gtd)$/.test(injCode)) || /^(q|gtd|questionable|game[\s_-]*time[\s_-]*decision|day[\s_-]*to[\s_-]*day)$/i.test(propInjRaw);
+    const rowInjuryStatus = isOut ? "OUT" : (isDoubtful ? "DOUBTFUL" : (isQuestionable ? "QUESTIONABLE" : ""));
     const injMult = isOut ? 0.0 : (isDoubtful ? 0.93 : (isQuestionable ? 0.975 : 1.0));
     const bookEntry = env.propBookCounts.get(propLineIdentity(p, line));
     const propBookCount = bookEntry instanceof Set ? bookEntry.size : Math.max(1, Number(bookEntry) || 1);
@@ -604,12 +620,16 @@
       env.gameTimeCache.set(gameTimeKey, gameTime);
     }
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
+    const comboKey = normalizePlayerStatKey(p.market, p.sport);
+    const comboDeps = COMBO_COMPONENT_KEYS[comboKey] || null;
+    const comboStatsRaw = (ratingStore.playerStats.get(canonicalPlayerKey(p.player))?.stats) || {};
+    const missingComboComponent = Boolean(isComboMarket && (!profile || !comboDeps || comboDeps.some(k => !comboStatsRaw[k] || !(Number(comboStatsRaw[k].count) > 0))));
     return {
       profile, line, hasProfile, lowSample, marketPrior, marketPriorOver,
-      missingComboComponent: Boolean(isComboMarket && (() => { const _s = (ratingStore.playerStats.get(canonicalPlayerKey(p.player))?.stats) || {}; const _comps = {pra:["points","rebounds","assists"],pts_rebs:["points","rebounds"],pts_asts:["points","assists"],rebs_asts:["rebounds","assists"],blks_stls:["blocks","steals"],goal_assist:["goals","assists"],rush_rec_yards:["rushing_yards","receiving_yards"]}[normalizePlayerStatKey(p.market,p.sport)] || []; return _comps.some(k => !_s[k] || !(Number(_s[k].count) > 0)); })()),
+      missingComboComponent, isMilestone: isMilestoneProp(p),
       projection, projectionMean, projectionMedian, skewAdjustment, downsideMult: downside.multiplier, downsideReason: downside.reason,
       sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
-      resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
+      resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, rowInjuryStatus, injMult, propBookCount,
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
       homeMult, starterMult, contextMult, gameTime, resolvedStartTs,
@@ -645,12 +665,18 @@
   // Milestone/alt markers (25+ Points, Points Milestones, goblin/demon) are
   // skipped before the Props Worker plan and in local evaluation, even when
   // a feed happens to include both prices.
+  function isOneSidedScorerMarketProp(p) {
+    if (!p || typeof p !== "object") return false;
+    const label = `${p.market || ""} ${p.lineDisplay || ""} ${p.selection || ""}`;
+    if (!ONE_SIDED_SCORER_RE.test(label)) return false;
+    return hasValidPropPrice(p.overOdds) !== hasValidPropPrice(p.underOdds);
+  }
   function isMilestoneProp(p) {
     if (!p || typeof p !== "object") return false;
     const label = String(p.lineDisplay || "");
     const market = String(p.market || "");
     const oddsType = String(p.oddsType || "").toLowerCase();
-    return /\+$/.test(label) || /milestone/i.test(market) || oddsType === "goblin" || oddsType === "demon";
+    return /\+$/.test(label) || /milestone/i.test(market) || oddsType === "goblin" || oddsType === "demon" || isOneSidedScorerMarketProp(p);
   }
   function isSkippedOneSidedAlt(p) {
     if (!p || typeof p !== "object") return false;
@@ -849,16 +875,12 @@
     const missingModelData = Boolean(row.missingComboComponent) || (!row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior);
     if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
     const isOneSidedMilestone = Boolean(row.isMilestone) || isMilestoneProp(p);
-    // Never promote one-sided milestone rows with weak quote/book/anchor/future quote.
-    if (isOneSidedMilestone && (row.weakSingleBook || row.weakStaleQuote || (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) || row.hasSharpAnchor !== true)) {
+    const isFutureQuoteRow = row.quoteAgeExactMin !== null && row.quoteAgeExactMin !== undefined && Number(row.quoteAgeExactMin) < 0;
+    const isOneSidedScorer = isOneSidedScorerMarketProp(p);
+    // Never promote one-sided milestone/scorer rows with weak quote/book/anchor/future quote.
+    if (isOneSidedMilestone && (isOneSidedScorer || row.weakSingleBook || row.weakStaleQuote || isFutureQuoteRow || row.hasSharpAnchor !== true)) {
       signal = "PASS";
-      if (canPrice && hasChosenPrice) {
-        if (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) playRec = "STALE (future quote)";
-        else if (row.weakSingleBook) playRec = "WATCH (single book)";
-        else if (row.weakStaleQuote) playRec = "STALE QUOTE";
-        else if (row.hasSharpAnchor !== true) playRec = "WATCH (no sharp anchor)";
-        else playRec = "WATCH";
-      }
+      playRec = "SKIP (one-sided alt)";
       propKelly = 0;
     }
     // Flag extreme one-sided longshot EVs instead of promoting to PLAY OVER.
@@ -873,15 +895,16 @@
     let primaryBlockReason = null;
     if (signal !== "OVER" && signal !== "UNDER") {
       if (row.isOut || row.isDoubtful) primaryBlockReason = "BLOCKED_INJURED";
+      else if (isOneSidedMilestone && (isOneSidedScorer || row.weakSingleBook || row.weakStaleQuote || isFutureQuoteRow || row.hasSharpAnchor !== true)) primaryBlockReason = "ONE_SIDED_MILESTONE";
       else if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
       else if (row.missingComboComponent) primaryBlockReason = "MISSING_COMBO_COMPONENT";
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
       else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
+      else if (isFutureQuoteRow) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else if (row.weakSingleBook) primaryBlockReason = "SINGLE_BOOK_LEAN";
       else if (row.weakStaleQuote) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else primaryBlockReason = "NO_EDGE_PASS";
     }
-    if (signal !== "OVER" && signal !== "UNDER" && isOneSidedMilestone && row.hasSharpAnchor !== true && !row.weakSingleBook && !row.weakStaleQuote) primaryBlockReason = "ONE_SIDED_MILESTONE";
     const propStatusBadge = row.isOut ? "OUT"
       :       (row.weakSingleBook ? "LEAN (single book)"
         : (row.weakStaleQuote ? "STALE"
@@ -920,7 +943,7 @@
     const edgePct = (canPrice && hasChosenPrice && Number.isFinite(breakEvenProb)) ? Number(((chosenProb - breakEvenProb) * 100).toFixed(1)) : null;
     const confidenceLabel = p.bbConfidence || (chosenProb >= 0.62 ? "Strong" : (chosenProb >= 0.57 ? "Good" : (chosenProb >= 0.53 ? "Lean" : "Toss-Up")));
     const effectiveFairOdds = (hasFiniteValue(p.bbFairOdds) && Number(p.bbFairOdds) !== 0) ? Number(p.bbFairOdds) : probToAmerican(chosenProb);
-    const displayPlayRec = (missingModelData || row.isOut) ? playRec : (p.bbVerdict || playRec);
+    const displayPlayRec = (missingModelData || row.isOut || row.isQuestionable || row.isDoubtful || row.missingComboComponent || isOneSidedMilestone) ? playRec : (p.bbVerdict || playRec);
 
     const modelPct = getEmpiricalBinConfidence(chosenProb);
     const effectiveHitRate = sideLean === "UNDER" ? row.hitRateUnderPct : row.hitRateOverPct;
@@ -932,7 +955,7 @@
     const resolvedStartTs = row.resolvedStartTs || (Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx));
     const hasModelData = !missingModelData;
     return {
-      ...pWithTeam, missingModelData, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
+      ...pWithTeam, missingModelData, missingComboComponent: Boolean(row.missingComboComponent), isOut: Boolean(row.isOut), isDoubtful: Boolean(row.isDoubtful), isQuestionable: Boolean(row.isQuestionable), injuryStatus: row.rowInjuryStatus || pWithTeam.injuryStatus || null, weakSingleBook: Boolean(row.weakSingleBook), weakStaleQuote: Boolean(row.weakStaleQuote), quoteAgeExactMin: row.quoteAgeExactMin, isMilestone: isOneSidedMilestone, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && !row.isDoubtful && !row.isQuestionable && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
       hasModelProjection: Boolean(row.hasProfile || hasExternalProjection || hasMarketPrior),
       marketPrior: hasMarketPrior, marketPriorOver: row.marketPriorOver,
@@ -1301,6 +1324,7 @@
     const ds = state.dataSettings && typeof state.dataSettings === "object" ? state.dataSettings : {};
     const allProps = [...(Array.isArray(propsRaw) ? propsRaw : []), ...(Array.isArray(bbRaw) ? bbRaw : [])];
     const neededStats = new Map();
+    const comboComponentStats = new Map();
     for (const p of allProps) {
       if (!p || !p.player) continue;
       const pk = canonicalPlayerKey(p.player);
@@ -1309,7 +1333,8 @@
       const mk = normalizePlayerStatKey(p.market, p.sport);
       if (!mk) continue;
       neededStats.get(pk).add(mk);
-      for (const dep of (PROPS_WORKER_COMBO_DEPS[mk] || [])) neededStats.get(pk).add(dep);
+      neededStats.get(pk).add("min");
+      for (const dep of (PROPS_WORKER_COMBO_DEPS[mk] || [])) { neededStats.get(pk).add(dep); if (!comboComponentStats.has(pk)) comboComponentStats.set(pk, new Set()); comboComponentStats.get(pk).add(dep); }
     }
     const propPlayerKeys = new Set(neededStats.keys());
     const teams = new Set(), sports = new Set();
@@ -1373,6 +1398,14 @@
           rSpecific: sv.rSpecific, recentVals: sv.recentVals,
           source: sv.source
         };
+        // Combo markets need the shared game keys so Worker and client sum the
+        // exact same game logs; other markets stay slim (no keyedVals).
+        const _cc = comboComponentStats.get(pk);
+        if (_cc && _cc.has(sk) && sv.keyedVals && typeof sv.keyedVals === "object") {
+          const _kv = {}; let _n = 0;
+          for (const [ek, ev] of Object.entries(sv.keyedVals)) { if (Number.isFinite(Number(ev))) { _kv[ek] = Number(ev); if (++_n >= 24) break; } }
+          if (_n) stats[sk].keyedVals = _kv;
+        }
       }
       if (!Object.keys(stats).length) continue;
       playerStats.push([k, {

@@ -2173,6 +2173,8 @@
     for (const cat of targetCats) {
       const labels = cat?.labels || cat?.names || [];
       if (!labels.length) continue;
+      const catName = String(cat?.name || cat?.displayName || "");
+      const catIsAvg = /avg|average|per\s*game/i.test(catName);
       const statRows = Array.isArray(cat?.statistics) && cat.statistics.length ? cat.statistics : [];
       const gpIdx = labels.findIndex(l => /^(GP|GAMES|GAMES PLAYED)$/i.test(String(l)));
 
@@ -2190,7 +2192,7 @@
             emit({
               player: playerNameFallback, sport: sportCat, league, marketKey: lbl, value: num,
               source: prevFlag ? "ESPN Last Season" : "ESPN Season Avg",
-              isSeasonAvg: true, isPrevSeason: prevFlag, gamesPlayed: rowGp,
+              isSeasonAvg: true, isPrevSeason: prevFlag, alreadyPerGame: catIsAvg, gamesPlayed: rowGp,
               espnAthleteId: athId, espnResolved: true, sampleKey: `avg|${athId}|${tag}|${lbl}`
             });
             imported++;
@@ -2706,6 +2708,7 @@
     };
   }
 
+  const _wfBacktestCache = new Map();
   function runEspnWalkForwardBacktest(gamesList = state.scores, minEdgePct = 2.0, options = {}) {
     const slipRaw = options && options.slippageHaircutPct;
     const fdrAlpha = normalizeLocalFdrAlpha(options && options.fdrAlpha);
@@ -2823,6 +2826,13 @@
         return sf && sf.sharpFeed ? sf.sharpFeed : (options && options.sharpFeed ? options.sharpFeed : null);
       })()
     });
+    let _ah = 2166136261 >>> 0;
+    for (const [ek, ev] of Array.from(archiveLookup.entries()).sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
+      const s = `${ek}|${ev.openH}|${ev.openA}|${ev.closeH}|${ev.closeA};`;
+      for (let i = 0; i < s.length; i++) { _ah ^= s.charCodeAt(i); _ah = Math.imul(_ah, 16777619); }
+    }
+    const _btCacheKey = `${datasetSignature}|minEdge=${minEdge}|slip=${slippageHaircutPct}|fdr=${fdrAlpha}|trials=${numTestedHypotheses}|arch=${archiveLookup.size}:${_ah >>> 0}|sharp=${sharpCloseEvents.length}`;
+    if (!(options && options.force) && _wfBacktestCache.has(_btCacheKey)) return _wfBacktestCache.get(_btCacheKey);
 
     for (const g of completed) {
       const sport = g.sport || "other";
@@ -3199,7 +3209,7 @@
       ? BR.perLeagueReliability(separateRows.filter(r => r.marketProb !== null).map(r => ({ league: r.league, sport: r.sport, pred: r.modelProb, outcome: r.outcome })), { minGames: 30, targetBrierEffect: 0.01 })
       : { leagues: [] };
     const soccerBacktest = BR && typeof BR.runSoccerThreeWayBacktest === "function" ? BR.runSoccerThreeWayBacktest(completed, {}) : null;
-    return {
+    const _btResult = {
       totalGames,
       brierDecomposition: (BR && typeof BR.murphyDecomposition === "function") ? {
         model: BR.murphyDecomposition(wfModelPreds, wfOutcomes, { bins: 10 }),
@@ -3318,6 +3328,9 @@
         applied: true
       }
     };
+    if (_wfBacktestCache.size >= 6) _wfBacktestCache.delete(_wfBacktestCache.keys().next().value);
+    _wfBacktestCache.set(_btCacheKey, _btResult);
+    return _btResult;
   }
 
   async function fetchEspnHistoricalBacktest(daysBack = 14, minEdgePct = 2.0) {

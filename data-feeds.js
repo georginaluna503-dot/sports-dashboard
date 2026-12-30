@@ -1595,6 +1595,7 @@
     return out;
   }
 
+  const CACHE_KEYED_STATS = new Set(["points", "rebounds", "assists", "blocks", "steals", "goals", "rushing_yards", "receiving_yards", "min"]);
   function compactPlayerStatsForCache(entries, limit = 450) {
     const out = [];
     for (const kv of entries || []) {
@@ -1608,6 +1609,11 @@
           if (stat[field] !== undefined) slim[field] = stat[field];
         }
         if (Array.isArray(stat.recentVals)) slim.recentVals = stat.recentVals.slice(-8);
+        if (CACHE_KEYED_STATS.has(statKey) && stat.keyedVals && typeof stat.keyedVals === "object") {
+          const kv = {}; let kn = 0;
+          for (const [ek, ev] of Object.entries(stat.keyedVals)) { if (Number.isFinite(Number(ev))) { kv[ek] = Number(ev); if (++kn >= 12) break; } }
+          if (kn) slim.keyedVals = kv;
+        }
         if (Object.keys(slim).length) stats[statKey] = slim;
       }
       out.push([kv[0], {
@@ -1709,7 +1715,7 @@
       const slimSlowFeed = {}; for (const k of slowKeys) slimSlowFeed[k] = state.slowFeedCache[k];
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
-        propsEvalVersion: state.propsEvalVersion || "props-eval-v2",
+        propsEvalVersion: state.propsEvalVersion || "props-eval-v3",
         propsPipeline: state.propsPipeline || null,
         scores: state.scores.slice(-800), props: compactProps,
         betBetterProps: compactBbProps,

@@ -410,7 +410,7 @@
       if (hit) settledHits += 1;
     }
     const avgHit = settledTotal > 0 ? `${(100 * settledHits / settledTotal).toFixed(1)}%` : "—";
-    const topWinProbBb = gameRows.reduce((mx, g) => { const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb); const prob = (pH !== null && (pA === null || pH >= pA)) ? (pH ?? pA ?? 0) : (pA ?? pH ?? 0); return Math.max(mx, Number.isFinite(prob) ? prob : 0); }, 0);
+    let topWinProbBb = null;
     const syncedPredCount = livePreds.length;
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;
@@ -418,7 +418,7 @@
     const _SUbb = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null; document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "OVER" : p.signal === "OVER")).length} OVER / ${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "UNDER" : p.signal === "UNDER")).length} UNDER`;
     document.getElementById("bbKpiHitRate").textContent = avgHit;
     { const hitEl = document.getElementById("bbKpiHitRate"); if (hitEl && hitEl.setAttribute) hitEl.setAttribute("title", settledTotal > 0 ? `Settled outcomes only: ${settledHits}/${settledTotal} predictions hit` : "No settled BetBetter predictions yet"); }
-    document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";
+
     const bbMlTopEl = document.getElementById("bbTopProbableMoneylinesBody");
     const bbSpTopEl = document.getElementById("bbTopProbableSpreadsBody");
     const inBbScope = (sp, lg) => {
@@ -466,6 +466,9 @@
         });
       }
       const topBbMl = mlTop.sort((a, b) => b.prob - a.prob).slice(0, 6);
+      // Top Win Prob must match the exact rendered Top Probable Moneylines list.
+      topWinProbBb = topBbMl.length ? Math.max(...topBbMl.map(x => Number(x.prob) || 0)) : 0;
+      document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";
       const mlEmptyMsg = (gameRows.length || scopedEvaluated.length)
         ? "No linked model moneyline probabilities yet. Sync ESPN odds for these matchups, then refresh."
         : "No BetBetter matchups or linked model probabilities yet. Sync ESPN and BetBetter data, then refresh.";
@@ -482,6 +485,10 @@
           <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/30">${(x.prob * 100).toFixed(1)}%</span>${infoBtnGame(x.gameId)}</div>
         </div>
       `).join("") : `<div data-empty-state="top-moneylines" class="rounded-xl border border-slate-800/80 bg-slate-900/40 px-3 py-4 text-center text-slate-400">${escapeHtml(mlEmptyMsg)}</div>`;
+    }
+    if (topWinProbBb === null) {
+      topWinProbBb = gameRows.reduce((mx, g) => { const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb); const prob = (pH !== null && (pA === null || pH >= pA)) ? (pH ?? pA ?? 0) : (pA ?? pH ?? 0); return Math.max(mx, Number.isFinite(prob) ? prob : 0); }, 0);
+      document.getElementById("bbKpiTopEdge").textContent = topWinProbBb > 0 ? `Top Win Prob: ${(topWinProbBb * 100).toFixed(1)}%` : "Top Win Prob: —";
     }
     if (bbSpTopEl) {
       const spTop = [], seenSpTop = new Set();

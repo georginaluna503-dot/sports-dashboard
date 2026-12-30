@@ -190,7 +190,7 @@
       pregameSnapshots: state.pregameSnapshots,
       bbWeight: state.settings?.bbWeight,
       kellyMult: state.settings?.kellyMult,
-      archiveCount: Array.isArray(state._archiveRecords) ? state._archiveRecords.length : 0,
+      archiveCount: Array.isArray(state._archiveRecords) ? state._archiveRecords.length : ((typeof globalThis !== "undefined" && globalThis.OddsArchive && typeof globalThis.OddsArchive.getMemoryRecords === "function" && Array.isArray(globalThis.OddsArchive.getMemoryRecords())) ? globalThis.OddsArchive.getMemoryRecords().length : 0),
       minEdge,
       sharpFeed: state.sharpFeed
     });

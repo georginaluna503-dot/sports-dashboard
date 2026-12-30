@@ -205,11 +205,37 @@
     return null;
   }
 
+  const ONE_SIDED_SCORER_RE = /\b(?:first|last|anytime)\s+(?:goal\s*scor(?:er)?|goalscorer|td|touchdown(?:\s+scorer)?)\b/i;
+  function isOneSidedScorerRow(row) {
+    if (!row || typeof row !== "object") return false;
+    const label = `${row.market || ""} ${row.lineDisplay || ""} ${row.selection || ""}`;
+    if (!ONE_SIDED_SCORER_RE.test(label)) return false;
+    return validPrice(row.overOdds) !== validPrice(row.underOdds);
+  }
   function isMilestoneRow(row) {
     if (!row || typeof row !== "object") return false;
     const label = String(row.lineDisplay || row.market || "");
     const oddsType = String(row.oddsType || "").toLowerCase();
-    return /\+\s*$/.test(String(row.lineDisplay || "").trim()) || /milestone/i.test(String(row.market || "")) || /^[A-Za-z].*\d+\+/.test(label) || oddsType === "goblin" || oddsType === "demon";
+    return /\+\s*$/.test(String(row.lineDisplay || "").trim()) || /milestone/i.test(String(row.market || "")) || /^[A-Za-z].*\d+\+/.test(label) || oddsType === "goblin" || oddsType === "demon" || isOneSidedScorerRow(row);
+  }
+  function rowQuotedAtMs(row) {
+    if (!row || typeof row !== "object") return null;
+    const raw = row.quoteTs ?? row.sourceQuoteAt ?? row.oddsUpdatedAt ?? row.quotedAt;
+    if (raw === null || raw === undefined || raw === "") return null;
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw <= 0 ? null : (raw < 1e12 ? raw * 1000 : raw);
+    const s = String(raw).trim();
+    if (!s) return null;
+    if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n < 1e12 ? n * 1000 : n; }
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  function rowInjuryState(row) {
+    if (!row || typeof row !== "object") return { out: false, doubtful: false, questionable: false };
+    const s = String(row.injuryStatus || row.injury || row.playerStatus || "").toUpperCase();
+    const out = row.isOut === true || /\b(OUT|IR|INJUR|SUSP|DNP|INACTIVE|SUSPENDED)\b/.test(s);
+    const doubtful = !out && (row.isDoubtful === true || /DOUBT/.test(s));
+    const questionable = !out && !doubtful && (row.isQuestionable === true || /\b(Q|GTD|QUEST|GAME[\s_-]*TIME|DAY[\s_-]*TO[\s_-]*DAY)\b/.test(s));
+    return { out, doubtful, questionable };
   }
 
   function validPrice(v) {
@@ -634,9 +660,11 @@
         continue;
       }
       row.tierHidden = false;
-      if (row.isOut === true) {
+      const _injState = rowInjuryState(row);
+      if (_injState.out || _injState.doubtful) {
         row.propTier = null; row.tierPlayable = false; row.tierBlocked = true; row.tierBlockReason = "BLOCKED_INJURED";
-        row.primaryBlockReason = "BLOCKED_INJURED"; row.signal = "PASS"; row.sideLean = null; row.paperLean = null; row.paperBlocked = true; row.playRec = "OUT / SKIP"; row.propKelly = 0;
+        row.primaryBlockReason = "BLOCKED_INJURED"; row.signal = "PASS"; row.sideLean = null; row.paperLean = null; row.paperBlocked = true; row.propKelly = 0;
+        row.playRec = _injState.out ? "OUT / SKIP" : "WATCH (doubtful)";
         stats.blocked++;
         stats.blockedByReason.BLOCKED_INJURED = (stats.blockedByReason.BLOCKED_INJURED || 0) + 1;
         continue;
@@ -646,7 +674,8 @@
         row.propTier = null;
         row.tierPlayable = false;
         row.tierBlocked = true;
-        if (row.isMilestone) row.tierBlockReason = "ONE_SIDED_MILESTONE";
+        if (row.isMilestone) { row.tierBlockReason = "ONE_SIDED_MILESTONE"; row.playRec = "SKIP (one-sided alt)"; row.signal = "PASS"; row.sideLean = null; row.paperLean = null; row.paperBlocked = true; row.propKelly = 0; row.primaryBlockReason = "ONE_SIDED_MILESTONE"; }
+        else if (row.missingComboComponent === true) { row.tierBlockReason = "MISSING_COMBO_COMPONENT"; row.primaryBlockReason = "MISSING_COMBO_COMPONENT"; row.signal = "PASS"; row.paperLean = null; row.paperBlocked = true; row.propKelly = 0; row.playRec = "MISSING MODEL DATA"; }
         else if (!validPrice(row.overOdds) || !validPrice(row.underOdds)) row.tierBlockReason = "NO_TWO_SIDED_PRICE";
         else row.tierBlockReason = row.missingModelData ? "MISSING_MODEL_DATA" : "NO_EDGE_PASS";
         stats.blocked++;
@@ -753,7 +782,7 @@
         if (row.signal !== "OVER" && row.signal !== "UNDER") { if (side && Number.isFinite(sideEv) && sideEv >= minEv) { row.signal = side; row.playRec = `PLAY ${side}`; row.primaryBlockReason = null; row.blockReasons = []; row.paperBlocked = false; } else { row.sideLean = side; row.paperLean = side; if (!row.signal) row.signal = "PASS"; } }
       }
       // Market-consensus fallback for props with no separate model projection.
-      const needsBenchmark = row.missingModelData === true || row.marketPrior === true || row.modelSource === "NONE" || row.modelSource === "MARKET_PRIOR" || row.baselineSource === "MARKET_PRIOR" || row.hasModelProjection === false;
+      const needsBenchmark = row.missingComboComponent !== true && (row.missingModelData === true || row.marketPrior === true || row.modelSource === "NONE" || row.modelSource === "MARKET_PRIOR" || row.baselineSource === "MARKET_PRIOR" || row.hasModelProjection === false);
       if (needsBenchmark && side && Number.isFinite(sideFair)) {
         row.missingModelData = false;
         row.hasModelProjection = true;
@@ -799,6 +828,51 @@
       row.playable = Boolean(row.tierPlayable || row.signal === "OVER" || row.signal === "UNDER");
       if (side === "OVER") stats.playableOver++; else if (side === "UNDER") stats.playableUnder++;
       if (side === "OVER" && row.signal !== "OVER") stats.leansOver++; else if (side === "UNDER" && row.signal !== "UNDER") stats.leansUnder++;
+    }
+    // Final fail-closed guard: pricing promotion must never revive rows that are
+    // injured, missing a combo component, stale/future quoted, one-sided
+    // milestone/scorer, or only QUESTIONABLE/GTD.
+    const _blockFinal = (row, reason, playRec) => {
+      row.tierPlayable = false; row.tierBlocked = true; row.tierBlockReason = reason; row.primaryBlockReason = reason;
+      row.signal = "PASS"; row.sideLean = null; row.paperLean = null; row.paperBlocked = true; row.propKelly = 0; row.playable = false;
+      if (playRec !== undefined) row.playRec = playRec;
+      if (reason !== "NO_EDGE_PASS") row.evPct = null;
+    };
+    for (const row of list) {
+      if (!row || typeof row !== "object" || row.tierHidden === true) continue;
+      const ins = rowInjuryState(row);
+      const qAt = rowQuotedAtMs(row);
+      const futureQuote = qAt !== null && (qAt - nowMs) > 60 * 1000;
+      const scorer = isOneSidedScorerRow(row);
+      const weakOneSidedMilestone = (row.isMilestone === true || isMilestoneRow(row)) && (scorer || row.weakSingleBook === true || row.weakStaleQuote === true || futureQuote || row.hasSharpAnchor === false || (row.propBookCount !== undefined && Number(row.propBookCount) < 2));
+      if (row.skippedOneSided === true || scorer || weakOneSidedMilestone) {
+        _blockFinal(row, "ONE_SIDED_MILESTONE", "SKIP (one-sided alt)");
+        row.skippedOneSided = true;
+        continue;
+      }
+      if (ins.out || ins.doubtful) { _blockFinal(row, "BLOCKED_INJURED", ins.out ? "OUT / SKIP" : "WATCH (doubtful)"); continue; }
+      if (row.missingComboComponent === true) { _blockFinal(row, "MISSING_COMBO_COMPONENT", "MISSING MODEL DATA"); row.missingModelData = true; continue; }
+      if (futureQuote) { _blockFinal(row, "STALE_OR_FUTURE_QUOTE", "STALE (future quote)"); continue; }
+      if (ins.questionable) { _blockFinal(row, "NO_EDGE_PASS", "WATCH (Q)"); continue; }
+    }
+    // Recompute final priced/blocked counters from the guarded row states.
+    stats.priced = 0; stats.blocked = 0; stats.blockedByReason = {}; stats.playableOver = 0; stats.playableUnder = 0; stats.leansOver = 0; stats.leansUnder = 0;
+    stats.tierCounts = { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 };
+    for (const row of list) {
+      if (!row || typeof row !== "object" || row.tierHidden === true) continue;
+      if (row.tierBlocked === true || row.skippedOneSided === true) {
+        const reason = row.tierBlockReason || row.primaryBlockReason || (row.skippedOneSided ? "ONE_SIDED_MILESTONE" : "NO_TWO_SIDED_PRICE");
+        stats.blocked++;
+        stats.blockedByReason[reason] = (stats.blockedByReason[reason] || 0) + 1;
+        continue;
+      }
+      if (row.tierPlayable === true && row.propTier) {
+        stats.priced++;
+        if (stats.tierCounts[row.propTier] !== undefined) stats.tierCounts[row.propTier]++;
+        const sd = (row.signal === "OVER" || row.signal === "UNDER") ? row.signal : row.tierSide;
+        if (sd === "OVER") stats.playableOver++; else if (sd === "UNDER") stats.playableUnder++;
+        if (sd === "OVER" && row.signal !== "OVER") stats.leansOver++; else if (sd === "UNDER" && row.signal !== "UNDER") stats.leansUnder++;
+      }
     }
     stats.pinnacleFunnel.anchoredCount = Number(stats.tierCounts.SHARP_ANCHORED) || 0;
     stats.pinnacleFunnel.syntheticCount = Number(stats.tierCounts.SYNTHETIC_2SIDED) || 0;

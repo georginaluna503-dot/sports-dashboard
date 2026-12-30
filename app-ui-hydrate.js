@@ -201,12 +201,13 @@
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
       if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
       const cachedProps = propsStore.getProps();
-      const evalVersion = (state && state.propsEvalVersion) || "props-eval-v2";
+      const evalVersion = (state && state.propsEvalVersion) || "props-eval-v3";
       const cachedEvalVersion = state ? state.cachedPropsEvalVersion : null;
       const needsPropEval = cachedProps.length > 0 && (cachedEvalVersion !== evalVersion || cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined));
       if (needsPropEval && state) state.propsEvalDeferred = true;
       buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
       seedRatingsFromGames(scoresStore.getScores());
+      if (state) state._dcPrewarmed = true;
       void Promise.resolve(prewarmDixonColesModels()).catch(() => {});
       runEspnCalibration({ log: false });
       const bookSel = document.getElementById("filterPropBook");

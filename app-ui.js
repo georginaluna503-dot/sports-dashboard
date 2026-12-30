@@ -94,7 +94,7 @@
     renderLiveScoresTab, renderMarketsTable, renderPropMarketPills, renderPropsTable,
     renderProviderSyncBadge, renderRecapAndStandingsTab, state, updateCacheUi
   }));
-  const { applyDashboardLanguage, renderCalibrationKpis, renderAll, commitFinalKpiSnapshot } = renderTools;
+  const { applyDashboardLanguage, renderCalibrationKpis, renderAll, renderAllBatched, commitFinalKpiSnapshot } = renderTools;
 
   const { downloadJsonFile, mergeImportedGamesIntoScores, applyTheme, applyMobileViewState } =
     window.AppUiActions.createActionTools(wire({ applyDashboardLanguage, scoresStore, state }));
@@ -162,7 +162,7 @@
     autoGradeBetLedger, buildTeamAndPropFeatureStore, commitFinalKpiSnapshot, dedupeFuturesList, dedupePropsList,
     cacheStore, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, flushDataCache, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
     oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
-    renderAll, commitSnapshot: () => { try { renderAll(); } catch (_) {} }, waitForKpiStable, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, setPropsSyncBadge,
+    renderAll, renderAllBatched, commitSnapshot: () => { try { renderAll(); } catch (_) {} }, waitForKpiStable, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, setPropsSyncBadge,
     scoresStore, seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state
   }));
   const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;

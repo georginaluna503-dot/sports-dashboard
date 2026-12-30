@@ -328,7 +328,7 @@
     return Number.isFinite(n) ? n : NaN;
   }
 
-  function recordPlayerStatSample({ player, team = "", sport = "other", league = "", marketKey, value, source = "ESPN API", isSeasonAvg = false, isPrevSeason = false, gamesPlayed = null, espnAthleteId = null, espnResolved = false, sampleKey = "", homeAway = null }) {
+  function recordPlayerStatSample({ player, team = "", sport = "other", league = "", marketKey, value, source = "ESPN API", isSeasonAvg = false, isPrevSeason = false, alreadyPerGame = false, gamesPlayed = null, espnAthleteId = null, espnResolved = false, sampleKey = "", homeAway = null }) {
     // Scoreboard leaders are season totals. They must never enter per-game profiles.
     if (String(source || "") === "ESPN Leader" || /^ldr\|/.test(String(sampleKey || ""))) return;
     const pk = canonicalPlayerKey(player), mk = normalizePlayerStatKey(marketKey, sport), val = Number(value);
@@ -357,10 +357,12 @@
     if (sampleKey) { if (Array.isArray(st.seenKeys) && st.seenKeys.includes(sampleKey)) return; if (!Array.isArray(st.seenKeys)) st.seenKeys = []; st.seenKeys.push(sampleKey); if (st.seenKeys.length > 80) st.seenKeys.shift(); }
     if (isSeasonAvg) {
       const seasonGp = Number.isFinite(Number(gamesPlayed)) && Number(gamesPlayed) > 0 ? Number(gamesPlayed) : 1;
-      const seasonAvgVal = isSeasonAvg && seasonGp > 1 ? (val / seasonGp) : val;
+      // ESPN "averages" categories are already per-game; only total categories
+      // (e.g. NHL/MLB season totals) need division by games played.
+      const seasonAvgVal = isSeasonAvg && !alreadyPerGame && seasonGp > 1 ? (val / seasonGp) : val;
       if (isPrevSeason) st.lastSeasonAvg = Number(seasonAvgVal.toFixed(2)); else st.curSeasonAvg = Number(seasonAvgVal.toFixed(2));
       const w = isPrevSeason ? 1 : (st.count === 0 ? 4 : 3);
-      st.sum += val * w; st.sumSq += (val * val) * w; st.count += w;
+      st.sum += seasonAvgVal * w; st.sumSq += (seasonAvgVal * seasonAvgVal) * w; st.count += w;
     } else {
       st.sum += val; st.sumSq += val * val; st.count += 1;
       st.recentVals.push(val); if (st.recentVals.length > 24) st.recentVals.shift();
@@ -421,19 +423,12 @@
     const keyed = components.map(c => (c && c.keyedVals && typeof c.keyedVals === "object") ? c.keyedVals : {});
     const common = Object.keys(keyed[0]).filter(k => keyed.every(kv => Object.prototype.hasOwnProperty.call(kv, k) && Number.isFinite(Number(kv[k]))));
     const recentVals = [];
+    // Sum only components that share the same game-log event key. Never align
+    // unrelated rows by array index and never fall back to a single stat.
     if (common.length >= 1) {
       const ordered = Object.keys(keyed[0]).filter(k => common.includes(k));
       for (const k of ordered) {
         recentVals.push(Number(components.reduce((sum, c, i) => sum + Number(keyed[i][k]), 0).toFixed(4)));
-      }
-    } else {
-      const minLen = Math.min(...components.map(c => (Array.isArray(c.recentVals) ? c.recentVals.length : 0)));
-      if (minLen > 0) {
-        for (let i = 0; i < minLen; i++) {
-          const vals = components.map(c => Number(c.recentVals[c.recentVals.length - minLen + i]));
-          if (vals.some(v => !Number.isFinite(v))) continue;
-          recentVals.push(Number(vals.reduce((a, b) => a + b, 0).toFixed(4)));
-        }
       }
     }
     if (!recentVals.length) return null;
@@ -604,7 +599,30 @@
     }
     return cleanedProfiles;
   }
+  let _featureStoreCacheKey = "";
+  function featureStoreInputKey(games, props, standings, options) {
+    let h = 2166136261 >>> 0;
+    const mix = (s) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } };
+    mix(`asOf=${options && options.asOfTimestamp ? Number(options.asOfTimestamp) : ""}|`);
+    for (const g of (Array.isArray(games) ? games : [])) {
+      if (!g || !g.completed) continue;
+      const firstBook = Array.isArray(g.allOdds) && g.allOdds.length ? g.allOdds[0] : null;
+      mix(`${g.id || ""}|${g.awayFull || g.away || ""}|${g.homeFull || g.home || ""}|${g.awayScore ?? ""}|${g.homeScore ?? ""}|${g.startTimestamp || 0}|${g.homeSpread ?? ""}|${g.spread ?? ""}|${g.overUnder ?? ""}|${g.total ?? ""}|${firstBook ? `${firstBook.homeSpread ?? ""},${firstBook.spread ?? ""},${firstBook.overUnder ?? ""},${firstBook.total ?? ""}` : ""};`);
+    }
+    for (const p of (Array.isArray(props) ? props : [])) {
+      if (!p) continue;
+      mix(`${p.team || ""}|${p.line ?? ""}|${p.projection ?? ""};`);
+    }
+    for (const st of (Array.isArray(standings) ? standings : [])) {
+      if (!st) continue;
+      mix(`${st.sport || ""}|${st.teamFull || st.team || ""}|${st.wins ?? ""}|${st.losses ?? ""}|${st.ties ?? ""}|${st.winPct ?? ""};`);
+    }
+    return `${(Array.isArray(games) ? games.length : 0)}:${h >>> 0}`;
+  }
   function buildTeamAndPropFeatureStore(games = state.scores, props = state.props, standings = state.standings, options = {}) {
+    const _cacheKey = featureStoreInputKey(games, props, standings, options);
+    if (!(options && options.force) && _cacheKey === _featureStoreCacheKey) return;
+    _featureStoreCacheKey = _cacheKey;
     bumpEngineVersion();
     ratingStore.standingsMap.clear();
     for (const st of (standings || [])) {
@@ -872,6 +890,7 @@
       getPlayerStatProfile,
       getPropSignalForMatchup,
       buildTeamAndPropFeatureStore,
+      resetFeatureStoreCache: () => { _featureStoreCacheKey = ""; },
       getTeamFeature,
       getTeamEfficiencyAdj
     });

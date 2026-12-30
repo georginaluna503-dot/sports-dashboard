@@ -768,10 +768,12 @@
     ratingStore.teamEfficiency?.clear?.();
     ratingStore.espnPredictor?.clear?.();
     ratingStore.dcParams = {};
+    _dcFitCacheKey = ""; _dcFitPromise = null; _dcFitResult = null;
     ratingStore.teamStats.clear();
     ratingStore.standingsMap.clear();
     ratingStore.propTeamSignals.clear();
     ratingStore.playerStats.clear();
+    try { if (typeof resetFeatureStoreCache === "function") resetFeatureStoreCache(); } catch (_) {}
     ratingStore.spforgeAgg.clear();
     ratingStore.betBetterSrs.clear();
     _MATH.clearCaches();
@@ -957,6 +959,7 @@
     canonicalPlayerKey, normalizePlayerStatKey, parseStatNumericValue, recordPlayerStatSample,
     stripLeaderSamplesFromPlayerStats,
     getPlayerStatProfile, getPropSignalForMatchup, buildTeamAndPropFeatureStore,
+    resetFeatureStoreCache,
     getTeamFeature, getTeamEfficiencyAdj, computePlayerCompositeValue, computeRosterScratchEloDelta,
     rebuildSpforgeAgg, getSpforgeTeamAggAdjustment, predictLightGBM, predictXGBoost, getEmpiricalWeights,
     getOuterBlendWeights, resolveLeagueStatsAvg, getLeagueScoringBaseline, parseRecordWinPct
@@ -1079,6 +1082,7 @@
         return await worker.dixonColes({ sportCat, games: games || [], opts: opts || {}, engineState: workerLeagueState() });
       } catch (_) { /* fall back to the synchronous fit */ }
     }
+    if (typeof setTimeout === "function") await new Promise((resolve) => setTimeout(resolve, 0));
     return fitDixonColesForSport(sportCat, games, opts);
   }
   /**
@@ -1088,18 +1092,43 @@
    * @param {any} [opts]
    * @returns {Promise<Record<string, any>>}
    */
+  let _dcFitCacheKey = "", _dcFitPromise = null, _dcFitResult = null;
   async function refreshDixonColesModelsAsync(sports = ["soccer", "hockey"], games = state.scores, opts = {}) {
-    /** @type {Record<string, any>} */
-    const fitted = {};
-    for (const sport of (Array.isArray(sports) ? sports : [])) {
-      if (sport !== "soccer" && sport !== "hockey") continue;
-      const model = await fitDixonColesForSportAsync(sport, games, opts);
-      if (!model) continue;
-      ratingStore.dcParams[sport] = model;
-      fitted[sport] = model;
+    const gameList = Array.isArray(games) ? games : [];
+    const sportList = (Array.isArray(sports) ? sports : []).slice().sort().join(",");
+    let h = 2166136261 >>> 0;
+    for (const g of gameList) {
+      const s = `${g && g.id || ""}|${g && g.sport || ""}|${g && g.homeScore != null ? g.homeScore : ""}|${g && g.awayScore != null ? g.awayScore : ""}|${g && g.startTimestamp || 0}|${g && g.completed ? 1 : 0};`;
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
     }
-    if (Object.keys(fitted).length) _engineVersion++;
-    return fitted;
+    let optsKey = ""; try { optsKey = JSON.stringify(opts || {}); } catch (_) { optsKey = ""; }
+    const key = `${sportList}|${gameList.length}:${h >>> 0}|${optsKey}`;
+    if (key === _dcFitCacheKey) {
+      if (_dcFitResult) return _dcFitResult;
+      if (_dcFitPromise) return _dcFitPromise;
+    }
+    const job = (async () => {
+      /** @type {Record<string, any>} */
+      const fitted = {};
+      for (const sport of (Array.isArray(sports) ? sports : [])) {
+        if (sport !== "soccer" && sport !== "hockey") continue;
+        const model = await fitDixonColesForSportAsync(sport, games, opts);
+        if (!model) continue;
+        ratingStore.dcParams[sport] = model;
+        fitted[sport] = model;
+      }
+      if (Object.keys(fitted).length) _engineVersion++;
+      return fitted;
+    })();
+    _dcFitCacheKey = key; _dcFitPromise = job; _dcFitResult = null;
+    try {
+      const res = await job;
+      if (_dcFitCacheKey === key) { _dcFitResult = res; _dcFitPromise = null; }
+      return res;
+    } catch (err) {
+      if (_dcFitCacheKey === key) { _dcFitCacheKey = ""; _dcFitPromise = null; }
+      throw err;
+    }
   }
   /**
    * @param {any[]} [legs]
@@ -1272,7 +1301,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "2.0.5-quant",
+    version: "2.0.6-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,
