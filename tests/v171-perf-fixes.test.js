@@ -8,7 +8,7 @@ const root = path.join(__dirname, "..");
 
 test("v1.9.0-quant version is shown in the footer and engine", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v2.0.2-quant"));
+  assert.ok(html.includes("Version: QuantEngine v2.0.3-quant"));
   assert.ok(html.includes('<option value="LEANS">Paper Leans — incl. blocked/one-sided</option>'));
   const engine = fs.readFileSync(path.join(root, "quant-engine.js"), "utf8");
   assert.ok(engine.includes('version: "2.0.2-quant"'));

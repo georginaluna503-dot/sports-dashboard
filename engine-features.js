@@ -261,6 +261,11 @@
     if (/^quarters?\b.*\b(?:3|three)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_3pt";
     if (/^quarters?\b.*\b(?:5|five)\s*[- ]?point(?:er)?s?\b/i.test(s)) return "quarters_5pt";
     if (/(?:\bpoints?\b|\bpts?\b)\s*[+&]\s*(?:\brebounds?\b|\brebs?\b)\s*[+&]\s*(?:\bassists?\b|\basts?\b)|\bpra\b|p\s*\+\s*r\s*\+\s*a|pts\+?rebs?\+?asts?|points?[_ ]rebounds?[_ ]assists?|pts[_ ]reb[_ ]ast/.test(s)) return "pra";
+    if (/\bp\s*\+\s*r\s*\+\s*a\b/.test(s)) return "pra";
+    if (/\bp\s*\+\s*r\b|\bpts?\s*\+\s*rebs?\b/.test(s)) return "pts_rebs";
+    if (/\bp\s*\+\s*a\b|\bpts?\s*\+\s*asts?\b/.test(s)) return "pts_asts";
+    if (/\ba\s*\+\s*r\b|\basts?\s*\+\s*rebs?\b/.test(s)) return "rebs_asts";
+    if (/\bb\s*\+\s*s\b|\bblks?\s*\+\s*stls?\b/.test(s)) return "blks_stls";
     if (/pts\+?rebs?|points\s*[+&]\s*rebounds/.test(s)) return "pts_rebs";
     if (/pts\+?asts?|points\s*[+&]\s*assists/.test(s)) return "pts_asts";
     if (/rebs?\+?asts?|rebounds\s*[+&]\s*assists/.test(s)) return "rebs_asts";
@@ -383,8 +388,9 @@
 
   function combineStatProfiles(parts = [], baseMeta = {}) {
     if (parts.some(p => !p || p.count <= 0)) return null;
-    if (parts.some(p => p.curSeasonAvg === null || p.curSeasonAvg === undefined || !Number.isFinite(Number(p.curSeasonAvg)))) return null;
-    const avg = Number(parts.reduce((s, p) => s + p.avg, 0).toFixed(2));
+    const compSeasonAvgs = parts.map(p => Number.isFinite(Number(p.curSeasonAvg)) ? Number(p.curSeasonAvg) : (Number.isFinite(Number(p.avg)) ? Number(p.avg) : NaN));
+    if (compSeasonAvgs.some(v => !Number.isFinite(v))) return null;
+    const avg = Number(parts.reduce((s, p) => s + (Number.isFinite(Number(p.avg)) ? Number(p.avg) : 0), 0).toFixed(2));
     const count = Math.min(...parts.map(p => p.count));
     const minLen = Math.min(...parts.map(p => (p.recentVals || []).length));
     const recentVals = [];
@@ -399,7 +405,7 @@
       const variance = recentVals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (recentVals.length - 1);
       sd = Number(Math.sqrt(Math.max(0, variance)).toFixed(2));
     }
-    const curSeasonAvg = parts.reduce((s, p) => s + Number(p.curSeasonAvg), 0);
+    const curSeasonAvg = compSeasonAvgs.reduce((s, v) => s + v, 0);
     const lastSeasonAvg = parts.every(p => p.lastSeasonAvg !== null && p.lastSeasonAvg !== undefined && Number.isFinite(Number(p.lastSeasonAvg)))
       ? parts.reduce((s, p) => s + Number(p.lastSeasonAvg), 0) : null;
     return { avg, sd, count, recentVals, curSeasonAvg: Number(curSeasonAvg.toFixed(2)), lastSeasonAvg: lastSeasonAvg === null ? null : Number(lastSeasonAvg.toFixed(2)), source: parts[0].source, ...baseMeta };
@@ -407,7 +413,9 @@
 
   function combineComboStatProfile(components = [], baseMeta = {}) {
     if (!Array.isArray(components) || !components.length || components.some(c => !c || !(Number(c.count) > 0))) return null;
-    if (components.some(c => c.curSeasonAvg === null || c.curSeasonAvg === undefined || !Number.isFinite(Number(c.curSeasonAvg)) || c.avg === null || c.avg === undefined || !Number.isFinite(Number(c.avg)))) return null;
+    if (components.some(c => c.avg === null || c.avg === undefined || !Number.isFinite(Number(c.avg)))) return null;
+    const compSeasonAvgs = components.map(c => Number.isFinite(Number(c.curSeasonAvg)) ? Number(c.curSeasonAvg) : (Number.isFinite(Number(c.avg)) ? Number(c.avg) : NaN));
+    if (compSeasonAvgs.some(v => !Number.isFinite(v))) return null;
     const keyed = components.map(c => (c && c.keyedVals && typeof c.keyedVals === "object") ? c.keyedVals : {});
     const common = Object.keys(keyed[0]).filter(k => keyed.every(kv => Object.prototype.hasOwnProperty.call(kv, k) && Number.isFinite(Number(kv[k]))));
     const recentVals = [];
@@ -444,7 +452,7 @@
       rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
     }
     const count = recentVals.length;
-    const curSeasonAvg = components.reduce((s, c) => s + Number(c.curSeasonAvg), 0);
+    const curSeasonAvg = compSeasonAvgs.reduce((s, v) => s + v, 0);
     const lastSeasonAvg = components.every(c => c.lastSeasonAvg !== null && c.lastSeasonAvg !== undefined && Number.isFinite(Number(c.lastSeasonAvg)))
       ? components.reduce((s, c) => s + Number(c.lastSeasonAvg), 0) : null;
     return { avg: Number(avg.toFixed(2)), sd: Number(sd.toFixed(2)), count, recentVals, rSpecific, curSeasonAvg: Number(curSeasonAvg.toFixed(2)), lastSeasonAvg: lastSeasonAvg === null ? null : Number(lastSeasonAvg.toFixed(2)), source: components[0].source, ...baseMeta };

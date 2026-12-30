@@ -1600,7 +1600,7 @@
       : (Number.isFinite(plays) ? plays * 0.02 : NaN);
     const shotsOnGoal = pick("shotsOnGoal", "shots", "shotsOnTarget");
     const shotAttempts = pick("shotAttempts", "shots", "totalShots");
-    const goals = firstFiniteBox(pick("goals"), (sportCat === "soccer" || sportCat === "hockey") ? pick("points") : NaN);
+    const goals = firstFiniteBox(pick("goals"));
     return {
       statMap, rawMap, fgPct, threePct, ftPct, fgm, fga, tpm, tpa, ftm, fta, orb, drb, trb, tov, points,
       possessions, efgPct, tovPct, ftr, passAtt, rushAtt, plays, turnoversExpected,
@@ -2173,7 +2173,7 @@
       const labels = cat?.labels || cat?.names || [];
       if (!labels.length) continue;
       const statRows = Array.isArray(cat?.statistics) && cat.statistics.length ? cat.statistics : [];
-      const gpIdx = labels.findIndex(l => /^(GP|G|GAMES)$/i.test(String(l)));
+      const gpIdx = labels.findIndex(l => /^(GP|GAMES|GAMES PLAYED)$/i.test(String(l)));
 
       const emitRow = (vals, tag, prevFlag) => {
         if (!Array.isArray(vals) || !vals.length) return;
@@ -2183,6 +2183,7 @@
           if (!prevFlag) gp = rowGp;
         }
         labels.forEach((lbl, idx) => {
+          if (idx === gpIdx) return;
           const num = parseStatNumericValue(vals[idx]);
           if (Number.isFinite(num)) {
             emit({

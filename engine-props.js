@@ -229,6 +229,13 @@
       const bKey = String(p.sportsbook || "").toLowerCase();
       const rank = SHARP_BOOK_RANK[bKey] || 99;
       if (rank >= 99) continue;
+      // Prevent stale/future sharp rows from acting as live anchors.
+      const _ts = Number(p.quoteTs || p.oddsUpdatedAt || p.sourceQuoteAt || 0);
+      if (_ts > 0) {
+        const _ms = _ts < 1e12 ? _ts * 1000 : _ts;
+        if (_ms - Date.now() > 60 * 1000) continue;
+        if (Date.now() - _ms > 30 * 60 * 1000) continue;
+      }
       const hasO = p.overOdds !== null && p.overOdds !== undefined && p.overOdds !== "" && Number.isFinite(Number(p.overOdds)) && Number(p.overOdds) !== 0;
       const hasU = p.underOdds !== null && p.underOdds !== undefined && p.underOdds !== "" && Number.isFinite(Number(p.underOdds)) && Number(p.underOdds) !== 0;
       if (!hasO || !hasU) continue;
@@ -454,7 +461,7 @@
     if (oddsTs > 0 && oddsTs < 1e12) oddsTs *= 1000;
     const rawQuoteAgeMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
     // Treat small clock skew (<= 5 min) as fresh; never flag sane quotes as future.
-    const CLOCK_SKEW_TOLERANCE_MIN = 5;
+    const CLOCK_SKEW_TOLERANCE_MIN = 1;
     const quoteAgeExactMin = rawQuoteAgeMin !== null && rawQuoteAgeMin < 0 && rawQuoteAgeMin >= -CLOCK_SKEW_TOLERANCE_MIN ? 0 : rawQuoteAgeMin;
     const quoteAgeMin = quoteAgeExactMin === null ? null : Math.round(quoteAgeExactMin);
     const sourceRaw = String(p.sportsbook || p.source || "ESPN BET");
@@ -587,7 +594,7 @@
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
       profile, line, hasProfile, lowSample, marketPrior, marketPriorOver,
-      missingComboComponent: Boolean(isComboMarket && !profile),
+      missingComboComponent: Boolean(isComboMarket && (() => { const _s = (ratingStore.playerStats.get(canonicalPlayerKey(p.player))?.stats) || {}; const _comps = {pra:["points","rebounds","assists"],pts_rebs:["points","rebounds"],pts_asts:["points","assists"],rebs_asts:["rebounds","assists"],blks_stls:["blocks","steals"],goal_assist:["goals","assists"],rush_rec_yards:["rushing_yards","receiving_yards"]}[normalizePlayerStatKey(p.market,p.sport)] || []; return _comps.some(k => !_s[k] || !(Number(_s[k].count) > 0)); })()),
       projection, projectionMean, projectionMedian, skewAdjustment, downsideMult: downside.multiplier, downsideReason: downside.reason,
       sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
@@ -834,7 +841,7 @@
     // fixed funnel priority order (see stats-utils.js PROP_FUNNEL_BLOCK_ORDER).
     let primaryBlockReason = null;
     if (signal !== "OVER" && signal !== "UNDER") {
-      if (row.isOut) primaryBlockReason = "BLOCKED_INJURED";
+      if (row.isOut || row.isDoubtful) primaryBlockReason = "BLOCKED_INJURED";
       else if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
       else if (row.missingComboComponent) primaryBlockReason = "MISSING_COMBO_COMPONENT";
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";

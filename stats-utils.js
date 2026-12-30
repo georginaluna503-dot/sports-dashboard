@@ -373,6 +373,11 @@
     const transitions = Number.isFinite(Number(opts.transitionCount))
       ? Math.max(0, Number(opts.transitionCount))
       : events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
+    const quoteTsList = events.map((e) => Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt)).filter((ts) => Number.isFinite(ts) && ts > 0).map((ts) => (ts < 1e12 ? ts * 1000 : ts));
+    const oldestQuoteTs = quoteTsList.length ? Math.min(...quoteTsList) : null;
+    const newestQuoteTs = quoteTsList.length ? Math.max(...quoteTsList) : null;
+    const oldestQuoteAgeMin = oldestQuoteTs === null ? null : Math.round((now - oldestQuoteTs) / 60000);
+    const newestQuoteAgeMin = newestQuoteTs === null ? null : Math.round((now - newestQuoteTs) / 60000);
     const reasons = [];
     const feedStatus = String(opts.feedStatus || "").toLowerCase();
     if (feedStatus === "error" || feedStatus === "warn") reasons.push(`feed ${feedStatus}`);
@@ -387,7 +392,7 @@
     // One clean degraded-mode label for the badge; keep the full list in details.
     const details = reasons.slice();
     const cleanReasons = reasons.length ? [`Sharp feed degraded${fresh === 0 ? " · no fresh quotes" : ""}`] : [];
-    return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, transitions, reasons: cleanReasons, details };
+    return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, transitions, reasons: cleanReasons, details, oldestQuoteTs, newestQuoteTs, oldestQuoteAgeMin, newestQuoteAgeMin };
   }
 
   // ── Shared player props summary ───────────────────────────────────────
@@ -547,7 +552,7 @@
     const ts = Number(p && (p.quotedAt ?? p.quoteTs ?? p.sourceQuoteAt ?? p.oddsUpdatedAt));
     if (!Number.isFinite(ts) || ts <= 0) return false;
     const ms = ts < 1e12 ? ts * 1000 : ts;
-    return ms - Date.now() > 5 * 60 * 1000;
+    return ms - Date.now() > 60 * 1000;
   }
   function primaryPropBlockReason(p) {
     if (!p || typeof p !== "object") return null;
@@ -558,7 +563,7 @@
       return "ONE_SIDED_MILESTONE";
     }
     if (!hasO || !hasU) return "NO_TWO_SIDED_PRICE";
-    if (p.isOut === true) return "BLOCKED_INJURED";
+    if (p.isOut === true || p.isDoubtful === true) return "BLOCKED_INJURED";
     if (p.missingComboComponent === true) return "MISSING_COMBO_COMPONENT";
     if (p.missingModelData === true) return "MISSING_MODEL_DATA";
     if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") return "LOW_SAMPLE";
