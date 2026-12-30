@@ -1105,7 +1105,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
                   <tr>
                     <th scope="col" data-sort-col="player" class="prop-sort-th cursor-pointer select-none px-4 py-3 hover:text-white" tabindex="0">Player / Game Date &amp; Time <span class="sort-ind"></span></th>
                     <th scope="col" data-sort-col="espn" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">ESPN Status <span class="sort-ind"></span></th>
-                    <th scope="col" data-sort-col="avg" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">ESPN Stats (Avg / L5) <span class="sort-ind"></span></th>
+                    <th scope="col" data-sort-col="avg" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">ESPN Stats (AVG / L5 / L10) <span class="sort-ind"></span></th>
                     <th scope="col" data-sort-col="line" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Market &amp; Line <span class="sort-ind"></span></th>
                     <th scope="col" data-sort-col="projection" class="prop-sort-th cursor-pointer select-none px-3 py-3 text-right hover:text-white" tabindex="0">Projection <span class="sort-ind"></span></th>
                     <th scope="col" data-sort-col="prob" class="prop-sort-th cursor-pointer select-none px-3 py-3 hover:text-white" tabindex="0">Win Probability <span class="sort-ind"></span></th>
@@ -2061,7 +2061,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.6-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.7-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2283,11 +2283,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=f60eaa1dcdb0"></script>
+<script defer src="./app.bundle.js?v=607ed0ed9b0d"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=f60eaa1dcdb0").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=607ed0ed9b0d").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
