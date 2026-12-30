@@ -93,3 +93,15 @@ services:
         value: "72"
       - key: SBR_LOOKBEHIND_HOURS
         value: "6"
+
+  - type: web
+    name: mcp-sports-hub
+    runtime: node
+    plan: free
+    region: virginia
+    branch: main
+    buildCommand: npm install -g mcp-sports-hub
+    startCommand: npx -y mcp-sports-hub
+    envVars:
+      - key: PORT
+        value: "8080"
