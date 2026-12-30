@@ -913,8 +913,8 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
           <div id="pinnacleMoneylineCard" class="hidden overflow-hidden rounded-2xl border border-amber-500/25 bg-[#1E1F25]">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#2F3139] px-4 py-3">
               <div>
-                <h2 class="text-sm font-semibold text-white">Pinnacle Odds Moneylines</h2>
-                <p class="text-xs text-slate-400">Pinnacle sharp moneyline prices from the sharp feed, including games with no ESPN model row.</p>
+                <h2 class="text-sm font-semibold text-white">Pinnacle Odds Moneylines, Spreads &amp; Totals</h2>
+                <p class="text-xs text-slate-400">Pinnacle sharp moneyline, spread and total prices from the sharp feed, including games with no ESPN model row.</p>
               </div>
               <span id="pinnacleMoneylineCount" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-amber-300 tabular-nums">0 lines</span>
             </div>
@@ -2283,11 +2283,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=1456f10f3399"></script>
+<script defer src="./app.bundle.js?v=58bad8d7e350"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=1456f10f3399").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=58bad8d7e350").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

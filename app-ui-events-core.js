@@ -228,7 +228,7 @@
         syncPinnacleOptions();
         hidePinnacleChk.addEventListener("change", e => {
           state.hidePinnacleOdds = Boolean(e.target && e.target.checked);
-          try { localStorage.setItem("sa_hide_pinnacle_odds", state.hidePinnacleOdds ? "1" : "0"); } catch (_) {}
+          try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", state.hidePinnacleOdds ? "1" : "0"); } catch (_) {}
           try { const P = window.EnginePropPricing; if (P && typeof P.priceTieredProps === "function") { const opts = { hidePinnacle: state.hidePinnacleOdds, minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }; P.priceTieredProps(state.props || [], opts); P.priceTieredProps(state.betBetterProps || [], opts); } } catch (_) {}
           syncPinnacleOptions();
           try { if (window.AppUiUx && typeof window.AppUiUx.syncUrlFromState === "function") window.AppUiUx.syncUrlFromState(); } catch (_) {}

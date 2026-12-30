@@ -119,7 +119,7 @@
       case "minEdge": state.settings.minEdge = -100; setInputValue("selectMinEdge", "-100"); break;
       case "hidePinnacleOdds":
         state.hidePinnacleOdds = false;
-        try { localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
+        try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
         { const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = false; }
         try { const P = window.EnginePropPricing; if (P && typeof P.priceTieredProps === "function") { const opts = { hidePinnacle: false, minEvPct: state.dataSettings?.minEvPct, nowMs: Date.now() }; P.priceTieredProps(state.props || [], opts); P.priceTieredProps(state.betBetterProps || [], opts); } } catch (_) {}
         break;
@@ -730,20 +730,22 @@
       if (sp.has("hidePinnacle")) {
         if (sp.get("hidePinnacle") === "1") {
           state.hidePinnacleOdds = true;
-          try { localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
+          try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
           const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = true;
           changed = true;
         } else {
           state.hidePinnacleOdds = false;
-          try { localStorage.removeItem("sa_hide_pinnacle_odds"); } catch (_) {}
+          try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
           const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = false;
           changed = true;
         }
       } else {
-        // Cold-load default: hide Pinnacle odds unless explicitly overridden.
-        state.hidePinnacleOdds = true;
-        try { localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
-        const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = true;
+        // Show Pinnacle by default. Only honor a preference the user explicitly set in the UI/URL.
+        let explicitPref = false;
+        try { explicitPref = localStorage.getItem("sa_hide_pinnacle_odds_explicit") === "1" && localStorage.getItem("sa_hide_pinnacle_odds") === "1"; } catch (_) {}
+        state.hidePinnacleOdds = explicitPref;
+        if (!explicitPref) { try { localStorage.removeItem("sa_hide_pinnacle_odds"); } catch (_) {} }
+        const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = explicitPref;
         changed = true;
       }
       return changed;

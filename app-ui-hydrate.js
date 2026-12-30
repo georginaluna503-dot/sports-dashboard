@@ -177,6 +177,19 @@
         }
         if (!hasCache) hasCache = loadDataCache();
       }
+      // Merge cached Pinnacle sharp-feed props immediately so Pinnacle props are visible on first paint.
+      try {
+        const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed);
+        const cachedFeed = (state && state.sharpFeed) || (cacheStore && typeof cacheStore.getSharpFeed === "function" ? cacheStore.getSharpFeed() : null);
+        if (sf && typeof sf.buildPinnaclePropRows === "function" && cachedFeed && Array.isArray(cachedFeed.events) && cachedFeed.events.length) {
+          const sharpRows = sf.buildPinnaclePropRows(cachedFeed, scoresStore.getScores());
+          if (sharpRows.length) {
+            const kept = propsStore.getProps().filter(p => p && p.sportsbook !== "Pinnacle Odds");
+            propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
+          }
+          if (state && !state.sharpFeed) state.sharpFeed = cachedFeed;
+        }
+      } catch (_) {}
       if (hasCache) {
         // Stale-while-revalidate: paint cached rows before any slow network or
         // worker work. The background refresh then replaces them.

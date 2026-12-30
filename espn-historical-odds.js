@@ -3858,15 +3858,27 @@
     if (st && st.dataSettings && st.dataSettings.enableEspnStats === false) return null;
     const list = Array.isArray(propsList) ? propsList : [];
     const targets = [];
+    const seenPlayers = new Map();
     for (const p of list) {
       if (!p || typeof p !== "object" || p.tierHidden === true) continue;
       const name = String(p.player || "").trim();
       const id = String(p.espnAthleteId || p.athleteId || "").trim();
-      // Skip rows without a numeric ESPN athlete ID (team names like "Oregon Ducks"
-      // and unresolved players) so they never enter the stats sync queue.
-      if (!isValidEspnAthleteId(id)) continue;
       if (!name) continue;
-      targets.push({ athleteId: id, espnAthleteId: id, player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
+      // Include rows without a numeric ESPN athlete ID (Pinnacle props, unresolved
+      // rows): the sync resolves them by name + team + league. Dedupe by player key
+      // and prefer a numeric ID when another book row has one.
+      const playerKey = (typeof canonicalPlayerKey === "function" ? canonicalPlayerKey(name) : name.toLowerCase()) || name.toLowerCase();
+      const hasId = isValidEspnAthleteId(id);
+      const prev = seenPlayers.get(playerKey);
+      if (prev) {
+        if (hasId && !isValidEspnAthleteId(prev.espnAthleteId)) { prev.athleteId = id; prev.espnAthleteId = id; }
+        if (!prev.team && p.team) prev.team = p.team;
+        continue;
+      }
+      const athleteKey = hasId ? id : `name:${String(p.sport || "")}:${playerKey}`;
+      const target = { athleteId: athleteKey, espnAthleteId: hasId ? id : "", player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 };
+      seenPlayers.set(playerKey, target);
+      targets.push(target);
     }
     if (!targets.length) return null;
     const run = backgroundSyncPlayerStats(targets, {
@@ -3884,6 +3896,7 @@
           else if (QE && typeof QE.evaluateAllProps === "function") QE.evaluateAllProps();
         } catch (_) {}
         try { if (typeof renderAll === "function") renderAll(); else if (typeof globalThis !== "undefined" && typeof globalThis.renderAll === "function") globalThis.renderAll(); } catch (_) {}
+        try { if (typeof globalThis !== "undefined" && typeof globalThis.saveDataCache === "function") globalThis.saveDataCache(); else if (typeof window !== "undefined" && typeof window.saveDataCache === "function") window.saveDataCache(); } catch (_) {}
       }
     }).finally(() => { _autoStatsSyncPromise = null; });
     _autoStatsSyncPromise = run;

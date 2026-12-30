@@ -53,10 +53,9 @@
     };
     async function evaluatePropsForRefresh() { if (typeof evaluateAllPropsAsync === "function") return evaluateAllPropsAsync(); evaluateAllProps(); return null; }
     const mergeSharpProps = () => {
-      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed), feed = state && state.sharpFeed;
+      const sf = (typeof window !== "undefined" && window.SharpFeed) || (typeof globalThis !== "undefined" && globalThis.SharpFeed), feed = (state && state.sharpFeed) || (cacheStore && typeof cacheStore.getSharpFeed === "function" ? cacheStore.getSharpFeed() : null);
       if (!sf || typeof sf.buildPinnaclePropRows !== "function" || !feed) return;
-      const current = propsStore.getProps(), sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores());
-      const kept = current.filter(p => p && p.sportsbook !== "Pinnacle Odds");
+      const current = propsStore.getProps(), sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores()), kept = current.filter(p => p && p.sportsbook !== "Pinnacle Odds");
       if (sharpRows.length || kept.length !== current.length) propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
     };
     function mergeRefreshedProps(currentProps, freshProps, sportCat) {
@@ -186,6 +185,7 @@
         phase(scoresStore.getScores().length > 0 ? "READY" : "DEGRADED");
         FZ.runDeferred([() => recordClientOddsSnapshots(scoresStore.getScores()), () => { if (typeof autoGradeBetLedger === "function") autoGradeBetLedger(); }]);
         try { globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); } catch (_) {}
+        try { if (settingsStore.getDataSettings().enableEspnStats && !propsHydrationStarted) void schedulePropStatsHydration(0, { managed: true }).catch(() => {}); } catch (_) {}
         if (state && state.activeTab === "props" && state.propsEvalDeferred) { try { void ensurePropsLoaded(); } catch (_) {} }
       } catch (err) {
         if (abortController) { try { abortController.abort("superseded"); } catch (_) {} }
@@ -239,6 +239,7 @@
         renderProviderSyncBadge();
         if (state) state.isRefreshing = false;
         setIsRefreshing(false); saveDataCache(); renderAll();
+        try { globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); if (settingsStore.getDataSettings().enableEspnStats) { propsHydrationStarted = false; void schedulePropStatsHydration(0, { managed: true }).catch(() => {}); } } catch (_) {}
         try { globalThis.NeonSync?.scheduleSync?.(1500); } catch (_) {}
         const summary = `Last odds refresh ${fmtMs(nowMs() - tStart)} · ${liveHits} feeds · ${updatedBooks} games · props (${propsLabel(evalSource, evalRequests)})`;
         if (state) state.lastSyncSummary = summary;

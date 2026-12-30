@@ -28,7 +28,7 @@
     if (!l) return null;
     const awayMl = numOrNull(l.awayMl), homeMl = numOrNull(l.homeMl), drawMl = numOrNull(l.drawMl);
     if (awayMl === null && homeMl === null && drawMl === null) return null;
-    return { awayMl, homeMl, drawMl, spread: l.spread ?? l.homeSpread ?? null, total: l.total ?? l.overUnder ?? null };
+    return { awayMl, homeMl, drawMl, spread: l.spread ?? l.homeSpread ?? null, spreadOdds: l.spreadOdds ?? l.homeSpreadOdds ?? null, awaySpreadOdds: l.awaySpreadOdds ?? null, total: l.total ?? l.overUnder ?? null, overOdds: l.overOdds ?? null, underOdds: l.underOdds ?? null };
   };
   const renderPinnacleMoneylinePanel = (state, events) => {
     const card = document.getElementById("pinnacleMoneylineCard");
@@ -60,6 +60,12 @@
     body.innerHTML = filtered.map((ev) => {
       const ml = pinnacleMl(ev);
       const pick = (side) => side !== null && side !== undefined ? `<strong class="text-sky-300">${fmtOdds(side)}</strong>` : "—";
+      const spreadTxt = ml.spread !== null && ml.spread !== undefined
+        ? `<span class="text-slate-300">${escapeHtml(ev.away || "Away")} ${fmtSpread(-ml.spread)}${ml.awaySpreadOdds !== null ? ` <strong class="text-sky-300">${fmtOdds(ml.awaySpreadOdds)}</strong>` : ""} · ${escapeHtml(ev.home || "Home")} ${fmtSpread(ml.spread)}${ml.spreadOdds !== null ? ` <strong class="text-sky-300">${fmtOdds(ml.spreadOdds)}</strong>` : ""}</span>`
+        : "";
+      const totalTxt = ml.total !== null && ml.total !== undefined
+        ? `<span class="text-slate-300">Total ${escapeHtml(String(ml.total))} · O ${ml.overOdds !== null ? `<strong class="text-sky-300">${fmtOdds(ml.overOdds)}</strong>` : "—"} · U ${ml.underOdds !== null ? `<strong class="text-sky-300">${fmtOdds(ml.underOdds)}</strong>` : "—"}</span>`
+        : "";
       return `<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 sm:px-4" data-pinnacle-event="${escapeHtml(ev.eventKey)}">
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
           <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(sharpLabel(ev))}</span>
@@ -71,6 +77,8 @@
           <span class="text-slate-300">${escapeHtml(ev.away || "Away")} ML ${pick(ml.awayMl)}</span>
           <span class="text-slate-300">${escapeHtml(ev.home || "Home")} ML ${pick(ml.homeMl)}</span>
           ${ml.drawMl !== null ? `<span class="text-slate-300">Draw ${pick(ml.drawMl)}</span>` : ""}
+          ${spreadTxt ? `<span class="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">Spread</span>${spreadTxt}` : ""}
+          ${totalTxt}
         </div>
       </div>`;
     }).join("");
@@ -245,7 +253,8 @@
           line,
           prob: Math.max(Number(homeRank), Number(awayRank)),
           modelProb: homeFav ? sp.modelHome : sp.modelAway,
-          marketProb: homeFav ? sp.marketHome : sp.marketAway
+          marketProb: homeFav ? sp.marketHome : sp.marketAway,
+          pinSpread: (() => { const ml = pinnacleMl(pinByRowId.get(m.id)); if (!ml || ml.spread === null || ml.spread === undefined) return null; return { team: homeFav ? m.home : m.away, line: homeFav ? ml.spread : -ml.spread, odds: homeFav ? ml.spreadOdds : ml.awaySpreadOdds }; })()
         };
       }).filter(Boolean).sort((a, b) => b.prob - a.prob).slice(0, 6);
       spTopEl.innerHTML = topSpreads.length ? topSpreads.map((x, idx) => `
@@ -256,7 +265,7 @@
             <div class="min-w-0">
               <div class="truncate font-semibold text-white">${escapeHtml(x.team)} <span class="text-indigo-300">${fmtSpread(x.line)}</span></div>
               <div class="text-[10px] text-slate-400">${escapeHtml(x.matchup)}</div>
-              <div class="text-[10px] text-slate-400">Model ${pctText(x.modelProb)} · Mkt ${pctText(x.marketProb)}</div>
+              <div class="text-[10px] text-slate-400">Model ${pctText(x.modelProb)} · Mkt ${pctText(x.marketProb)}${x.pinSpread ? ` · <span class="font-semibold text-amber-300">Pinnacle Spread ${escapeHtml(x.pinSpread.team)} ${fmtSpread(x.pinSpread.line)}${x.pinSpread.odds !== null && x.pinSpread.odds !== undefined ? ` (${fmtOdds(x.pinSpread.odds)})` : ""}</span>` : ""}</div>
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0"><span class="rounded-md bg-indigo-500/20 px-2 py-0.5 font-bold text-indigo-200 ring-1 ring-indigo-400/30">${pctText(x.prob)}</span>${infoBtnGame(x.id)}</div>
@@ -285,7 +294,9 @@
         : (m.bookName || "ESPN BET");
       const displayBookCount = hidePinnacle && Array.isArray(bookSource.allOdds) ? bookSource.allOdds.length : (m.allOdds?.length || 1);
       const pin = hidePinnacle ? null : pinnacleMl(pinByRowId.get(m.id));
-      const pinHtml = pin ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-pinnacle-ml="1"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300 ring-1 ring-amber-500/30">Pinnacle Odds</span><span class="text-slate-300">${escapeHtml(m.away)} ML <strong class="text-sky-300">${pin.awayMl !== null ? fmtOdds(pin.awayMl) : "—"}</strong></span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} ML <strong class="text-sky-300">${pin.homeMl !== null ? fmtOdds(pin.homeMl) : "—"}</strong></span>${pin.drawMl !== null ? `<span class="text-slate-500">·</span><span class="text-amber-300">Draw <strong>${fmtOdds(pin.drawMl)}</strong></span>` : ""}</div>` : "";
+      const pinSpreadHtml = pin && pin.spread !== null && pin.spread !== undefined ? `<span class="rounded bg-amber-500/10 px-1.5 py-0.5 font-bold text-amber-300">Pinnacle Spread</span><span class="text-slate-300">${escapeHtml(m.away)} <strong class="text-indigo-300">${fmtSpread(-pin.spread)}</strong>${pin.awaySpreadOdds !== null ? ` (${fmtOdds(pin.awaySpreadOdds)})` : ""}</span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} <strong class="text-indigo-300">${fmtSpread(pin.spread)}</strong>${pin.spreadOdds !== null ? ` (${fmtOdds(pin.spreadOdds)})` : ""}</span>` : "";
+      const pinTotalHtml = pin && pin.total !== null && pin.total !== undefined ? `<span class="text-slate-300">Total <strong class="text-white">${escapeHtml(String(pin.total))}</strong> · O <strong class="text-sky-300">${pin.overOdds !== null ? fmtOdds(pin.overOdds) : "—"}</strong> · U <strong class="text-sky-300">${pin.underOdds !== null ? fmtOdds(pin.underOdds) : "—"}</strong></span>` : "";
+      const pinHtml = pin ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-pinnacle-ml="1"><span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300 ring-1 ring-amber-500/30">Pinnacle Odds</span><span class="text-slate-300">${escapeHtml(m.away)} ML <strong class="text-sky-300">${pin.awayMl !== null ? fmtOdds(pin.awayMl) : "—"}</strong></span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} ML <strong class="text-sky-300">${pin.homeMl !== null ? fmtOdds(pin.homeMl) : "—"}</strong></span>${pin.drawMl !== null ? `<span class="text-slate-500">·</span><span class="text-amber-300">Draw <strong>${fmtOdds(pin.drawMl)}</strong></span>` : ""}</div>${pin ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-pinnacle-spread="1">${pinSpreadHtml}${pinSpreadHtml && pinTotalHtml ? `<span class="text-slate-500">·</span>` : ""}${pinTotalHtml}</div>` : ""}` : "";
       return `
         <tr data-game-id="${escapeHtml(m.id)}" class="market-row cursor-pointer hover:bg-slate-800/40 transition">
           <td class="px-4 py-3" data-label="Matchup">
