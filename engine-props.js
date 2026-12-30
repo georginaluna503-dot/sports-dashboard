@@ -126,7 +126,7 @@
     const tc = counts.tierCounts;
     const br = Object.entries(counts.blockedByReason).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
     const pf = counts.pinnacleFunnel;
-    const pinTxt = pf ? ` · Pinnacle pinPropsTotal ${pf.pinPropsTotal} → pinEventMatched ${pf.pinEventMatched} → pinAthleteMatched ${pf.pinAthleteMatched} → pinMarketMatched ${pf.pinMarketMatched}` : "";
+    const pinTxt = pf ? ` · Pinnacle pinPropsTotal ${pf.pinPropsTotal} → pinEventMatched ${pf.pinEventMatched} → pinAthleteMatched ${pf.pinAthleteMatched} → pinMarketMatched ${pf.pinMarketMatched} → anchoredCount ${Number(pf.anchoredCount) || 0} → syntheticCount ${Number(pf.syntheticCount) || 0}` : "";
     const dedupeTxt = Number.isFinite(Number(counts.dedupRaw)) ? ` · dedupe ${counts.dedupRaw} raw → ${counts.dedupedCount} deduped → ${counts.duplicatesRemoved} duplicates removed` : "";
     const msg = `Prop drop funnel (${counts.source}): workerFetched ${counts.workerFetched}${dedupeTxt} → normalized ${counts.normalized} → eventMatched ${counts.eventMatched} → priced ${counts.priced} (Direct ${tc.DIRECT_2SIDED}, Sharp ${tc.SHARP_ANCHORED}, Synthetic ${tc.SYNTHETIC_2SIDED}, Ladder ${tc.LADDER_MODEL}) → blocked ${counts.blocked} (${br}) → activeEvaluated ${counts.activeEvaluated} (OVER ${counts.playableOver} / UNDER ${counts.playableUnder}, leans ${counts.leansOver}/${counts.leansUnder}, hiddenPinnacle ${counts.hiddenPinnacle})${pinTxt}`;
     try { logProps(msg, "info"); } catch (_) {}
@@ -418,7 +418,7 @@
       : (sourceRaw === "PrizePicks" ? (p.importedPp ? "PrizePicks (imported JSON)" : "PrizePicks (public/import feed)")
         : (/^pinnacle/i.test(sourceRaw) ? "Pinnacle sharp feed" : `${sourceRaw} (public feed)`));
     const weakSingleBook = propBookCount < 2;
-    const weakStaleQuote = quoteAgeExactMin === null || quoteAgeExactMin > 2 || quoteAgeExactMin < 0;
+    const weakStaleQuote = quoteAgeExactMin === null || quoteAgeExactMin > 2 || quoteAgeExactMin < 0 || (propBookCount < 2 && (quoteAgeExactMin === null || quoteAgeExactMin > 360 || (Number.isFinite(Number(p.sampleCount)) && Number(p.sampleCount) <= 2)));
     const evQuality = isOut ? "OUT" : (weakSingleBook ? "WEAK_SINGLE_BOOK" : (weakStaleQuote ? "WEAK_STALE_QUOTE" : "OK"));
     const quoteQualityLabel = quoteAgeExactMin === null
       ? "WEAK: quote age unknown"

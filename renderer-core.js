@@ -77,7 +77,7 @@
   // Shared renderer value, formatting and DOM helpers
   const hasNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
   const numOrNull = (v) => hasNum(v) ? Number(v) : null;
-  const pctText = (v, digits = 1) => hasNum(v) ? `${(Number(v) * 100).toFixed(digits)}%` : "—";
+  const pctText = (v, digits = 1) => hasNum(v) ? `${(Math.abs(Number(v) * 100) < (0.5 * Math.pow(10, -digits)) ? 0 : Number(v) * 100).toFixed(digits)}%` : "—";
   const mlProbView = (m) => {
     const rec = m.missingModelData ? null : numOrNull(m.mlRecProb);
     const home = m.missingModelData ? null : (numOrNull(m.mlHomeProb) ?? rec);

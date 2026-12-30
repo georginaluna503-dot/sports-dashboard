@@ -1264,7 +1264,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "1.9.9-quant",
+    version: "2.0.0-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,

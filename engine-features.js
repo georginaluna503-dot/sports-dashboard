@@ -406,8 +406,8 @@
   }
 
   function combineComboStatProfile(components = [], baseMeta = {}) {
-    if (!Array.isArray(components) || components.some(c => !c || !(Number(c.count) > 0))) return null;
-    if (components.some(c => c.curSeasonAvg === null || c.curSeasonAvg === undefined || !Number.isFinite(Number(c.curSeasonAvg)))) return null;
+    if (!Array.isArray(components) || !components.length || components.some(c => !c || !(Number(c.count) > 0))) return null;
+    if (components.some(c => c.curSeasonAvg === null || c.curSeasonAvg === undefined || !Number.isFinite(Number(c.curSeasonAvg)) || c.avg === null || c.avg === undefined || !Number.isFinite(Number(c.avg)))) return null;
     const keyed = components.map(c => (c && c.keyedVals && typeof c.keyedVals === "object") ? c.keyedVals : {});
     const common = Object.keys(keyed[0]).filter(k => keyed.every(kv => Object.prototype.hasOwnProperty.call(kv, k) && Number.isFinite(Number(kv[k]))));
     const recentVals = [];
@@ -420,13 +420,14 @@
       const minLen = Math.min(...components.map(c => (Array.isArray(c.recentVals) ? c.recentVals.length : 0)));
       if (minLen > 0) {
         for (let i = 0; i < minLen; i++) {
-          recentVals.push(Number(components.reduce((sum, c) => sum + Number(c.recentVals[c.recentVals.length - minLen + i]), 0).toFixed(4)));
+          const vals = components.map(c => Number(c.recentVals[c.recentVals.length - minLen + i]));
+          if (vals.some(v => !Number.isFinite(v))) continue;
+          recentVals.push(Number(vals.reduce((a, b) => a + b, 0).toFixed(4)));
         }
       }
     }
-    const avg = recentVals.length
-      ? (recentVals.reduce((a, b) => a + b, 0) / recentVals.length)
-      : components.reduce((s, c) => s + Number(c.avg || 0), 0);
+    if (!recentVals.length) return null;
+    const avg = recentVals.reduce((a, b) => a + b, 0) / recentVals.length;
     let sd;
     if (recentVals.length >= 2) {
       const mean = avg;
@@ -442,7 +443,7 @@
       const effVar = Math.max(rMean * 1.12, rVar);
       rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
     }
-    const count = Math.min(...components.map(c => Number(c.count) || 0));
+    const count = recentVals.length;
     const curSeasonAvg = components.reduce((s, c) => s + Number(c.curSeasonAvg), 0);
     const lastSeasonAvg = components.every(c => c.lastSeasonAvg !== null && c.lastSeasonAvg !== undefined && Number.isFinite(Number(c.lastSeasonAvg)))
       ? components.reduce((s, c) => s + Number(c.lastSeasonAvg), 0) : null;

@@ -574,7 +574,7 @@
       const diffStr = hasLineDiff ? `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}` : "—";
       const lineDisplayTxt = (p.lineDisplay !== null && p.lineDisplay !== undefined) ? String(p.lineDisplay).trim() : "";
       const lineLabel = lineDisplayTxt !== "" ? lineDisplayTxt : (hasLineNum ? String(lineNum) : "—");
-      const fmtBlend = (v) => { if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return "—"; return `${(Number(v) * 100).toFixed(1)}%`; };
+      const fmtBlend = (v) => { if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return "—"; const n = Number(v) * 100; return `${(Math.abs(n) < 0.05 ? 0 : n).toFixed(1)}%`; };
       const hasEv = hasModelData && p.evPct !== null && p.evPct !== undefined && p.evPct !== "" && Number.isFinite(Number(p.evPct));
       const evNum = hasEv ? Number(p.evPct) : null;
       const evCls = !hasEv ? "text-slate-500" : (evNum >= 2 ? "text-emerald-400" : (evNum > 0 ? "text-sky-400" : "text-slate-400"));

@@ -112,12 +112,15 @@
     return base;
   }
 
+  function normalizeAthleteName(str) {
+    let s = String(str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    s = s.replace(/[^a-z0-9\s]+/g, " ");
+    s = s.replace(/(?:\s+(?:jr|sr|ii|iii|iv|v))+\s*$/i, "");
+    s = s.replace(/\s+/g, " ").trim();
+    return s;
+  }
   function normalizeAthlete(name) {
-    const slug = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-      .replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim()
-      .replace(/(?:\s+(?:jr|sr|ii|iii|iv|v))+$/i, "").replace(/\s+/g, " ").trim()
-      .replace(/\s+/g, "-");
-    return slug;
+    return normalizeAthleteName(name).replace(/\s+/g, "-");
   }
 
   // Normalize milestone labels ("Rebounds Milestones", "To Record 3+ Assists",
@@ -349,7 +352,7 @@
     const nowMs = Number(options.nowMs) || Date.now();
     const minEv = Number.isFinite(Number(options.minEvPct)) ? Number(options.minEvPct) : 1.5;
     const diag = options.diagnostics && typeof options.diagnostics === "object" ? options.diagnostics : null;
-    const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, quarantined: 0, quarantineReasons: {}, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, pinnacleFunnel: { pinPropsTotal: 0, pinEventMatched: 0, pinAthleteMatched: 0, pinMarketMatched: 0 } };
+    const stats = { normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, quarantined: 0, quarantineReasons: {}, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {}, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, pinnacleFunnel: { pinPropsTotal: 0, pinEventMatched: 0, pinAthleteMatched: 0, pinMarketMatched: 0, anchoredCount: 0, syntheticCount: 0 } };
     const pin = stats.pinnacleFunnel;
 
     // Helper: extract canonical team pair + league + start time from a row.
@@ -797,6 +800,8 @@
       if (side === "OVER") stats.playableOver++; else if (side === "UNDER") stats.playableUnder++;
       if (side === "OVER" && row.signal !== "OVER") stats.leansOver++; else if (side === "UNDER" && row.signal !== "UNDER") stats.leansUnder++;
     }
+    stats.pinnacleFunnel.anchoredCount = Number(stats.tierCounts.SHARP_ANCHORED) || 0;
+    stats.pinnacleFunnel.syntheticCount = Number(stats.tierCounts.SYNTHETIC_2SIDED) || 0;
     if (diag) Object.assign(diag, stats);
     return list;
   }
@@ -843,5 +848,5 @@
     const out = Array.from(map.values());
     return { rows: out, rawCount: list.length, dedupedCount: out.length, duplicatesRemoved: Math.max(0, list.length - out.length) };
   }
-  return Object.freeze({ normalizeAthlete, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, propDedupKey, dedupePropPool, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
+  return Object.freeze({ normalizeAthlete, normalizeAthleteName, canonicalMarket, lineKey, parseMilestoneLine, isMilestoneRow, canonicalKeyOf, priceTieredProps, devig, implied, decimal, ladderProbability, parsePeriodToken, parsePeriod: parsePeriodToken, periodOf: parsePeriodToken, canonicalPeriod: parsePeriodToken, propDedupKey, dedupePropPool, MARKET_ALIASES, ANCHOR_STALE_MS, ANCHOR_FUTURE_SKEW_MS });
 });
