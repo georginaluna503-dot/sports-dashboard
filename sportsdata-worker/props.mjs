@@ -11,7 +11,7 @@
 import QE from "../quant-engine.js";
 import SU from "../stats-utils.js";
 
-export const PROPS_EVAL_SCHEMA = "sports-props-eval-v1";
+export const PROPS_EVAL_SCHEMA = "sports-props-eval-v2";
 export const PROPS_EVAL_MAX_PROPS = 5000;
 
 let _queue = Promise.resolve();

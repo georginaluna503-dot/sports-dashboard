@@ -127,7 +127,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({
             ...p, projection: 25, chosenProb: 0.6, sideLean: "OVER", signal: "OVER",
             evPct: 5, propKelly: 5, posteriorSd: 0.04, propBookCount: 2, quoteAgeMin: 1,
@@ -266,7 +266,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
           betBetterProps: [], sgpCopulaByGame: null
         })
@@ -301,7 +301,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
           betBetterProps: [], sgpCopulaByGame: null
         })
@@ -460,7 +460,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 5, chosenProb: 0.5, sideLean: "OVER", signal: "PASS", playRec: "SKIP", evPct: 0, propKelly: 0 })),
           betBetterProps: [], sgpCopulaByGame: null
         })
@@ -501,7 +501,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
           betBetterProps: [], sgpCopulaByGame: null
         })
@@ -565,7 +565,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
           betBetterProps: body.betBetterProps.map(p => ({ ...p, projection: 20, signal: "PASS", playRec: "SKIP", sideLean: "OVER", chosenProb: 0.5, evPct: 0, propKelly: 0 })),
           sgpCopulaByGame: null
@@ -616,7 +616,7 @@ describe("Cloudflare Worker props path", () => {
       return {
         ok: true, status: 200,
         json: async () => ({
-          schema: "sports-props-eval-v1",
+          schema: "sports-props-eval-v2",
           props: body.props.map(p => ({ ...p, projection: 20, chosenProb: 0.5, sideLean: "OVER", signal: "PASS", playRec: "SKIP", evPct: 0, propKelly: 0 })),
           betBetterProps: [], sgpCopulaByGame: null
         })

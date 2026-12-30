@@ -81,7 +81,11 @@
     }
     const rec = { key, ts: entry.ts || "", tag, message, level, count: 1, pinned: pinned.has(key) };
     ring.push(rec);
-    while (ring.length > MAX_ENTRIES) ring.shift();
+    while (ring.length > MAX_ENTRIES) {
+      const idx = ring.findIndex(e => !e.pinned && !pinned.has(e.key));
+      if (idx >= 0) ring.splice(idx, 1);
+      else ring.shift();
+    }
     persist();
     return rec;
   }
