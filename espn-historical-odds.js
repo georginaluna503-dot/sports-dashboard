@@ -1896,6 +1896,7 @@
   // Session-only negative lookup cache: a player without a numeric ID is not
   // retried again and again during the same browser session.
   const _negativeAthleteIdLookups = new Set();
+  const _negativeAthleteIds = new Set();
   function negativeAthleteKey(playerKey, teamKey) { return `${playerKey}|${teamKey || ""}`; }
 
   /* ── Athlete ID cache (playerName + team -> espnAthleteId, 7-day TTL) ── */
@@ -2288,6 +2289,11 @@
       reportOutcome("skippedNoId");
       return false;
     }
+    if (athId && _negativeAthleteIds.has(String(athId).trim())) {
+      _negativeAthleteIdLookups.add(negKey);
+      reportOutcome("skippedNoId");
+      return false;
+    }
     const norm = normalizeEspnLeagueSlug(leagueCode, sportCat);
     const sp = known?.sport || norm.sport, lg = known?.league || norm.league;
     const collectedSamples = [];
@@ -2511,7 +2517,7 @@
       if (options && options.batchLogs === true) _pendingGameLogRecords.push(record);
       else await writeGameLogCache(record);
     }
-    if (!resolvedAny && sawHttpError) _negativeAthleteIdLookups.add(negKey);
+    if (!resolvedAny && sawHttpError) { _negativeAthleteIdLookups.add(negKey); if (athId) _negativeAthleteIds.add(String(athId).trim()); }
     reportOutcome(resolvedAny ? "synced" : (sawHttpError ? "httpError" : "unresolved"));
     return resolvedAny;
   }

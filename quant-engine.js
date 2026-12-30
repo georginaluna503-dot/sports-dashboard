@@ -129,8 +129,16 @@
     clamp, sigmoid, clampProb, safeLogit, normalCDF, normalCdfPrecise, probit, logGamma, poissonPMF, poissonCDF,
     negBinPMF, negBinomialCDF, logNormalCDF, choleskyDecompose
   } = _MATH;
+  const TEAM_ABBR_ALIASES = { gsw: "gs", gs: "gs", nop: "no", no: "no", nyk: "ny", ny: "ny", sas: "sa", sa: "sa", uta: "uta", utah: "uta", was: "was", wsh: "was", lac: "lac", lal: "lal", la: "lal", tbl: "tbl", tb: "tbl", njd: "njd", nj: "njd", sjs: "sjs", sj: "sjs", bkn: "bkn", brk: "bkn", phx: "phx", pho: "phx", cha: "cha", cho: "cha", okc: "okc" };
+  function normalizeTeamAbbr(raw) {
+    const key = normalizeTeamKey(raw);
+    return TEAM_ABBR_ALIASES[key] || key;
+  }
+  function canonicalTeamAbbr(raw) { return normalizeTeamAbbr(raw); }
+  function normalizeTeamAlias(raw) { return normalizeTeamAbbr(raw); }
+  function canonicalTeamAlias(raw) { return normalizeTeamAbbr(raw); }
   function teamsMatchFuzzy(a, b) {
-    const na = normalizeTeamKey(a), nb = normalizeTeamKey(b);
+    const na = normalizeTeamAbbr(a), nb = normalizeTeamAbbr(b);
     if (!na || !nb) return false;
     return na === nb || na.includes(nb) || nb.includes(na);
   }
@@ -1264,7 +1272,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "2.0.4-quant",
+    version: "2.0.5-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,
@@ -1307,6 +1315,11 @@
     normalizePlayerStatKey,
     parseStatNumericValue,
     teamsMatchFuzzy,
+    TEAM_ABBR_ALIASES,
+    normalizeTeamAbbr,
+    canonicalTeamAbbr,
+    normalizeTeamAlias,
+    canonicalTeamAlias,
     getStatDispersionCV,
     getSportHfa,
     resolveLeagueStatsAvg,

@@ -410,7 +410,7 @@
       if (hit) settledHits += 1;
     }
     const avgHit = settledTotal > 0 ? `${(100 * settledHits / settledTotal).toFixed(1)}%` : "—";
-    const topWinProbBb = gameRows.reduce((mx, g) => Math.max(mx, numOrNull(g.mlHomeProb) ?? numOrNull(g.mlProb) ?? 0, numOrNull(g.mlAwayProb) ?? 0), 0);
+    const topWinProbBb = gameRows.reduce((mx, g) => { const pH = numOrNull(g.mlHomeProb), pA = numOrNull(g.mlAwayProb); const prob = (pH !== null && (pA === null || pH >= pA)) ? (pH ?? pA ?? 0) : (pA ?? pH ?? 0); return Math.max(mx, Number.isFinite(prob) ? prob : 0); }, 0);
     const syncedPredCount = livePreds.length;
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;

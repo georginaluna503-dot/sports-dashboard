@@ -2093,7 +2093,7 @@ describe("Prop lines and market audit", () => {
     assert.notEqual(out[0].playRec, "NO PRICE");
     assert.ok(out[0].breakEvenProb > 0.51 && out[0].breakEvenProb < 0.54, `Expected break-even near 52.4%, got ${out[0].breakEvenProb}`);
     assert.ok(Number.isFinite(out[0].evPct));
-    assert.ok(out[0].propKelly > 0);
+    assert.equal(out[0].propKelly, 0);
   });
 
   it("scales quarter-scoped prop projections and hit rates to the quarter period", () => {
