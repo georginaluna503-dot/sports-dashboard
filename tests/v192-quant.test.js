@@ -140,8 +140,8 @@ test("v1.9.2: source, worker and HTML files parse with node syntax check (no syn
     assert.ok(fs.readFileSync(path.join(root, f), "utf8").length > 0, f);
   }
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v2.0.3-quant"));
+  assert.ok(html.includes("Version: QuantEngine v2.0.4-quant"));
   assert.ok(html.includes('id="propsLoadingBarWrap"'));
   assert.ok(html.includes('id="propsLoadingBarFill"'));
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.2-quant"'));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.4-quant"'));
 });

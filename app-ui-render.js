@@ -107,10 +107,10 @@
     if (kmEl) { kmEl.value = String(Math.round(state.settings.kellyMult * 100)); const lblKm = document.getElementById("lblKellyMult"); if (lblKm) lblKm.textContent = `${(Number.isFinite(Number(state.settings?.kellyMult)) ? Number(state.settings.kellyMult) : 0.25).toFixed(2)}x`; }
     const meEl = document.getElementById("selectMinEdge");
     if (meEl && meEl.value !== String(state.settings.minEdge)) meEl.value = String(state.settings.minEdge);
-    const sbEl = document.getElementById("selectSportsbook");
-    if (sbEl && state.filters.sportsbook && sbEl.value !== state.filters.sportsbook) sbEl.value = state.filters.sportsbook;
-    document.getElementById("dataTerminalPanel")?.classList.toggle("hidden", !state.terminalVisible);
-    document.getElementById("toggleTerminalLabel").textContent = state.terminalVisible ? "Hide Terminal" : "Show Terminal";
+    const sbEl = document.getElementById("selectSportsbook"); if (sbEl && state.filters.sportsbook && sbEl.value !== state.filters.sportsbook) sbEl.value = state.filters.sportsbook;
+    const hidePinnacleOdds = Boolean(state && state.hidePinnacleOdds);
+    for (const selId of ["selectSportsbook", "filterPropBook"]) { const sel = document.getElementById(selId); if (!sel) continue; for (const opt of Array.from(sel.options || [])) { const isPin = /pinnacle/i.test(String(opt.value || "")) || /pinnacle/i.test(String(opt.textContent || "")); if (isPin) { opt.disabled = hidePinnacleOdds; opt.hidden = hidePinnacleOdds; } } if (hidePinnacleOdds && /pinnacle/i.test(String(sel.value || ""))) { sel.value = selId === "selectSportsbook" ? "PRIMARY" : "ALL"; if (state && state.filters) { if (selId === "selectSportsbook") state.filters.sportsbook = "PRIMARY"; else state.filters.propBook = "ALL"; } } }
+    document.getElementById("dataTerminalPanel")?.classList.toggle("hidden", !state.terminalVisible); document.getElementById("toggleTerminalLabel").textContent = state.terminalVisible ? "Hide Terminal" : "Show Terminal";
     document.getElementById("dataSourceBadge").textContent = state.dataSource;
     renderProviderSyncBadge();
     const configuredSports = Object.keys(SPORT_CONFIG).length;

@@ -153,7 +153,7 @@ function feedFreshness(events: Any[], nowMs: number): { latestQuoteAt: number | 
   }
   for (const e of list) {
     const ts = Number(e && (e.sourceQuoteAt ?? e.latest?.sourceQuoteAt));
-    if (Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000) freshCount += 1;
+    if (Number.isFinite(ts) && ts > 0 && nowMs - ts <= 300000) freshCount += 1;
   }
   const ageMs = list.length && latest > 0 ? Math.max(0, nowMs - latest) : null;
   return { latestQuoteAt: latest || null, ageMs, stale: Boolean(list.length && (ageMs === null || ageMs > FEED_STALE_AFTER_MS)), freshCount };

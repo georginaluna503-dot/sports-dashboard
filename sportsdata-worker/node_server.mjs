@@ -450,7 +450,7 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
       } catch (_) {}
       try { clv = await getClvSummary(store, nowMs); } catch (_) { clv = null; }
       try { latestRun = typeof store.getLatestRun === "function" ? await store.getLatestRun() : null; } catch (_) { latestRun = null; }
-      const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+      const freshCount = sharpEvents.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 300000; }).length;
       const sharpTransitionCount = sharpEvents.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
       const fresh = feedFreshness(sharpEvents);
       payload = {
@@ -488,7 +488,7 @@ export async function handleNodeRequest(method, url, env, store, nowMs = Date.no
       }
       const snapshotCount = events.reduce((n, e) => n + Math.max(1, Number(e.snapshots) || 1), 0);
       const transitionCount = events.reduce((n, e) => n + Math.max(0, (Number(e.snapshots) || 1) - 1), 0);
-      const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 120000; }).length;
+      const freshCount = events.filter(e => { const ts = Number(e.sourceQuoteAt ?? e.latest?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && nowMs - ts <= 300000; }).length;
       const fresh = feedFreshness(events);
       return {
         status: 200,
