@@ -179,6 +179,22 @@
     </div>`;
   }
 
+  const TEAM_ABBR_ALIASES = {
+    gsw: "gs", gs: "gs", nop: "no", no: "no", nyk: "ny", ny: "ny", sas: "sa", sa: "sa",
+    uta: "uta", utah: "uta", was: "was", wsh: "was", lac: "lac", lal: "lal", la: "lal",
+    tbl: "tbl", tb: "tbl", njd: "njd", nj: "njd", sjs: "sjs", sj: "sjs", bkn: "bkn", brk: "bkn",
+    phx: "phx", pho: "phx", cha: "cha", cho: "cha", okc: "okc", gswarriors: "gs"
+  };
+  function teamAliasHay(name) {
+    const raw = String(name || "").trim();
+    const key = raw.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const alias = TEAM_ABBR_ALIASES[key];
+    const out = [];
+    if (alias && alias !== key) out.push(alias);
+    // reverse: if key is canonical, include common aliases
+    for (const [k, v] of Object.entries(TEAM_ABBR_ALIASES)) if (v === key && k !== key) out.push(k);
+    return out.join(" ");
+  }
   /* ── Global search ────────────────────────────────────── */
   function buildSearchIndex() {
     const state = _state();
@@ -196,7 +212,7 @@
       games.push({
         type: "game", id, label, sub: `${g.league || ""} · ${SPORT_LABELS[g.sport] || g.sport || ""}`,
         sport: g.sport || "", league: g.league || "", query: (g.away || away).split(/\s+/).pop() || away,
-        hay: `${label} ${g.away || ""} ${g.home || ""} ${g.league || ""} ${g.sport || ""} ${SPORT_LABELS[g.sport] || ""}`.toLowerCase()
+        hay: `${label} ${g.away || ""} ${g.home || ""} ${teamAliasHay(g.away || "")} ${teamAliasHay(g.home || "")} ${g.league || ""} ${g.sport || ""} ${SPORT_LABELS[g.sport] || ""}`.toLowerCase()
       });
     };
     (Array.isArray(state.scores) ? state.scores : []).forEach(addGame);
@@ -217,7 +233,7 @@
         type: "prop", id: String(p.id || key), label: `${player} · ${market} ${p.lineDisplay ?? p.line ?? ""}`.trim(),
         sub: `${p.matchup || p.game || ""} · ${p.league || ""} ${p.sportsbook ? `· ${p.sportsbook}` : ""}`.trim(),
         player, market, sport: p.sport || "", league: p.league || "",
-        hay: `${player} ${market} ${p.team || ""} ${p.matchup || ""} ${p.league || ""} ${p.sport || ""} ${p.sportsbook || ""} ${p.lineDisplay ?? p.line ?? ""}`.toLowerCase()
+        hay: `${player} ${market} ${p.team || ""} ${teamAliasHay(p.team || "")} ${p.matchup || ""} ${p.league || ""} ${p.sport || ""} ${p.sportsbook || ""} ${p.lineDisplay ?? p.line ?? ""}`.toLowerCase()
       });
     }
 
@@ -229,7 +245,7 @@
       if (teamsMap.has(key)) return;
       teamsMap.set(key, {
         type: "team", id: key, label: team, sub: `${league || ""} · ${SPORT_LABELS[sport] || sport || ""}`.trim(),
-        team, sport: sport || "", league: league || "", hay: `${team} ${league || ""} ${sport || ""}`.toLowerCase()
+        team, sport: sport || "", league: league || "", hay: `${team} ${teamAliasHay(team)} ${league || ""} ${sport || ""}`.toLowerCase()
       });
     };
     for (const g of (Array.isArray(state.scores) ? state.scores : [])) {

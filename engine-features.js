@@ -356,7 +356,9 @@
     if (isSeasonAvg && !sampleKey) sampleKey = `season-summary|${isPrevSeason ? "previous" : "current"}`;
     if (sampleKey) { if (Array.isArray(st.seenKeys) && st.seenKeys.includes(sampleKey)) return; if (!Array.isArray(st.seenKeys)) st.seenKeys = []; st.seenKeys.push(sampleKey); if (st.seenKeys.length > 80) st.seenKeys.shift(); }
     if (isSeasonAvg) {
-      if (isPrevSeason) st.lastSeasonAvg = Number(val.toFixed(2)); else st.curSeasonAvg = Number(val.toFixed(2));
+      const seasonGp = Number.isFinite(Number(gamesPlayed)) && Number(gamesPlayed) > 0 ? Number(gamesPlayed) : 1;
+      const seasonAvgVal = isSeasonAvg && seasonGp > 1 ? (val / seasonGp) : val;
+      if (isPrevSeason) st.lastSeasonAvg = Number(seasonAvgVal.toFixed(2)); else st.curSeasonAvg = Number(seasonAvgVal.toFixed(2));
       const w = isPrevSeason ? 1 : (st.count === 0 ? 4 : 3);
       st.sum += val * w; st.sumSq += (val * val) * w; st.count += w;
     } else {

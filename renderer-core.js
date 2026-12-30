@@ -127,6 +127,10 @@
   const normalizeTeamKey = (...a) => getQE().normalizeTeamKey(...a);
   const canonicalTeamKey = (...a) => getQE().canonicalTeamKey(...a);
   const teamsMatchFuzzy = (...a) => getQE().teamsMatchFuzzy(...a);
+  const normalizeTeamAbbr = (...a) => getQE().normalizeTeamAbbr(...a);
+  const canonicalTeamAbbr = (...a) => getQE().canonicalTeamAbbr(...a);
+  const normalizeTeamAlias = (...a) => getQE().normalizeTeamAlias(...a);
+  const canonicalTeamAlias = (...a) => getQE().canonicalTeamAlias(...a);
   const parseRecordWinPct = (...a) => getQE().parseRecordWinPct(...a);
   const buildScoreLookupIndex = (...a) => getQE().buildScoreLookupIndex(...a);
   const isGameConcluded = (...a) => getQE().isGameConcluded(...a);
@@ -460,6 +464,10 @@
     normalizeTeamKey,
     canonicalTeamKey,
     teamsMatchFuzzy,
+    normalizeTeamAbbr,
+    canonicalTeamAbbr,
+    normalizeTeamAlias,
+    canonicalTeamAlias,
     parseRecordWinPct,
     buildScoreLookupIndex,
     isGameConcluded,

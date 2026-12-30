@@ -587,6 +587,8 @@
         hitRateOverPct = Number((baseP * 100).toFixed(1));
         hitRateUnderPct = Number(((1 - baseP) * 100).toFixed(1));
       }
+      // Rate sanity cap: NHL goal rates above 1.5/gm cannot feed Poisson lambda.
+      if (/hockey/i.test(String(p.sport || "")) && /goal/i.test(String(p.market || "")) && Number.isFinite(projection)) projection = Math.min(Number(projection), 1.5);
       projectionMean = projectionMean === null ? projection : projectionMean;
       projectionMedian = projectionMedian === null ? projection : projectionMedian;
     }
@@ -846,6 +848,25 @@
     const hasMarketPrior = row.marketPrior === true;
     const missingModelData = Boolean(row.missingComboComponent) || (!row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior);
     if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
+    const isOneSidedMilestone = Boolean(row.isMilestone) || isMilestoneProp(p);
+    // Never promote one-sided milestone rows with weak quote/book/anchor/future quote.
+    if (isOneSidedMilestone && (row.weakSingleBook || row.weakStaleQuote || (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) || row.hasSharpAnchor !== true)) {
+      signal = "PASS";
+      if (canPrice && hasChosenPrice) {
+        if (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) playRec = "STALE (future quote)";
+        else if (row.weakSingleBook) playRec = "WATCH (single book)";
+        else if (row.weakStaleQuote) playRec = "STALE QUOTE";
+        else if (row.hasSharpAnchor !== true) playRec = "WATCH (no sharp anchor)";
+        else playRec = "WATCH";
+      }
+      propKelly = 0;
+    }
+    // Flag extreme one-sided longshot EVs instead of promoting to PLAY OVER.
+    if (isOneSidedMilestone && signal !== "PASS" && Number.isFinite(bestSideEv) && Math.abs(bestSideEv * 100) > 100) {
+      signal = "PASS";
+      if (canPrice && hasChosenPrice) playRec = "DATA ANOMALY — REVIEW";
+      propKelly = 0;
+    }
     const lowSampleFlag = Boolean(row.lowSample || row.marketPrior || missingModelData);
     // One mutually exclusive primary block reason per dropped row, in the
     // fixed funnel priority order (see stats-utils.js PROP_FUNNEL_BLOCK_ORDER).
@@ -860,6 +881,7 @@
       else if (row.weakStaleQuote) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else primaryBlockReason = "NO_EDGE_PASS";
     }
+    if (signal !== "OVER" && signal !== "UNDER" && isOneSidedMilestone && row.hasSharpAnchor !== true && !row.weakSingleBook && !row.weakStaleQuote) primaryBlockReason = "ONE_SIDED_MILESTONE";
     const propStatusBadge = row.isOut ? "OUT"
       :       (row.weakSingleBook ? "LEAN (single book)"
         : (row.weakStaleQuote ? "STALE"
