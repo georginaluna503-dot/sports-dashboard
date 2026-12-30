@@ -1551,7 +1551,7 @@ test("POST /v1/props/evaluate validates input and evaluates props with the share
   assert.equal(res.headers.get("access-control-allow-origin"), "*");
   assert.equal(res.headers.get("x-ratelimit-limit"), String(W.PROPS_EVAL_RATE_LIMIT));
   const body = await res.json();
-  assert.equal(body.schema, "sports-props-eval-v1");
+  assert.equal(body.schema, "sports-props-eval-v2");
   assert.equal(body.counts.props, 1);
   assert.equal(body.counts.betBetterProps, 0);
   assert.equal(body.props.length, 1);

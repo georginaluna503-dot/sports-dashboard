@@ -1642,7 +1642,7 @@
             throw err;
           }
           const data = await res.json();
-          if (!data || data.schema !== "sports-props-eval-v1") throw new Error("invalid schema");
+          if (!data || data.schema !== "sports-props-eval-v2") throw new Error("invalid schema");
           if (!Array.isArray(data.props) || !Array.isArray(data.betBetterProps)) throw new Error("missing prop arrays");
           if (data.props.length !== chunk.props.length || data.betBetterProps.length !== chunk.bb.length) throw new Error("prop count mismatch");
           responses.push({ data, chunk });
