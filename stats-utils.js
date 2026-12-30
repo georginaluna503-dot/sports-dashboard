@@ -426,6 +426,10 @@
   // or negative-EV row can never also display a PAPER lean.
   function propPaperLean(p) {
     if (!p || typeof p !== "object" || p.isOut) return null;
+    const _inj = String(p.injuryStatus || p.injury || "").toUpperCase();
+    if (/Q|QUESTIONABLE|DOUBTFUL|GTD|DAY_TO_DAY/.test(_inj)) return null;
+    if (p && p.injuryBadge && /Q|DOUBT/i.test(String(p.injuryBadge.label || ""))) return null;
+    if (/WATCH\s*\(Q\)|WATCH\s*\(doubtful\)/i.test(String(p && p.playRec || ""))) return null;
     const sig = String(p.signal || "").toUpperCase();
     // A SKIP signal, missing model data, a blocked tier or negative EV can never show a PAPER lean.
     if (sig === "SKIP" || p.missingModelData === true) return null;
@@ -802,7 +806,7 @@
     getCanonicalPropTier,
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,
-    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS,
+    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS, isFutureQuote,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

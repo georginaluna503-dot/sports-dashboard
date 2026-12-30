@@ -672,7 +672,7 @@
             <div class="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
               <div class="h-full rounded-full ${barColor}" style="width:${hasChosenProb ? Math.min(100, Math.max(8, Number(probPct))) : 0}%"></div>
             </div>
-            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver ?? p.marketFairOver)} · U ${Number.isFinite(p.marketFairUnder) ? fmtBlend(p.blendedUnder ?? p.marketFairUnder) : (Number.isFinite(p.marketFairOver) ? fmtBlend(1 - (p.marketFairOver)) : "n/a")}</div>
+            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver ?? p.marketFairOver)} · U ${((Number.isFinite(p.overOdds) && Number.isFinite(p.underOdds)) ? (Number.isFinite(p.blendedOver ?? p.marketFairOver) ? fmtBlend(1 - Number(p.blendedOver ?? p.marketFairOver)) : "n/a") : (Number.isFinite(p.marketFairUnder) ? fmtBlend(p.blendedUnder ?? p.marketFairUnder) : (Number.isFinite(p.marketFairOver) ? fmtBlend(1 - (p.marketFairOver)) : "n/a")))}</div>
             <div class="mt-0.5 text-[10px] text-slate-400" data-prop-prob-breakdown="1">Mkt Fair O ${fmtBlend(p.marketFairOver ?? (Number.isFinite(p.marketFairUnder) ? 1 - p.marketFairUnder : (String(p.sideLean || "").toUpperCase() === "UNDER" && Number.isFinite(p.marketFairProb) ? 1 - p.marketFairProb : p.marketFairProb)))}${(Number.isFinite(p.marketFairUnder) || Number.isFinite(p.marketFairOver)) ? ` / U ${fmtBlend(Number.isFinite(p.marketFairUnder) ? p.marketFairUnder : 1 - Number(p.marketFairOver))}` : ""} · Model ${fmtBlend(p.modelRawProb)} · Blended ${fmtBlend(p.chosenProb)}</div>
           </td>
           <td class="px-3 py-3 text-right tabular-nums" data-label="Hit Rate">
