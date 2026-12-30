@@ -1715,7 +1715,7 @@
       const slimSlowFeed = {}; for (const k of slowKeys) slimSlowFeed[k] = state.slowFeedCache[k];
       const idbPayload = {
         savedAt: Date.now(), dataSource: state.dataSource,
-        propsEvalVersion: state.propsEvalVersion || "props-eval-v3",
+        propsEvalVersion: state.propsEvalVersion || "props-eval-v4",
         propsPipeline: state.propsPipeline || null,
         scores: state.scores.slice(-800), props: compactProps,
         betBetterProps: compactBbProps,

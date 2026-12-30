@@ -120,7 +120,7 @@
     return {
       activeTab: "markets",
       propsEvalDeferred: false,
-      propsEvalVersion: "props-eval-v3",
+      propsEvalVersion: "props-eval-v4",
       cachedPropsEvalVersion: null,
       intelSection: "market",
       intelExplain: null,

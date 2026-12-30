@@ -33,6 +33,8 @@
     if (state && !state.terminalFilter) state.terminalFilter = "all";
     function logKey(entry) { return `${entry && entry.tag || "WARN"}|${entry && entry.level === "error" ? "error" : "warn"}|${entry && entry.message || ""}`; }
     function warnEntries() { return TB ? TB.list() : _warnFallback.slice(); }
+    // Trim INFO lines first so WARN/ERROR lines never rotate off the 200-line cap.
+    function trimTerminalLogs() { while (state.terminalLogs.length > 200) { const idx = state.terminalLogs.findIndex(e => !(e && (e.level === "warn" || e.level === "error"))); if (idx >= 0) state.terminalLogs.splice(idx, 1); else state.terminalLogs.shift(); } }
     function syncWarnBadge() {
       const n = TB ? TB.count() : _warnFallback.length;
       if (state) state.terminalWarnCount = n;
@@ -179,8 +181,13 @@
         if (forceReset || box.childElementCount) { box.innerHTML = ""; _lastRenderedTermSeq = 0; }
       } else {
         const needFull = forceReset || _termFullRenderNeeded || !state.terminalLogs.length;
-        if (needFull) { box.innerHTML = ""; _lastRenderedTermSeq = 0; _termFullRenderNeeded = false; }
-        list = needFull ? state.terminalLogs.slice() : state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
+        if (needFull) {
+          box.innerHTML = ""; _lastRenderedTermSeq = 0; _termFullRenderNeeded = false; list = state.terminalLogs.slice();
+          // Re-attach auto-pinned WARN/ERR lines restored from the pinned buffer when the rolling log no longer holds them.
+          const seenWarn = new Set(list.filter(e => e && (e.level === "warn" || e.level === "error")).map(logKey));
+          const keepPinned = TB && typeof TB.pinnedWarnings === "function" ? TB.pinnedWarnings() : [];
+          for (const w of keepPinned) if (w && !seenWarn.has(w.key)) list.unshift({ ...w, seq: 0 });
+        } else list = state.terminalLogs.filter(e => (e.seq || 0) > _lastRenderedTermSeq);
       }
       if (!list.length) return;
       const frag = document.createDocumentFragment();
@@ -233,7 +240,7 @@
           _termFullRenderNeeded = true;
         } else {
           state.terminalLogs.push(entry);
-          if (state.terminalLogs.length > 200) state.terminalLogs.shift();
+          trimTerminalLogs();
         }
         if (TB) TB.push(entry); else {
           let found = null;
@@ -244,7 +251,7 @@
         syncWarnBadge();
       } else {
         state.terminalLogs.push(entry);
-        if (state.terminalLogs.length > 200) state.terminalLogs.shift();
+        trimTerminalLogs();
       }
       if (_termRenderScheduled) return;
       _termRenderScheduled = true;

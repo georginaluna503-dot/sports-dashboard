@@ -272,6 +272,24 @@
     if (/blks?\+?stls?|blocks\s*[+&]\s*steals/.test(s)) return "blks_stls";
     if (/goal\s*[+&]\s*assist/.test(s)) return "goal_assist";
     if (/rush\s*[+&]\s*rec\s*yards/.test(s)) return "rush_rec_yards";
+    // Full feed labels use commas and "and" (for example "Total Points,
+    // Rebounds, and Assists" or "Total Assists and Rebounds"). Fold those
+    // separators into "+" before the combo checks so a combo never falls
+    // through to a single component key such as "points" or "rebounds".
+    const comboText = s.replace(/\btotals?\b/g, " ").replace(/\band\b/g, " + ").replace(/[,&/]/g, " + ").replace(/\s+/g, " ").trim();
+    if (comboText !== s) {
+      const cTokens = comboText.split("+").map(t => t.trim());
+      const hasPts = cTokens.some(t => /^(?:points?|pts?|p)$/.test(t));
+      const hasReb = cTokens.some(t => /^(?:rebounds?|rebs?|r)$/.test(t));
+      const hasAst = cTokens.some(t => /^(?:assists?|asts?|a)$/.test(t));
+      const hasBlk = cTokens.some(t => /^(?:blocks?|blks?|b)$/.test(t));
+      const hasStl = cTokens.some(t => /^(?:steals?|stls?|s)$/.test(t));
+      if (hasPts && hasReb && hasAst) return "pra";
+      if (hasPts && hasReb && !hasAst) return "pts_rebs";
+      if (hasPts && hasAst && !hasReb) return "pts_asts";
+      if (hasAst && hasReb && !hasPts) return "rebs_asts";
+      if (hasBlk && hasStl) return "blks_stls";
+    }
     if (/^pts$|pointspergame|avgpoints|\bpoints\b/.test(s)) return "points";
     if (/^reb$|reboundspergame|avgrebounds|totalrebounds|\brebounds\b/.test(s)) return "rebounds";
     if (/^ast$|assistspergame|avgassists|\bassists\b/.test(s)) return "assists";

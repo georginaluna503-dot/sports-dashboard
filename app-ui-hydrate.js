@@ -201,7 +201,7 @@
       if (typeof recoverLedgerWal === "function") recoverLedgerWal({ persist: true });
       if (typeof hydrateSummaryMetrics === "function") await hydrateSummaryMetrics(scoresStore.getScores());
       const cachedProps = propsStore.getProps();
-      const evalVersion = (state && state.propsEvalVersion) || "props-eval-v3";
+      const evalVersion = (state && state.propsEvalVersion) || "props-eval-v4";
       const cachedEvalVersion = state ? state.cachedPropsEvalVersion : null;
       const needsPropEval = cachedProps.length > 0 && (cachedEvalVersion !== evalVersion || cachedProps.some(p => p && p.pricingMethod === undefined && p.missingModelData === undefined));
       if (needsPropEval && state) state.propsEvalDeferred = true;

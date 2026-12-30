@@ -31,10 +31,10 @@ function loadSharpFeed() {
 
 test("v1.9.3 version label and bundle cache bust are bumped", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v2.0.6-quant"));
+  assert.ok(html.includes("Version: QuantEngine v2.0.7-quant"));
   assert.ok(html.includes('app.bundle.js?v='));
   assert.ok(!html.includes("v=857d9383dd88"), "old bundle hash must be replaced");
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.6-quant"'));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.7-quant"'));
 });
 
 test("finalize spans include all required keys and format in ms", () => {

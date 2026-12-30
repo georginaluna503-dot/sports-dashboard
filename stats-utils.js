@@ -396,6 +396,19 @@
   }
 
   // ── Shared player props summary ───────────────────────────────────────
+  // One freshness cutoff shared by badge, blocked bucket and verdict.
+  // Keep in sync with PROP_STALE_QUOTE_MAX_MIN in engine-props.js.
+  const PROP_STALE_QUOTE_MAX_MIN = 120;
+  function isStaleQuoteBlocked(p) {
+    if (!p || typeof p !== "object") return false;
+    const rawAge = p.quoteAgeExactMin !== undefined && p.quoteAgeExactMin !== null && p.quoteAgeExactMin !== ""
+      ? p.quoteAgeExactMin
+      : (p.quoteAgeMin !== undefined && p.quoteAgeMin !== null && p.quoteAgeMin !== "" ? p.quoteAgeMin : p.quoteAgeMinutes);
+    const age = Number(rawAge);
+    if (Number.isFinite(age)) return age < 0 || age > PROP_STALE_QUOTE_MAX_MIN;
+    if (typeof p.staleQuoteBlocked === "boolean") return p.staleQuoteBlocked;
+    return p.weakStaleQuote === true || isFutureQuote(p) || (p.weakEv === true && /stale|quote/i.test(String(p.evQualityLabel || "")));
+  }
   function validPropPrice(v) {
     return v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) !== 0;
   }
@@ -413,7 +426,7 @@
     const books = Number(p.propBookCount || 1);
     const weakSingle = p.weakSingleBook === true || (p.weakEv === true && books < 2 && !/stale|quote/i.test(label)) || (p.weakEv === true && /single book/i.test(label));
     if (weakSingle) out.push("Single book");
-    const weakStale = p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(label)) || (p.weakEv === true && p.quoteAgeMin === null && !weakSingle);
+    const weakStale = isStaleQuoteBlocked(p) || (p.weakEv === true && /stale|quote/i.test(label)) || (p.weakEv === true && p.quoteAgeMin === null && !weakSingle);
     if (weakStale) out.push("Stale quote");
     if (p.hasSharpAnchor === false) out.push("No sharp anchor");
     // Edge reasons need a price to compare against. Rows with NO PRICE skip
@@ -436,8 +449,10 @@
     if (p && p.injuryBadge && /Q|DOUBT/i.test(String(p.injuryBadge.label || ""))) return null;
     if (/WATCH\s*\(Q\)|WATCH\s*\(doubtful\)/i.test(String(p && p.playRec || ""))) return null;
     const sig = String(p.signal || "").toUpperCase();
-    // A SKIP signal, missing model data, a blocked tier or negative EV can never show a PAPER lean.
+    // A SKIP signal, missing model data, a blocked tier, a stale quote or negative EV can never show a PAPER lean.
     if (sig === "SKIP" || p.missingModelData === true) return null;
+    if (isStaleQuoteBlocked(p)) return null;
+    if (/^STALE\b/i.test(String(p.playRec || ""))) return null;
     if (p.tierBlocked === true || p.primaryBlockReason === "ANCHOR_CHECK_REQUIRED") return null;
     const ev = hasNum(p.evPct) ? Number(p.evPct) : null;
     if (ev !== null && ev <= 0) return null;
@@ -580,8 +595,7 @@
     if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") return "LOW_SAMPLE";
     const books = Number(p.propBookCount || 0);
     if (p.weakSingleBook === true || (books > 0 && books < 2 && p.hasSharpAnchor !== true)) return "SINGLE_BOOK_LEAN";
-    const qLabel = String(p.evQualityLabel || "");
-    if (p.weakStaleQuote === true || isFutureQuote(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) return "STALE_OR_FUTURE_QUOTE";
+    if (isStaleQuoteBlocked(p)) return "STALE_OR_FUTURE_QUOTE";
     return "NO_EDGE_PASS";
   }
   const PROP_REASON_LABELS = Object.freeze({
@@ -622,7 +636,7 @@
       }
       // v1.8 tier-priced rows bypass the old all-or-nothing block funnel.
       if (p.tierPlayable === true && p.propTier) {
-        if (p.weakStaleQuote === true || isFutureQuote(p)) { if (dropReasons.STALE_OR_FUTURE_QUOTE !== undefined) dropReasons.STALE_OR_FUTURE_QUOTE++; else dropReasons.NO_EDGE_PASS++; continue; }
+        if (isStaleQuoteBlocked(p)) { if (dropReasons.STALE_OR_FUTURE_QUOTE !== undefined) dropReasons.STALE_OR_FUTURE_QUOTE++; else dropReasons.NO_EDGE_PASS++; continue; }
         if (p.isOut === true) { if (dropReasons.BLOCKED_INJURED !== undefined) dropReasons.BLOCKED_INJURED++; else dropReasons.NO_EDGE_PASS++; continue; }
         const _tk = getCanonicalPropTier(p);
         if (_tk && tierCounts[_tk] !== undefined) tierCounts[_tk]++;
@@ -653,7 +667,7 @@
       if (singleBook) { dropReasons.SINGLE_BOOK_LEAN++; continue; }
       multiBook++;
       const qLabel = String(p.evQualityLabel || "");
-      if (p.weakStaleQuote === true || isFutureQuote(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_OR_FUTURE_QUOTE++; continue; }
+      if (isStaleQuoteBlocked(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_OR_FUTURE_QUOTE++; continue; }
       if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) {
         playable++;
         if (p.signal === "OVER") playableOver++; else playableUnder++;
@@ -786,7 +800,7 @@
     const books = Number(p.propBookCount || 0);
     if (p.weakSingleBook === true || (books > 0 && books < 2 && p.hasSharpAnchor !== true)) return null;
     const qLabel = String(p.evQualityLabel || "");
-    if (p.weakStaleQuote === true || (p.weakEv === true && /stale|quote/i.test(qLabel))) return null;
+    if (isStaleQuoteBlocked(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) return null;
     if (p.isOut === true) return null;
     if (p.signal === "OVER" || p.signal === "UNDER") return p.signal;
     return null;
@@ -822,7 +836,7 @@
     getCanonicalPropTier,
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,
-    computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS, isFutureQuote,
+    computePropBiasDiagnostic,     propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS, isFutureQuote, isStaleQuoteBlocked, PROP_STALE_QUOTE_MAX_MIN,
     Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,

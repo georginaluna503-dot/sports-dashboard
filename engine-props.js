@@ -105,6 +105,9 @@
     rush_rec_yards: ["rushing_yards", "receiving_yards"]
   });
   const ONE_SIDED_SCORER_RE = /\b(?:first|last|anytime)\s+(?:goal\s*scor(?:er)?|goalscorer|td|touchdown(?:\s+scorer)?)\b/i;
+  // Shared quote freshness cutoff for the verdict, badge and blocked bucket.
+  // Keep in sync with PROP_STALE_QUOTE_MAX_MIN in stats-utils.js.
+  const PROP_STALE_QUOTE_MAX_MIN = 120;
   function recordPropDropFunnel(source, rawCount, rows) {
     const list = Array.isArray(rows) ? rows : [];
     const counts = { source: String(source || "local"), workerFetched: Math.max(0, Number(rawCount) || 0), normalized: 0, eventMatched: 0, priced: 0, blocked: 0, hiddenPinnacle: 0, activeEvaluated: 0, playableOver: 0, playableUnder: 0, leansOver: 0, leansUnder: 0, tierCounts: { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 }, blockedByReason: {} };
@@ -868,14 +871,16 @@
     // Below 5 historical games the projection is not trustworthy: tag LOW
     // SAMPLE and never emit an OVER/UNDER signal.
     if (row.lowSample) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "LOW SAMPLE (n<5)"; propKelly = 0; }
-    if (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE (future quote)"; propKelly = 0; }
-    else if (row.weakStaleQuote && row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) > 6 * 60) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE QUOTE"; propKelly = 0; }
+    const isFutureQuoteRow = row.quoteAgeExactMin !== null && row.quoteAgeExactMin !== undefined && Number(row.quoteAgeExactMin) < 0;
+    const isStaleQuoteRow = row.quoteAgeExactMin !== null && row.quoteAgeExactMin !== undefined && Number(row.quoteAgeExactMin) > PROP_STALE_QUOTE_MAX_MIN;
+    const staleQuoteBlocked = isFutureQuoteRow || isStaleQuoteRow || (row.quoteAgeExactMin === null && row.weakStaleQuote === true);
+    if (isFutureQuoteRow) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE (future quote)"; propKelly = 0; }
+    else if (isStaleQuoteRow) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE QUOTE"; propKelly = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const hasMarketPrior = row.marketPrior === true;
     const missingModelData = Boolean(row.missingComboComponent) || (!row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior);
     if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
     const isOneSidedMilestone = Boolean(row.isMilestone) || isMilestoneProp(p);
-    const isFutureQuoteRow = row.quoteAgeExactMin !== null && row.quoteAgeExactMin !== undefined && Number(row.quoteAgeExactMin) < 0;
     const isOneSidedScorer = isOneSidedScorerMarketProp(p);
     // Never promote one-sided milestone/scorer rows with weak quote/book/anchor/future quote.
     if (isOneSidedMilestone && (isOneSidedScorer || row.weakSingleBook || row.weakStaleQuote || isFutureQuoteRow || row.hasSharpAnchor !== true)) {
@@ -900,14 +905,14 @@
       else if (row.missingComboComponent) primaryBlockReason = "MISSING_COMBO_COMPONENT";
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
       else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
-      else if (isFutureQuoteRow) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
+      else if (staleQuoteBlocked) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else if (row.weakSingleBook) primaryBlockReason = "SINGLE_BOOK_LEAN";
       else if (row.weakStaleQuote) primaryBlockReason = "STALE_OR_FUTURE_QUOTE";
       else primaryBlockReason = "NO_EDGE_PASS";
     }
     const propStatusBadge = row.isOut ? "OUT"
-      :       (row.weakSingleBook ? "LEAN (single book)"
-        : (row.weakStaleQuote ? "STALE"
+      :       (staleQuoteBlocked ? "STALE"
+        : (row.weakSingleBook ? "LEAN (single book)"
           : (lowSampleFlag ? "LOW SAMPLE"
             : ((signal === "OVER" || signal === "UNDER") ? "PLAYABLE" : "WATCH"))));
     const modelRawOver = clampProb(Number(model.rawEnsembleOver));
@@ -928,7 +933,7 @@
       if (!propProbOk) blockReasons.push("Win prob below threshold");
     }
     const blockReason = blockReasons.length ? blockReasons[0] : null;
-    const paperLean = (canPrice && hasChosenPrice && !row.isOut && !row.isQuestionable && !row.isDoubtful) ? sideLean : null;
+    const paperLean = (canPrice && hasChosenPrice && !row.isOut && !row.isQuestionable && !row.isDoubtful && !staleQuoteBlocked) ? sideLean : null;
     const paperBlocked = blockReasons.length > 0 || signal === "PASS";
     const injuryBadge = row.isOut
       ? { label: "OUT", cls: "bg-rose-500/20 text-rose-300 border border-rose-500/30", title: row.inj?.injuryType || "Out" }
@@ -943,7 +948,7 @@
     const edgePct = (canPrice && hasChosenPrice && Number.isFinite(breakEvenProb)) ? Number(((chosenProb - breakEvenProb) * 100).toFixed(1)) : null;
     const confidenceLabel = p.bbConfidence || (chosenProb >= 0.62 ? "Strong" : (chosenProb >= 0.57 ? "Good" : (chosenProb >= 0.53 ? "Lean" : "Toss-Up")));
     const effectiveFairOdds = (hasFiniteValue(p.bbFairOdds) && Number(p.bbFairOdds) !== 0) ? Number(p.bbFairOdds) : probToAmerican(chosenProb);
-    const displayPlayRec = (missingModelData || row.isOut || row.isQuestionable || row.isDoubtful || row.missingComboComponent || isOneSidedMilestone) ? playRec : (p.bbVerdict || playRec);
+    const displayPlayRec = (missingModelData || row.isOut || row.isQuestionable || row.isDoubtful || row.missingComboComponent || isOneSidedMilestone || staleQuoteBlocked) ? playRec : (p.bbVerdict || playRec);
 
     const modelPct = getEmpiricalBinConfidence(chosenProb);
     const effectiveHitRate = sideLean === "UNDER" ? row.hitRateUnderPct : row.hitRateOverPct;
@@ -955,7 +960,7 @@
     const resolvedStartTs = row.resolvedStartTs || (Number(pWithTeam.startTimestamp) > 0 ? Number(pWithTeam.startTimestamp) : resolveGameTimestampForProp(pWithTeam, scoreIdx));
     const hasModelData = !missingModelData;
     return {
-      ...pWithTeam, missingModelData, missingComboComponent: Boolean(row.missingComboComponent), isOut: Boolean(row.isOut), isDoubtful: Boolean(row.isDoubtful), isQuestionable: Boolean(row.isQuestionable), injuryStatus: row.rowInjuryStatus || pWithTeam.injuryStatus || null, weakSingleBook: Boolean(row.weakSingleBook), weakStaleQuote: Boolean(row.weakStaleQuote), quoteAgeExactMin: row.quoteAgeExactMin, isMilestone: isOneSidedMilestone, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && !row.isDoubtful && !row.isQuestionable && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
+      ...pWithTeam, missingModelData, missingComboComponent: Boolean(row.missingComboComponent), isOut: Boolean(row.isOut), isDoubtful: Boolean(row.isDoubtful), isQuestionable: Boolean(row.isQuestionable), injuryStatus: row.rowInjuryStatus || pWithTeam.injuryStatus || null, weakSingleBook: Boolean(row.weakSingleBook), weakStaleQuote: Boolean(row.weakStaleQuote), staleQuoteBlocked: Boolean(staleQuoteBlocked), quoteAgeExactMin: row.quoteAgeExactMin, isMilestone: isOneSidedMilestone, resolvedGameId: row.matchedGame?.id || "", resolvedEspnEventId: row.matchedGame?.espnEventId || null, actionable: !missingModelData && !row.isOut && !row.isDoubtful && !row.isQuestionable && signal !== "PASS", startTimestamp: resolvedStartTs || pWithTeam.startTimestamp || 0, gameDateTime: row.gameTime || resolveGameTimeForProp(pWithTeam, scoreIdx), espnResolved: Boolean(row.profile?.espnResolved),
       gamesPlayed: hasModelData ? (row.profile?.gamesPlayed || 0) : 0, seasonAvg: hasModelData ? (row.profile ? (row.profile.curSeasonAvg ?? row.profile.avg ?? row.projection) : (hasExternalProjection ? Number(p.bbProjection) : null)) : null, lastSeasonAvg: hasModelData ? (row.profile?.lastSeasonAvg ?? null) : null,
       hasModelProjection: Boolean(row.hasProfile || hasExternalProjection || hasMarketPrior),
       marketPrior: hasMarketPrior, marketPriorOver: row.marketPriorOver,
