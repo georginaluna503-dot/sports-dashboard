@@ -662,6 +662,7 @@
             <div class="font-bold text-white">${hasProjNum ? projNum.toFixed(2) : "—"}</div>
             <div class="text-[11px] ${hasLineDiff ? (diff >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-500"}">${hasLineDiff ? `${diffStr} vs line | ` : ""}${escapeHtml(hasModelData ? (p.dist || "—") : "—")}</div>
             ${projCompareHtml}
+            <div class="text-[9px] text-slate-500" data-prop-proj-minutes="1">projMin ${p.projMin !== null && p.projMin !== undefined && Number.isFinite(Number(p.projMin)) ? Number(p.projMin).toFixed(1) : "n/a"} · rateShrink ${Number.isFinite(Number(p.rateShrink)) ? Number(p.rateShrink).toFixed(2) : "—"} · oppMult ${Number.isFinite(Number(p.oppMult)) ? Number(p.oppMult).toFixed(2) : "—"}</div>
           </td>
           <td class="px-3 py-3 tabular-nums" data-label="Win Probability">
             <div class="flex items-center justify-between gap-2">

@@ -548,7 +548,8 @@
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
-      homeMult, starterMult, contextMult, gameTime, resolvedStartTs
+      homeMult, starterMult, contextMult, gameTime, resolvedStartTs,
+      projMin: null, rateShrink: Number(Number.isFinite(contextMult) ? contextMult.toFixed(3) : 1), oppMult: Number(Number.isFinite(oppDefMult) ? oppDefMult.toFixed(3) : 1)
     };
   }
 
@@ -859,7 +860,8 @@
       nvOver, marketFairProb: Number.isFinite(marketFairProb) ? Number(marketFairProb.toFixed(6)) : null, marketFairOver: Number.isFinite(nvOver) ? Number(clampProb(Number(nvOver)).toFixed(6)) : null, marketFairUnder: Number.isFinite(nvOver) ? Number(clampProb(1 - Number(nvOver)).toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), primaryBlockReason, blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
-      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || [], recentHomeAway: Array.isArray(row.profile?.recentHomeAway) ? row.profile.recentHomeAway : [], homeAwaySplit: buildRecentHomeAwaySplit(row.profile, row.line)
+      contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || [], recentHomeAway: Array.isArray(row.profile?.recentHomeAway) ? row.profile.recentHomeAway : [], homeAwaySplit: buildRecentHomeAwaySplit(row.profile, row.line),
+      projMin: row.projMin ?? null, rateShrink: row.rateShrink, oppMult: row.oppMult
     };
   }
 
