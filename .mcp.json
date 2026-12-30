@@ -9,6 +9,18 @@
       "headers": {
         "Authorization": "Bearer ${RENDER_API_KEY}"
       }
+    },
+    "sportsdata-mcp": {
+      "type": "http",
+      "url": "https://sportsdata-render-worker.onrender.com/mcp"
+    },
+    "sports-odds-mcp": {
+      "type": "http",
+      "url": "REPLACE_WITH_SPORTS_ODDS_MCP_URL"
+    },
+    "mcp-sports-hub": {
+      "type": "http",
+      "url": "REPLACE_WITH_MCP_SPORTS_HUB_URL"
     }
   }
 }
