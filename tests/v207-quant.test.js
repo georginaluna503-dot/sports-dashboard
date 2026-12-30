@@ -118,6 +118,31 @@ test("stale quote gate blocks 184m and 327m quotes as STALE QUOTE with no PLAY o
   assert.notEqual(fresh.playRec, "STALE QUOTE");
 });
 
+test("pricing final guard blocks stale quotes in tier counters and paper lean", () => {
+  const sandbox = { window: {}, console, Math, Date, Number, String, Array, Object, Map, Set, RegExp, JSON, isNaN, isFinite, parseFloat, parseInt };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, "engine-prop-pricing.js"), "utf8"), sandbox);
+  const P = sandbox.window.EnginePropPricing;
+  const now = Date.now();
+  const row = {
+    id: "stale-tier", player: "Josh Hart", espnAthleteId: "1", team: "NYK", sport: "basketball", league: "NBA",
+    market: "Total Points and Assists", line: 14.5, overOdds: -110, underOdds: -110,
+    sportsbook: "DraftKings", eventId: "evt-1", gameId: "evt-1", startTimestamp: now + 3600000,
+    quoteTs: now - 224 * 60000, sourceQuoteAt: now - 224 * 60000,
+    signal: "UNDER", sideLean: "UNDER", paperLean: "UNDER", staleQuoteBlocked: true, quoteAgeMin: 224
+  };
+  const out = P.priceTieredProps([row], { nowMs: now, minEvPct: 1.5 });
+  const priced = out.find(r => r.id === "stale-tier");
+  assert.ok(priced, "priced row must exist");
+  assert.equal(priced.signal, "PASS");
+  assert.equal(priced.playRec, "STALE QUOTE");
+  assert.equal(priced.paperLean, null, "stale row must not keep a paper lean after pricing");
+  assert.equal(priced.primaryBlockReason, "STALE_OR_FUTURE_QUOTE");
+  assert.equal(Boolean(priced.tierPlayable), false, "stale row must not stay tier playable");
+  assert.equal(Boolean(priced.tierBlocked), true, "stale row must enter the blocked bucket");
+});
+
 test("WARN/ERR pinned buffer keeps newest 25 and survives the 200-line rolling cap", () => {
   const sandbox = {
     window: {}, console, Date, Number, String, Math, JSON, Object, Array, Set, Promise,
