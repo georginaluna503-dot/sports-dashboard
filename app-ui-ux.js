@@ -711,7 +711,20 @@
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
       if (minEdge !== null && Number.isFinite(Number(minEdge))) { state.settings.minEdge = Number(minEdge); setInputValue("selectMinEdge", String(minEdge)); changed = true; }
-      if (sp.get("hidePinnacle") === "1") {
+      if (sp.has("hidePinnacle")) {
+        if (sp.get("hidePinnacle") === "1") {
+          state.hidePinnacleOdds = true;
+          try { localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
+          const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = true;
+          changed = true;
+        } else {
+          state.hidePinnacleOdds = false;
+          try { localStorage.removeItem("sa_hide_pinnacle_odds"); } catch (_) {}
+          const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = false;
+          changed = true;
+        }
+      } else {
+        // Cold-load default: hide Pinnacle odds unless explicitly overridden.
         state.hidePinnacleOdds = true;
         try { localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
         const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = true;
