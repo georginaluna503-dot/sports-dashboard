@@ -4,11 +4,10 @@
  * and Pinnacle sharp benchmark feed for CLV.
  *
  * Ports the sportsdata-mcp Pinnacle Arcadia provider flow to Workers JS,
- * serves a remote MCP endpoint (/mcp) with sportsdata-mcp tools, and hosts the
- * SBR GraphQL proxy (POST /sbr and POST /) in the same Worker. The Python MCP
- * server cannot run directly in Workers; this Worker keeps the same public
- * guest API endpoints and headers, adds a scheduled ESPN odds collector, and
- * stores snapshots in D1.
+ * serves a remote MCP endpoint (/mcp) with sportsdata-mcp tools, and proxies
+ * sharp, boot, CLV and props routes to Neon. The Python MCP server cannot run
+ * directly in Workers; this Worker keeps the same public guest API endpoints
+ * and headers.
  *
  * Endpoints:
  *   GET  /v1/health
@@ -18,7 +17,6 @@
  *   POST /v1/collect            (requires x-collector-token = COLLECTOR_TOKEN)
  *   POST /v1/props/evaluate     Player props evaluation using shared quant-engine.js
  *   POST /mcp (or /v1/mcp)      Streamable HTTP MCP endpoint (sportsdata-mcp tools)
- *   POST /sbr (or POST /)       SBR GraphQL proxy (requires allowed Origin and x-proxy-token)
  *
  * ESPN data is fetched by the browser and stored in IndexedDB. Scheduled ESPN
  * collection is opt-in with ESPN_COLLECTION_ENABLED=true. The browser keeps
@@ -34,7 +32,6 @@ import { createD1Store, createFailoverStore, createMemoryStore } from "./store.m
 import { closeOpenClvSignals, getClvSummary, recordClvSignal } from "./clv.mjs";
 import { recordPropTake, summarizePropClvPositions } from "./prop-clv.mjs";
 import { handleMcpRequest, listMcpTools, MCP_ENDPOINT, MCP_SERVER_INFO } from "./mcp.mjs";
-import { handleSbrProxy, isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
 import { evaluatePropsPayload, PROPS_EVAL_SCHEMA } from "./props.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
@@ -500,19 +497,10 @@ export async function handleRequest(request, env = {}, deps = {}) {
   const fallbackFetch = deps.fetchImpl || (typeof fetch === "function" ? fetch : null);
   const fallbackHopBlocked = Boolean(request.headers?.get?.("x-sharp-fallback-hop"));
 
-  // SBR proxy paths keep their own strict Origin allowlist CORS. The root path
-  // accepts SBR POSTs so one Worker base URL works for both dashboard fields;
-  // GET / stays the health endpoint.
-  const isSbrPath = path === SBR_PROXY_PATH || path === "/sbr-proxy" || path === "/";
-  if (isSbrPath && (path !== "/" || method === "POST" || method === "OPTIONS")) {
-    const fetchImpl = deps.fetchImpl || fetch;
-    return handleSbrProxy(request, fetchImpl, { env });
-  }
-
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
 
-  // Neon is the sharp data backend. SBR proxy paths, MCP, and the props
-  // evaluation endpoint stay local in this Worker.
+  // Neon is the sharp data backend. MCP and the props evaluation endpoint
+  // stay local in this Worker.
   if (env && env.NEON_SHARP_URL && path !== "/mcp" && path !== "/v1/mcp" && path !== "/v1/props/evaluate") {
     const proxied = await proxyNeonSharp(request, url, env, fallbackFetch);
     if (proxied) return proxied;
@@ -561,12 +549,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
           server: MCP_SERVER_INFO,
           tools: listMcpTools().length
         },
-        sbrProxy: {
-          endpoints: ["POST /", `POST ${SBR_PROXY_PATH}`],
-          configured: isSbrProxyConfigured(env),
-          requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
-        },
-        endpoints: ["/v1/health", "/v1/snapshot/boot", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "POST /v1/prop-clv/snapshots", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp", `POST ${SBR_PROXY_PATH}`]
+        endpoints: ["/v1/health", "/v1/snapshot/boot", "/v1/sharp-feed", "/v1/sharp-history", "/v1/odds-snapshots", "/v1/clv/summary", "POST /v1/clv/signals", "/v1/prop-clv/positions", "POST /v1/prop-clv/takes", "POST /v1/prop-clv/snapshots", "/v1/player-baselines", "POST /v1/player-baselines", "POST /v1/collect", "POST /v1/props/evaluate", "POST /mcp"]
       });
     }
 

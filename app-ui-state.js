@@ -198,7 +198,7 @@
         sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev",
         sportsdataverseToken: "",
         sbrEndpoint: (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
-        sbrProxyUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev",
+        sbrProxyUrl: "https://sportsdata-sharp-render-worker.onrender.com/sbr",
         sbrProxyToken: "",
         cacheTtlMin: 15,
         autoRefreshSec: 60,

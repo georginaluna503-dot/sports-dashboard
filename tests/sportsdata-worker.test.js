@@ -842,9 +842,8 @@ test("handleRequest serves health, feeds, history, odds, auth and options", asyn
   assert.equal(hb.durable, false);
   assert.equal(hb.service, "sportsdata-sharp-feed");
   assert.ok(hb.endpoints.includes("/v1/sharp-feed"));
-  assert.ok(hb.endpoints.includes("POST /sbr"));
-  assert.equal(hb.sbrProxy.configured, false);
-  assert.deepEqual(hb.sbrProxy.requires, ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]);
+  assert.equal(hb.sbrProxy, undefined);
+  assert.ok(!hb.endpoints.includes("POST /sbr"));
 
   const feed = await W.handleRequest(new Request("https://worker.test/v1/sharp-feed"), env, { store, nowMs: NOW });
   const fb = await feed.json();
@@ -1429,78 +1428,32 @@ test("MCP endpoint returns JSON-RPC errors, CORS and safe method handling", asyn
   assert.equal((await res.json()).result.structuredContent.toolCount, 110);
 });
 
-test("combined Worker serves the SBR proxy at /sbr and POST / with token and origin checks", async () => {
+test("combined Worker no longer serves SBR proxy routes", async () => {
   const W = await importWorker("index.mjs");
   const origin = "https://dashboard.example";
-  const env = { SBR_PROXY_TOKEN: "sbr-secret", ALLOWED_ORIGINS: `${origin},http://localhost:3001` };
-  const upstream = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
-  const calls = [];
-  const fetchImpl = async (url, init) => {
-    calls.push({ url, init, body: JSON.parse(init.body) });
+  const env = { SBR_PROXY_TOKEN: "sbr-secret", ALLOWED_ORIGINS: origin };
+  let upstreamCalls = 0;
+  const fetchImpl = async () => {
+    upstreamCalls += 1;
     return new Response(JSON.stringify({ data: { currentLines: [] } }), {
       status: 200,
       headers: { "content-type": "application/json" }
     });
   };
-  const sbrPost = (path, opts = {}) => {
-    const headers = { ...(opts.headers || {}) };
-    if (opts.origin !== null) headers.origin = opts.origin === undefined ? origin : opts.origin;
-    if (opts.token !== null) headers["x-proxy-token"] = opts.token === undefined ? "sbr-secret" : opts.token;
-    const method = opts.method || "POST";
-    const init = { method, headers };
-    if (method !== "GET" && method !== "HEAD") {
-      init.body = opts.body === undefined ? JSON.stringify({ query: "query { currentLines }", endpoint: upstream }) : opts.body;
-    }
-    return new Request(`https://worker.test${path}`, init);
-  };
-  const preflight = (path, requestOrigin) => new Request(`https://worker.test${path}`, {
-    method: "OPTIONS",
-    headers: { origin: requestOrigin }
-  });
-
-  for (const path of ["/sbr", "/sbr-proxy", "/"]) {
-    const pre = await W.handleRequest(preflight(path, origin), env, { fetchImpl, nowMs: NOW });
-    assert.equal(pre.status, 204);
-    assert.equal(pre.headers.get("access-control-allow-origin"), origin);
-    assert.equal(pre.headers.get("vary"), "Origin");
-    assert.match(pre.headers.get("access-control-allow-headers") || "", /x-proxy-token/i);
+  for (const path of ["/sbr", "/sbr-proxy"]) {
+    const res = await W.handleRequest(new Request(`https://worker.test${path}`, {
+      method: "POST",
+      headers: { origin, "x-proxy-token": "sbr-secret", "content-type": "application/json" },
+      body: JSON.stringify({ query: "query { currentLines }" })
+    }), env, { fetchImpl, nowMs: NOW });
+    assert.equal(res.status, 404, `${path} must not be handled by the Cloudflare Worker`);
   }
-  const evilPre = await W.handleRequest(preflight("/sbr", "https://evil.example"), env, { fetchImpl, nowMs: NOW });
-  assert.equal(evilPre.status, 403);
-  assert.equal(evilPre.headers.get("access-control-allow-origin"), null);
-
-  for (const path of ["/sbr", "/sbr-proxy", "/"]) {
-    const res = await W.handleRequest(sbrPost(path), env, { fetchImpl, nowMs: NOW });
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get("access-control-allow-origin"), origin);
-    assert.deepEqual(await res.json(), { data: { currentLines: [] } });
-  }
-  assert.equal(calls.length, 3);
-  assert.ok(calls.every(c => c.url === upstream));
-  assert.ok(calls.every(c => c.init.headers.origin === "https://www.bookmakersreview.com"));
-  assert.ok(calls.every(c => JSON.stringify(c.body) === JSON.stringify({ query: "query { currentLines }" })));
-
-  const wrongToken = await W.handleRequest(sbrPost("/sbr", { token: "wrong-token" }), env, { fetchImpl, nowMs: NOW });
-  assert.equal(wrongToken.status, 401);
-  assert.equal(wrongToken.headers.get("access-control-allow-origin"), origin);
-  const missingOrigin = await W.handleRequest(sbrPost("/sbr", { origin: null }), env, { fetchImpl, nowMs: NOW });
-  assert.equal(missingOrigin.status, 403);
-  assert.equal(calls.length, 3, "rejected SBR requests must not reach upstream");
-
-  const getSbr = await W.handleRequest(sbrPost("/sbr", { method: "GET", body: undefined, token: null }), env, { fetchImpl, nowMs: NOW });
-  assert.equal(getSbr.status, 405);
-  assert.match(getSbr.headers.get("allow") || "", /POST/);
-
-  const unconfigured = await W.handleRequest(sbrPost("/sbr"), {}, { fetchImpl, nowMs: NOW });
-  assert.equal(unconfigured.status, 503);
-  assert.match((await unconfigured.json()).errors[0].message, /SBR_PROXY_TOKEN/);
-  assert.equal(calls.length, 3);
-
+  assert.equal(upstreamCalls, 0, "removed SBR routes must not call upstream");
   const health = await W.handleRequest(new Request("https://worker.test/"), env, { nowMs: NOW });
   assert.equal(health.status, 200);
   const hb = await health.json();
-  assert.equal(hb.sbrProxy.configured, true);
-  assert.ok(hb.endpoints.includes("POST /sbr"));
+  assert.equal(hb.sbrProxy, undefined);
+  assert.ok(!hb.endpoints.includes("POST /sbr"));
   assert.equal(hb.mcp.endpoint, "/mcp");
 });
 
@@ -1753,7 +1706,7 @@ test("health reports D1 storage and the latest D1 run with no mirror", async () 
   assert.equal(hb.d1.storage, "d1");
   assert.equal(hb.d1.lastRun.id, 1318);
   assert.equal(hb.d1.lastRunSource, "d1");
-  assert.equal(hb.sbrProxy.configured, false);
+  assert.equal(hb.sbrProxy, undefined);
   assert.equal(d1Reads, 1, "health reads the latest D1 run once for the D1 row");
   assert.equal(fetchCalls, 0, "health must not call an external mirror");
 

@@ -93,7 +93,7 @@
         Object.assign(state.dataSettings, {
           enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 6,
-          requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-feed.georginaluna503.workers.dev", sbrProxyToken: retainedSbrToken, sharpFeedUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sharpfeedUrl) || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
+          requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-render-worker.onrender.com/sbr", sbrProxyToken: retainedSbrToken, sharpFeedUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sharpfeedUrl) || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
           enableSportsdataverse: true, sportsdataverseUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sportsdataverseUrl) || "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech", sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev", sportsdataverseToken: retainedDvToken
         });
         state.dataverseClvSample = null;

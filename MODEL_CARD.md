@@ -24,8 +24,8 @@ the dashboard already reads:
   (`sbrProxyUrl`) is supported. `sportsdata-worker/sbr-proxy.mjs` implements
   this contract with strict Origin allowlist and shared-token checks (see
   Security notes below) and forwards only to BookmakersReview / OddsTrader
-  https hosts; the legacy `sbr-proxy-worker/` entry re-exports its default
-  handler. Failures are skipped without touching ESPN data.
+  https hosts. The Render sharp worker hosts this proxy. Failures are skipped
+  without touching ESPN data.
 - BetBetter public feeds or manually imported BetBetter JSON.
 - PrizePicks projections imported by the user as JSON (file or paste).
 - User-entered bet ledger, local pregame odds snapshots, and IndexedDB cache.
@@ -390,10 +390,9 @@ the dashboard already reads:
 
 ## Scheduled collector and sharp feed (v1.26.0)
 
-- `sportsdata-worker/` is an optional Cloudflare Worker. It combines the
-  hardened SBR GraphQL proxy (`POST /sbr`, plus `POST /` and `/sbr-proxy`
-  aliases), the sportsdata-mcp port (`POST /mcp`), and the scheduled collector
-  in one Worker. It ports the Pinnacle Arcadia guest API flow from
+- `sportsdata-worker/` is an optional Cloudflare Worker. It serves the
+  sportsdata-mcp port (`POST /mcp`), the props evaluator, and the sharp feed
+  proxy. SBR proxy and SBR collection live on the Render sharp worker. It ports the Pinnacle Arcadia guest API flow from
   `sportsdata-mcp` (same `/sports` → matchups → straight markets path and
   headers) to Workers JavaScript, adds an every-minute cron that collects
   pregame ESPN odds every fifth minute, and stores snapshots in D1 with 14-day

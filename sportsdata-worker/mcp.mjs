@@ -34,7 +34,6 @@ import {
   fetchJson,
   parseEspnLeagues
 } from "./providers.mjs";
-import { isSbrProxyConfigured, SBR_PROXY_PATH } from "./sbr-proxy.mjs";
 import { SERVICE_NAME, SERVICE_VERSION } from "./version.mjs";
 
 export const MCP_SERVER_INFO = Object.freeze({
@@ -56,8 +55,7 @@ const MCP_INSTRUCTIONS =
   "sportsdata-mcp ported to a Cloudflare Worker. Read-only tools cover Pinnacle, " +
   "ESPN (site/core/web/CDN), NHL, MLB, the NBA CDN, plus this Worker's sharp-feed " +
   "and ESPN odds snapshots. Provider tools call the same public endpoints as " +
-  "sportsdata-mcp v0.33.0. This Worker also hosts the SBR GraphQL proxy at " +
-  "POST " + SBR_PROXY_PATH + ". Start with list_available_groups or " +
+  "sportsdata-mcp v0.33.0. Start with list_available_groups or " +
   "list_tools_by_capability when you need to find a tool.";
 
 export const MCP_CORS_HEADERS = Object.freeze({
@@ -508,11 +506,6 @@ async function callWorkerTool(name, args, deps = {}) {
         server: MCP_SERVER_INFO,
         tools: MCP_TOOL_DEFINITIONS.length + BUILTIN_TOOLS.length,
         source: MCP_TOOL_SOURCE
-      },
-      sbrProxy: {
-        endpoints: ["POST /", `POST ${SBR_PROXY_PATH}`],
-        configured: isSbrProxyConfigured(env),
-        requires: ["SBR_PROXY_TOKEN", "ALLOWED_ORIGINS"]
       }
     };
   }

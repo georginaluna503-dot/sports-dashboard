@@ -7,7 +7,6 @@
   // Cloudflare D1 is retired for sharp data. No D1 binding, no DB_FALLBACK
   // binding and no collector cron run here. Sharp feed, boot snapshot, CLV and
   // props routes proxy to the Neon sharpfeed Function.
-  // SBR proxy paths (POST / and /sbr) stay local to this Worker.
   "vars": {
     "NEON_SHARP_URL": "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
     "SHARP_FEED_SOURCE": "neon",

@@ -751,7 +751,7 @@ describe("Pipeline patch regressions", () => {
     assert.ok(calls.some(u => u.includes("/power-rankings/nba")));
   });
 
-  it("shows Cloudflare SBR Worker remaining requests on the Data Providers page", async () => {
+  it("shows SBR Worker / Proxy remaining requests on the Data Providers page", async () => {
     const { loadAppUi } = require("./app-ui-harness.js");
     const harness = loadAppUi();
     const { sandbox } = harness;
@@ -763,10 +763,10 @@ describe("Pipeline patch regressions", () => {
     sandbox.window.AppRenderers.renderDataSourcesTab();
     const grid = harness.getEl("dataSourcesStatusGrid").innerHTML;
     const body = harness.getEl("dataSourcesEndpointBody").innerHTML;
-    assert.match(grid, /Cloudflare SBR Worker/);
+    assert.match(grid, /SBR Worker \/ Proxy/);
     assert.match(grid, /99,877 remaining/);
     assert.match(grid, /123 \/ 100,000/);
-    assert.match(body, /Cloudflare SBR Worker/);
+    assert.match(body, /SBR Worker \/ Proxy/);
     assert.match(body, /99,877 remaining/);
     assert.ok(state.providerSync.sbrWorker, "state must initialize an SBR worker status entry");
     sandbox.window.SbrOdds.resetWorkerUsage();

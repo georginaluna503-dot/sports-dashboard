@@ -59,6 +59,10 @@ services:
         value: "6"
       - key: SBR_MAX_PROP_EVENTS
         value: "4"
+      - key: ALLOWED_ORIGINS
+        value: "https://georginaluna503-dot.github.io,http://localhost:3001"
+      - key: SBR_PROXY_TOKEN
+        sync: false
   - type: web
     name: sportsdata-props-render-worker
     runtime: docker
