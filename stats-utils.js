@@ -366,7 +366,7 @@
     const worker = opts.worker && typeof opts.worker === "object" ? opts.worker : null;
     const events = Array.isArray(opts.events) ? opts.events : [];
     const now = finite(opts.nowMs) ?? Date.now();
-    const freshMs = finite(opts.freshMs) ?? 120000;
+    const freshMs = finite(opts.freshMs) ?? 300000;
     const fresh = Number.isFinite(Number(opts.freshCount))
       ? Math.max(0, Number(opts.freshCount))
       : events.filter((e) => { const ts = Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt); return Number.isFinite(ts) && ts > 0 && (now - ts) <= freshMs; }).length;
@@ -548,10 +548,21 @@
     "BLOCKED_INJURED", "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_COMBO_COMPONENT", "MISSING_MODEL_DATA", "LOW_SAMPLE",
     "SINGLE_BOOK_LEAN", "STALE_OR_FUTURE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
   ]);
+  function parseQuoteTsMs(raw) {
+    if (raw === null || raw === undefined || raw === "") return NaN;
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw < 1e12 ? raw * 1000 : raw;
+    const s = String(raw).trim();
+    if (!s) return NaN;
+    if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n < 1e12 ? n * 1000 : n; }
+    let iso = s;
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(iso)) iso = `${iso.replace(" ", "T")}Z`;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) && ms > 0 ? ms : NaN;
+  }
   function isFutureQuote(p) {
-    const ts = Number(p && (p.quotedAt ?? p.quoteTs ?? p.sourceQuoteAt ?? p.oddsUpdatedAt));
-    if (!Number.isFinite(ts) || ts <= 0) return false;
-    const ms = ts < 1e12 ? ts * 1000 : ts;
+    const raw = p && (p.quotedAt ?? p.quoteTs ?? p.sourceQuoteAt ?? p.oddsUpdatedAt);
+    const ms = parseQuoteTsMs(raw);
+    if (!Number.isFinite(ms) || ms <= 0) return false;
     return ms - Date.now() > 60 * 1000;
   }
   function primaryPropBlockReason(p) {

@@ -419,6 +419,17 @@
     const rateShrink = (count * rawRate + 5 * priorRate) / (count + 5);
     return Number(rateShrink.toFixed(3));
   }
+  function parseQuoteTimestampMs(raw) {
+    if (raw === null || raw === undefined || raw === "") return 0;
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw < 1e12 ? raw * 1000 : raw;
+    const s = String(raw).trim();
+    if (!s) return 0;
+    if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n < 1e12 ? n * 1000 : n; }
+    let iso = s;
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(iso)) iso = `${iso.replace(" ", "T")}Z`;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
   function resolvePropRowContext(p, env) {
     const periodScale = getPropPeriodScale(p.market);
     const comboMarketKeys = new Set(["pra", "pts_rebs", "pts_asts", "rebs_asts", "blks_stls", "goal_assist", "rush_rec_yards"]);
@@ -457,8 +468,7 @@
     const injMult = isOut ? 0.0 : (isDoubtful ? 0.93 : (isQuestionable ? 0.975 : 1.0));
     const bookEntry = env.propBookCounts.get(propLineIdentity(p, line));
     const propBookCount = bookEntry instanceof Set ? bookEntry.size : Math.max(1, Number(bookEntry) || 1);
-    let oddsTs = Number(p.quoteTs || p.oddsUpdatedAt || p.sourceQuoteAt || 0) || 0;
-    if (oddsTs > 0 && oddsTs < 1e12) oddsTs *= 1000;
+    let oddsTs = parseQuoteTimestampMs(p.quoteTs) || parseQuoteTimestampMs(p.oddsUpdatedAt) || parseQuoteTimestampMs(p.sourceQuoteAt) || 0;
     const rawQuoteAgeMin = oddsTs > 0 ? (Date.now() - oddsTs) / 60000 : null;
     // Treat small clock skew (<= 5 min) as fresh; never flag sane quotes as future.
     const CLOCK_SKEW_TOLERANCE_MIN = 1;
@@ -861,7 +871,7 @@
     const marketFairProb = sideLean === "UNDER" ? clampProb(1 - marketFairOver) : marketFairOver;
     const blockReasons = [];
     if (row.isOut) blockReasons.push("Player out");
-    if (row.missingComboComponent) blockReasons.push("Missing combo component");
+    if (row.missingComboComponent) blockReasons.push("Combo component missing");
     if (missingModelData) blockReasons.push("Missing model data");
     if (!canPrice || !hasChosenPrice) blockReasons.push("No two-sided price");
     if (row.weakSingleBook) blockReasons.push("Single book");
