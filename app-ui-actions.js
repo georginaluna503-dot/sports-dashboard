@@ -116,8 +116,9 @@
   function applyTheme(theme = "dark", persist = true) {
     const mode = theme === "light" ? "light" : "dark";
     state.theme = mode;
-    if (typeof document !== "undefined" && document.body) {
-      document.body.classList.toggle("light-theme", mode === "light");
+    if (typeof document !== "undefined") {
+      if (document.body) document.body.classList.toggle("light-theme", mode === "light");
+      if (document.documentElement) document.documentElement.classList.toggle("dark", mode === "dark");
     }
     const icon = document.getElementById("themeToggleIcon");
     const lbl = document.getElementById("themeToggleLabel");
