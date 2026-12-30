@@ -11,16 +11,19 @@
       }
     },
     "sportsdata-mcp": {
-      "type": "http",
-      "url": "https://sportsdata-render-worker.onrender.com/mcp"
+      "command": "uvx",
+      "args": ["sportsdata-mcp", "serve"]
     },
     "sports-odds-mcp": {
-      "type": "http",
-      "url": "REPLACE_WITH_SPORTS_ODDS_MCP_URL"
+      "command": "npx",
+      "args": ["-y", "github:GeminiGeorge22/sports-odds-mcp"],
+      "env": {
+        "APIFY_TOKEN": "${APIFY_TOKEN}"
+      }
     },
     "mcp-sports-hub": {
-      "type": "http",
-      "url": "REPLACE_WITH_MCP_SPORTS_HUB_URL"
+      "command": "npx",
+      "args": ["-y", "mcp-sports-hub"]
     }
   }
 }
