@@ -3842,8 +3842,11 @@
       if (!p || typeof p !== "object" || p.tierHidden === true) continue;
       const name = String(p.player || "").trim();
       const id = String(p.espnAthleteId || p.athleteId || "").trim();
-      if (!id && !name) continue;
-      targets.push({ athleteId: id || name, espnAthleteId: isValidEspnAthleteId(id) ? id : "", player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
+      // Skip rows without a numeric ESPN athlete ID (team names like "Oregon Ducks"
+      // and unresolved players) so they never enter the stats sync queue.
+      if (!isValidEspnAthleteId(id)) continue;
+      if (!name) continue;
+      targets.push({ athleteId: id, espnAthleteId: id, player: name, cleanPlayer: name, team: p.team || "", sport: p.sport || "", league: p.league || "", tipOff: p.startTimestamp || p.gameTimeMs || p.gameDateTime || 0 });
     }
     if (!targets.length) return null;
     const run = backgroundSyncPlayerStats(targets, {

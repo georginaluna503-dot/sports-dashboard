@@ -25,7 +25,7 @@ test("retail prop card shows single-book LEAN, Mkt/Model/Blended and last-10 hom
   const html = harness.getEl("simplePicksPanel").innerHTML;
   assert.match(html, /data-simple-card="prop"/);
   assert.match(html, /LEAN \(single book\)/);
-  assert.match(html, /Mkt Fair 50\.0% · Model 56\.0% · Blended 54\.0%/);
+  assert.match(html, /Mkt Fair 50\.0% \/ 50\.0% · Model 56\.0% · Blended 54\.0%/);
   assert.match(html, /data-simple-last10="1"/);
   assert.match(html, /6\/10/);
   assert.match(html, /H 2\/5 · A 4\/5/);

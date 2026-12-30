@@ -640,7 +640,7 @@
           <td class="px-3 py-3" data-label="ESPN Status">${statusBtn}</td>
           <td class="px-3 py-3 tabular-nums" data-label="Stats">
             ${p.gamesPlayed > 0 || p.recentVals?.length ? `
-              <div class="text-[11px] font-semibold text-slate-200">Avg ${hasAvg ? Number(p.seasonAvg).toFixed(1) : "—"} / L5 ${recentAll.length >= 1 ? (recentAll.slice(-Math.min(5, recentAll.length)).reduce((a,b)=>a+b,0)/Math.min(5, recentAll.length)).toFixed(1) : "—"} / L${recentAll.length >= 10 ? 10 : (recentAll.length || 0)} ${recentAll.length >= 1 ? (recentAll.slice(-Math.min(10, recentAll.length)).reduce((a,b)=>a+b,0)/Math.min(10, recentAll.length)).toFixed(1) : "—"} <span class="text-slate-400 font-normal">| sd ${escapeHtml(sdLabel)} | ${p.gamesPlayed ?? 0} GP</span></div>
+              <div class="text-[11px] font-semibold text-slate-200">Avg ${hasAvg ? Number(p.seasonAvg).toFixed(1) : "—"} / L5 ${recentAll.length >= 1 ? (recentAll.slice(-Math.min(5, recentAll.length)).reduce((a,b)=>a+b,0)/Math.min(5, recentAll.length)).toFixed(1) : "—"} / L${recentAll.length >= 10 ? 10 : (recentAll.length > 0 ? recentAll.length : 10)} ${recentAll.length >= 1 ? (recentAll.slice(-Math.min(10, recentAll.length)).reduce((a,b)=>a+b,0)/Math.min(10, recentAll.length)).toFixed(1) : "—"} <span class="text-slate-400 font-normal">| sd ${escapeHtml(sdLabel)} | ${p.gamesPlayed ?? 0} GP</span></div>
               <div class="mt-0.5 flex items-center gap-1.5 flex-wrap" data-prop-last10="1">
                 <div class="flex items-end gap-0.5">${last10StripHtml}</div>
                 <span class="rounded bg-slate-800 px-1 py-0.5 text-[10px] font-bold text-slate-200 tabular-nums" title="Games over the line in the last 10">${escapeHtml(last10HitText)}</span>
@@ -671,7 +671,7 @@
             <div class="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
               <div class="h-full rounded-full ${barColor}" style="width:${hasChosenProb ? Math.min(100, Math.max(8, Number(probPct))) : 0}%"></div>
             </div>
-            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver)} · U ${fmtBlend(p.blendedUnder)}</div>
+            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver ?? p.marketFairOver)} · U ${fmtBlend(p.blendedUnder ?? p.marketFairUnder)}</div>
             <div class="mt-0.5 text-[10px] text-slate-400" data-prop-prob-breakdown="1">Mkt Fair ${fmtBlend(p.marketFairOver ?? p.marketFairProb)} / ${fmtBlend(p.marketFairUnder ?? (Number.isFinite(p.marketFairProb) ? 1 - p.marketFairProb : null))} · Model ${fmtBlend(p.modelRawProb)} · Blended ${fmtBlend(p.chosenProb)}</div>
           </td>
           <td class="px-3 py-3 text-right tabular-nums" data-label="Hit Rate">

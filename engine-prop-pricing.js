@@ -733,7 +733,7 @@
       if (tier === "LADDER_MODEL") {
         if (!row.benchmarkTag) row.benchmarkTag = `LADDER: ${plan.legs}`;
         if (Number.isFinite(sideEv)) row.evPct = Number(sideEv.toFixed(1));
-        if (Number.isFinite(prob)) { row.chosenProb = Number(prob.toFixed(4)); }
+        if (Number.isFinite(sideFair)) { row.chosenProb = Number(sideFair.toFixed(4)); }
         // Mkt Fair must reflect the actual vig-removed market implied probability
         // (the milestone's own retail odds), not a copy of the model probability.
         if (Number.isFinite(row.impliedProb)) { row.marketFairProb = Number(row.impliedProb.toFixed(4)); }

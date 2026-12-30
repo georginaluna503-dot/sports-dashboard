@@ -594,8 +594,8 @@
       if (!p || p.tierHidden === true) continue;
       // v1.8 tier-priced rows bypass the old all-or-nothing block funnel.
       if (p.tierPlayable === true && p.propTier) {
-        const _tk = String(p.propTier).toUpperCase();
-        if (tierCounts[_tk] !== undefined) tierCounts[_tk]++;
+        const _tk = getCanonicalPropTier(p);
+        if (_tk && tierCounts[_tk] !== undefined) tierCounts[_tk]++;
         twoSided++; modeled++; multiBook++;
         const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
         if (side === "OVER" || side === "UNDER") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }
@@ -778,7 +778,18 @@
     return summary;
   }
 
+  function getCanonicalPropTier(row) {
+    const raw = row && (row.propTier || row.tier || row.prop_tier || row.tierKey);
+    const key = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (key === "DIRECT_2SIDED" || key === "DIRECT2SIDED" || key === "DIRECT_2_SIDED") return "DIRECT_2SIDED";
+    if (key === "SYNTHETIC_2SIDED" || key === "SYNTHETIC2SIDED" || key === "SYNTHETIC_2_SIDED") return "SYNTHETIC_2SIDED";
+    if (key === "SHARP_ANCHORED" || key === "SHARPANCHORED" || key === "SHARP_ANCHOR") return "SHARP_ANCHORED";
+    if (key === "LADDER_MODEL" || key === "MILESTONE_LADDER" || key.includes("LADDER") || key.includes("MILESTONE")) return "LADDER_MODEL";
+    return key || null;
+  }
+
   return Object.freeze({
+    getCanonicalPropTier,
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,
     computePropBiasDiagnostic, propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS,

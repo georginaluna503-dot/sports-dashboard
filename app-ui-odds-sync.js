@@ -87,8 +87,9 @@
       }
       return Promise.resolve(summaryRequest)
         .then(async sumJson => {
-          const count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label);
-          if (typeof parseEspnTeamBoxStatsJson === "function") parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label);
+          let count = 0;
+          try { count = parseEspnBoxScoreJson(sumJson, g.sport, cfg.label); } catch (_) { count = 0; }
+          if (typeof parseEspnTeamBoxStatsJson === "function") { try { parseEspnTeamBoxStatsJson(sumJson, g.sport, cfg.label); } catch (_) {} }
           const { injCount, lineupCount } = parseEspnSummaryInjuriesAndLineups(sumJson, g.sport);
           if (typeof recordSummaryMetrics === "function" && sumJson) {
             try {
