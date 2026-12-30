@@ -945,12 +945,12 @@
         if (unique.length) logTerminal("PARSE", `Parsed ${unique.length} propBets for ${game.away}@${game.home} (${providerName}).`);
         return unique;
       } catch (err) {
-        if (/HTTP 404\b/.test(String(err?.message || ""))) {
+        if (/HTTP 400\b/.test(String(err?.message || "")) || /HTTP 404\b/.test(String(err?.message || ""))) {
           const nowMs = Date.now();
           if (espnPropMissCache.size >= 1000) espnPropMissCache.clear();
           espnPropMissCache.set(missKey, nowMs);
           // Quiet log: a 404 prop-bet market is benign, not a sync warning.
-          logTerminal("CACHE", `Core v2 PropBets ${game.id} (${providerName}) has no prop bets (HTTP 404); cached skip for 1h.`);
+          logTerminal("CACHE", `Core v2 PropBets ${game.id} (${providerName}) has no prop bets (${String(err?.message || "").match(/HTTP \d+/)?.[0] || "HTTP 404"}); cached skip for 1h.`);
           return [];
         }
         logTerminal("WARN", `Core v2 PropBets ${game.id} (${providerName}) skipped (${err.message}).`, "warn");

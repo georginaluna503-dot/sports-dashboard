@@ -631,6 +631,14 @@
         continue;
       }
       row.tierHidden = false;
+      if (row.isOut === true) {
+        row.propTier = null; row.tierPlayable = false; row.tierBlocked = true; row.tierBlockReason = "BLOCKED_INJURED";
+        row.primaryBlockReason = "BLOCKED_INJURED"; row.signal = "PASS"; row.sideLean = null; row.paperLean = null; row.paperBlocked = true; row.playRec = "OUT / SKIP"; row.propKelly = 0;
+        stats.blocked++;
+        stats.blockedByReason.BLOCKED_INJURED = (stats.blockedByReason.BLOCKED_INJURED || 0) + 1;
+        continue;
+      }
+
       if (!gp || !gp.tier) {
         row.propTier = null;
         row.tierPlayable = false;

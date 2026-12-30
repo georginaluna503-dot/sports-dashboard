@@ -306,7 +306,7 @@
   }
   function normalizeInjuryStatus(statusCode = "") {
     const s = String(statusCode || "").trim().toUpperCase();
-    if (/^(OUT|IR|INJUR|SUSP|DOUBTFUL_OUT)/.test(s) || /\bOUT\b/.test(s)) return { weight: 1.0, tier: "OUT" };
+    if (/^(OUT|IR|INJUR|SUSP|DNP|INACTIVE)/.test(s) || /\bOUT\b/.test(s) || /\bDNP\b/.test(s) || /\bINACTIVE\b/.test(s)) return { weight: 1.0, tier: "OUT" };
     if (/DOUBT/.test(s)) return { weight: 0.75, tier: "DOUBTFUL" };
     if (/QUEST|GTD|DAY|DTD|GAME_TIME/.test(s)) return { weight: 0.35, tier: "QUESTIONABLE" };
     return { weight: 0, tier: "NONE" };

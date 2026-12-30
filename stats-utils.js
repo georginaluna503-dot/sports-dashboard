@@ -536,7 +536,7 @@
 
   // ── Mutually exclusive sequential props funnel ────────────────────────
   const PROP_FUNNEL_BLOCK_ORDER = Object.freeze([
-    "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_COMBO_COMPONENT", "MISSING_MODEL_DATA", "LOW_SAMPLE",
+    "BLOCKED_INJURED", "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_COMBO_COMPONENT", "MISSING_MODEL_DATA", "LOW_SAMPLE",
     "SINGLE_BOOK_LEAN", "STALE_OR_FUTURE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
   ]);
   function isFutureQuote(p) {
@@ -554,6 +554,7 @@
       return "ONE_SIDED_MILESTONE";
     }
     if (!hasO || !hasU) return "NO_TWO_SIDED_PRICE";
+    if (p.isOut === true) return "BLOCKED_INJURED";
     if (p.missingComboComponent === true) return "MISSING_COMBO_COMPONENT";
     if (p.missingModelData === true) return "MISSING_MODEL_DATA";
     if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") return "LOW_SAMPLE";
@@ -564,7 +565,7 @@
     return "NO_EDGE_PASS";
   }
   const PROP_REASON_LABELS = Object.freeze({
-    ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
+    BLOCKED_INJURED: "Injured / OUT", ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
     MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
     SINGLE_BOOK_LEAN: "Single book lean", STALE_OR_FUTURE_QUOTE: "Stale or future quote",
     ANCHOR_CHECK_REQUIRED: "Anchor check required", NO_EDGE_PASS: "No edge pass"
@@ -593,8 +594,16 @@
     const tierCounts = { DIRECT_2SIDED: 0, SYNTHETIC_2SIDED: 0, SHARP_ANCHORED: 0, LADDER_MODEL: 0 };
     for (const p of pool) {
       if (!p || p.tierHidden === true) continue;
+      if (p.isOut === true) {
+        const r = "BLOCKED_INJURED";
+        if (dropReasons[r] !== undefined) dropReasons[r]++;
+        else dropReasons.NO_EDGE_PASS++;
+        continue;
+      }
       // v1.8 tier-priced rows bypass the old all-or-nothing block funnel.
       if (p.tierPlayable === true && p.propTier) {
+        if (p.weakStaleQuote === true || isFutureQuote(p)) { if (dropReasons.STALE_OR_FUTURE_QUOTE !== undefined) dropReasons.STALE_OR_FUTURE_QUOTE++; else dropReasons.NO_EDGE_PASS++; continue; }
+        if (p.isOut === true) { if (dropReasons.BLOCKED_INJURED !== undefined) dropReasons.BLOCKED_INJURED++; else dropReasons.NO_EDGE_PASS++; continue; }
         const _tk = getCanonicalPropTier(p);
         if (_tk && tierCounts[_tk] !== undefined) tierCounts[_tk]++;
         twoSided++; modeled++; multiBook++;

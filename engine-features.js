@@ -383,6 +383,7 @@
 
   function combineStatProfiles(parts = [], baseMeta = {}) {
     if (parts.some(p => !p || p.count <= 0)) return null;
+    if (parts.some(p => p.curSeasonAvg === null || p.curSeasonAvg === undefined || !Number.isFinite(Number(p.curSeasonAvg)))) return null;
     const avg = Number(parts.reduce((s, p) => s + p.avg, 0).toFixed(2));
     const count = Math.min(...parts.map(p => p.count));
     const minLen = Math.min(...parts.map(p => (p.recentVals || []).length));
@@ -398,11 +399,15 @@
       const variance = recentVals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (recentVals.length - 1);
       sd = Number(Math.sqrt(Math.max(0, variance)).toFixed(2));
     }
-    return { avg, sd, count, recentVals, source: parts[0].source, ...baseMeta };
+    const curSeasonAvg = parts.reduce((s, p) => s + Number(p.curSeasonAvg), 0);
+    const lastSeasonAvg = parts.every(p => p.lastSeasonAvg !== null && p.lastSeasonAvg !== undefined && Number.isFinite(Number(p.lastSeasonAvg)))
+      ? parts.reduce((s, p) => s + Number(p.lastSeasonAvg), 0) : null;
+    return { avg, sd, count, recentVals, curSeasonAvg: Number(curSeasonAvg.toFixed(2)), lastSeasonAvg: lastSeasonAvg === null ? null : Number(lastSeasonAvg.toFixed(2)), source: parts[0].source, ...baseMeta };
   }
 
   function combineComboStatProfile(components = [], baseMeta = {}) {
     if (!Array.isArray(components) || components.some(c => !c || !(Number(c.count) > 0))) return null;
+    if (components.some(c => c.curSeasonAvg === null || c.curSeasonAvg === undefined || !Number.isFinite(Number(c.curSeasonAvg)))) return null;
     const keyed = components.map(c => (c && c.keyedVals && typeof c.keyedVals === "object") ? c.keyedVals : {});
     const common = Object.keys(keyed[0]).filter(k => keyed.every(kv => Object.prototype.hasOwnProperty.call(kv, k) && Number.isFinite(Number(kv[k]))));
     const recentVals = [];
@@ -438,7 +443,10 @@
       rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
     }
     const count = Math.min(...components.map(c => Number(c.count) || 0));
-    return { avg: Number(avg.toFixed(2)), sd: Number(sd.toFixed(2)), count, recentVals, rSpecific, source: components[0].source, ...baseMeta };
+    const curSeasonAvg = components.reduce((s, c) => s + Number(c.curSeasonAvg), 0);
+    const lastSeasonAvg = components.every(c => c.lastSeasonAvg !== null && c.lastSeasonAvg !== undefined && Number.isFinite(Number(c.lastSeasonAvg)))
+      ? components.reduce((s, c) => s + Number(c.lastSeasonAvg), 0) : null;
+    return { avg: Number(avg.toFixed(2)), sd: Number(sd.toFixed(2)), count, recentVals, rSpecific, curSeasonAvg: Number(curSeasonAvg.toFixed(2)), lastSeasonAvg: lastSeasonAvg === null ? null : Number(lastSeasonAvg.toFixed(2)), source: components[0].source, ...baseMeta };
   }
 
   // Legacy caches or external writers may store player entries under the raw
@@ -489,6 +497,18 @@
     }
     if (!entry || !entry.stats) return null;
     const baseMeta = { team: entry.team, sport: entry.sport, league: entry.league, espnResolved: Boolean(entry.espnResolved), gamesPlayed: entry.gamesPlayed || 0, espnAthleteId: entry.espnAthleteId || null };
+    const COMBO_MARKETS = new Set(["pra", "pts_rebs", "pts_asts", "rebs_asts", "blks_stls", "goal_assist", "rush_rec_yards"]);
+    if (COMBO_MARKETS.has(mk)) {
+      const s = entry.stats || {};
+      if (mk === "pra") return combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta);
+      if (mk === "pts_rebs") return combineComboStatProfile([s.points, s.rebounds], baseMeta);
+      if (mk === "pts_asts") return combineComboStatProfile([s.points, s.assists], baseMeta);
+      if (mk === "rebs_asts") return combineComboStatProfile([s.rebounds, s.assists], baseMeta);
+      if (mk === "blks_stls") return combineComboStatProfile([s.blocks, s.steals], baseMeta);
+      if (mk === "goal_assist") return combineStatProfiles([s.goals, s.assists], baseMeta);
+      if (mk === "rush_rec_yards") return combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta);
+      return null;
+    }
     let statEntry = entry.stats[mk];
     if (!statEntry || !(statEntry.count > 0)) {
       // Stored market keys may come from an older alias (e.g. 3PTM, shots).

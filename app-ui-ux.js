@@ -543,7 +543,7 @@
     const counts = s.primaryBlockReasonCounts || {};
     const labels = {
       ONE_SIDED_MILESTONE: "One-sided milestone", NO_TWO_SIDED_PRICE: "No two-sided price",
-      MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
+      BLOCKED_INJURED: "Injured / OUT", MISSING_MODEL_DATA: "Missing model data", LOW_SAMPLE: "Low sample",
       SINGLE_BOOK_LEAN: "Single book lean", STALE_OR_FUTURE_QUOTE: "Stale or future quote", STALE_QUOTE: "Stale quote", NO_EDGE_PASS: "No edge pass"
     };
     const total = Object.values(counts).reduce((a, b) => a + (Number(b) || 0), 0);

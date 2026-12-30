@@ -776,6 +776,8 @@
     // Below 5 historical games the projection is not trustworthy: tag LOW
     // SAMPLE and never emit an OVER/UNDER signal.
     if (row.lowSample) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "LOW SAMPLE (n<5)"; propKelly = 0; }
+    if (row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) < 0) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE (future quote)"; propKelly = 0; }
+    else if (row.weakStaleQuote && row.quoteAgeExactMin !== null && Number(row.quoteAgeExactMin) > 6 * 60) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "STALE QUOTE"; propKelly = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const hasMarketPrior = row.marketPrior === true;
     const missingModelData = Boolean(row.missingComboComponent) || (!row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior);
@@ -785,7 +787,8 @@
     // fixed funnel priority order (see stats-utils.js PROP_FUNNEL_BLOCK_ORDER).
     let primaryBlockReason = null;
     if (signal !== "OVER" && signal !== "UNDER") {
-      if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
+      if (row.isOut) primaryBlockReason = "BLOCKED_INJURED";
+      else if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
       else if (row.missingComboComponent) primaryBlockReason = "MISSING_COMBO_COMPONENT";
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
       else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
@@ -932,7 +935,7 @@
     };
   }
   function isSameGameCopulaEligible(p) {
-    return Boolean(p && p.gameId && !p.missingModelData && Number.isFinite(Number(p.line)) && Number.isFinite(Number(p.projection)) && p.signal !== "PASS");
+    return Boolean(p && p.gameId && !p.missingModelData && Number.isFinite(Number(p.line)) && Number.isFinite(Number(p.projection)) && (p.signal !== "PASS" || p.sideLean === "OVER" || p.sideLean === "UNDER"));
   }
   function planSameGameCopula(evaluated, options = {}) {
     const groups = new Map();

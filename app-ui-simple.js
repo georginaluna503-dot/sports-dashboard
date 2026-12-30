@@ -25,7 +25,7 @@
   const esc = (v) => _rc().escapeHtmlStrict(v);
   const num = (v) => _rc().numOrNull(v);
   const pct = (v, d = 1) => _rc().pctText(v, d);
-  const signedPct = (v) => (num(v) === null ? "—" : `${num(v) >= 0 ? "+" : ""}${num(v).toFixed(1)}%`);
+  const signedPct = (v) => { const n = num(v); if (n === null) return "—"; const x = Math.abs(n) < 0.05 ? 0 : n; return `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`; };
   const fmtOdds = (v) => {
     const n = num(v);
     if (n === null || n === 0) return "—";
@@ -284,7 +284,7 @@
       return `<article class="rounded-xl border border-[#2F3139] bg-slate-950/60 p-3" data-simple-card="prop" data-prop-id="${esc(p.id)}">
         <div class="flex items-start justify-between gap-2"><div class="min-w-0"><div class="truncate text-xs font-bold text-white">${esc(p.player || "Player")} · ${esc(p.market || "Prop")}</div><div class="text-[10px] text-slate-400">${esc(p.matchup || "")}${p.league ? ` · ${esc(p.league)}` : ""}</div></div>${badge(warn.text, warn.tone)}</div>
         <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">${field("Pick", side)}${field("Line", value(line))}${field("Odds", fmtOdds(odds))}${field("Book", p.sportsbook || "ESPN BET")}${field("Model prob", pct(p.chosenProb))}${field("Edge", signedPct(p.evPct))}${field("Quote age", quoteAge(p))}${field("Unit size", unitSize(p, "propKelly"))}</div>
-        <div class="mt-1.5 text-[10px] tabular-nums text-slate-300" data-prop-prob-breakdown="1">Mkt Fair O ${pct(p.marketFairOver ?? p.marketFairProb)}${Number.isFinite(p.marketFairUnder) ? ` / U ${pct(p.marketFairUnder)}` : ""} · Model ${pct(p.modelRawProb)} · Blended ${pct(p.chosenProb)}</div>
+        <div class="mt-1.5 text-[10px] tabular-nums text-slate-300" data-prop-prob-breakdown="1">Mkt Fair O ${pct(p.marketFairOver ?? (Number.isFinite(p.marketFairUnder) ? 1 - p.marketFairUnder : (String(p.sideLean || "").toUpperCase() === "UNDER" && Number.isFinite(p.marketFairProb) ? 1 - p.marketFairProb : p.marketFairProb)))}${Number.isFinite(p.marketFairUnder) ? ` / U ${pct(p.marketFairUnder)}` : ""} · Model ${pct(p.modelRawProb)} · Blended ${pct(p.chosenProb)}</div>
         ${last10Strip(p)}
         ${actionButtons("data-simple-detail-prop", "data-simple-log-prop", p.id, warn.blocked || num(p.propKelly) === null || num(p.propKelly) <= 0, warn.blocked ? warn.text : "No positive stake")}
       </article>`;
