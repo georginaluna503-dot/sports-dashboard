@@ -2000,7 +2000,7 @@
       if (!(end > Number(fetchedAt))) continue;
       const names = [g.homeFull, g.home, g.homeTeam?.displayName, g.homeTeam?.name, g.awayFull, g.away, g.awayTeam?.displayName, g.awayTeam?.name]
         .map(v => canonicalTeamKey(v || "")).filter(Boolean);
-      if (names.some(n => n === tk || n.includes(tk) || tk.includes(n))) return true;
+      if (names.some(n => n === tk || String(n ?? "").includes(String(tk ?? "")) || String(tk ?? "").includes(String(n ?? "")))) return true;
     }
     return false;
   }

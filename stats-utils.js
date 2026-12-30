@@ -594,7 +594,8 @@
       if (!p || p.tierHidden === true) continue;
       // v1.8 tier-priced rows bypass the old all-or-nothing block funnel.
       if (p.tierPlayable === true && p.propTier) {
-        if (tierCounts[p.propTier] !== undefined) tierCounts[p.propTier]++;
+        const _tk = String(p.propTier).toUpperCase();
+        if (tierCounts[_tk] !== undefined) tierCounts[_tk]++;
         twoSided++; modeled++; multiBook++;
         const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
         if (side === "OVER" || side === "UNDER") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }

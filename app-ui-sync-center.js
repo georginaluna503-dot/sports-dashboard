@@ -98,11 +98,11 @@
       const sharpHealth = (typeof globalThis !== "undefined" && globalThis.StatsUtils && typeof globalThis.StatsUtils.computeSharpHealth === "function")
         ? globalThis.StatsUtils.computeSharpHealth({ worker, events: sharpEvents, freshCount: Number.isFinite(feedFresh) ? feedFresh : undefined, transitionCount: Number.isFinite(feedTransitions) ? feedTransitions : undefined, feedStatus: state.providerSync?.sharpFeed?.status || "", nowMs: Date.now() })
         : { status: (workerOk && sharpEvents.length) ? "ok" : "warn", code: (workerOk && sharpEvents.length) ? "OK" : "WARN", freshCount: sharpEvents.length, eventCount: sharpEvents.length, transitions: 0, reasons: sharpEvents.length ? [] : ["0 fresh quotes"] };
-      const degraded = !workerOk || errors.length > 0 || sharpHealth.status !== "ok";
+      const sharpOk = sharpHealth.status === "ok" || String(sharpHealth.code || "").toUpperCase() === "OK";
+      const degraded = !sharpOk || errors.length > 0;
       if (degraded) { healthFailures += 1; healthBackoffUntil = Date.now() + Math.min(5 * 60 * 1000, 30 * 1000 * Math.pow(2, Math.min(6, healthFailures - 1))); }
       else { healthFailures = 0; healthBackoffUntil = 0; }
       state.syncHealth = { ...prev, checkedAt: Date.now(), worker, dataverse: dv, errors, sharp: sharpHealth, degraded, backoffUntil: healthBackoffUntil };
-      const sharpOk = sharpHealth.status === "ok" || String(sharpHealth.code || "").toUpperCase() === "OK";
       const shouldWarn = !sharpOk;
       const logSig = `${shouldWarn ? "warn" : "ok"}|${worker ? "w" : "-"}|${dv ? "d" : "-"}|${sharpHealth.code}|${healthFailures}`;
       if (logSig !== lastHealthLogSig || !shouldWarn) {

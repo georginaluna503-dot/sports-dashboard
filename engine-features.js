@@ -344,8 +344,12 @@
     else if (isPrevSeason && !entry.gamesPlayed && Number.isFinite(Number(gamesPlayed)) && Number(gamesPlayed) > 0) entry.gamesPlayed = Number(gamesPlayed);
     if (!entry.stats[mk]) entry.stats[mk] = { sum: 0, sumSq: 0, count: 0, avg: 0, sd: 0, curSeasonAvg: null, lastSeasonAvg: null, rSpecific: null, recentVals: [], recentHomeAway: [], keyedVals: {}, source, seenKeys: [] };
     const st = entry.stats[mk];
+    if (!Array.isArray(st.seenKeys)) st.seenKeys = [];
+    if (!Array.isArray(st.recentVals)) st.recentVals = [];
+    if (!Array.isArray(st.recentHomeAway)) st.recentHomeAway = [];
+    if (!st.keyedVals || typeof st.keyedVals !== "object") st.keyedVals = {};
     if (isSeasonAvg && !sampleKey) sampleKey = `season-summary|${isPrevSeason ? "previous" : "current"}`;
-    if (sampleKey) { if (st.seenKeys.includes(sampleKey)) return; st.seenKeys.push(sampleKey); if (st.seenKeys.length > 80) st.seenKeys.shift(); }
+    if (sampleKey) { if (Array.isArray(st.seenKeys) && st.seenKeys.includes(sampleKey)) return; if (!Array.isArray(st.seenKeys)) st.seenKeys = []; st.seenKeys.push(sampleKey); if (st.seenKeys.length > 80) st.seenKeys.shift(); }
     if (isSeasonAvg) {
       if (isPrevSeason) st.lastSeasonAvg = Number(val.toFixed(2)); else st.curSeasonAvg = Number(val.toFixed(2));
       const w = isPrevSeason ? 1 : (st.count === 0 ? 4 : 3);

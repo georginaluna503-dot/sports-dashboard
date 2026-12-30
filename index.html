@@ -523,6 +523,16 @@ body.light-theme #propsLoadingBarText { color: #0f172a !important; }
 body.light-theme #propsLoadingBarPct { color: #1d4ed8 !important; }
 body.light-theme #propsLoadingBarWrap .bg-slate-800 { background-color: #e2e8f0 !important; }
 body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to right, #2563eb, #4f46e5) !important; }
+body.light-theme #propsVirtualScrollWrap table thead th:first-child,
+body.light-theme #propsVirtualScrollWrap table tbody td:first-child,
+body.light-theme #marketsTableWrap table thead th:first-child,
+body.light-theme #marketsTableWrap table tbody td:first-child {
+  background: #ffffff !important; color: #111827 !important;
+}
+body.light-theme #propsVirtualScrollWrap table tbody tr:nth-child(even) td:first-child,
+body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child {
+  background: #f9fafb !important;
+}
 </style>
 </head>
 <body class="overflow-x-hidden min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
@@ -1918,7 +1928,7 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>PrizePicks JSON Import</span><input id="dsEnablePrizePicks" type="checkbox" checked class="accent-purple-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsbook Review (SBR) Odds</span><input id="dsEnableSbr" type="checkbox" class="accent-emerald-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Cloudflare Sharp Feed (Pinnacle)</span><input id="dsEnableSharpFeed" type="checkbox" checked class="accent-amber-500" /></label>
-                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsdataverse (Neon primary + Cloudflare D1 fallback)</span><input id="dsEnableSportsdataverse" type="checkbox" checked class="accent-teal-500" /></label>
+                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsdataverse (Neon primary)</span><input id="dsEnableSportsdataverse" type="checkbox" checked class="accent-teal-500" /></label>
               </div>
               <div class="grid grid-cols-2 content-start gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
                 <div class="col-span-2 text-[11px] font-bold uppercase tracking-wider text-indigo-400">Sync &amp; Cache Parameters</div>
@@ -2051,7 +2061,7 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.5-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v1.9.6-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2273,11 +2283,11 @@ body.light-theme #propsLoadingBarFill { background-image: linear-gradient(to rig
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=3a7f2ddbf8b6"></script>
+<script defer src="./app.bundle.js?v=f60eaa1dcdb0"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=3a7f2ddbf8b6").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=f60eaa1dcdb0").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
