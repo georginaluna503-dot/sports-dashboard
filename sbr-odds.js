@@ -213,7 +213,16 @@
       return send();
     };
     if (config.proxyUrl) {
-      const json = await post(config.proxyUrl, { query, endpoint: config.endpoint, fallbacks: FALLBACK_ENDPOINTS, timeoutMs });
+      const body = { query, endpoint: config.endpoint, fallbacks: FALLBACK_ENDPOINTS, timeoutMs };
+      let json;
+      try {
+        json = await post(config.proxyUrl, body);
+      } catch (err) {
+        // A sleeping free host can wake after the first timeout. Retry once on timeout.
+        const isTimeout = err && (err.name === "AbortError" || /timeout|aborted/i.test(String(err.message || err)));
+        if (!isTimeout) throw err;
+        json = await post(config.proxyUrl, body);
+      }
       return json.data && typeof json.data === "object" ? json.data : {};
     }
     const endpoints = [config.endpoint, ...FALLBACK_ENDPOINTS.filter(u => u !== config.endpoint)];
