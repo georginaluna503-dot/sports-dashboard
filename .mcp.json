@@ -14,13 +14,6 @@
       "command": "uvx",
       "args": ["sportsdata-mcp", "serve"]
     },
-    "sports-odds-mcp": {
-      "command": "npx",
-      "args": ["-y", "github:GeminiGeorge22/sports-odds-mcp"],
-      "env": {
-        "APIFY_TOKEN": "${APIFY_TOKEN}"
-      }
-    },
     "mcp-sports-hub": {
       "command": "npx",
       "args": ["-y", "mcp-sports-hub"]
