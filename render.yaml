@@ -94,3 +94,19 @@ services:
       - key: SBR_LOOKBEHIND_HOURS
         value: "6"
 
+
+  - type: web
+    name: mcp-sports-hub
+    runtime: node
+    plan: free
+    region: virginia
+    branch: main
+    buildCommand: npm install -g mcp-sports-hub
+    startCommand: SPORTS_HUB_HTTP=1 SPORTS_HUB_HOST=0.0.0.0 SPORTS_HUB_ALLOW_PUBLIC=1 SPORTS_HUB_PORT=${PORT:-8080} npx -y mcp-sports-hub
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPORTS_HUB_PROVIDERS
+        value: "free"
