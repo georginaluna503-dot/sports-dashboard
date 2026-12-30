@@ -217,8 +217,10 @@ function sharpFallbackBase(env = {}) {
 }
 
 // Cloudflare D1 is retired for sharp data. When NEON_SHARP_URL is set, all
-// sharp/CLV/boot/props routes proxy to the Neon sharpfeed Function. The SBR
-// proxy and MCP tool endpoints still run in this Worker.
+// sharp/CLV/boot routes proxy to the Neon sharpfeed Function. The SBR proxy,
+// MCP tool endpoints, and POST /v1/props/evaluate run in this Worker so the
+// shared quant-engine and the props response schema stay in sync with the
+// dashboard bundle.
 async function proxyNeonSharp(request, url, env, fetchImpl) {
   const base = String(env?.NEON_SHARP_URL || "").trim().replace(/\/+$/, "");
   if (!base || typeof fetchImpl !== "function") return null;
@@ -509,8 +511,9 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
 
-  // Neon is the sharp data backend. Only SBR proxy paths and MCP stay local.
-  if (env && env.NEON_SHARP_URL && path !== "/mcp" && path !== "/v1/mcp") {
+  // Neon is the sharp data backend. SBR proxy paths, MCP, and the props
+  // evaluation endpoint stay local in this Worker.
+  if (env && env.NEON_SHARP_URL && path !== "/mcp" && path !== "/v1/mcp" && path !== "/v1/props/evaluate") {
     const proxied = await proxyNeonSharp(request, url, env, fallbackFetch);
     if (proxied) return proxied;
   }
