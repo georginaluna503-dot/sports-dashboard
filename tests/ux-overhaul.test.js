@@ -144,7 +144,7 @@ test("URL query params round-trip mode, tab, league, q and filters", async () =>
   assert.equal(state.filters.propSearch, "LeBron");
   assert.equal(state.filters.propSignal, "OVER");
   assert.equal(state.settings.minEdge, 2);
-  assert.equal(state.hidePinnacleOdds, true);
+  assert.equal(state.hidePinnacleOdds, false, "legacy hidePinnacle=1 links must still show Pinnacle");
   ux.syncUrlFromState();
   assert.ok(written.includes("mode=quant"));
   assert.ok(written.includes("tab=props"));

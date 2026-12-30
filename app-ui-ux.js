@@ -727,27 +727,18 @@
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
       if (minEdge !== null && Number.isFinite(Number(minEdge))) { state.settings.minEdge = Number(minEdge); setInputValue("selectMinEdge", String(minEdge)); changed = true; }
-      if (sp.has("hidePinnacle")) {
-        if (sp.get("hidePinnacle") === "1") {
-          state.hidePinnacleOdds = true;
-          try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "1"); } catch (_) {}
-          const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = true;
-          changed = true;
-        } else {
-          state.hidePinnacleOdds = false;
-          try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
-          const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = false;
-          changed = true;
-        }
+      // Show Pinnacle by default. Legacy hidePinnacle=1 links are ignored unless the
+      // user explicitly toggled Hide Pinnacle in the UI (which sets the marker key).
+      let explicitHide = false;
+      try { explicitHide = localStorage.getItem("sa_hide_pinnacle_odds_explicit") === "1" && localStorage.getItem("sa_hide_pinnacle_odds") === "1"; } catch (_) {}
+      if (sp.has("hidePinnacle") && sp.get("hidePinnacle") === "1" && explicitHide) {
+        state.hidePinnacleOdds = true;
       } else {
-        // Show Pinnacle by default. Only honor a preference the user explicitly set in the UI/URL.
-        let explicitPref = false;
-        try { explicitPref = localStorage.getItem("sa_hide_pinnacle_odds_explicit") === "1" && localStorage.getItem("sa_hide_pinnacle_odds") === "1"; } catch (_) {}
-        state.hidePinnacleOdds = explicitPref;
-        if (!explicitPref) { try { localStorage.removeItem("sa_hide_pinnacle_odds"); } catch (_) {} }
-        const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = explicitPref;
-        changed = true;
+        state.hidePinnacleOdds = false;
+        try { localStorage.removeItem("sa_hide_pinnacle_odds"); } catch (_) {}
       }
+      const chk = _el("chkHidePinnacleOdds"); if (chk) chk.checked = state.hidePinnacleOdds;
+      changed = true;
       return changed;
     } catch (_) { return false; }
   }
