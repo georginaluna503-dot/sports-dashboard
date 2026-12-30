@@ -355,7 +355,9 @@
     host.style.left = `${Math.round(left)}px`;
     host.style.right = "auto";
     host.style.width = `${Math.round(width)}px`;
-    host.style.maxHeight = `${Math.max(160, Math.min(vh - top - 12, Math.round(vh * 0.7)))}px`;
+    host.style.maxHeight = "370px";
+    host.style.height = "auto";
+    host.style.overflowY = "auto";
   }
 
   function hideSearchResults() {

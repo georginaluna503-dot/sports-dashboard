@@ -368,11 +368,56 @@
     return Number(((lo + hi) / 2).toFixed(2));
   }
 
+  function getHealthyMinutes(vals) {
+    const nums = (Array.isArray(vals) ? vals : []).map(Number).filter(Number.isFinite);
+    if (!nums.length) return [];
+    const sorted = [...nums].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const floor = Number.isFinite(median) ? median * 0.5 : 0;
+    return nums.filter(v => v >= floor);
+  }
+  function computePropProjMin(p, profile, periodScale, minProfile) {
+    const mp = minProfile || scaleProfileForPeriod(getPlayerStatProfile(p.player, "MIN", p.sport), periodScale);
+    const healthy = getHealthyMinutes(mp?.recentVals || []);
+    if (healthy.length < 3) return (Number.isFinite(Number(mp?.curSeasonAvg)) ? Number(Number(mp.curSeasonAvg).toFixed(1)) : null);
+    const l5 = healthy.slice(-Math.min(5, healthy.length));
+    const l10 = healthy.slice(-Math.min(10, healthy.length));
+    const l5Avg = l5.reduce((a, b) => a + b, 0) / Math.max(1, l5.length);
+    const l10Avg = l10.reduce((a, b) => a + b, 0) / Math.max(1, l10.length);
+    const seasonAvg = Number.isFinite(Number(mp?.curSeasonAvg)) ? Number(mp.curSeasonAvg) : (healthy.reduce((a, b) => a + b, 0) / healthy.length);
+    return Number((0.5 * l5Avg + 0.3 * l10Avg + 0.2 * seasonAvg).toFixed(1));
+  }
+  function computePropRateShrink(p, profile, minProfile, periodScale) {
+    const mp = minProfile || scaleProfileForPeriod(getPlayerStatProfile(p.player, "MIN", p.sport), periodScale);
+    const sp = profile || null;
+    const statVals = Array.isArray(sp?.recentVals) ? sp.recentVals.map(Number) : [];
+    const minVals = Array.isArray(mp?.recentVals) ? mp.recentVals.map(Number) : [];
+    const n = Math.min(statVals.length, minVals.length);
+    if (n < 1) return 1;
+    const alignedStat = statVals.slice(-n);
+    const alignedMin = minVals.slice(-n);
+    const sortedMin = [...alignedMin].filter(Number.isFinite).sort((a, b) => a - b);
+    const median = sortedMin.length ? sortedMin[Math.floor(sortedMin.length / 2)] : NaN;
+    const floor = Number.isFinite(median) ? median * 0.5 : 0;
+    let sumStat = 0, sumMin = 0, count = 0;
+    for (let i = 0; i < n; i++) {
+      const s = alignedStat[i], m = alignedMin[i];
+      if (!Number.isFinite(s) || !Number.isFinite(m) || m < floor) continue;
+      sumStat += s; sumMin += m; count++;
+    }
+    if (count < 1) return 1;
+    const rawRate = sumStat / Math.max(1, sumMin);
+    let priorRate = rawRate;
+    if (Number.isFinite(Number(sp?.curSeasonAvg)) && Number.isFinite(Number(mp?.curSeasonAvg)) && Number(mp.curSeasonAvg) > 0) priorRate = Number(sp.curSeasonAvg) / Number(mp.curSeasonAvg);
+    const rateShrink = (count * rawRate + 5 * priorRate) / (count + 5);
+    return Number(rateShrink.toFixed(3));
+  }
   function resolvePropRowContext(p, env) {
     const periodScale = getPropPeriodScale(p.market);
     const comboMarketKeys = new Set(["pra", "pts_rebs", "pts_asts", "rebs_asts", "blks_stls", "goal_assist", "rush_rec_yards"]);
     const isComboMarket = comboMarketKeys.has(normalizePlayerStatKey(p.market, p.sport));
     const profileKey = `${p.player || ""}|${p.market || ""}|${p.sport || ""}|${periodScale}`;
+    const minProfile = scaleProfileForPeriod(getPlayerStatProfile(p.player, "MIN", p.sport), periodScale);
     let profile;
     if (env.profileCache.has(profileKey)) profile = env.profileCache.get(profileKey);
     else {
@@ -439,7 +484,7 @@
       isHomePlayer = tkProp && (tkProp === hKeyG || tkProp === canonicalTeamKey(matchedGame.home));
       oppTeamName = isHomePlayer ? (matchedGame.awayFull || matchedGame.away) : (matchedGame.homeFull || matchedGame.home);
       const oppFeat = oppTeamName ? getCachedTeamFeature(env, p.sport, oppTeamName, p.league) : null;
-      if (oppFeat && oppFeat.games >= 2) oppDefMult = clamp(1 + 0.35 * (oppFeat.def - 1), 0.88, 1.12);
+      if (oppFeat && oppFeat.games >= 2) oppDefMult = clamp(1 + 0.35 * (oppFeat.def - 1), 0.85, 1.15);
       const lgAvg2 = getCachedLeagueBaseline(env, p.sport, p.league).avg * 2;
       if (Number.isFinite(Number(matchedGame.overUnder)) && matchedGame.overUnder > 0 && lgAvg2 > 0) {
         paceMult = clamp(1 + 0.20 * ((Number(matchedGame.overUnder) / lgAvg2) - 1), 0.92, 1.08);
@@ -549,7 +594,7 @@
       quoteAgeMin, quoteAgeExactMin, sourceRaw, dataSourceLabel, weakSingleBook, weakStaleQuote, evQuality, evQualityLabel,
       teammateUse, usageShock, tkProp, matchedGame, isHomePlayer, oppTeamName, oppDefMult, paceMult,
       homeMult, starterMult, contextMult, gameTime, resolvedStartTs,
-      projMin: null, rateShrink: Number(Number.isFinite(contextMult) ? contextMult.toFixed(3) : 1), oppMult: Number(Number.isFinite(oppDefMult) ? oppDefMult.toFixed(3) : 1)
+      projMin: computePropProjMin(p, profile, periodScale, minProfile), rateShrink: computePropRateShrink(p, profile, minProfile, periodScale), oppMult: Number(Number.isFinite(oppDefMult) ? clamp(oppDefMult, 0.85, 1.15).toFixed(3) : 1)
     };
   }
 
@@ -774,6 +819,7 @@
       if (adjustedKelly < propKelly) propKelly = adjustedKelly;
     }
     if (row.isOut) { signal = "PASS"; playRec = "OUT / SKIP"; propKelly = 0; }
+    if (row.isQuestionable || row.isDoubtful) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = row.isDoubtful ? "WATCH (doubtful)" : "WATCH (Q)"; propKelly = 0; }
     // Below 5 historical games the projection is not trustworthy: tag LOW
     // SAMPLE and never emit an OVER/UNDER signal.
     if (row.lowSample) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "LOW SAMPLE (n<5)"; propKelly = 0; }
@@ -820,7 +866,7 @@
       if (!propProbOk) blockReasons.push("Win prob below threshold");
     }
     const blockReason = blockReasons.length ? blockReasons[0] : null;
-    const paperLean = (canPrice && hasChosenPrice && !row.isOut) ? sideLean : null;
+    const paperLean = (canPrice && hasChosenPrice && !row.isOut && !row.isQuestionable && !row.isDoubtful) ? sideLean : null;
     const paperBlocked = blockReasons.length > 0 || signal === "PASS";
     const injuryBadge = row.isOut
       ? { label: "OUT", cls: "bg-rose-500/20 text-rose-300 border border-rose-500/30", title: row.inj?.injuryType || "Out" }

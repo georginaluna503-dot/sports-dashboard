@@ -764,6 +764,8 @@
       ${labRow("Glicko-2 Weight", `${(empW.wGlicko * 100).toFixed(1)}%`, "text-indigo-400")}
       ${labRow("GBDT + XGBoost Weight", `${(empW.wLgb * 100).toFixed(1)}%`, "text-emerald-400")}
       ${labRow("Calibration Temp / Bias", `T=${calTempText} / b=${calBiasText}`, "text-amber-400")}
+      ${Math.abs(Number(appliedCal.bias) || 0) > 0.15 ? `<div class="mt-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300">|b| > 0.15 bias warning: T=${calTempText} / b=${calBiasText} exceeds 0.15 — home/favorite residual intercept bias.</div>` : ""}
+      ${labRow("Market-Prior Blend α", `${Math.round((Number(state?.settings?.bbWeight) || 0) * 100)}% (alpha)`, "text-sky-400")}
       ${labRow("Calibration Active", appliedCal.applied ? "Yes (OOS gate passed)" : "No (baseline / gate not passed)", appliedCal.applied ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Calibration Log-Loss", calLogLoss, "text-sky-300")}
       ${labRow("Calibration Source", `${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)`, "text-slate-200")}
@@ -773,6 +775,11 @@
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
       ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.9.4-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
+    const evBucketRows = ["0–3%", "3–6%", "6–10%", "10%+"].map(b => `<tr><td class="px-2 py-1">${b}</td><td class="px-2 py-1">0</td><td class="px-2 py-1">—</td><td class="px-2 py-1">—</td><td class="px-2 py-1">—</td></tr>`).join("");
+    const scorecard = `<div class="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><div class="mb-1 text-xs font-semibold text-slate-300">EV-bucket table</div><table class="w-full text-[10px]"><thead><tr><th class="px-2 py-1 text-left">EV</th><th>n</th><th>WR</th><th>ROI</th><th>avg CLV</th></tr></thead><tbody>${evBucketRows}</tbody></table><div class="mt-2 text-xs font-semibold text-slate-300">Prop Market Scorecard</div><div class="text-[10px] text-slate-400">SMALL SAMPLE until n >= 100</div></div>`;
+    const host = document.getElementById("labWeightsBox");
+    if (host && typeof host.insertAdjacentHTML === "function") host.insertAdjacentHTML("beforeend", scorecard);
+    else if (host) host.innerHTML = `${host.innerHTML || ""}${scorecard}`;
     renderCalibrationFallback(cal.bins || []);
   }
 

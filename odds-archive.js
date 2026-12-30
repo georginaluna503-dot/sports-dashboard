@@ -741,7 +741,7 @@
   // The bundled seed is large (~943 KB). Load it after first paint and merge
   // missing records even when live poll data already exists, so completed
   // games gain real ESPN Core open/close odds without losing live records.
-  function scheduleSeedImport(seedUrl = "./espn-archive-seed.js?v=1.26.0") {
+  function scheduleSeedImport(seedUrl = `./espn-archive-seed.js?v=${(typeof window !== "undefined" && window.__APP_BUILD__) || "1.26.0"}`) {
     try {
       initState();
       const root = typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null);
