@@ -42,7 +42,23 @@ services:
       - key: SHARP_WORKER_FALLBACK_URL
         value: ""
       - key: SBR_ENABLED
-        value: "0"
+        value: "1"
+      - key: SBR_INCLUDE_PROPS
+        value: "1"
+      - key: SBR_LEAGUES
+        value: "NBA,NFL,MLB,NHL"
+      - key: SBR_LOOKAHEAD_HOURS
+        value: "72"
+      - key: SBR_LOOKBEHIND_HOURS
+        value: "6"
+      - key: SBR_MAX_REQUESTS
+        value: "280"
+      - key: SBR_MAX_PROP_PLAYERS_PER_EVENT
+        value: "10"
+      - key: SBR_MAX_PROP_MARKET_TYPES
+        value: "6"
+      - key: SBR_MAX_PROP_EVENTS
+        value: "4"
   - type: web
     name: sportsdata-props-render-worker
     runtime: docker
