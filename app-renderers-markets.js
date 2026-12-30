@@ -545,7 +545,7 @@
       const paperLean = paperMode && SU && typeof SU.propPaperLean === "function" ? SU.propPaperLean(p) : null;
       const blockReasons = paperMode && SU && typeof SU.propBlockReasons === "function" ? SU.propBlockReasons(p) : [];
       const paperBadge = paperMode && paperLean
-        ? `<span class="mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ${paperLean === "OVER" ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30"}" title="Paper / Research lean — not a playable signal">PAPER ${escapeHtml(paperLean)}</span>`
+        ? `<span class="mt-1 mr-1 inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-bold ${paperLean === "OVER" ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30" : "bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30"}" title="Paper / Research lean — not a playable signal">PAPER ${escapeHtml(paperLean)}</span>`
         : "";
       const marketPriorBadge = p.marketPrior
         ? `<span class="mt-1 ml-1 inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Market Prior: de-vigged line fallback because no ESPN player logs are available yet">MARKET PRIOR</span>`
@@ -671,8 +671,8 @@
             <div class="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
               <div class="h-full rounded-full ${barColor}" style="width:${hasChosenProb ? Math.min(100, Math.max(8, Number(probPct))) : 0}%"></div>
             </div>
-            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver ?? p.marketFairOver)} · U ${fmtBlend(p.blendedUnder ?? p.marketFairUnder)}</div>
-            <div class="mt-0.5 text-[10px] text-slate-400" data-prop-prob-breakdown="1">Mkt Fair ${fmtBlend(p.marketFairOver ?? p.marketFairProb)} / ${fmtBlend(p.marketFairUnder ?? (Number.isFinite(p.marketFairProb) ? 1 - p.marketFairProb : null))} · Model ${fmtBlend(p.modelRawProb)} · Blended ${fmtBlend(p.chosenProb)}</div>
+            <div class="mt-0.5 text-[10px] text-slate-400">O ${fmtBlend(p.blendedOver ?? p.marketFairOver)} · U ${Number.isFinite(p.marketFairUnder) ? fmtBlend(p.blendedUnder ?? p.marketFairUnder) : "n/a"}</div>
+            <div class="mt-0.5 text-[10px] text-slate-400" data-prop-prob-breakdown="1">Mkt Fair O ${fmtBlend(p.marketFairOver ?? p.marketFairProb)}${Number.isFinite(p.marketFairUnder) ? ` / U ${fmtBlend(p.marketFairUnder)}` : ""} · Model ${fmtBlend(p.modelRawProb)} · Blended ${fmtBlend(p.chosenProb)}</div>
           </td>
           <td class="px-3 py-3 text-right tabular-nums" data-label="Hit Rate">
             <div class="font-semibold text-slate-200">L5 ${hasLineNum && recentAll.length ? `${recentAll.slice(-Math.min(5,recentAll.length)).filter(v=>v>lineNum).length}/${Math.min(5,recentAll.length)}` : "—"} · L${recentAll.length>=10?10:(recentAll.length||0)} ${hasLineNum && recentAll.length ? `${last10.filter(v=>v>lineNum).length}/${last10.length}` : "—"}</div>

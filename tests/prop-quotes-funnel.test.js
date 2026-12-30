@@ -98,7 +98,7 @@ test("props funnel is sequential and assigns one primary block reason per droppe
   assert.equal(funnel.multiBook, 3);
   assert.equal(funnel.playable, 1);
   assert.deepEqual(funnel.dropReasons, {
-    ONE_SIDED_MILESTONE: 1, NO_TWO_SIDED_PRICE: 1, MISSING_MODEL_DATA: 1, LOW_SAMPLE: 1,
+    ONE_SIDED_MILESTONE: 1, NO_TWO_SIDED_PRICE: 1, MISSING_COMBO_COMPONENT: 0, MISSING_MODEL_DATA: 1, LOW_SAMPLE: 1,
     SINGLE_BOOK_LEAN: 1, STALE_OR_FUTURE_QUOTE: 1, ANCHOR_CHECK_REQUIRED: 0, NO_EDGE_PASS: 1
   });
   for (const key of SU.PROP_FUNNEL_BLOCK_ORDER) {

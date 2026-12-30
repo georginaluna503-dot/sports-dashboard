@@ -401,6 +401,46 @@
     return { avg, sd, count, recentVals, source: parts[0].source, ...baseMeta };
   }
 
+  function combineComboStatProfile(components = [], baseMeta = {}) {
+    if (!Array.isArray(components) || components.some(c => !c || !(Number(c.count) > 0))) return null;
+    const keyed = components.map(c => (c && c.keyedVals && typeof c.keyedVals === "object") ? c.keyedVals : {});
+    const common = Object.keys(keyed[0]).filter(k => keyed.every(kv => Object.prototype.hasOwnProperty.call(kv, k) && Number.isFinite(Number(kv[k]))));
+    const recentVals = [];
+    if (common.length >= 1) {
+      const ordered = Object.keys(keyed[0]).filter(k => common.includes(k));
+      for (const k of ordered) {
+        recentVals.push(Number(components.reduce((sum, c, i) => sum + Number(keyed[i][k]), 0).toFixed(4)));
+      }
+    } else {
+      const minLen = Math.min(...components.map(c => (Array.isArray(c.recentVals) ? c.recentVals.length : 0)));
+      if (minLen > 0) {
+        for (let i = 0; i < minLen; i++) {
+          recentVals.push(Number(components.reduce((sum, c) => sum + Number(c.recentVals[c.recentVals.length - minLen + i]), 0).toFixed(4)));
+        }
+      }
+    }
+    const avg = recentVals.length
+      ? (recentVals.reduce((a, b) => a + b, 0) / recentVals.length)
+      : components.reduce((s, c) => s + Number(c.avg || 0), 0);
+    let sd;
+    if (recentVals.length >= 2) {
+      const mean = avg;
+      const variance = recentVals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (recentVals.length - 1);
+      sd = Math.sqrt(Math.max(0, variance));
+    } else {
+      sd = Math.sqrt(components.reduce((s, c) => s + Math.pow(Number(c.sd) || 0, 2), 0));
+    }
+    let rSpecific = null;
+    if (recentVals.length >= 3 && avg > 0.05) {
+      const nR = recentVals.length, rMean = recentVals.reduce((a, b) => a + b, 0) / nR;
+      const rVar = recentVals.reduce((a, b) => a + Math.pow(b - rMean, 2), 0) / Math.max(1, nR - 1);
+      const effVar = Math.max(rMean * 1.12, rVar);
+      rSpecific = Number(Math.max(0.05, Math.min(80, (rMean * rMean) / Math.max(1e-4, effVar - rMean))).toFixed(3));
+    }
+    const count = Math.min(...components.map(c => Number(c.count) || 0));
+    return { avg: Number(avg.toFixed(2)), sd: Number(sd.toFixed(2)), count, recentVals, rSpecific, source: components[0].source, ...baseMeta };
+  }
+
   // Legacy caches or external writers may store player entries under the raw
   // feed name. Normalize both sides of the lookup with canonicalPlayerKey so
   // "P.J. Washington", "PJ Washington", and "Jaren Jackson Jr." all join.
@@ -459,11 +499,11 @@
     }
     if (statEntry && statEntry.count > 0) return { ...sanitizeStatProfile(statEntry), ...baseMeta };
     const s = entry.stats;
-    if (mk === "pra") return combineStatProfiles([s.points, s.rebounds, s.assists], baseMeta);
-    if (mk === "pts_rebs") return combineStatProfiles([s.points, s.rebounds], baseMeta);
-    if (mk === "pts_asts") return combineStatProfiles([s.points, s.assists], baseMeta);
-    if (mk === "rebs_asts") return combineStatProfiles([s.rebounds, s.assists], baseMeta);
-    if (mk === "blks_stls") return combineStatProfiles([s.blocks, s.steals], baseMeta);
+    if (mk === "pra") return combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta);
+    if (mk === "pts_rebs") return combineComboStatProfile([s.points, s.rebounds], baseMeta);
+    if (mk === "pts_asts") return combineComboStatProfile([s.points, s.assists], baseMeta);
+    if (mk === "rebs_asts") return combineComboStatProfile([s.rebounds, s.assists], baseMeta);
+    if (mk === "blks_stls") return combineComboStatProfile([s.blocks, s.steals], baseMeta);
     if (mk === "goal_assist") return combineStatProfiles([s.goals, s.assists], baseMeta);
     if (mk === "rush_rec_yards") return combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta);
     return null;

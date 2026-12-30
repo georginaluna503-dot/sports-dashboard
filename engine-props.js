@@ -370,6 +370,8 @@
 
   function resolvePropRowContext(p, env) {
     const periodScale = getPropPeriodScale(p.market);
+    const comboMarketKeys = new Set(["pra", "pts_rebs", "pts_asts", "rebs_asts", "blks_stls", "goal_assist", "rush_rec_yards"]);
+    const isComboMarket = comboMarketKeys.has(normalizePlayerStatKey(p.market, p.sport));
     const profileKey = `${p.player || ""}|${p.market || ""}|${p.sport || ""}|${periodScale}`;
     let profile;
     if (env.profileCache.has(profileKey)) profile = env.profileCache.get(profileKey);
@@ -540,6 +542,7 @@
     if (!resolvedStartTs) resolvedStartTs = resolveGameTimestampForProp({ ...p, team: resolvedTeam }, env.scoreIdx) || 0;
     return {
       profile, line, hasProfile, lowSample, marketPrior, marketPriorOver,
+      missingComboComponent: Boolean(isComboMarket && !profile),
       projection, projectionMean, projectionMedian, skewAdjustment, downsideMult: downside.multiplier, downsideReason: downside.reason,
       sd, rSpecific, overHits, underHits, totalRecent, hitRateOverPct, hitRateUnderPct, cv, pk,
       resolvedTeam, inj, lin, teamInj, isOut, isDoubtful, isQuestionable, injMult, propBookCount,
@@ -775,7 +778,7 @@
     if (row.lowSample) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "LOW SAMPLE (n<5)"; propKelly = 0; }
     const hasExternalProjection = p.bbProjection !== null && p.bbProjection !== undefined && p.bbProjection !== "" && Number.isFinite(Number(p.bbProjection)) && Number(p.bbProjection) > 0;
     const hasMarketPrior = row.marketPrior === true;
-    const missingModelData = !row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior;
+    const missingModelData = Boolean(row.missingComboComponent) || (!row.hasProfile && !hasExternalProjection && !model.hasBbProb && !hasMarketPrior);
     if (missingModelData) { signal = "PASS"; if (canPrice && hasChosenPrice) playRec = "MISSING MODEL DATA"; propKelly = 0; }
     const lowSampleFlag = Boolean(row.lowSample || row.marketPrior || missingModelData);
     // One mutually exclusive primary block reason per dropped row, in the
@@ -783,6 +786,7 @@
     let primaryBlockReason = null;
     if (signal !== "OVER" && signal !== "UNDER") {
       if (!canPrice || !hasChosenPrice) primaryBlockReason = "NO_TWO_SIDED_PRICE";
+      else if (row.missingComboComponent) primaryBlockReason = "MISSING_COMBO_COMPONENT";
       else if (missingModelData) primaryBlockReason = "MISSING_MODEL_DATA";
       else if (row.lowSample) primaryBlockReason = "LOW_SAMPLE";
       else if (row.weakSingleBook) primaryBlockReason = "SINGLE_BOOK_LEAN";
@@ -800,6 +804,7 @@
     const marketFairProb = sideLean === "UNDER" ? clampProb(1 - marketFairOver) : marketFairOver;
     const blockReasons = [];
     if (row.isOut) blockReasons.push("Player out");
+    if (row.missingComboComponent) blockReasons.push("Missing combo component");
     if (missingModelData) blockReasons.push("Missing model data");
     if (!canPrice || !hasChosenPrice) blockReasons.push("No two-sided price");
     if (row.weakSingleBook) blockReasons.push("Single book");

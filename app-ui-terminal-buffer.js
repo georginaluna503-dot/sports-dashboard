@@ -13,14 +13,32 @@
   const MAX_ENTRIES = 200;
   const SESSION_KEEP = 50;
   const SESSION_KEY = "sa_terminal_warn_buffer_v1";
+  const BUILD_KEY = "sa_terminal_warn_build_v1";
   let ring = [];
   let pinned = new Set();
-
+  function currentBuild() {
+    try {
+      if (typeof window !== "undefined" && window && window.__APP_BUILD__) return String(window.__APP_BUILD__);
+      if (typeof globalThis !== "undefined" && globalThis && globalThis.__APP_BUILD__) return String(globalThis.__APP_BUILD__);
+    } catch (_) {}
+    return "";
+  }
   function loadSession() {
     try {
       if (typeof sessionStorage === "undefined" || !sessionStorage) return [];
+      const build = currentBuild();
+      const storedBuild = sessionStorage.getItem(BUILD_KEY);
+      if (build && storedBuild && storedBuild !== build) {
+        sessionStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(BUILD_KEY);
+        ring = [];
+        pinned = new Set();
+      }
       const raw = sessionStorage.getItem(SESSION_KEY);
-      if (!raw) return [];
+      if (!raw) {
+        if (build) sessionStorage.setItem(BUILD_KEY, build);
+        return [];
+      }
       const list = JSON.parse(raw);
       if (!Array.isArray(list)) return [];
       ring = list.filter(e => e && e.message).slice(-MAX_ENTRIES).map(e => ({
@@ -29,6 +47,7 @@
         count: Math.max(1, Number(e.count) || 1), pinned: Boolean(e.pinned)
       }));
       for (const e of ring) if (e.pinned) pinned.add(e.key);
+      if (build) sessionStorage.setItem(BUILD_KEY, build);
       return ring;
     } catch (_) { return []; }
   }
@@ -36,6 +55,8 @@
     try {
       if (typeof sessionStorage === "undefined" || !sessionStorage) return;
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(ring.slice(-SESSION_KEEP)));
+      const build = currentBuild();
+      if (build) sessionStorage.setItem(BUILD_KEY, build);
     } catch (_) {}
   }
   function normalizeMessage(message) {
@@ -100,7 +121,7 @@
     for (const e of ring) if (pinned.has(e.key)) { out.push(e); seen.add(e.key); }
     return { entries: out, seen };
   }
-  function clear() { ring = []; pinned = new Set(); try { if (typeof sessionStorage !== "undefined" && sessionStorage) sessionStorage.removeItem(SESSION_KEY); } catch (_) {} }
+  function clear() { ring = []; pinned = new Set(); try { if (typeof sessionStorage !== "undefined" && sessionStorage) { sessionStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(BUILD_KEY); } } catch (_) {} }
   function count() { return ring.length; }
   function totalOccurrences() { return ring.reduce((n, e) => n + (e.count || 1), 0); }
 

@@ -536,7 +536,7 @@
 
   // ── Mutually exclusive sequential props funnel ────────────────────────
   const PROP_FUNNEL_BLOCK_ORDER = Object.freeze([
-    "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_MODEL_DATA", "LOW_SAMPLE",
+    "ONE_SIDED_MILESTONE", "NO_TWO_SIDED_PRICE", "MISSING_COMBO_COMPONENT", "MISSING_MODEL_DATA", "LOW_SAMPLE",
     "SINGLE_BOOK_LEAN", "STALE_OR_FUTURE_QUOTE", "ANCHOR_CHECK_REQUIRED", "NO_EDGE_PASS"
   ]);
   function isFutureQuote(p) {
@@ -554,6 +554,7 @@
       return "ONE_SIDED_MILESTONE";
     }
     if (!hasO || !hasU) return "NO_TWO_SIDED_PRICE";
+    if (p.missingComboComponent === true) return "MISSING_COMBO_COMPONENT";
     if (p.missingModelData === true) return "MISSING_MODEL_DATA";
     if (p.lowSample === true || p.propStatusBadge === "LOW SAMPLE") return "LOW_SAMPLE";
     const books = Number(p.propBookCount || 0);
