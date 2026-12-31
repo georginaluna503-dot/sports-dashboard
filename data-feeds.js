@@ -226,6 +226,13 @@
   const BETBETTER_GAME_LINE_RE = /^(game|game lines?|moneyline|ml|3-way moneyline|head to head|draw no bet|spread|run lines?|puck lines?|handicap|totals?|total (?:goals|points|runs|sets|games)\b.*|over\/under|ou|both teams to score|btts|match result|1x2|double chance|to qualify|outright)$/i;
   // Game-line / team markets must never enter the Player Props store or ALL queue.
   const PROP_REJECT_MARKET_RE = /^(spreads?|h2h|moneyline|totals?)$/i;
+  function bbTeamIdMatch(a, b) {
+    const ka = canonicalTeamKey(a), kb = canonicalTeamKey(b);
+    if (!ka || !kb) return false;
+    if (ka === kb) return true;
+    const shorter = ka.length <= kb.length ? ka : kb, longer = shorter === ka ? kb : ka;
+    return shorter.length >= 4 && longer.startsWith(shorter);
+  }
   function isRejectedGameLineProp(p) {
     if (!p || typeof p !== "object") return false;
     const fields = [p.market, p.marketType, p.market_type, p.type, p.betType, p.bet_type, p.stat, p.statType, p.stat_type, p.prop_type, p.category];
@@ -633,7 +640,15 @@
         }
         const kA = canonicalTeamKey(rawA), kH = canonicalTeamKey(rawH);
         const pairKey = (kA && kH) ? [kA, kH].sort().join("|") : canonicalTeamKey(p.matchup || p.game || p.team || "");
-        const key = `${p.sportCat}|${String(p.league || "").toUpperCase()}|${pairKey}`;
+        let key = `${p.sportCat}|${String(p.league || "").toUpperCase()}|${pairKey}`;
+        if (!seenPred.has(key) && rawA && rawH) {
+          for (const [prevKey, prevVal] of seenPred.entries()) {
+            if (prevVal.sportCat !== p.sportCat || String(prevVal.league || "").toUpperCase() !== String(p.league || "").toUpperCase()) continue;
+            const prevA = prevVal.away || prevVal.away_team || prevVal.visitor || "";
+            const prevH = prevVal.home || prevVal.home_team || "";
+            if (bbTeamIdMatch(prevA, rawA) && bbTeamIdMatch(prevH, rawH)) { key = prevKey; break; }
+          }
+        }
         const enriched = sanitizeCachedBetBetterPrediction(p) || p;
         if (!seenPred.has(key)) {
           seenPred.set(key, enriched);

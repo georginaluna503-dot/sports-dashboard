@@ -1848,7 +1848,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
                 <span id="riskViewStatus" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[10px] font-bold text-slate-200">NORMAL</span>
               </div>
               <div class="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-5">
-                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Drawdown (Now / Max)</div><div id="riskViewDrawdown" class="mt-0.5 text-sm font-bold text-rose-300">-0.00% now / -0.00% max</div></div>
+                <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Drawdown (Now / Max)</div><div id="riskViewDrawdown" class="mt-0.5 text-sm font-bold text-rose-300">0.00% now / 0.00% max</div></div>
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Kelly Throttle</div><div id="riskViewKellyThrottle" class="mt-0.5 text-sm font-bold text-amber-300">0.25x (0.25x × 1)</div></div>
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Single Bet</div><div id="riskViewMaxSingle" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
                 <div class="rounded-xl bg-slate-950/60 p-2.5"><div class="text-[10px] uppercase text-slate-400">Max Same-Game</div><div id="riskViewMaxGame" class="mt-0.5 text-sm font-bold text-amber-300">0.00%</div></div>
@@ -2288,11 +2288,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=2e0aff74e7f2"></script>
+<script defer src="./app.bundle.js?v=01d5379c6be4"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=2e0aff74e7f2").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=01d5379c6be4").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }
