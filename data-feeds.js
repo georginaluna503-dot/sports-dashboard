@@ -224,6 +224,17 @@
   }
 
   const BETBETTER_GAME_LINE_RE = /^(game|game lines?|moneyline|ml|3-way moneyline|head to head|draw no bet|spread|run lines?|puck lines?|handicap|totals?|total (?:goals|points|runs|sets|games)\b.*|over\/under|ou|both teams to score|btts|match result|1x2|double chance|to qualify|outright)$/i;
+  // Game-line / team markets must never enter the Player Props store or ALL queue.
+  const PROP_REJECT_MARKET_RE = /^(spreads?|h2h|moneyline|totals?)$/i;
+  function isRejectedGameLineProp(p) {
+    if (!p || typeof p !== "object") return false;
+    const fields = [p.market, p.marketType, p.market_type, p.type, p.betType, p.bet_type, p.stat, p.statType, p.stat_type, p.prop_type, p.category];
+    for (const f of fields) {
+      const v = String(f ?? "").trim();
+      if (v && PROP_REJECT_MARKET_RE.test(v)) return true;
+    }
+    return false;
+  }
 
   function cleanBetBetterMarketLabel(raw) {
     const s = String(raw || "").trim();
@@ -376,9 +387,7 @@
       const line = parsedSel.line;
       if (!player || !market || !Number.isFinite(line)) continue;
       // Player Props must never ingest team/game lines (spreads, h2h, totals).
-      const _marketLower = String(market || "").toLowerCase().trim();
-      const _kindLower = String(it.type || it.bet_type || it.market_type || it.category || "").toLowerCase().trim();
-      if (/^(spreads?|h2h|moneyline|totals?)$/.test(_marketLower) || /^(spreads?|h2h|moneyline|totals?)$/.test(_kindLower)) continue;
+      if (PROP_REJECT_MARKET_RE.test(String(market || "").trim()) || isRejectedGameLineProp(it)) continue;
       const locked = it.locked === true || String(it.locked || "").toLowerCase() === "true";
 
       const proj = parseFloat(it.projection ?? it.predicted ?? it.model_projection ?? it.proj ?? it.expected ?? it.mean ?? it.fair_value);
@@ -1012,7 +1021,7 @@
   function dedupePropsList(list = []) {
     const map = new Map();
     for (const p of list) {
-      if (!p) continue;
+      if (!p || isRejectedGameLineProp(p)) continue;
       const isBbProp = p.source === "BetBetter" || p.sportsbook === "BetBetter";
       const mktKey = isBbProp ? `${canonicalPlayerKey(p.market || p.selection || "")}|${String(p.lineDisplay ?? p.line ?? "")}|${String(p.bbSignal || p.side || "").toUpperCase()}` : normalizePlayerStatKey(p.market, p.sport);
       const key = `${p.gameId || p.matchup}|${canonicalPlayerKey(p.player)}|${mktKey}|${p.line}|${p.sportsbook || "ESPN BET"}`;
@@ -1120,15 +1129,17 @@
   }
   function sanitizeCachedProp(p) {
     if (!p || typeof p !== "object") return null;
+    if (isRejectedGameLineProp(p)) return null;
     const isBb = p.source === "BetBetter" || p.sportsbook === "BetBetter" || String(p.id || "").startsWith("bb_");
     if (isBb && !p.importedBb) {
       const rawSel = String(p.selection || "").trim();
       const player = String(p.player || "").trim();
       // Older caches parsed game-line picks (Spread, Total Goals, ...) as player
       // props with the selection text copied into player. Drop those rows.
-      if (BETBETTER_GAME_LINE_RE.test(String(p.market || "").trim()) && (rawSel === player || /^(over|under|yes|no)$/i.test(rawSel))) return null;
+      if (BETBETTER_GAME_LINE_RE.test(String(p.market || "").trim()) && (rawSel === player || !player || /^(over|under|yes|no)$/i.test(rawSel))) return null;
     }
     const normalized = normalizeBetBetterProp(p);
+    if (isRejectedGameLineProp(normalized)) return null;
     if (!normalized.player || !normalized.market || !Number.isFinite(Number(normalized.line))) return null;
     return { ...normalized, line: Number(normalized.line) };
   }

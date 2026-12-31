@@ -87,8 +87,8 @@
       : (view.riskStatus === "HALT" ? "HALT · new allocations blocked" : `${view.riskStatus} · throttle ${view.throttleMultiplier}x`);
     set("riskViewStatus", statusLabel);
     set("riskViewKellyThrottle", `${view.effectiveKellyMult.toFixed(2)}x (${view.baseKellyMult.toFixed(2)}x × ${view.throttleMultiplier})`);
-    const fmtDd = (v) => { const n = Math.abs(Number(v) || 0); return (n < 0.005 ? 0 : n).toFixed(2); };
-    set("riskViewDrawdown", `-${fmtDd(view.drawdown.currentPct)}% now / -${fmtDd(view.drawdown.maxPct)}% max`);
+    const fmtDd = (v) => { const n = Number(v) || 0; return Math.abs(n) < 0.005 ? "0.00%" : `-${Math.abs(n).toFixed(2)}%`; };
+    set("riskViewDrawdown", `${fmtDd(view.drawdown.currentPct)} now / ${fmtDd(view.drawdown.maxPct)} max`);
     set("riskViewMaxSingle", `${view.maxSingleBetPct.toFixed(2)}%`);
     set("riskViewMaxGame", `${view.maxGamePct.toFixed(2)}%`);
     set("riskViewTopBook", view.topBook ? `${view.topBook.label} ${view.topBook.exposurePct.toFixed(2)}%` : "—");

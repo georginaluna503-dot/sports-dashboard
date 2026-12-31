@@ -1134,8 +1134,14 @@
     return next || prev;
   }
 
+  function isRejectedGameLineProp(p) {
+    if (!p || typeof p !== "object") return false;
+    const re = /^(spreads?|h2h|moneyline|totals?)$/i;
+    const fields = [p.market, p.marketType, p.market_type, p.type, p.betType, p.bet_type, p.stat, p.statType, p.stat_type, p.prop_type, p.category];
+    return fields.some(f => { const v = String(f ?? "").trim(); return Boolean(v) && re.test(v); });
+  }
   function filterValidProps(rawProps) {
-    return (Array.isArray(rawProps) ? rawProps : []).filter(p => p && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
+    return (Array.isArray(rawProps) ? rawProps : []).filter(p => p && !isRejectedGameLineProp(p) && p.player && p.line !== null && p.line !== "" && Number.isFinite(Number(p.line)));
   }
 
   function evaluateSingleProp(p, env) {

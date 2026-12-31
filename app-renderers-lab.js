@@ -775,7 +775,7 @@
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "1.9.4-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "2.0.9-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     const btForBuckets = state.backtestResults && typeof state.backtestResults === "object" ? state.backtestResults : {};
     const evBucketData = Array.isArray(btForBuckets.evBuckets) ? btForBuckets.evBuckets : [];
@@ -787,7 +787,7 @@
       return `<tr><td class="px-2 py-1">${b}</td><td class="px-2 py-1">${Number(r.n) || 0}</td><td class="px-2 py-1">${wr}</td><td class="px-2 py-1">${roi}</td><td class="px-2 py-1">${clv}</td></tr>`;
     }).join("");
     const evBucketSum = evBucketData.reduce((s, r) => s + (Number(r && r.n) || 0), 0);
-    const evBucketNote = evBucketData.length ? `<div class="mt-1 text-[10px] text-slate-500">ESPN walk-forward bets · n=${evBucketSum} (matches backtest bets ${Number(btForBuckets.bets) || 0})</div>` : `<div class="mt-1 text-[10px] text-slate-500">No backtest bets yet — run the ESPN backtest to populate EV buckets.</div>`;
+    const evBucketNote = evBucketData.length ? `<div class="mt-1 text-[10px] text-slate-500">ESPN walk-forward bets · n=${evBucketSum} (matches backtest bets ${Number(btForBuckets.bets) || 0})</div><div class="mt-1 text-[10px] text-amber-300/90" data-ev-outlier-note="1">10%+ EV bucket: small sample, winner's curse risk. Verify the line and injury status before betting. Use the Max EV % filter to inspect or exclude ≥10% outliers; default backtest is unchanged.</div>` : `<div class="mt-1 text-[10px] text-slate-500">No backtest bets yet — run the ESPN backtest to populate EV buckets.</div>`;
     const scorecard = `<div class="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><div class="mb-1 text-xs font-semibold text-slate-300">EV-bucket table</div><table class="w-full text-[10px]"><thead><tr><th class="px-2 py-1 text-left">EV</th><th>n</th><th>WR</th><th>ROI</th><th>avg CLV</th></tr></thead><tbody>${evBucketRows}</tbody></table>${evBucketNote}<div class="mt-2 text-xs font-semibold text-slate-300">Prop Market Scorecard</div><div class="text-[10px] text-slate-400">SMALL SAMPLE until n >= 100</div></div>`;
     const host = document.getElementById("labWeightsBox");
     if (host && typeof host.insertAdjacentHTML === "function") host.insertAdjacentHTML("beforeend", scorecard);

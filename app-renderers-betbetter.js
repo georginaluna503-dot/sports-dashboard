@@ -287,15 +287,28 @@
       if (!prev || score > prev.score) dedupedRows.set(key, { row: r, score });
     }
     const uniqueRows = Array.from(dedupedRows.values()).map(x => x.row);
-    const teamAliasKey = (name) => String(canonicalTeamKey(name) || "").trim().split(/\s+/)[0] || "";
+    // Canonical team-ID matching: "Tennessee Volunteers" and "Tennessee" share
+    // the same canonical team ID; match equal keys or a full-name prefix.
+    const teamIdMatches = (a, b) => {
+      const ka = String(canonicalTeamKey(a) || ""), kb = String(canonicalTeamKey(b) || "");
+      if (!ka || !kb) return false;
+      if (ka === kb) return true;
+      const shorter = ka.length <= kb.length ? ka : kb, longer = shorter === ka ? kb : ka;
+      return shorter.length >= 4 && longer.startsWith(shorter);
+    };
+    const sameEventTime = (a, b) => {
+      const ta = Number(a.startTimestamp), tb = Number(b.startTimestamp);
+      if (!Number.isFinite(ta) || !Number.isFinite(tb) || ta <= 0 || tb <= 0 || ta === Number.MAX_SAFE_INTEGER || tb === Number.MAX_SAFE_INTEGER) return true;
+      return Math.abs(ta - tb) < 6 * 3600 * 1000;
+    };
+    const priceScore = (r) => (hasNum(r.awayMl) || hasNum(r.homeMl) ? 2 : 0) + (hasNum(r.mlMarketHome) || hasNum(r.mlMarketAway) ? 2 : 0) + (r.spreadTxt && r.spreadTxt !== "—" ? 1 : 0) + (hasNum(r.edgePct) ? 1 : 0);
     const aliasRows = [];
     for (const r of uniqueRows) {
-      const dup = aliasRows.find(x =>
+      const dupIdx = aliasRows.findIndex(x =>
         x.sport === r.sport && String(x.league || "").toUpperCase() === String(r.league || "").toUpperCase() &&
-        Math.abs((Number(x.startTimestamp) || 0) - (Number(r.startTimestamp) || 0)) < 60000 &&
-        teamAliasKey(x.awayName) && teamAliasKey(x.awayName) === teamAliasKey(r.awayName) &&
-        teamAliasKey(x.homeName) && teamAliasKey(x.homeName) === teamAliasKey(r.homeName));
-      if (!dup) aliasRows.push(r);
+        sameEventTime(x, r) && teamIdMatches(x.awayName, r.awayName) && teamIdMatches(x.homeName, r.homeName));
+      if (dupIdx < 0) { aliasRows.push(r); continue; }
+      if (priceScore(r) > priceScore(aliasRows[dupIdx])) aliasRows[dupIdx] = r;
     }
     const bbSort = state.tableSort.bbGames;
     return aliasRows.filter(r => {

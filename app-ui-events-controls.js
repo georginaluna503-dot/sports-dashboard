@@ -271,6 +271,14 @@
         renderAll();
       });
       document.getElementById("selectSportsbook").addEventListener("change", e => { state.filters.sportsbook = e.target.value; renderAll(); });
+      for (const id of ["inputMaxEvMarkets", "inputMaxEvLab"]) {
+        document.getElementById(id)?.addEventListener("change", e => {
+          const raw = String(e.target.value ?? "").trim();
+          const n = Number(raw);
+          state.filters.maxEvPct = raw === "" || !Number.isFinite(n) || n <= 0 ? "" : String(n);
+          renderAll();
+        });
+      }
     }
 
     return Object.freeze({ bindEvents });

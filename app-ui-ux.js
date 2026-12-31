@@ -117,6 +117,7 @@
       case "teamOu": f.teamOu = "ALL"; setInputValue("filterTeamOu", "ALL"); break;
       case "minWinProb": f.minWinProb = 0; break;
       case "minEdge": state.settings.minEdge = -100; setInputValue("selectMinEdge", "-100"); break;
+      case "maxEvPct": f.maxEvPct = ""; setInputValue("inputMaxEvMarkets", ""); setInputValue("inputMaxEvLab", ""); break;
       case "hidePinnacleOdds":
         state.hidePinnacleOdds = false;
         try { localStorage.setItem("sa_hide_pinnacle_odds_explicit", "1"); localStorage.setItem("sa_hide_pinnacle_odds", "0"); } catch (_) {}
@@ -727,6 +728,8 @@
       if (minWin !== null && Number.isFinite(Number(minWin)) && Number(minWin) >= 0) { state.filters.minWinProb = Number(minWin); changed = true; }
       const minEdge = sp.get("minEdge");
       if (minEdge !== null && Number.isFinite(Number(minEdge))) { state.settings.minEdge = Number(minEdge); setInputValue("selectMinEdge", String(minEdge)); changed = true; }
+      const maxEv = sp.get("maxEv");
+      if (maxEv !== null && Number.isFinite(Number(maxEv)) && Number(maxEv) > 0) { state.filters.maxEvPct = String(Number(maxEv)); setInputValue("inputMaxEvMarkets", String(Number(maxEv))); setInputValue("inputMaxEvLab", String(Number(maxEv))); changed = true; }
       // Show Pinnacle by default. Legacy hidePinnacle=1 links are ignored unless the
       // user explicitly toggled Hide Pinnacle in the UI (which sets the marker key).
       let explicitHide = false;
@@ -768,12 +771,12 @@
     const fadeL = _el("leagueFadeLeft");
     const fadeR = _el("leagueFadeRight");
     const pos = Number(scroller.scrollLeft || 0);
-    if (left) { left.disabled = wrap || !canScroll || pos <= 2; left.classList?.toggle?.("opacity-30", left.disabled); }
-    if (right) { right.disabled = wrap || !canScroll || pos >= max - 2; right.classList?.toggle?.("opacity-30", right.disabled); }
+    if (left) { left.disabled = wrap || !canScroll || pos <= 2; left.classList?.toggle?.("opacity-30", left.disabled); left.classList?.toggle?.("hidden", wrap); }
+    if (right) { right.disabled = wrap || !canScroll || pos >= max - 2; right.classList?.toggle?.("opacity-30", right.disabled); right.classList?.toggle?.("hidden", wrap); }
     const showL = !wrap && canScroll && pos > 2;
     const showR = !wrap && canScroll && pos < max - 2;
-    if (fadeL) fadeL.classList?.toggle?.("opacity-0", !showL);
-    if (fadeR) fadeR.classList?.toggle?.("opacity-0", !showR);
+    if (fadeL) { fadeL.classList?.toggle?.("opacity-0", !showL); fadeL.classList?.toggle?.("hidden", wrap); }
+    if (fadeR) { fadeR.classList?.toggle?.("opacity-0", !showR); fadeR.classList?.toggle?.("hidden", wrap); }
   }
 
   function toggleLeagueWrap() {
@@ -986,7 +989,7 @@
           return;
         }
         if (t.closest("#btnClearMarketFilters")) {
-          for (const k of ["marketSearch", "minEdge", "minWinProb", "playingSoonOnly", "teamOu", "sport", "league"]) clearFilter(k, { noRender: true });
+          for (const k of ["marketSearch", "minEdge", "minWinProb", "maxEvPct", "playingSoonOnly", "teamOu", "sport", "league"]) clearFilter(k, { noRender: true });
           _renderAll();
           return;
         }
