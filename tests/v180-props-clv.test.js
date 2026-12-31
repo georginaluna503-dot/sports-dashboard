@@ -21,8 +21,8 @@ const baseRow = (over = {}) => ({
 
 test("v1.9.0-quant version, canonical key aliases, and line rounding", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v2.0.7-quant"));
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.7-quant"'));
+  assert.ok(html.includes("Version: QuantEngine v2.0.8-quant"));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.8-quant"'));
   assert.equal(P.normalizeAthlete("Jaren Jackson Jr."), "jaren-jackson");
   assert.equal(P.normalizeAthlete("Nikola Jokić"), "nikola-jokic");
   assert.equal(P.canonicalMarket("Points"), "PTS");

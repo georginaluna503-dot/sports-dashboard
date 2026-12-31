@@ -47,6 +47,7 @@
     setVal("dsBetBetterUrl", ds.betBetterBaseUrl);
     setVal("dsCorsProxyUrl", ds.corsProxyUrl || "");
     setVal("dsSbrEndpoint", ds.sbrEndpoint || "");
+    setVal("dsSbrWorkerUrl", ds.sbrWorkerUrl || "");
     setVal("dsSbrProxyUrl", ds.sbrProxyUrl || "");
     setVal("dsSbrToken", ds.sbrProxyToken || "");
     const sbrTokenEl = document.getElementById("dsSbrToken");
@@ -59,8 +60,8 @@
       const oldFormat = sbrLock && sbrLock.reason === "old-format";
       sbrLockNotice.textContent = sbrLock
         ? (oldFormat
-          ? "Stored SBR token uses the old format and is locked. Re-enter the token above and click Save & Apply, or skip SBR sync."
-          : "Stored SBR token could not be decrypted and is locked. Re-enter the token above and click Save & Apply, or skip SBR sync.")
+          ? "Stored SBR token uses the old format and is locked. Re-enter the token above and click Save & Apply."
+          : "Stored SBR token could not be decrypted and is locked. Re-enter the token above and click Save & Apply.")
         : "";
       sbrLockNotice.classList.toggle("hidden", !sbrLock);
     }
@@ -71,7 +72,7 @@
           ? "Stored SBR token uses the old format and is locked. Re-enter the token above, or use Sync SBR and choose Skip SBR Sync."
           : "Stored SBR token is locked. Re-enter the token above, or use Sync SBR and choose Skip SBR Sync.";
       } else if (/locked/i.test(String(sbrSyncFb.textContent || ""))) {
-        sbrSyncFb.textContent = "Sync SBR asks for the passphrase, then syncs current games.";
+        sbrSyncFb.textContent = "Sync SBR asks for the passphrase, then syncs current games. You can skip or wait 15 seconds.";
       }
     }
     setVal("dsSharpFeedUrl", ds.sharpFeedUrl || "");

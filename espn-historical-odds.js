@@ -2807,6 +2807,7 @@
     let brierSum = 0, mktBrierSum = 0, mktBrierCount = 0, mktLogLossSum = 0, logLossSum = 0, pairedModelBrierSum = 0, totalGames = 0;
     const wfModelPreds = [], wfOutcomes = [], wfMarketPreds = [], wfMarketOutcomes = [], wfPairedModelPreds = [];
     let bets = 0, wins = 0, flatProfit = 0, grossWinU = 0, grossLossU = 0, edgeSum = 0, kellyBankroll = 100, peakKelly = 100, maxDdPct = 0, clvSum = 0, clvCount = 0; const unitReturns = [], clvValues = [], clvRecords = [];
+    const evBuckets = ["0–3%", "3–6%", "6–10%", "10%+"].map(label => ({ label, n: 0, wins: 0, profit: 0, clvSum: 0, clvN: 0 }));
     const sitStats = {
       weather: { bets: 0, wins: 0, profit: 0 },
       altitude: { bets: 0, wins: 0, profit: 0 },
@@ -2967,8 +2968,11 @@
           bets++;
           const won = pickHome ? (actualH === 1) : (actualH === 0);
           if (won) wins++;
+          const evBucket = evBuckets[pickEv < 3 ? 0 : pickEv < 6 ? 1 : pickEv < 10 ? 2 : 3];
+          evBucket.n++; if (won) evBucket.wins++;
           const dec = Math.max(1.01, decimalFromAmerican(pickOdds) * (1 - slippageHaircutPct));
           const uPnl = won ? (dec - 1) : -1;
+          evBucket.profit += uPnl;
           flatProfit += uPnl;
           unitReturns.push(uPnl);
           leagueAcc.bets++;
@@ -2987,6 +2991,7 @@
             const takenNv = pickHome ? takenNvH : takenNvA;
             if (Number.isFinite(closeNv) && Number.isFinite(takenNv)) {
               const betClvPct = (closeNv - takenNv) * 100;
+              evBucket.clvSum += betClvPct; evBucket.clvN++;
               clvSum += betClvPct;
               clvCount++;
               clvValues.push(betClvPct);
@@ -3315,6 +3320,13 @@
         // Shadow recommendation only. Never write backtest scales into live state.
         return res;
       })(),
+      evBuckets: evBuckets.map(b => ({
+        label: b.label, n: b.n,
+        winRatePct: b.n ? Number(((b.wins / b.n) * 100).toFixed(1)) : null,
+        roiPct: b.n ? Number(((b.profit / b.n) * 100).toFixed(1)) : null,
+        avgClvPct: b.clvN ? Number((b.clvSum / b.clvN).toFixed(2)) : null,
+        clvN: b.clvN
+      })),
       bySport: Array.from(bySport.values()).sort((a, b) => b.bets - a.bets),
       byLeague: leagueRows,
       widerFdr: {

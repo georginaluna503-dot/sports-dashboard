@@ -1,10 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════
  * app-ui-refresh.js — ESPN Sync Orchestrator (UMD)
  *
- * Developer Notes:
- * - Owns the main refresh lock and coordinates the split sync modules.
- * - Scoreboard fetch, odds enrichment, feed pipeline and cache hydration live in their own modules under window.AppUi* namespaces.
- * - Reads and writes refresh data only through the refresh store.
+ * Owns the main refresh lock and coordinates the split sync modules.
  * ═══════════════════════════════════════════════════════════════════════ */
 // @ts-check
 (function(root, factory) {
@@ -58,17 +55,17 @@
       const current = propsStore.getProps(), sharpRows = sf.buildPinnaclePropRows(feed, scoresStore.getScores()), kept = current.filter(p => p && p.sportsbook !== "Pinnacle Odds");
       if (sharpRows.length || kept.length !== current.length) propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
     };
+    const mergeSbrProps = async () => {
+      const so = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null, ds = settingsStore.getDataSettings ? settingsStore.getDataSettings() : {};
+      if (!so || typeof so.fetchSbrWorkerProps !== "function" || ds.enableSbr === false) return;
+      try { const res = await so.fetchSbrWorkerProps(scoresStore.getScores(), ds, { fetch: typeof fetch === "function" ? fetch : null }), rows = Array.isArray(res && res.props) ? res.props : [];
+        if (rows.length) propsStore.setProps(dedupePropsList([...rows, ...propsStore.getProps().filter(p => p && p.sportsbook !== "SBR" && !String(p.id || "").startsWith("sbr:"))]));
+        if (providersStore && typeof providersStore.setProviderSyncEntry === "function") { const prev = providersStore.getProviderSync ? (providersStore.getProviderSync().sbrWorker || {}) : {}, status = res && res.ok === false ? "warn" : (rows.length ? "ok" : (prev.status && prev.status !== "idle" ? prev.status : "idle")), detail = rows.length ? `${rows.length} SBR props · Render worker` : ((res && res.error) ? `Worker props skipped (${res.error})` : (prev.detail || "Render worker · waiting for props")); providersStore.setProviderSyncEntry("sbrWorker", { status, detail }); if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge(); }
+      } catch (err) { if (typeof logTerminal === "function") logTerminal("WARN", `SBR props skipped (${err.message}).`, "warn"); }
+    };
     function mergeRefreshedProps(currentProps, freshProps, sportCat) {
-      const fresh = Array.isArray(freshProps) ? freshProps : [];
-      const freshGameIds = new Set(fresh.map(p => String(p && (p.gameId || p.eventId) || "")).filter(Boolean));
-      const current = Array.isArray(currentProps) ? currentProps : [];
-      const preserved = current.filter(p => {
-        if (!p) return false;
-        if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") return true;
-        if (sportCat !== "all" && p.sport !== sportCat) return true;
-        const gid = String(p.gameId || p.eventId || "");
-        return !(gid && freshGameIds.has(gid)); // keep cached ESPN props for partial refresh misses
-      });
+      const fresh = Array.isArray(freshProps) ? freshProps : [], freshGameIds = new Set(fresh.map(p => String(p && (p.gameId || p.eventId) || "")).filter(Boolean)), current = Array.isArray(currentProps) ? currentProps : [];
+      const preserved = current.filter(p => { if (!p) return false; if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") return true; if (sportCat !== "all" && p.sport !== sportCat) return true; const gid = String(p.gameId || p.eventId || ""); return !(gid && freshGameIds.has(gid)); });
       return dedupePropsList([...fresh, ...preserved]);
     }
     async function refreshFromEspn() {
@@ -132,6 +129,7 @@
         renderProviderSyncBadge();
         if (settingsStore.getDataSettings().enableEspnCore && liveProps.length > 0) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), liveProps, sportCat));
         mergeSharpProps();
+        await mergeSbrProps();
         const tTrackedStart = nowMs(); propsHydrationStarted = false; let evalSource = "deferred", evalRequests = 0;
         releaseFeedBackground();
         const limiterStats = typeof getRequestLimiterStats === "function" ? getRequestLimiterStats() : { limit: dsConc || 0, peak: 0, maxQueue: 0, requests: 0 };
@@ -273,7 +271,7 @@
       state._propsLazyLoading = true;
       state._propsLazyLoadPromise = (async () => { try {
         const live = await oddsSyncTools.fetchPropsForGames(games, (settingsStore.getDataSettings().requestTimeoutMs || 12000), (settingsStore.getDataSettings().maxConcurrency || 6), { onProgress: (done, total, stage) => { try { globalThis.AppRenderersMarkets?.setPropsLoadingProgress?.(done, total, stage || "Loading Player Props"); } catch (_) {} } });
-        if (Array.isArray(live) && live.length) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), live, settingsStore.getSportCat())); mergeSharpProps();
+        if (Array.isArray(live) && live.length) propsStore.setProps(mergeRefreshedProps(propsStore.getProps(), live, settingsStore.getSportCat())); mergeSharpProps(); await mergeSbrProps();
         const res = await evaluatePropsForRefresh(); const pub = res ? publishPropsEval(res) : { source: "local", requests: 0 }; buildTeamAndPropFeatureStore(scoresStore.getScores(), propsStore.getProps());
         if (typeof saveDataCache === "function") saveDataCache(); const _pc = (typeof globalThis !== "undefined" && globalThis.AppPropClv) || (typeof window !== "undefined" && window.AppPropClv) || null; if (_pc && typeof _pc.observeScores === "function") { try { const _fr = _pc.observeScores([], scoresStore.getScores(), propsStore.getProps(), { includeLive: true, workerUrl: String((settingsStore.getDataSettings().propsWorkerUrl || settingsStore.getDataSettings().sharpFeedUrl || "")), state }); if (_fr && _fr.snapshots && _fr.snapshots.length) _pc.applyFrozenToLedger?.(state, _fr.snapshots); } catch (_) {} } renderAll(); try { globalThis.AppRenderersMarkets?.completePropsLoading?.(); globalThis.autoSyncPlayerStatsFromProps?.(propsStore.getProps(), state); } catch (_) {} state.propsEvalDeferred = false;
         if (typeof setPropsSyncBadge === "function") setPropsSyncBadge("ready"); if (typeof setTerminalProgress === "function") setTerminalProgress(100, `Player Props loaded (${Array.isArray(live) ? live.length : 0} rows)`, true);

@@ -117,11 +117,11 @@
           runWithRequestSlot
         });
         if (providersStore && stats && typeof providersStore.setProviderSyncEntry === "function") {
+          const status = stats.ok === false ? "warn" : (stats.updated > 0 ? "ok" : (stats.events > 0 ? "ok" : "idle"));
           const usage = typeof sbrOdds.getWorkerUsage === "function" ? sbrOdds.getWorkerUsage() : null;
-          const hasProxy = Boolean(String(settings.sbrProxyUrl || "").trim());
           const remaining = usage ? Number(usage.remaining) || 0 : Number(stats.workerRemaining) || 0;
-          const status = stats.ok === false || (hasProxy && usage && usage.remaining <= 0) ? "warn" : "ok";
-          providersStore.setProviderSyncEntry("sbrWorker", { status: hasProxy ? status : "idle", detail: `${remaining.toLocaleString("en-US")} remaining · ${Number(stats.requests) || 0} calls${hasProxy ? "" : " (direct)"}` });
+          const detail = `${remaining.toLocaleString("en-US")} remaining · ${Number(stats.matched) || 0} matched · ${Number(stats.updated) || 0} updated · ${Number(stats.events) || 0} events${stats.workerRequests ? " · Render worker" : ""}`;
+          providersStore.setProviderSyncEntry("sbrWorker", { status, detail });
           if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
         }
         return stats;

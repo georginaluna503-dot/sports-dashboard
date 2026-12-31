@@ -140,7 +140,62 @@ services:
         value: "72"
       - key: SBR_LOOKBEHIND_HOURS
         value: "6"
-
+      - key: ALLOWED_ORIGINS
+        value: "https://georginaluna503-dot.github.io,http://localhost:3001"
+      - key: SBR_PROXY_TOKEN
+        sync: false
+  - type: web
+    name: sportsbookreview-gql-worker
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    dockerfilePath: ./sportsdata-worker/Dockerfile.render
+    # Dedicated SportsbookReview GraphQL Render worker for modeling: collects
+    # SBR moneyline/spread/total and player prop lines and serves /v1/sbr/odds,
+    # /v1/sbr/props, /v1/sbr/calibration and /v1/sbr/models.
+    dockerContext: .
+    healthCheckPath: /v1/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SQLITE_PATH
+        value: "/tmp/sportsbookreview-gql.sqlite"
+      - key: COLLECT_ENABLED
+        value: "1"
+      - key: COLLECT_INTERVAL_SECONDS
+        value: "60"
+      - key: ESPN_COLLECTION_ENABLED
+        value: "false"
+      - key: MAX_FETCH_REQUESTS
+        value: "64"
+      - key: PROVIDER_TIMEOUT_MS
+        value: "8000"
+      - key: SHARP_WORKER_FALLBACK_URL
+        value: ""
+      - key: SBR_ENABLED
+        value: "1"
+      - key: SBR_INCLUDE_PROPS
+        value: "1"
+      - key: SBR_LEAGUES
+        value: "NBA,NFL,MLB,NHL"
+      - key: SBR_LOOKAHEAD_HOURS
+        value: "72"
+      - key: SBR_LOOKBEHIND_HOURS
+        value: "6"
+      - key: SBR_MAX_REQUESTS
+        value: "280"
+      - key: SBR_MAX_PROP_PLAYERS_PER_EVENT
+        value: "10"
+      - key: SBR_MAX_PROP_MARKET_TYPES
+        value: "6"
+      - key: SBR_MAX_PROP_EVENTS
+        value: "4"
+      - key: ALLOWED_ORIGINS
+        value: "https://georginaluna503-dot.github.io,http://localhost:3001"
+      - key: SBR_PROXY_TOKEN
+        sync: false
 
   - type: web
     name: mcp-sports-hub

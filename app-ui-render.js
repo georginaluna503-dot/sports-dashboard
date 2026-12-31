@@ -2,8 +2,7 @@
  * app-ui-render.js — Dashboard Language, KPI & Full Re-Render Loop (UMD)
  *
  * Developer Notes:
- * - Extracted from app-ui.js. Receives live state and renderer wrappers from ctx.
- * - Owns the tab visibility list (markets, props, live, lab, ledger, sources).
+ * - Extracted from app-ui.js; owns the tab visibility list.
  * ═══════════════════════════════════════════════════════════════════════ */
 (function(root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -248,16 +247,18 @@
       return (getGameTimeMs(a) - getGameTimeMs(b)) || ((b.evPct || 0) - (a.evPct || 0)) || String(a.player).localeCompare(String(b.player));
     });
     const kpiSc = document.getElementById("kpiSportsCount"); if (kpiSc) kpiSc.textContent = `${activeSports} active / ${configuredSports} configured sports · ${ALL_ESPN_LEAGUES.length} leagues`;
-    const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length); }
+    const kpiGamesEl = document.getElementById("kpiGames"), prevKpiGames = Number(state._lastKpiGames) || 0, activeSlateGames = Array.isArray(state.scores) ? state.scores.filter(g => g && !g.completed && !/post|final|completed/i.test(String(g.statusState || g.status || ""))).length : 0; if (state.marketsEvaluating) { if (kpiGamesEl) kpiGamesEl.textContent = String(Math.max(prevKpiGames, activeSlateGames, filteredMarkets.length)); } else { if (filteredMarkets.length || !prevKpiGames) state._lastKpiGames = filteredMarkets.length; if (kpiGamesEl) kpiGamesEl.textContent = String(filteredMarkets.length || prevKpiGames || 0); }
     const _me = Boolean(state && (state.marketsEvaluating || state._kpiFinalizing)), _ke = document.getElementById("kpiEvPicks"), _kt = document.getElementById("kpiTopEdge"), _prevKpi = state && state.finalKpiSnapshot;
     const _hasPrevKpi = Boolean(_prevKpi && Number.isFinite(Number(_prevKpi.clearFavorites)) && Number.isFinite(Number(_prevKpi.topWinProb)));
     if (_me && !_hasPrevKpi) { if (_ke) _ke.textContent = "Finalizing KPIs…"; if (_kt) _kt.textContent = "Top Win Prob: —"; }
     else if (_me && _hasPrevKpi) { if (_ke) _ke.textContent = String(_prevKpi.clearFavorites); if (_kt) _kt.textContent = Number(_prevKpi.topWinProb) > 0 ? `Top Win Prob: ${(Number(_prevKpi.topWinProb) * 100).toFixed(1)}%` : "Top Win Prob: —"; }
+    else if (!filteredMarkets.length && _hasPrevKpi) { if (_ke) _ke.textContent = String(_prevKpi.clearFavorites); if (_kt) _kt.textContent = Number(_prevKpi.topWinProb) > 0 ? `Top Win Prob: ${(Number(_prevKpi.topWinProb) * 100).toFixed(1)}%` : "Top Win Prob: —"; }
     else { let _cf = 0, _tp = 0; for (let i = 0; i < filteredMarkets.length; i++) { const m = filteredMarkets[i], mx = Math.max(m.mlHomeProb ?? 0, m.mlAwayProb ?? 0); if (mx >= 0.55) _cf++; if (mx > _tp) _tp = mx; } if (_ke) _ke.textContent = String(_cf); if (_kt) _kt.textContent = _tp > 0 ? `Top Win Prob: ${(_tp * 100).toFixed(1)}%` : "Top Win Prob: —"; }
     const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
     const propsSummary = SU && typeof SU.applyPropsSummaryToUi === "function" ? SU.applyPropsSummaryToUi(state, filteredProps, typeof document !== "undefined" ? document : null) : null;
     state._propsGroupedBy = state.filters.propGroup || "none"; state._propsGroupedByMatch = state._propsGroupedBy === "match";
-    renderPropMarketPills(marketCounts, preMarketProps.length, propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false));
+    const propPillTotal = state.filters.propMarket === "ALL" ? filteredProps.length : preMarketProps.length;
+    renderPropMarketPills(marketCounts, propPillTotal, propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false));
     document.getElementById("kpiProps").textContent = String(propsSummary ? propsSummary.uiVisible : filteredProps.length);
     document.getElementById("kpiPropSplit").textContent = propsSummary && SU && typeof SU.formatPropsKpiSplit === "function" ? SU.formatPropsKpiSplit(propsSummary, Boolean(state.filters && state.filters.propPaperMode !== false)) : `${filteredProps.filter(p => (SU && typeof SU.propPlayableSide === "function" ? SU.propPlayableSide(p) === "OVER" : p.signal === "OVER")).length} OVER / ${filteredProps.filter(p => (SU && typeof SU.propPlayableSide === "function" ? SU.propPlayableSide(p) === "UNDER" : p.signal === "UNDER")).length} UNDER`;
     renderProviderSyncBadge();

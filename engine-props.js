@@ -828,7 +828,11 @@
     let sideLean = bestSideByEv;
     let chosenProb = bestSideProb;
     let bestEv = bestSideEv;
-    if (canPrice && hasChosenPrice && Number.isFinite(bestSideEv) && bestSideEv >= minEvTh && propProbOk) {
+    const hasSharpAnchor = Boolean(market.sharpRef);
+    // Single-book WEAK quotes cannot be promoted to PLAY/STRONG unless a sharp
+    // anchor exists; they stay capped at LEAN/WATCH.
+    const singleBookBlocked = Boolean(row.weakSingleBook) && !hasSharpAnchor;
+    if (canPrice && hasChosenPrice && Number.isFinite(bestSideEv) && bestSideEv >= minEvTh && propProbOk && !singleBookBlocked) {
       signal = bestSideByEv;
     }
     const effHitForRec = sideLean === "UNDER" ? row.hitRateUnderPct : row.hitRateOverPct;
@@ -933,7 +937,7 @@
       if (!propProbOk) blockReasons.push("Win prob below threshold");
     }
     const blockReason = blockReasons.length ? blockReasons[0] : null;
-    const paperLean = (canPrice && hasChosenPrice && !row.isOut && !row.isQuestionable && !row.isDoubtful && !staleQuoteBlocked) ? sideLean : null;
+    const paperLean = (canPrice && hasChosenPrice && !row.isOut && !row.isQuestionable && !row.isDoubtful && !staleQuoteBlocked && !(Boolean(row.weakSingleBook) && !hasSharpAnchor)) ? sideLean : null;
     const paperBlocked = blockReasons.length > 0 || signal === "PASS";
     const injuryBadge = row.isOut
       ? { label: "OUT", cls: "bg-rose-500/20 text-rose-300 border border-rose-500/30", title: row.inj?.injuryType || "Out" }

@@ -39,8 +39,8 @@
     "quant-engine.js",
     "quant-worker-client.js",
     "quant-worker.js",
-    "sbr-odds.js",
     "sharp-clv-evaluator.js",
+    "sbr-odds.js",
     "sharp-feed.js",
     "sportsdataverse.js",
     "sw.js"

@@ -145,6 +145,17 @@
 
   function renderMarketsTable(rows) {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
+    const seenMarketIds = new Set();
+    rows = (Array.isArray(rows) ? rows : []).filter(m => {
+      if (!m) return false;
+      const away = String(m.away || m.awayFull || "").trim().toUpperCase();
+      const home = String(m.home || m.homeFull || "").trim().toUpperCase();
+      const key = (away === "TBD" && home === "TBD")
+        ? `tbd|${m.sport || ""}|${m.league || ""}|${m.startTimestamp || m.gameDateTime || ""}`
+        : String(m.id || "");
+      if (key) { if (seenMarketIds.has(key)) return false; seenMarketIds.add(key); }
+      return true;
+    });
     const renderToken = ++_marketsRenderToken;
     const stripPinnacleMeta = (meta) => {
       if (!meta || typeof meta !== "object") return meta;
@@ -289,10 +300,19 @@
         }
         : m;
       const bookSummaryHtml = buildBookSummaryHtml(bookSource);
+      const MD = (typeof MarketDisplay !== "undefined" && MarketDisplay) || (typeof window !== "undefined" && window.MarketDisplay) || (typeof globalThis !== "undefined" && globalThis.MarketDisplay) || null;
+      const bookAgg = MD && typeof MD.summarizeGameBooks === "function" ? MD.summarizeGameBooks(bookSource) : null;
+      const validBooks = bookAgg && Array.isArray(bookAgg.books) ? bookAgg.books : [];
       const displayBookName = hidePinnacle && /pinnacle/i.test(String(m.bookName || ""))
-        ? (bookSource.allOdds?.[0]?.providerName || "Book")
-        : (m.bookName || "ESPN BET");
-      const displayBookCount = hidePinnacle && Array.isArray(bookSource.allOdds) ? bookSource.allOdds.length : (m.allOdds?.length || 1);
+        ? (validBooks[0]?.name || bookSource.allOdds?.[0]?.providerName || "Book")
+        : (m.bookName || validBooks[0]?.name || "ESPN BET");
+      const displayBookCount = validBooks.length || (hidePinnacle && Array.isArray(bookSource.allOdds) ? bookSource.allOdds.length : (m.allOdds?.length || 1));
+      const cm = m.consensusMeta && typeof m.consensusMeta === "object" ? m.consensusMeta : null;
+      const sameBookLabel = displayBookCount <= 1
+        ? "Single book quote"
+        : (cm && Number(cm.bookCount) > 1
+          ? (cm.shortLabel || (cm.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus"))
+          : (bookAgg && bookAgg.consensusLabel ? bookAgg.consensusLabel : "Multi-book consensus (public quotes)"));
       const pin = hidePinnacle ? null : pinnacleMl(pinByRowId.get(m.id));
       const pinSpreadHtml = pin && pin.spread !== null && pin.spread !== undefined ? `<span class="rounded bg-amber-500/10 px-1.5 py-0.5 font-bold text-amber-300">Pinnacle Spread</span><span class="text-slate-300">${escapeHtml(m.away)} <strong class="text-indigo-300">${fmtSpread(-pin.spread)}</strong>${pin.awaySpreadOdds !== null ? ` (${fmtOdds(pin.awaySpreadOdds)})` : ""}</span><span class="text-slate-500">·</span><span class="text-slate-300">${escapeHtml(m.home)} <strong class="text-indigo-300">${fmtSpread(pin.spread)}</strong>${pin.spreadOdds !== null ? ` (${fmtOdds(pin.spreadOdds)})` : ""}</span>` : "";
       const pinTotalHtml = pin && pin.total !== null && pin.total !== undefined ? `<span class="text-slate-300">Total <strong class="text-white">${escapeHtml(String(pin.total))}</strong> · O <strong class="text-sky-300">${pin.overOdds !== null ? fmtOdds(pin.overOdds) : "—"}</strong> · U <strong class="text-sky-300">${pin.underOdds !== null ? fmtOdds(pin.underOdds) : "—"}</strong></span>` : "";
@@ -304,7 +324,7 @@
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-400">${escapeHtml(m.league)}</span>
               <span class="font-semibold text-white">${escapeHtml(m.awayFull || m.away)} @ ${escapeHtml(m.homeFull || m.home)}</span>${(m.awayFull && m.awayFull !== m.away) ? ` <span class="text-[10px] text-slate-400">(${escapeHtml(m.away)}@${escapeHtml(m.home)})</span>` : ""}${infoBtnGame(m.id)}${m.missingModelData ? ' <span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/40">MISSING MATCHUP DATA</span>' : ""}
             </div>
-            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(displayBookName)}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${displayBookCount} Book${displayBookCount === 1 ? "" : "s"}</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${m.consensusMeta ? ` · <span title="${escapeHtml(m.consensusMeta.label || "")}" class="text-[10px] ${m.consensusMeta.bookCount > 1 ? "text-slate-400" : "text-amber-300"}">${displayBookCount > 1 && m.consensusMeta.bookCount > 1 ? (m.consensusMeta.shortLabel || (m.consensusMeta.synthetic ? "Synthetic consensus (not live Pinnacle)" : "Synthetic consensus")) : (displayBookCount <= 1 || m.consensusMeta.bookCount <= 1 ? "Single book quote" : (/no observed consensus/i.test(String(m.consensusMeta.shortLabel || "")) ? "Multi-book consensus (public quotes)" : (m.consensusMeta.shortLabel || "Single book")))}</span>${m.consensusMeta.bookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}` : ""}</div>
+            <div class="mt-0.5 text-[11px] text-slate-400 tabular-nums">${escapeHtml(m.gameDateTime)} · <span class="text-emerald-400 font-medium">${escapeHtml(displayBookName)}</span> · <span class="text-sky-400 underline decoration-sky-500/40">${displayBookCount} Book${displayBookCount === 1 ? "" : "s"}</span>${m.quoteAgeMin !== null && m.quoteAgeMin !== undefined ? ` · quote ${Number(m.quoteAgeMin) < 1 ? "<1" : Math.round(Number(m.quoteAgeMin))}m old` : ""}${displayBookCount > 0 ? ` · <span title="${escapeHtml(sameBookLabel)}" class="text-[10px] ${displayBookCount > 1 ? "text-slate-400" : "text-amber-300"}">${escapeHtml(sameBookLabel)}</span>` : ""}${displayBookCount > 1 ? ` · <span class="text-[10px] text-slate-500" title="Cross-book standard deviation of de-vigged consensus probability">Dispersion ${consensusDispersionBps} bps</span>` : ""}</div>
             ${bookSummaryHtml ? `<div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums" data-book-summary="1">${bookSummaryHtml}</div>` : ""}
             ${pinHtml}
             ${m.weakEv || m.steamDetected || m.softLineTag ? `<div class="mt-0.5 flex flex-wrap gap-1">${m.weakEv ? `<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 ring-1 ring-amber-500/30" title="Weak line: single book or stale quote. Treat EV as provisional.">${escapeHtml(m.evQualityLabel || "WEAK LINE")}</span>` : ""}${m.steamDetected ? `<span class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-300 ring-1 ring-rose-500/30" title="Rapid synthetic-consensus move detected in the last 30 minutes">STEAM ${escapeHtml(String(m.steamDirection || "").replace("_STEAM", ""))}</span>` : ""}${m.softLineTag ? `<span data-soft-line-tag="1" class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 ring-1 ring-sky-500/30" title="Read-only: retail book lags a confirmed Pinnacle move by more than vig + 0.50% slippage. Pregame only.">MARKET DISCREPANCY / SOFT LINE · ${escapeHtml(m.softLineTag.book || "retail")} ${escapeHtml(m.softLineTag.side || "")} lag ${escapeHtml(String(m.softLineTag.lagPct))}pp &gt; ${escapeHtml(String(m.softLineTag.thresholdPct))}pp</span>` : ""}</div>` : ""}
@@ -322,7 +342,7 @@
               const favProb = favHome ? (pH ?? pA) : (pA ?? pH);
               const hasDraw = ml.draw !== null;
               return `
-                <span class="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/40">${escapeHtml(favTeam)} ${pctText(favProb)} Most Probable</span>
+                <span class="inline-flex items-center gap-1 rounded-md bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 ring-1 ring-sky-400/40">${escapeHtml(favTeam)} ${pctText(favProb)} Most Likely (Model+Market)</span>
                 <div class="mt-0.5 text-[10px] text-slate-300">${escapeHtml(m.away)} ${pctText(pA)}${m.effAwayMl ? ` (${fmtOdds(m.effAwayMl)})` : ""} · ${escapeHtml(m.home)} ${pctText(pH)}${m.effHomeMl ? ` (${fmtOdds(m.effHomeMl)})` : ""}</div>
                 ${hasDraw ? `<div class="text-[10px] text-amber-300">Draw Prob: ${pctText(ml.draw)}${m.drawMl ? ` (${fmtOdds(m.drawMl)})` : ""}</div>` : ""}
               `;
@@ -367,7 +387,7 @@
               const mpMarket = homeMostProb ? sp.marketHome : sp.marketAway;
               return `
                 <span class="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-300">${escapeHtml(mpTeam)} ${fmtSpread(mpLine)}</span>${m.spEvMethod === "asian_quarter" ? ` <span class="rounded bg-indigo-500/15 px-1 py-0.5 text-[9px] font-bold text-indigo-300" title="Asian quarter-line EV split (half win / half loss settlement)">¼ EV</span>` : ""}
-                <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${hasNum(mpProb) ? `${pctText(mpProb)} Most Probable` : "—"}</div>
+                <div class="mt-0.5 text-[11px] font-semibold text-emerald-400">${hasNum(mpProb) ? `${pctText(mpProb)} Most Likely (Model+Market)` : "—"}</div>
                 <div class="text-[10px] text-slate-400">Model ${pctText(mpModel)} · Mkt ${pctText(mpMarket)}</div>
               `;
             })()}
@@ -673,7 +693,7 @@
             <div class="font-bold text-white">${hasProjNum ? projNum.toFixed(2) : "—"}</div>
             <div class="text-[11px] ${hasLineDiff ? (diff >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-500"}">${hasLineDiff ? `${diffStr} vs line | ` : ""}${escapeHtml(hasModelData ? (p.dist || "—") : "—")}</div>
             ${projCompareHtml}
-            <div class="text-[9px] text-slate-500" data-prop-proj-minutes="1">projMin ${p.projMin !== null && p.projMin !== undefined && Number.isFinite(Number(p.projMin)) ? Number(p.projMin).toFixed(1) : (Number(p.gamesPlayed) < 3 ? "insufficient GP" : (/football/i.test(String(p.sport || "")) ? "snap%" : (/hockey|soccer/i.test(String(p.sport || "")) ? "projTOI" : "n/a")))} · rateShrink ${Number.isFinite(Number(p.rateShrink)) ? Number(p.rateShrink).toFixed(2) : "—"} · oppMult ${Number.isFinite(Number(p.oppMult)) ? Number(p.oppMult).toFixed(2) : "—"}</div>
+            <div class="text-[9px] text-slate-500" data-prop-proj-minutes="1">${(Number.isFinite(Number(p.projMin)) ? `projMin ${Number(p.projMin).toFixed(1)}` : (Number(p.gamesPlayed) < 3 ? "projMin insufficient GP" : (/football/i.test(String(p.sport || "")) ? "projMin snap%" : (/hockey|soccer/i.test(String(p.sport || "")) ? "projTOI —" : "projMin n/a"))))} · rateShrink ${Number.isFinite(Number(p.rateShrink)) ? Number(p.rateShrink).toFixed(2) : "—"} · oppMult ${Number.isFinite(Number(p.oppMult)) ? Number(p.oppMult).toFixed(2) : "—"}</div>
           </td>
           <td class="px-3 py-3 tabular-nums" data-label="Win Probability">
             <div class="flex items-center justify-between gap-2">
@@ -760,7 +780,8 @@
     if (els.wrap.classList) els.wrap.classList.remove("hidden");
     if (els.fill && els.fill.style) els.fill.style.width = `${pct}%`;
     if (els.pct) els.pct.textContent = `${pct}%`;
-    if (els.text) els.text.textContent = `${String(stage || "Loading Player Props")} · ${pct}% (${c}/${t} requests)`;
+    if (pct >= 100) { if (els.text) els.text.textContent = "100% · Ready"; }
+    else if (els.text) els.text.textContent = `${String(stage || "Loading Player Props")} · ${pct}% (${c}/${t} requests)`;
     return pct;
   }
   function completePropsLoading() {

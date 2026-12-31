@@ -22,7 +22,6 @@
       queueSecretPersistence, saveDataCache, scheduleAutoRefresh, setActiveOddsModalGameId, state, syncDataSettingsForm,
     } = ctx;
     const defaultMcTrials = Number(window.SportModels?.DEFAULT_MC_TRIALS) || 450;
-    const DEFAULT_SBR_ENDPOINT = (window.SbrOdds && window.SbrOdds.DEFAULT_ENDPOINT) || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
 
     function bindEvents() {
       syncDataSettingsForm();
@@ -72,7 +71,8 @@
           mcTrials: clamp(numVal("dsMcTrials", defaultMcTrials), 100, 2000),
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
           corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim(),
-          sbrEndpoint: String(document.getElementById("dsSbrEndpoint")?.value || DEFAULT_SBR_ENDPOINT).trim() || DEFAULT_SBR_ENDPOINT,
+          sbrEndpoint: String(document.getElementById("dsSbrEndpoint")?.value || (window.SbrOdds?.DEFAULT_ENDPOINT || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service")).trim(),
+          sbrWorkerUrl: String(document.getElementById("dsSbrWorkerUrl")?.value || (window.SbrOdds?.WORKER_DEFAULT_URL || "https://sportsdata-render-worker.onrender.com")).trim(),
           sbrProxyUrl: String(document.getElementById("dsSbrProxyUrl")?.value || "").trim(),
           sbrProxyToken: String(document.getElementById("dsSbrToken")?.value || "").trim(),
           sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
@@ -91,9 +91,9 @@
         const retainedSbrToken = String(state.dataSettings?.sbrProxyToken || "").trim();
         const retainedDvToken = String(state.dataSettings?.sportsdataverseToken || "").trim();
         Object.assign(state.dataSettings, {
-          enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: false, enableSharpFeed: true,
+          enableEspnSite: true, enableEspnCore: true, enableEspnStats: true, enableBetBetter: true, enablePrizePicks: true, enableSbr: true, enableSharpFeed: true,
           cacheTtlMin: 15, autoRefreshSec: 60, espnLookbackDays: 3, espnUpcomingDays: 7, maxConcurrency: 6,
-          requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: DEFAULT_SBR_ENDPOINT, sbrProxyUrl: "https://sportsdata-sharp-render-worker.onrender.com/sbr", sbrProxyToken: retainedSbrToken, sharpFeedUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sharpfeedUrl) || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
+          requestTimeoutMs: 12000, minEvPct: 1.5, minWinProbPct: 52.5, strongHitRatePct: 60, mcTrials: defaultMcTrials, betBetterBaseUrl: "https://betbetter.world", corsProxyUrl: "", sbrEndpoint: (window.SbrOdds?.DEFAULT_ENDPOINT || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service"), sbrWorkerUrl: (window.SbrOdds?.WORKER_DEFAULT_URL || "https://sportsdata-render-worker.onrender.com"), sbrProxyUrl: "https://sportsdata-render-worker.onrender.com/sbr", sbrProxyToken: retainedSbrToken, sharpFeedUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sharpfeedUrl) || "https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech",
           enableSportsdataverse: true, sportsdataverseUrl: (window.__NEON_CONFIG__ && window.__NEON_CONFIG__.sportsdataverseUrl) || "https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech", sportsdataverseFallbackUrl: "https://sportsdataverse-py.georginaluna503.workers.dev", sportsdataverseToken: retainedDvToken
         });
         state.dataverseClvSample = null;

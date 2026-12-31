@@ -493,6 +493,25 @@
     }
     return playerStatsCanonicalIndex.map.get(pk) || null;
   }
+  // Enforce the player-prop Avg invariant: for GP > 0, Avg must be at least
+  // sum(L_window) / GP - 0.01. When a stale summary field violates it, fall
+  // back to the mean of the full game-log array.
+  function enforceSeasonAvgInvariant(profile) {
+    if (!profile || typeof profile !== "object") return profile;
+    const gp = Number(profile.gamesPlayed);
+    if (!Number.isFinite(gp) || gp <= 0) return profile;
+    const recent = Array.isArray(profile.recentVals) ? profile.recentVals.map(Number).filter(v => Number.isFinite(v) && v >= 0) : [];
+    if (!recent.length) return profile;
+    const windowSize = Math.min(10, recent.length);
+    const windowVals = recent.slice(-windowSize);
+    const sumWindow = windowVals.reduce((a, b) => a + b, 0);
+    const threshold = sumWindow / gp - 0.01;
+    const current = Number(profile.curSeasonAvg !== null && profile.curSeasonAvg !== undefined ? profile.curSeasonAvg : profile.avg);
+    if (Number.isFinite(current) && current >= threshold - 1e-9) return profile;
+    const gameLogMean = recent.reduce((a, b) => a + b, 0) / recent.length;
+    const rounded = Number(gameLogMean.toFixed(2));
+    return { ...profile, curSeasonAvg: rounded, avg: (profile.avg === null || profile.avg === undefined || !Number.isFinite(Number(profile.avg))) ? rounded : profile.avg };
+  }
   // Compute mean and sd from the exact same cleaned game-log array. Invalid
   // or negative observations are dropped; an empty array yields null Avg/sd
   // instead of a mathematically impossible 0.0 Avg with a non-zero sd.
@@ -524,13 +543,13 @@
     const COMBO_MARKETS = new Set(["pra", "pts_rebs", "pts_asts", "rebs_asts", "blks_stls", "goal_assist", "rush_rec_yards"]);
     if (COMBO_MARKETS.has(mk)) {
       const s = entry.stats || {};
-      if (mk === "pra") return combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta);
-      if (mk === "pts_rebs") return combineComboStatProfile([s.points, s.rebounds], baseMeta);
-      if (mk === "pts_asts") return combineComboStatProfile([s.points, s.assists], baseMeta);
-      if (mk === "rebs_asts") return combineComboStatProfile([s.rebounds, s.assists], baseMeta);
-      if (mk === "blks_stls") return combineComboStatProfile([s.blocks, s.steals], baseMeta);
-      if (mk === "goal_assist") return combineStatProfiles([s.goals, s.assists], baseMeta);
-      if (mk === "rush_rec_yards") return combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta);
+      if (mk === "pra") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta));
+      if (mk === "pts_rebs") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.rebounds], baseMeta));
+      if (mk === "pts_asts") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.assists], baseMeta));
+      if (mk === "rebs_asts") return enforceSeasonAvgInvariant(combineComboStatProfile([s.rebounds, s.assists], baseMeta));
+      if (mk === "blks_stls") return enforceSeasonAvgInvariant(combineComboStatProfile([s.blocks, s.steals], baseMeta));
+      if (mk === "goal_assist") return enforceSeasonAvgInvariant(combineStatProfiles([s.goals, s.assists], baseMeta));
+      if (mk === "rush_rec_yards") return enforceSeasonAvgInvariant(combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta));
       return null;
     }
     let statEntry = entry.stats[mk];
@@ -541,15 +560,15 @@
         if (normalizePlayerStatKey(k, sportCat) === mk && entry.stats[k] && entry.stats[k].count > 0) { statEntry = entry.stats[k]; break; }
       }
     }
-    if (statEntry && statEntry.count > 0) return { ...sanitizeStatProfile(statEntry), ...baseMeta };
+    if (statEntry && statEntry.count > 0) return enforceSeasonAvgInvariant({ ...sanitizeStatProfile(statEntry), ...baseMeta });
     const s = entry.stats;
-    if (mk === "pra") return combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta);
-    if (mk === "pts_rebs") return combineComboStatProfile([s.points, s.rebounds], baseMeta);
-    if (mk === "pts_asts") return combineComboStatProfile([s.points, s.assists], baseMeta);
-    if (mk === "rebs_asts") return combineComboStatProfile([s.rebounds, s.assists], baseMeta);
-    if (mk === "blks_stls") return combineComboStatProfile([s.blocks, s.steals], baseMeta);
-    if (mk === "goal_assist") return combineStatProfiles([s.goals, s.assists], baseMeta);
-    if (mk === "rush_rec_yards") return combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta);
+    if (mk === "pra") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.rebounds, s.assists], baseMeta));
+    if (mk === "pts_rebs") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.rebounds], baseMeta));
+    if (mk === "pts_asts") return enforceSeasonAvgInvariant(combineComboStatProfile([s.points, s.assists], baseMeta));
+    if (mk === "rebs_asts") return enforceSeasonAvgInvariant(combineComboStatProfile([s.rebounds, s.assists], baseMeta));
+    if (mk === "blks_stls") return enforceSeasonAvgInvariant(combineComboStatProfile([s.blocks, s.steals], baseMeta));
+    if (mk === "goal_assist") return enforceSeasonAvgInvariant(combineStatProfiles([s.goals, s.assists], baseMeta));
+    if (mk === "rush_rec_yards") return enforceSeasonAvgInvariant(combineStatProfiles([s.rushing_yards, s.receiving_yards], baseMeta));
     return null;
   }
 

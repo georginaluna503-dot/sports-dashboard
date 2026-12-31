@@ -25,7 +25,12 @@
 })(/** @type {any} */ (typeof globalThis !== "undefined" ? globalThis : this), function () {
   "use strict";
 
+  // Reference: https://jimtje.github.io/sportsbookreview-gql/
+  // The documented production host does not resolve; the live us-east-1 host below
+  // works through the Render worker and is the default.
   const DEFAULT_ENDPOINT = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+  const WORKER_DEFAULT_URL = "https://sportsdata-render-worker.onrender.com";
+  const DOCS_URL = "https://jimtje.github.io/sportsbookreview-gql/";
   const FALLBACK_ENDPOINTS = Object.freeze([
     "https://ms.virginia.us-east-1.oddstrader.com/odds-v2/odds-v2-service"
   ]);
@@ -130,16 +135,27 @@
     return `[${positiveIntList(vals).join(", ")}]`;
   }
 
+  function workerBaseFromProxy(raw) {
+    const text = String(raw || "").trim().replace(/\/+$/, "");
+    if (!text) return "";
+    return text.replace(/\/(sbr|sbr-proxy|sbr-proxy-worker)$/i, "").replace(/\/v1\/(?:sbr(?:\/[a-z]+)?|health)$/i, "");
+  }
+
   function normalizeConfig(settings) {
     const s = settings && typeof settings === "object" ? settings : {};
     const paids = positiveIntList(s.sbrBookPaids);
     const timeout = Number(s.requestTimeoutMs);
     const egid = Number(s.sbrEventGroupId);
+    const explicitWorker = isHttpUrl(s.sbrWorkerUrl) ? workerBaseFromProxy(s.sbrWorkerUrl) : "";
+    const proxyRaw = isHttpUrl(s.sbrProxyUrl) ? String(s.sbrProxyUrl).trim() : "";
+    const proxyWorker = /\/(sbr|sbr-proxy)\/?$/i.test(proxyRaw) ? workerBaseFromProxy(proxyRaw) : "";
+    const workerUrl = isHttpUrl(explicitWorker) ? explicitWorker : (isHttpUrl(proxyWorker) ? proxyWorker : "");
     return {
       enabled: Boolean(s.enableSbr),
       endpoint: isHttpUrl(s.sbrEndpoint) ? String(s.sbrEndpoint).trim() : DEFAULT_ENDPOINT,
       proxyUrl: isHttpUrl(s.sbrProxyUrl) ? String(s.sbrProxyUrl).trim() : "",
       proxyToken: typeof s.sbrProxyToken === "string" ? s.sbrProxyToken.trim() : "",
+      workerUrl,
       timeoutMs: Number.isFinite(timeout) && timeout > 0 ? Math.max(1500, Math.min(20000, timeout)) : 6500,
       paids: paids.length ? paids : DEFAULT_PAIDS.slice(),
       eventGroupId: Number.isInteger(egid) && egid > 0 ? egid : null
@@ -484,6 +500,129 @@
     return names;
   }
 
+  /* ── Render worker data (props + moneyline) ─────────────────────────── */
+
+  async function fetchWorkerJson(url, timeoutMs, fetchImpl) {
+    if (!isHttpUrl(url)) throw new Error("worker URL is invalid");
+    const fn = fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (typeof fn !== "function") throw new Error("fetch is unavailable");
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
+    try {
+      const res = await fn(url, { method: "GET", headers: { accept: "application/json" }, signal: ctrl ? ctrl.signal : undefined });
+      if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "?"}`);
+      const json = await res.json();
+      if (!json || typeof json !== "object") throw new Error("invalid JSON response");
+      return json;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function matchSbrEventToGame(ev, games) {
+    const list = Array.isArray(games) ? games : [];
+    const away = String(ev?.away || "");
+    const home = String(ev?.home || "");
+    const startMs = epochMs(ev?.startMs);
+    let best = null;
+    for (const g of list) {
+      if (!g || typeof g !== "object" || g.completed) continue;
+      const awayScore = away ? teamMatchScore(away, g.awayFull || g.away || "") : 0;
+      const homeScore = home ? teamMatchScore(home, g.homeFull || g.home || "") : 0;
+      if (awayScore < 0.5 || homeScore < 0.5 || awayScore + homeScore < 1.4) continue;
+      const gameStart = Number(g.startTimestamp) > 0 ? (Number(g.startTimestamp) < 1e11 ? Number(g.startTimestamp) * 1000 : Number(g.startTimestamp)) : Date.parse(String(g.date || ""));
+      if (startMs && Number.isFinite(gameStart) && Math.abs(gameStart - startMs) > 24 * 3600 * 1000) continue;
+      const score = awayScore + homeScore - (startMs && Number.isFinite(gameStart) ? Math.min(0.2, Math.abs(gameStart - startMs) / (48 * 3600 * 1000)) : 0);
+      if (!best || score > best.score) best = { game: g, score };
+    }
+    return best ? best.game : null;
+  }
+
+  function bestAmericanOdds(a, b) {
+    if (a === null || a === undefined) return b;
+    if (b === null || b === undefined) return a;
+    return Number(a) >= Number(b) ? a : b;
+  }
+
+  function buildSbrPropRows(payload, games, options = {}) {
+    const raw = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.props) ? payload.props : []);
+    const maxRows = Math.max(1, Math.min(5000, Number(options.limit) || 2500));
+    const byKey = new Map();
+    for (const p of raw) {
+      if (!p || typeof p !== "object") continue;
+      const player = String(p.player || "").trim();
+      const market = String(p.market || "").trim();
+      const line = toFiniteNumber(p.line);
+      const overOdds = toFiniteNumber(p.overOdds);
+      const underOdds = toFiniteNumber(p.underOdds);
+      if (!player || !market || line === null || (overOdds === null && underOdds === null)) continue;
+      const game = matchSbrEventToGame(p, games);
+      const eventKey = String(p.eventKey || `${p.away || ""}@${p.home || ""}:${p.startMs || ""}`);
+      const key = `${eventKey}|${player.toLowerCase()}|${market.toLowerCase()}|${line}`;
+      const prev = byKey.get(key);
+      if (prev) {
+        prev.overOdds = bestAmericanOdds(prev.overOdds, overOdds);
+        prev.underOdds = bestAmericanOdds(prev.underOdds, underOdds);
+        prev.propBookCount += 1;
+        prev.quoteTs = Math.max(Number(prev.quoteTs) || 0, Number(p.sourceQuoteAt) || 0) || prev.quoteTs;
+        continue;
+      }
+      const startMs = epochMs(p.startMs) || (game && Number(game.startTimestamp) > 0 ? (Number(game.startTimestamp) < 1e11 ? Number(game.startTimestamp) * 1000 : Number(game.startTimestamp)) : null);
+      const matchup = game ? `${game.away || p.away} @ ${game.home || p.home}` : `${p.away || ""} @ ${p.home || ""}`;
+      const idPart = `${eventKey}:${player}:${market}:${line}`.toLowerCase().replace(/[^a-z0-9:_-]+/g, "_");
+      byKey.set(key, {
+        id: `sbr:${idPart.replace(/^sbr:/, "")}`, player, team: "",
+        sport: game?.sport || String(p.sport || ""), league: game?.league || String(p.league || ""),
+        market, line, lineDisplay: String(line), overOdds, underOdds,
+        sportsbook: "SBR", source: "SBR", book: "SBR", dataSourceLabel: "SportsbookReview GraphQL",
+        quoteTs: p.sourceQuoteAt ?? null, propBookCount: 1, hasBookOdds: true,
+        sharpFeed: false, importedBb: false, importedPp: false,
+        gameId: game?.id || "", matchup,
+        startTimestamp: startMs || null,
+        dateIso: startMs ? new Date(startMs).toISOString() : "",
+        gameDateTime: game?.date || (startMs ? new Date(startMs).toISOString().slice(0, 16).replace("T", " ") : ""),
+        sbrEventKey: eventKey
+      });
+      if (byKey.size >= maxRows) break;
+    }
+    return Array.from(byKey.values());
+  }
+
+  async function fetchSbrWorkerProps(games, settings, helpers = {}) {
+    const config = normalizeConfig(settings);
+    const timeoutMs = Number(config.timeoutMs) || 6500;
+    const stats = { ok: true, requests: 0, workerRequests: 0, props: 0, error: "" };
+    if (!config.enabled) return { ...stats, skipped: "disabled", props: [] };
+    if (!config.workerUrl) return { ...stats, ok: false, skipped: "no-worker", props: [] };
+    try {
+      stats.requests += 1; stats.workerRequests += 1;
+      const payload = await fetchWorkerJson(`${config.workerUrl}/v1/sbr/props?limit=5000`, timeoutMs, helpers.fetch);
+      const rows = buildSbrPropRows(payload, games, { limit: 3000 });
+      stats.props = rows.length;
+      return { ...stats, props: rows };
+    } catch (err) {
+      stats.ok = false;
+      stats.error = err && err.message ? err.message : String(err);
+      return { ...stats, props: [] };
+    }
+  }
+
+  async function fetchSbrWorkerOdds(config, games, options = {}) {
+    const timeoutMs = Number(config.timeoutMs) || 6500;
+    const payload = await fetchWorkerJson(`${config.workerUrl}/v1/sbr/odds?limit=500`, timeoutMs, options.fetch);
+    const events = Array.isArray(payload.events) ? payload.events : [];
+    let matched = 0;
+    let updated = 0;
+    for (const ev of events) {
+      const game = matchSbrEventToGame(ev, games);
+      if (!game) continue;
+      matched += 1;
+      const books = Array.isArray(ev.books) ? ev.books.filter(b => b && typeof b === "object") : [];
+      if (books.length && mergeBooksIntoGame(game, books, { aggregateMultiBookProviders: options.aggregateMultiBookProviders })) updated += 1;
+    }
+    return { events: events.length, matched, updated };
+  }
+
   /* ── Main enrichment entry point ───────────────────────────────────── */
 
   /**
@@ -513,6 +652,27 @@
       }
     };
     try {
+      // Prefer the Render worker's normalized SBR feed (public, no token needed).
+      // It carries multi-book moneyline/spread/total rows and stored player props.
+      if (config.workerUrl) {
+        try {
+          stats.workerRequests += 1;
+          stats.requests += 1;
+          const worker = await fetchSbrWorkerOdds(config, list, {
+            fetch: helpers.fetch,
+            aggregateMultiBookProviders: helpers.aggregateMultiBookProviders
+          });
+          stats.events = worker.events;
+          stats.matched = worker.matched;
+          stats.updated = worker.updated;
+          if (worker.events > 0) {
+            if (worker.updated > 0) log("PARSE", `SBR Render worker odds: ${worker.matched} matched, ${worker.updated} games updated (${worker.events} events).`);
+            return stats;
+          }
+        } catch (err) {
+          log("WARN", `SBR Render worker feed skipped (${err.message}); trying GraphQL fallback.`, "warn");
+        }
+      }
       const leagueMap = { ...SPORT_LEAGUE_IDS, ...(helpers.leagueIdMap || {}) };
       for (const k of Object.keys(leagueMap)) leagueMap[String(k).toUpperCase()] = Number(leagueMap[k]);
       const gameTime = (g) => {
@@ -692,6 +852,8 @@
 
   return Object.freeze({
     DEFAULT_ENDPOINT,
+    WORKER_DEFAULT_URL,
+    DOCS_URL,
     FALLBACK_ENDPOINTS,
     DEFAULT_PAIDS,
     DEFAULT_BOOK_NAMES,
@@ -721,6 +883,9 @@
     classifyTotal,
     parseSbrBookRows,
     mergeBooksIntoGame,
+    buildSbrPropRows,
+    fetchSbrWorkerProps,
+    fetchSbrWorkerOdds,
     enrichGamesWithSbrOdds,
     resetSbrCaches
   });

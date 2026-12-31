@@ -296,8 +296,12 @@
     const sync = state.providerSync && typeof state.providerSync === "object" ? state.providerSync : {};
     const names = { espnSite: "ESPN scores", espnCore: "ESPN odds", espnStats: "ESPN stats", betbetter: "BetBetter", sbrWorker: "SBR odds", sharpFeed: "Sharp feed", sharpWorker: "Cloudflare Sharp Worker", pinnacle: "Pinnacle Sharp Feed", sportsdataverse: "Sportsdataverse" };
     const issues = Object.entries(sync)
-      .filter(([, v]) => v && /^(warn|error|fail|failed|offline|degraded|degrad|attention)$/i.test(String(v.status || "")))
+      .filter(([, v]) => v && /^(warn|error|fail|failed|offline|degraded|degrad|attention|needs\s*attention)$/i.test(String(v.status || "").toLowerCase().replace(/\s+/g, " ")))
       .map(([k]) => names[k] || k);
+    const sharpH = state.syncHealth && state.syncHealth.sharp;
+    if (sharpH && sharpH.status === "warn" && !issues.includes(names.sharpFeed)) issues.push(names.sharpFeed);
+    const workerH = state.syncHealth && state.syncHealth.worker;
+    if (workerH && workerH.ok === false && !issues.includes("Neon Sharpfeed Function")) issues.push("Neon Sharpfeed Function");
     const parts = [];
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     if (offline) parts.push("Offline — showing saved data");

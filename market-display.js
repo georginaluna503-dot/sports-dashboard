@@ -36,6 +36,23 @@
     return typeof value === "string" ? value.trim() : "";
   }
 
+  const BOOK_ALIASES = {
+    draftkings: "DraftKings", draftkingssportsbook: "DraftKings",
+    bet365: "Bet 365", bet365sportsbook: "Bet 365",
+    espnbet: "ESPN BET", williamhill: "William Hill",
+    caesars: "Caesars", caesarssportsbooknj: "Caesars",
+    mgm: "MGM", betmgm: "BetMGM", pinnacle: "Pinnacle",
+    fanatics: "Fanatics", betway: "Betway", pointsbet: "PointsBet"
+  };
+  /** Canonical sportsbook name shared across Market, Odds & Futures, Moneylines & Spreads and Props. */
+  function canonicalBookName(value) {
+    const raw = cleanText(value);
+    if (!raw) return "";
+    const base = raw.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s*-\s*live odds\s*$/i, " ").replace(/\s+/g, " ").trim();
+    const compact = base.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return BOOK_ALIASES[compact] || base || raw;
+  }
+
   function firstValidOdds(...values) {
     for (const value of values) {
       const odds = validAmericanOdds(value);
@@ -138,14 +155,15 @@
   function normalizeBookRow(row) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return null;
     const provider = row.provider && typeof row.provider === "object" ? row.provider : null;
-    const name =
+    const rawName =
       cleanText(row.providerName) ||
       cleanText(row.book) ||
       cleanText(row.bookName) ||
       cleanText(row.name) ||
       (provider ? (cleanText(provider.name) || (provider.id !== undefined && provider.id !== null ? `book_${provider.id}` : "")) : "") ||
       "";
-    if (!name) return null;
+    if (!rawName) return null;
+    const name = canonicalBookName(rawName);
     const homeMl = firstValidOdds(
       row.homeMl, row.homeMoneyline, row.moneylineHome, row.homeOdds,
       row.homeTeamOdds && row.homeTeamOdds.moneyLine,
@@ -199,7 +217,8 @@
     const explicitSource = cleanText(row.dataSourceLabel) || cleanText(row.sourceLabel) || cleanText(row.source) || "";
     return {
       name,
-      sourceLabel: inferSourceLabel(name, explicitSource, row),
+      rawName,
+      sourceLabel: inferSourceLabel(rawName, explicitSource, row),
       homeMl,
       awayMl,
       drawMl,
@@ -219,7 +238,7 @@
       const row = normalizeBookRow(raw);
       if (!row) continue;
       // In-play rows (e.g. "DraftKings - Live Odds") must not mix with pregame lines.
-      if (/\blive\b/i.test(row.name)) continue;
+      if (/\blive\b/i.test(row.rawName || row.name)) continue;
       const key = row.name.toLowerCase();
       const existing = byName.get(key);
       if (!existing) {
@@ -520,7 +539,8 @@
   function normalizePropBookRow(prop, row) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return null;
     if (!samePropEvent(prop, row)) return null;
-    const book = cleanText(row.sportsbook) || cleanText(row.book) || cleanText(row.bookName) || cleanText(row.source) || "Unknown";
+    const rawBook = cleanText(row.sportsbook) || cleanText(row.book) || cleanText(row.bookName) || cleanText(row.source) || "Unknown";
+    const book = canonicalBookName(rawBook) || "Unknown";
     const line = firstValidLine(row.line);
     const overOdds = firstValidOdds(row.overOdds, row.overPrice, row.over);
     const underOdds = firstValidOdds(row.underOdds, row.underPrice, row.under);
@@ -530,7 +550,7 @@
     if (line === null && overOdds === null && underOdds === null) return null;
     return {
       book,
-      sourceLabel: cleanText(row.dataSourceLabel) || cleanText(row.sourceLabel) || inferSourceLabel(book, cleanText(row.source), row),
+      sourceLabel: cleanText(row.dataSourceLabel) || cleanText(row.sourceLabel) || inferSourceLabel(rawBook, cleanText(row.source), row),
       line,
       lineDisplay,
       overOdds,
@@ -767,6 +787,7 @@
 
   return Object.freeze({
     americanToImplied,
+    canonicalBookName,
     impliedToAmerican: fairOddsFromProb,
     fairOddsFromProb,
     powerDevig,

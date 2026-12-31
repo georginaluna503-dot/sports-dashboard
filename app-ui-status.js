@@ -16,12 +16,7 @@
   "use strict";
 
   function createStatusTools(ctx) {
-    const {
-      state,
-      ALL_ESPN_LEAGUES,
-      escapeHtml
-    } = ctx;
-
+    const { state, ALL_ESPN_LEAGUES, escapeHtml } = ctx;
     const TB = (typeof globalThis !== "undefined" && globalThis.AppUiTerminalBuffer) || (typeof window !== "undefined" && window.AppUiTerminalBuffer) || (typeof require === "function" ? (() => { try { return require("./app-ui-terminal-buffer.js"); } catch (_) { return null; } })() : null);
     let _termLogSeq = 0;
     let _termRenderScheduled = false;
@@ -194,16 +189,22 @@
       for (const entry of list) {
         const cls = tagColors[entry.tag] || ((entry.level === "warn" || entry.level === "error") ? tagColors.WARN : "bg-slate-800 text-slate-300");
         const key = filter === "all" ? logKey(entry) : entry.key;
-        const pinned = TB ? TB.isPinned(key) : _pinnedFallback.has(key);
+        const pinned = (TB ? TB.isPinned(key) : _pinnedFallback.has(key)) || entry.pinned === true || entry.level === "warn" || entry.level === "error";
         const div = document.createElement("div");
         div.className = "break-words";
+        if (!div.dataset) div.dataset = {};
+        div.dataset.pinned = pinned ? "1" : "0";
         const rep = Number(entry.count) > 1 ? ` <span class="text-rose-300 font-bold">×${Number(entry.count)}</span>` : "";
         div.innerHTML = `<button type="button" data-terminal-pin="${escapeHtml(key)}" data-terminal-pinned="${pinned ? "1" : "0"}" title="Pin log entry" class="mr-0.5 rounded px-0.5 text-[10px] ${pinned ? "text-amber-300" : "text-slate-600 hover:text-slate-300"}">${pinned ? "UNPIN" : "PIN"}</button><span class="text-slate-500">${escapeHtml(entry.ts)}</span> <span class="rounded px-1 py-0.5 text-[10px] font-bold ${cls}">${escapeHtml(entry.tag)}</span> <span class="text-slate-200">${escapeHtml(entry.message)}</span>${rep}`;
         frag.appendChild(div);
         if ((entry.seq || 0) > _lastRenderedTermSeq) _lastRenderedTermSeq = entry.seq;
       }
       box.appendChild(frag);
-      while (box.childElementCount > 200) box.removeChild(box.firstElementChild);
+      while (box.childElementCount > 200) {
+        const victim = Array.from(box.children).find(c => !c.dataset || c.dataset.pinned !== "1");
+        if (!victim) break;
+        box.removeChild(victim);
+      }
       box.scrollTop = box.scrollHeight;
     }
 

@@ -375,6 +375,10 @@
       const market = parsedSel.market;
       const line = parsedSel.line;
       if (!player || !market || !Number.isFinite(line)) continue;
+      // Player Props must never ingest team/game lines (spreads, h2h, totals).
+      const _marketLower = String(market || "").toLowerCase().trim();
+      const _kindLower = String(it.type || it.bet_type || it.market_type || it.category || "").toLowerCase().trim();
+      if (/^(spreads?|h2h|moneyline|totals?)$/.test(_marketLower) || /^(spreads?|h2h|moneyline|totals?)$/.test(_kindLower)) continue;
       const locked = it.locked === true || String(it.locked || "").toLowerCase() === "true";
 
       const proj = parseFloat(it.projection ?? it.predicted ?? it.model_projection ?? it.proj ?? it.expected ?? it.mean ?? it.fair_value);

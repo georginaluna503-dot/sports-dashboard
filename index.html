@@ -742,7 +742,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
             <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Games Analyzed</div>
             <div class="mt-1.5 flex flex-col items-start gap-1 min-w-0">
               <span id="kpiGames" class="text-2xl font-bold text-white tabular-nums">0</span>
-              <button type="button" data-kpi-action="leagues" class="text-left text-xs text-sky-400 hover:underline"><span id="kpiSportsCount">Active / configured sports · 27 leagues</span></button>
+              <button type="button" data-kpi-action="leagues" class="text-left text-xs text-sky-400 hover:underline"><span id="kpiSportsCount">Active / configured sports · 26 leagues</span></button>
             </div>
           </div>
           <div data-kpi-action="favorites" role="button" tabindex="0" title="Show favorites with win probability 55% or more" class="cursor-pointer rounded-2xl border border-[#2F3139] bg-[#1E1F25] p-3.5 transition hover:border-emerald-500/60 hover:bg-[#23252d] focus-visible:ring-2 focus-visible:ring-sky-400">
@@ -926,7 +926,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
               <div>
                 <h2 class="text-sm font-semibold text-white">Matchup Win, Draw &amp; Spread Probabilities</h2>
                 <p class="text-xs text-slate-400">Model win probabilities (Away / Home / Draw where applicable), most probable spread cover, and projected scores.</p>
-                <p class="mt-1 text-[10px] text-amber-300/90" data-data-limits="1" data-limits-hidden="Data limits: public ESPN book quotes plus an optional sharp feed. Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK. A failed feed never invents prices or deletes stored props.">Data limits: public ESPN book quotes plus an optional Cloudflare sharp feed (Pinnacle via sportsdata-worker). Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK. Fallback: if Pinnacle fails, the browser uses browser polling and ESPN quotes. If SBR fails or has no token, SBR is skipped without touching ESPN rows. A failed feed never invents prices or deletes stored props.</p>
+                <p class="mt-1 text-[10px] text-amber-300/90" data-data-limits="1" data-limits-hidden="Data limits: public ESPN book quotes plus an optional sharp feed. Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK. A failed feed never invents prices or deletes stored props.">Data limits: public ESPN book quotes plus an optional Cloudflare sharp feed (Pinnacle via sportsdata-worker). Without a fresh sharp feed, multi-book prices use observed public quotes and a synthetic sharp-weighted consensus. Single-book lines or quotes over 30 minutes old are marked WEAK. Fallback: if Pinnacle fails, the browser uses browser polling and ESPN quotes. A failed feed never invents prices or deletes stored props.</p>
                 <div id="portfolioRiskStrip" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 tabular-nums">
                   <span>Open exposure <strong id="portfolioOpenExposure" class="text-amber-300">0.00%</strong></span>
                   <span>Residual cap <strong id="portfolioResidualCap" class="text-sky-300">25.00%</strong></span>
@@ -1926,8 +1926,8 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>ESPN Common v3 (Player Stats)</span><input id="dsEnableEspnStats" type="checkbox" checked class="accent-sky-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>BetBetter Modeling API</span><input id="dsEnableBetBetter" type="checkbox" checked class="accent-violet-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>PrizePicks JSON Import</span><input id="dsEnablePrizePicks" type="checkbox" checked class="accent-purple-500" /></label>
-                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsbook Review (SBR) Odds</span><input id="dsEnableSbr" type="checkbox" class="accent-emerald-500" /></label>
-                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Cloudflare Sharp Feed (Pinnacle)</span><input id="dsEnableSharpFeed" type="checkbox" checked class="accent-amber-500" /></label>
+                <label class="flex items-center justify-between gap-2 text-slate-200"><span>SportsbookReview GraphQL (SBR) Odds &amp; Props</span><input id="dsEnableSbr" type="checkbox" checked class="accent-emerald-500" /></label>
+                <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sharp Feed (Neon / Pinnacle)</span><input id="dsEnableSharpFeed" type="checkbox" checked class="accent-amber-500" /></label>
                 <label class="flex items-center justify-between gap-2 text-slate-200"><span>Sportsdataverse (Neon primary)</span><input id="dsEnableSportsdataverse" type="checkbox" checked class="accent-teal-500" /></label>
               </div>
               <div class="grid grid-cols-2 content-start gap-2.5 rounded-xl border border-[#2F3139] bg-slate-950/60 p-3 text-xs">
@@ -1947,11 +1947,12 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
                 <label class="block text-[11px] text-slate-400">MC Trials<input id="dsMcTrials" type="number" min="100" max="2000" step="50" value="2000" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">BetBetter Base URL<input id="dsBetBetterUrl" type="url" value="https://betbetter.world" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <label class="col-span-2 block text-[11px] text-slate-400">Optional CORS Proxy Prefix<input id="dsCorsProxyUrl" type="url" placeholder="https://corsproxy.io/?" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
-                <label class="col-span-2 block text-[11px] text-slate-400">SBR GraphQL Endpoint<input id="dsSbrEndpoint" type="url" placeholder="https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
-                <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL<input id="dsSbrProxyUrl" type="url" placeholder="https://sportsdata-sharp-render-worker.onrender.com/sbr" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR GraphQL Endpoint (<a href="https://jimtje.github.io/sportsbookreview-gql/" target="_blank" rel="noopener" class="text-sky-400 underline">schema docs</a>)<input id="dsSbrEndpoint" type="url" placeholder="https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR Render Worker URL<input id="dsSbrWorkerUrl" type="url" placeholder="https://sportsdata-render-worker.onrender.com" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
+                <label class="col-span-2 block text-[11px] text-slate-400">SBR Worker / Proxy URL<input id="dsSbrProxyUrl" type="url" placeholder="https://sportsdata-render-worker.onrender.com/sbr" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2">
-                  <label for="dsSbrToken" class="block text-[11px] text-slate-400">SBR Worker Shared Token (sent in x-proxy-token)</label>
-                  <input id="dsSbrToken" type="password" autocomplete="off" placeholder="Set SBR_PROXY_TOKEN in the Worker" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
+                  <label for="dsSbrToken" class="block text-[11px] text-slate-400">SBR Worker Shared Token (optional for public worker reads)</label>
+                  <input id="dsSbrToken" type="password" autocomplete="off" placeholder="Set SBR_PROXY_TOKEN in the Render worker" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
                   <div class="mt-1 flex gap-1">
                     <button id="btnToggleSbrToken" type="button" class="flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Show</button>
                     <button id="btnCopySbrToken" type="button" class="flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:bg-slate-700">Copy</button>
@@ -1960,9 +1961,9 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
                     <button id="btnSyncSbr" type="button" class="flex-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25">Sync SBR Now (Passphrase Prompt)</button>
                   </div>
                   <div id="sbrTokenLockNotice" class="mt-1 hidden rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-relaxed text-amber-200" role="alert"></div>
-                  <div id="sbrSyncFeedback" class="mt-1 text-[10px] leading-relaxed text-slate-400" role="status">Sync SBR asks for the passphrase, then syncs current games. You can skip or wait 15 seconds.</div>
+                  <div id="sbrSyncFeedback" class="mt-1 text-[10px] leading-relaxed text-slate-400" role="status">Sync SBR reads moneyline odds and player props from the Render worker, with direct GraphQL fallback.</div>
                 </div>
-                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to the combined <span class="font-semibold text-slate-400">sportsdata-sharp-feed</span> Worker (POST <span class="font-semibold text-slate-400">/</span> and <span class="font-semibold text-slate-400">/sbr</span>). The Worker fails closed unless secrets <span class="font-semibold text-slate-400">SBR_PROXY_TOKEN</span> and <span class="font-semibold text-slate-400">ALLOWED_ORIGINS</span> are set. Click <span class="font-semibold text-slate-400">Sync SBR Now</span> to open the passphrase prompt. Pick <span class="font-semibold text-slate-400">Skip SBR Sync</span> or wait 15 seconds to continue without SBR. The token is sent only to this URL; you can also paste it above and Save &amp; Apply to keep it encrypted in this browser. The SBR token is stripped from backups. Old-format tokens are locked, never decrypted; re-enter the token to replace them.</div>
+                <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Source: <a href="https://jimtje.github.io/sportsbookreview-gql/" target="_blank" rel="noopener" class="text-sky-400 underline">SportsbookReview GraphQL API</a>. The Render worker stores SBR multi-book moneyline, spread, total and player-prop lines and serves <span class="font-semibold text-slate-400">/v1/sbr/odds</span>, <span class="font-semibold text-slate-400">/v1/sbr/props</span> and <span class="font-semibold text-slate-400">/v1/sbr/models</span> for modeling. Public worker reads need no token; the token is only for the direct <span class="font-semibold text-slate-400">/sbr</span> GraphQL proxy fallback.</div>
                 <label class="col-span-2 block text-[11px] text-slate-400">Sharp Feed Neon URL<input id="dsSharpFeedUrl" type="url" placeholder="https://br-damp-sun-bngcps21-sharpfeed.compute.c-10.us-east-2.aws.neon.tech" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
                 <div class="col-span-2 text-[10px] leading-relaxed text-slate-500">Configured by default to the <span class="font-semibold text-slate-400">sharpfeed</span> Neon Function. Neon Postgres stores the Pinnacle sharp feed, boot snapshot, CLV and player baselines. The Render sharp collector refreshes Neon every minute. Neon also proxies player props evaluation (<span class="font-semibold text-slate-400">POST /v1/props/evaluate</span>) to the Render worker. Cloudflare D1 is no longer used for sharp data. If the feed is unreachable or busy, browser polling, the local CLV archive, and local prop math stay active.</div>
                 <label class="col-span-2 block text-[11px] text-slate-400">Sportsdataverse Service URL<input id="dsSportsdataverseUrl" type="url" placeholder="https://br-damp-sun-bngcps21-sportsdataverse.compute.c-10.us-east-2.aws.neon.tech" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" /></label>
@@ -2007,7 +2008,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
           <div class="overflow-hidden rounded-2xl border border-[#2F3139] bg-[#1E1F25]">
             <div class="border-b border-[#2F3139] px-4 py-3">
               <h3 class="text-sm font-semibold text-white">Connected Endpoints &amp; Feeds</h3>
-              <p class="text-xs text-slate-400">ESPN, SBR, BetBetter, Pinnacle (Neon sharpfeed), Neon Sportsdataverse Functions (with Cloudflare Python Worker fallback) are the only data sources. No Polymarket or prop-line endpoints are used. Client data syncs to Neon Postgres + Object Storage through the clientsync Function.</p>
+              <p class="text-xs text-slate-400">ESPN, BetBetter, Pinnacle (Neon sharpfeed), Neon Sportsdataverse Functions (with Cloudflare Python Worker fallback) are the only data sources. No Polymarket or prop-line endpoints are used. Client data syncs to Neon Postgres + Object Storage through the clientsync Function.</p>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-xs">
@@ -2061,7 +2062,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
             <span class="font-semibold text-amber-300">Disclaimer:</span> All model projections, win probabilities, expected value (EV%), Kelly sizing, and prop signals are provided strictly for <span class="text-slate-200 font-medium">informational, educational, and statistical research purposes only</span> and do not constitute financial, investment, or wagering advice. Past performance and historical hit rates do not guarantee future outcomes. Live odds and player statistics rely on public third-party endpoints and user-imported data, which may experience latency, staleness, or availability limits. Please verify all lines independently and comply with your local laws and regulations.
             <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/15 pt-2 text-[10px] text-slate-500">
               <span>Sports Analytics — ESPN-Calibrated Modeling Dashboard</span>
-              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v2.0.7-quant</span>
+              <span id="footerVersionBadge" class="font-mono text-slate-400">Version: QuantEngine v2.0.8-quant</span>
             </div>
             <div id="dashboardComplianceFooter" class="mt-2 border-t border-amber-500/15 pt-2"></div>
           </footer>
@@ -2238,7 +2239,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
           <li><strong>Kelly stake:</strong> a suggested paper stake size from edge and risk. The risk gate can reduce or block it.</li>
         </ul></section>
         <section><h4 class="font-bold text-white">Risk gate and overrides</h4><p class="mt-1">The ledger blocks entries with missing model data, invalid odds, stale or unverified provider time, reached gross exposure, or a 20% drawdown halt. Single-bet 3%, same-game 5%, league 10%, and book 15% caps are advisory: tick <strong>Allow risk override</strong> in the Ledger after review to record the reason. Hard blocks cannot be overridden.</p></section>
-        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Neon <code>sharpfeed</code> Function stores Pinnacle sharp benchmarks in Postgres and accepts new snapshots every minute from the Render sharp collector. The Cloudflare Worker only proxies SBR multi-book prices when SBR is enabled with its token. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) stores compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p><p class="mt-1"><strong>Fallback when SBR or Pinnacle fails:</strong> SBR is skipped and existing ESPN rows stay. If the Pinnacle sharp feed fails, the browser uses browser polling and public ESPN quotes. Stored props stay. Labels remain synthetic consensus or single book, and failed feeds never invent prices or edge.</p></section>
+        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Neon <code>sharpfeed</code> Function stores Pinnacle sharp benchmarks in Postgres and accepts new snapshots every minute from the Render sharp collector. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) stores compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p><p class="mt-1"><strong>Fallback when Pinnacle fails:</strong> If the Pinnacle sharp feed fails, the browser uses browser polling and public ESPN quotes. Stored props stay. Labels remain synthetic consensus or single book, and failed feeds never invent prices or edge.</p></section>
       </div>
     </div>
   </div>
@@ -2271,7 +2272,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   <div id="sbrPassModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
     <div role="dialog" aria-modal="true" aria-labelledby="sbrPassTitle" class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5">
       <h3 id="sbrPassTitle" class="text-base font-bold text-white">Sync SBR Odds</h3>
-      <p class="mt-1 text-xs leading-relaxed text-slate-400">Enter the SBR passphrase (shared proxy token). The prompt closes and skips SBR sync after 15 seconds.</p>
+      <p class="mt-1 text-xs leading-relaxed text-slate-400">Enter the SBR passphrase (shared proxy token) for the GraphQL fallback. The prompt closes and skips SBR sync after 15 seconds.</p>
       <label for="sbrPassInput" class="mt-3 block text-[11px] text-slate-300">SBR Passphrase</label>
       <input id="sbrPassInput" type="password" autocomplete="off" placeholder="Enter passphrase" class="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white" />
       <div id="sbrPassCountdown" class="mt-1 text-[11px] text-amber-300" role="status">Skips automatically in 15s</div>
@@ -2283,11 +2284,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=690d2e14eb91"></script>
+<script defer src="./app.bundle.js?v=9115012f6dab"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=690d2e14eb91").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=9115012f6dab").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

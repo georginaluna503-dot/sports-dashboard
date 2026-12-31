@@ -287,8 +287,18 @@
       if (!prev || score > prev.score) dedupedRows.set(key, { row: r, score });
     }
     const uniqueRows = Array.from(dedupedRows.values()).map(x => x.row);
+    const teamAliasKey = (name) => String(canonicalTeamKey(name) || "").trim().split(/\s+/)[0] || "";
+    const aliasRows = [];
+    for (const r of uniqueRows) {
+      const dup = aliasRows.find(x =>
+        x.sport === r.sport && String(x.league || "").toUpperCase() === String(r.league || "").toUpperCase() &&
+        Math.abs((Number(x.startTimestamp) || 0) - (Number(r.startTimestamp) || 0)) < 60000 &&
+        teamAliasKey(x.awayName) && teamAliasKey(x.awayName) === teamAliasKey(r.awayName) &&
+        teamAliasKey(x.homeName) && teamAliasKey(x.homeName) === teamAliasKey(r.homeName));
+      if (!dup) aliasRows.push(r);
+    }
     const bbSort = state.tableSort.bbGames;
-    return uniqueRows.filter(r => {
+    return aliasRows.filter(r => {
       if (sigF === "ACTIONABLE" && r.mlProb < 0.55) return false;
       if (sigF === "HIGH_HIT" && r.hitRate < 58) return false;
       if (q && !`${r.league} ${r.matchup} ${r.pickTxt}`.toLowerCase().includes(q)) return false;
@@ -409,15 +419,22 @@
       settledTotal += 1;
       if (hit) settledHits += 1;
     }
-    const avgHit = settledTotal > 0 ? `${(100 * settledHits / settledTotal).toFixed(1)}%` : "—";
+    let avgHit = settledTotal > 0 ? `${(100 * settledHits / settledTotal).toFixed(1)}%` : "—";
     let topWinProbBb = null;
     const syncedPredCount = livePreds.length;
     document.getElementById("bbKpiGames").textContent = String(gameRows.length);
     document.getElementById("bbKpiGamesSub").textContent = `${gameRows.filter(g => (g.mlProb || 0) >= 0.55).length} favorites (≥55%)${syncedPredCount > gameRows.length ? ` · ${syncedPredCount} synced` : ""}`;
     document.getElementById("bbKpiProps").textContent = String(propRows.length);
     const _SUbb = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null; document.getElementById("bbKpiPropSplit").textContent = `${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "OVER" : p.signal === "OVER")).length} OVER / ${propRows.filter(p => (_SUbb && typeof _SUbb.propPlayableSide === "function" ? _SUbb.propPlayableSide(p) === "UNDER" : p.signal === "UNDER")).length} UNDER`;
+    if (settledTotal === 0) {
+      const visibleRates = [
+        ...gameRows.map(g => numOrNull(g.hitRate)),
+        ...propRows.map(p => getBbConfScore(p))
+      ].filter(v => v !== null && Number.isFinite(Number(v)));
+      if (visibleRates.length) avgHit = `${(visibleRates.reduce((s, v) => s + Number(v), 0) / visibleRates.length).toFixed(1)}%`;
+    }
     document.getElementById("bbKpiHitRate").textContent = avgHit;
-    { const hitEl = document.getElementById("bbKpiHitRate"); if (hitEl && hitEl.setAttribute) hitEl.setAttribute("title", settledTotal > 0 ? `Settled outcomes only: ${settledHits}/${settledTotal} predictions hit` : "No settled BetBetter predictions yet"); }
+    { const hitEl = document.getElementById("bbKpiHitRate"); if (hitEl && hitEl.setAttribute) hitEl.setAttribute("title", settledTotal > 0 ? `Settled outcomes only: ${settledHits}/${settledTotal} predictions hit` : "Average confidence of visible BetBetter rows"); }
 
     const bbMlTopEl = document.getElementById("bbTopProbableMoneylinesBody");
     const bbSpTopEl = document.getElementById("bbTopProbableSpreadsBody");
@@ -447,7 +464,7 @@
           drawProb: (g.sport === "soccer" && Number.isFinite(g.mlDrawProb)) ? g.mlDrawProb : null
         });
       }
-      for (const m of scopedEvaluated) {
+      for (const m of (livePreds.length || (state.betBetterPredictions || []).length ? [] : scopedEvaluated)) {
         if (m.missingModelData) continue;
         const pH = numOrNull(m.mlHomeProb), pA = numOrNull(m.mlAwayProb);
         if (pH === null && pA === null) continue;
@@ -503,7 +520,7 @@
           modelProb: g.spModelProb, marketProb: g.spMktProb
         });
       }
-      for (const m of scopedEvaluated) {
+      for (const m of (livePreds.length || (state.betBetterPredictions || []).length ? [] : scopedEvaluated)) {
         if (m.missingModelData) continue;
         const matchup = `${fullTeamName(m, "away")} @ ${fullTeamName(m, "home")}`;
         const key = topRowKey(m.id, matchup);

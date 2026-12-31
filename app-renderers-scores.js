@@ -52,6 +52,13 @@
     return sport ? sport.toUpperCase() : "—";
   }
 
+  function parentSportLabel(g) {
+    const sport = String(g?.sport || "").toLowerCase();
+    const league = String(g?.league || "").toUpperCase();
+    if (sport === "football" && /NCAAF|COLLEGE/.test(league)) return "FOOTBALL";
+    if (sport === "basketball" && /NCAAB|NCAAW|COLLEGE/.test(league)) return "BASKETBALL";
+    return SPORT_CONFIG[g?.sport]?.label || g?.sport || "Sport";
+  }
   function renderLiveScoresTab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();
     const allLive = (state.scores || []).filter(g => isGameLive(g));
@@ -97,7 +104,7 @@
         tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-10 text-center text-slate-400">No live games in progress right now. Checking ESPN every 60s...</td></tr>`;
       } else {
         tbody.innerHTML = liveFiltered.map(g => {
-      const sportLbl = SPORT_CONFIG[g.sport]?.label || g.sport || "Sport";
+      const sportLbl = parentSportLabel(g);
       const clockText = g.statusDetail || (g.clock ? `${g.clock}${g.period ? ` · P${g.period}` : ""}` : g.status) || "LIVE";
       return `
         <tr data-game-id="${escapeHtml(g.id)}" class="live-score-row cursor-pointer hover:bg-slate-800/40 transition">
@@ -149,7 +156,7 @@
     if (soonBody) {
       const soonEvalMap = soonGames.length ? new Map(evaluateAllMatchups(soonGames).map(m => [m.id, m])) : new Map();
       soonBody.innerHTML = soonGames.length ? soonGames.map(g => {
-        const sportLbl = SPORT_CONFIG[g.sport]?.label || g.sport || "Sport";
+        const sportLbl = parentSportLabel(g);
         const evG = soonEvalMap.get(g.id);
         const pAway = evG && Number.isFinite(evG.mlAwayProb) ? `${(evG.mlAwayProb * 100).toFixed(1)}%` : "";
         const pHome = evG && Number.isFinite(evG.mlHomeProb) ? `${(evG.mlHomeProb * 100).toFixed(1)}%` : "";
@@ -230,6 +237,12 @@
               : (concluded ? "bg-slate-800 text-slate-400" : "bg-sky-500/15 text-sky-300");
             const d = parseSafeDate(g.startTimestamp, g.date || g.dateIso);
             const timeStr = d ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : (g.status || "TBD");
+            const isRacing = g.sport === "racing";
+            const scoreCell = (v, ml) => {
+              if (!(live || concluded)) return fmtOdds(ml);
+              if (isRacing) { const n = Number(v); return (n === 0 || n === 1) ? "—" : escapeHtml(String(v)); }
+              return escapeHtml(String(v ?? 0));
+            };
             return `
               <div data-game-id="${escapeHtml(g.id)}" class="market-row cursor-pointer rounded-xl border border-slate-800 bg-slate-900/60 p-3 hover:border-sky-500/40 hover:bg-slate-800/50 transition">
                 <div class="flex items-center justify-between gap-2 text-[11px]">
@@ -238,11 +251,11 @@
                 </div>
                 <div class="mt-2 flex items-center justify-between text-xs font-semibold text-white">
                   <span class="truncate">${escapeHtml(g.awayFull || g.away)}</span>
-                  <span class="tabular-nums text-slate-300">${(live || concluded) ? escapeHtml(String(g.awayScore ?? 0)) : fmtOdds(g.awayMl)}</span>
+                  <span class="tabular-nums text-slate-300">${scoreCell(g.awayScore, g.awayMl)}</span>
                 </div>
                 <div class="mt-1 flex items-center justify-between text-xs font-semibold text-white">
                   <span class="truncate">${escapeHtml(g.homeFull || g.home)}</span>
-                  <span class="tabular-nums text-slate-300">${(live || concluded) ? escapeHtml(String(g.homeScore ?? 0)) : fmtOdds(g.homeMl)}</span>
+                  <span class="tabular-nums text-slate-300">${scoreCell(g.homeScore, g.homeMl)}</span>
                 </div>
                 <div class="mt-2 flex items-center justify-between text-[10px] text-slate-400">
                   <span class="truncate">${escapeHtml(g.status || "")}</span>

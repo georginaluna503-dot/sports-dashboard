@@ -263,9 +263,11 @@ test("Sync SBR Now has a Skip button and skips with no SBR calls or token change
     }
   });
   await waitReady(harness);
+  calls = 0;
   const { sandbox, getEl } = harness;
   const state = sandbox.window.__QUANT_STATE__;
   state.dataSettings.sbrProxyToken = "";
+  state.dataSettings.enableSbr = false;
   dispatch(getEl("btnSyncSbr"), "click");
   assert.equal(getEl("sbrPassModal").classList.contains("hidden"), false);
   dispatch(getEl("btnSbrPassSkip"), "click");
@@ -298,8 +300,10 @@ test("SBR passphrase prompt times out after 15 seconds and skips SBR sync", asyn
     }
   });
   await waitReady(harness);
+  calls = 0;
   const { sandbox, getEl } = harness;
   const state = sandbox.window.__QUANT_STATE__;
+  state.dataSettings.enableSbr = false;
   assert.equal(sandbox.window.AppUiSyncCenter.SBR_PASS_TIMEOUT_MS, 15000);
   const realSetTimeout = sandbox.setTimeout;
   const realSetInterval = sandbox.setInterval;

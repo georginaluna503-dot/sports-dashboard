@@ -246,7 +246,7 @@
         ${biasHtml}
         <div class="mb-3 rounded-lg border ${promo.promote ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"} px-3 py-2 text-xs"><span class="font-semibold">${promo.promote ? "Shadow promotion suggested (manual review required):" : "Hold — no automatic promotion:"}</span> ${esc(promo.reason || "")}</div>
         ${paperTxt}
-        ${table(["Candidate", "Δ Log-Loss vs Inc.", "p", "FDR q", "Holdout LL", "Brier", "ECE", "Gate"], allRows, "", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}
+        ${table(["Candidate", "Δ Log-Loss vs Inc.", "p", "FDR q", "Holdout LL", "Brier", "ECE (shadow holdout)", "Gate"], allRows, "", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}
         <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
           <span>Rows: ${res.totalRows} total · ${res.trainRows} train · ${res.holdoutRows} holdout (70/30 chronological).</span>
           <span>Gates: log-loss beat, paired improvement &gt; 0, BH-FDR q ≤ ${res.alpha}, ECE ≤ ${(Number(res.eceMax) * 100).toFixed(1)}%, min 200 games / 60 holdout.</span>
@@ -312,7 +312,7 @@
         ])
       ] : [];
       const benchTxt = bench
-        ? `${table(["Challenger", "N", "Accuracy", "Brier", "Log-Loss", "ECE", "Accuracy vs Glicko-2"], benchRows, "No benchmark rows yet.", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Read-only shadow benchmarks. Market Anchor (10% model), hierarchical L2 temperature, lean Pinnacle-prior residual (rest/B2B + steam) and GBDT-off (Glicko-2 + MOV-Elo only) are tracked for review only. Nothing is promoted automatically; paper mode stays locked.</p>`
+        ? `${table(["Challenger", "N", "Accuracy", "Brier", "Log-Loss", "ECE (benchmark subset)", "Accuracy vs Glicko-2"], benchRows, "No benchmark rows yet.", ["", "text-right", "text-right", "text-right", "text-right", "text-right", "text-right"])}<p class="mt-1 text-[11px] text-slate-400">Read-only shadow benchmarks. Market Anchor (10% model), hierarchical L2 temperature, lean Pinnacle-prior residual (rest/B2B + steam) and GBDT-off (Glicko-2 + MOV-Elo only) are tracked for review only. Nothing is promoted automatically; paper mode stays locked.</p>`
         : `<div class="text-xs text-slate-400">Benchmark module unavailable.</div>`;
       const disc = state.marketDiscrepancyClv && Number(state.marketDiscrepancyClv.n) > 0
         ? `<div class="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100" data-market-discrepancy-clv="1"><strong>Top-down soft-line CLV (separate from rating model):</strong> n=${Number(state.marketDiscrepancyClv.n)} · mean CLV ${num(state.marketDiscrepancyClv.meanPct) !== null ? Number(state.marketDiscrepancyClv.meanPct).toFixed(2) : "—"}% · beat close ${num(state.marketDiscrepancyClv.beatClosePct) !== null ? Number(state.marketDiscrepancyClv.beatClosePct).toFixed(1) : "—"}%${Array.isArray(state.marketDiscrepancies) && state.marketDiscrepancies.length ? ` · ${state.marketDiscrepancies.length} logged opportunities` : ""}</div>`
@@ -553,7 +553,7 @@
     try { summary = OA && typeof OA.getSummary === "function" ? OA.getSummary() : null; } catch (_) { summary = null; }
     const quotaHtml = quota
       ? `<div class="grid gap-2 sm:grid-cols-4">
-          <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Records / Events</div><div class="text-sm font-bold text-white tabular-nums">${Number(quota.records) || 0} / ${Number(quota.events) || 0}</div></div>
+          <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Records / Events (raw store)</div><div class="text-sm font-bold text-white tabular-nums">${Number(quota.records) || 0} / ${Number(quota.events) || 0}</div></div>
           <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Meta bytes</div><div class="text-sm font-bold text-white tabular-nums">${Number(quota.metaBytes || 0).toLocaleString()} <span class="text-[10px] text-slate-400">(${Number(quota.metaPct || 0).toFixed(1)}%)</span></div></div>
           <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Estimated archive size (archive store)</div><div class="text-sm font-bold text-sky-300 tabular-nums">${(Number(quota.estimatedBytes) || 0) >= 1048576 ? `${((Number(quota.estimatedBytes) || 0) / 1048576).toFixed(1)} MB` : `${Math.round((Number(quota.estimatedBytes) || 0) / 1024)} KB`}${quota.estimated ? " (est.)" : ""}</div></div>
           <div class="rounded-lg bg-slate-800/60 p-2.5"><div class="text-[10px] text-slate-400">Quota status</div><div class="text-sm font-bold ${quota.status === "ok" ? "text-emerald-300" : (quota.status === "warn" ? "text-amber-300" : "text-rose-300")}">${esc(String(quota.status || "ok").toUpperCase())}</div></div>
@@ -573,7 +573,7 @@
         <button id="btnIntelImportArchive" type="button" class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25">Import Archive JSON</button>
         <button id="btnIntelExportArchive" type="button" class="rounded-full border border-slate-700 px-3 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800">Export Archive JSON</button>
       </div>
-      <p class="mt-2 text-[11px] text-slate-400">Import validates schema, archive ids, timestamps and caps books at 16 per record; invalid rows are skipped and counted. Prune removes records older than the age limit, then the oldest records above the cap, and rebuilds the summary from what remains. ${summary ? `Current archive: ${summary.recordCount} records · ${summary.eventCount} events · ${summary.bookQuoteCount} book quotes · ${summary.recordsWithOpenClose} with open/close.` : ""}</p>`;
+      <p class="mt-2 text-[11px] text-slate-400">Import validates schema, archive ids, timestamps and caps books at 16 per record; invalid rows are skipped and counted. Prune removes records older than the age limit, then the oldest records above the cap, and rebuilds the summary from what remains. ${summary ? `Current archive (deduped summary): ${summary.recordCount} records · ${summary.eventCount} events · ${summary.bookQuoteCount} book quotes · ${summary.recordsWithOpenClose} with open/close.` : ""}</p>`;
     setHtml("intelArchiveBox", card("Archive Retention, Quota & Import Validation", "Local archive hygiene: prune by age/record cap, report storage pressure, validate imported archives.", body));
   }
 
