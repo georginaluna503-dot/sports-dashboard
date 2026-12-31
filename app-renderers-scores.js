@@ -57,7 +57,7 @@
     const league = String(g?.league || "").toUpperCase();
     if (sport === "football" && /NCAAF|COLLEGE/.test(league)) return "FOOTBALL";
     if (sport === "basketball" && /NCAAB|NCAAW|COLLEGE/.test(league)) return "BASKETBALL";
-    return SPORT_CONFIG[g?.sport]?.label || g?.sport || "Sport";
+    return (typeof SPORT_CONFIG !== "undefined" && SPORT_CONFIG && SPORT_CONFIG[g?.sport]?.label) || g?.sport || "Sport";
   }
   function renderLiveScoresTab() {
     const state = getState(), ratingStore = getQE().ratingStore, ALL_ESPN_LEAGUES = getAllEspnLeagues(), SPORT_CONFIG = getSportConfig();

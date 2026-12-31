@@ -127,12 +127,19 @@
       else { sbrStatus = ps.sbrWorker?.status || (sbrWorkerUrl ? "ok" : "idle"); sbrDetail = ps.sbrWorker?.detail || (sbrWorkerUrl ? "Render worker · public SBR feed" : "Waiting for first sync"); }
     }
     const sbrSub = "SportsbookReview GraphQL · moneyline odds + player props · /v1/sbr/models for modeling";
+    const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
+    const sbrUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : { day: "", used: 0, limit: 100000, remaining: 100000 };
+    const sbrNum = (n) => Number(n).toLocaleString("en-US");
+    const sbrRemain = `${sbrNum(sbrUsage.remaining)} remaining`;
+    const sbrUsageDetail = `${sbrNum(sbrUsage.used)} / ${sbrNum(sbrUsage.limit)} worker calls used today (${sbrUsage.day || "today"})`;
+    const sbrWorkerStatus = sbrLock ? "warn" : (!sbrEnabled ? "idle" : (sbrUsage.remaining > 0 ? "ok" : "warn"));
     const cards = [
       { title: "ESPN Site API v2", status: ps.espnSite?.status || "idle", detail: ps.espnSite?.detail || "Idle", sub: `${state.scores.length} games (${espnDone} completed for calibration)` },
       { title: "ESPN Core API v2", status: ps.espnCore?.status || "idle", detail: ps.espnCore?.detail || "Idle", sub: `${state.providers.length} sportsbooks · ${state.futures.length} futures` },
       { title: "ESPN Common API v3", status: ps.espnStats?.status || "idle", detail: commonV3Detail, sub: `${ratingStore.playerStats.size} player profiles (current + prior season)` },
       { title: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", detail: ps.betbetter?.detail || "Idle", sub: `${(state.betBetterRankings || []).length} SRS teams · ${bbCount} props · ${activeBbPreds} active pred` },
       { title: "SportsbookReview GraphQL (SBR)", status: sbrStatus, detail: sbrDetail, sub: sbrSub },
+      { title: "SBR Worker / Proxy", status: sbrWorkerStatus, detail: `${sbrRemain} · ${sbrUsageDetail}`, sub: sbrWorkerUrl ? `${sbrWorkerUrl} · /v1/sbr/odds + /v1/sbr/props` : "Render worker public SBR feed · GraphQL proxy fallback" },
       { title: "Neon Sharp Feed", status: sharpStatus, detail: sharpDetail, sub: sharpSub },
       { title: "Sportsdataverse Python Worker", status: dvStatus, detail: dvDetail, sub: dvSub },
       { title: "Cloudflare Props Worker", status: propsStatus, detail: propsDetail, sub: propsSub },
@@ -157,6 +164,7 @@
       ["ESPN Common v3", "site.web.api.espn.com/apis/common/v3/.../gamelog & stats", "Current & prior-season player averages, EWMA & dispersion", commonV3Detail],
       ["BetBetter API", "betbetter.world/{league}/best-bets, prop-bets, predicted-scores, power-rankings", "SRS power ratings, projected scores & BetBetter player props", ps.betbetter?.detail || "Idle"],
       ["SportsbookReview GraphQL (SBR)", "https://jimtje.github.io/sportsbookreview-gql/ · ms.virginia.us-east-1.bookmakersreview.com", "Multi-book moneyline odds + player props via Render /v1/sbr/odds, /v1/sbr/props and /v1/sbr/models", sbrDetail],
+      ["SBR Worker / Proxy", sbrWorkerUrl || "https://sportsdata-render-worker.onrender.com (public SBR feed)", "SBR odds/props request budget from this browser and shared proxy limit", `${sbrRemain} · ${sbrUsageDetail}`],
       ["Neon Sharp Feed", sharpUrl || "sharpfeed Neon Function (/v1/sharp-feed)", "Pinnacle sharp benchmark for CLV; browser polling remains fallback", ps.sharpFeed?.detail || (sharpUrl ? "Idle" : "Browser fallback")],
       ["Sportsdataverse Python Worker", dvUrl ? `${dvUrl.replace(/\/+$/, "")}/v1/modeling-data` : "sportsdataverse-py (cron + /v1/modeling-data, /v1/edge, /v1/clear)", "ESPN retail open/close Neon snapshots for retail CLV and missing-odds edge fallback", dvDetail],
       ["Cloudflare Props Worker", propsUrl ? `${propsUrl.replace(/\/+$/, "")}/v1/props/evaluate` : "Local browser prop math (fallback)", "Chunked prop evaluation on the shared quant-engine; local math is the fallback", propsDetail],

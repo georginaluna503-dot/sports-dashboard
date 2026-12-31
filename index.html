@@ -2239,7 +2239,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
           <li><strong>Kelly stake:</strong> a suggested paper stake size from edge and risk. The risk gate can reduce or block it.</li>
         </ul></section>
         <section><h4 class="font-bold text-white">Risk gate and overrides</h4><p class="mt-1">The ledger blocks entries with missing model data, invalid odds, stale or unverified provider time, reached gross exposure, or a 20% drawdown halt. Single-bet 3%, same-game 5%, league 10%, and book 15% caps are advisory: tick <strong>Allow risk override</strong> in the Ledger after review to record the reason. Hard blocks cannot be overridden.</p></section>
-        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Neon <code>sharpfeed</code> Function stores Pinnacle sharp benchmarks in Postgres and accepts new snapshots every minute from the Render sharp collector. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) stores compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p><p class="mt-1"><strong>Fallback when Pinnacle fails:</strong> If the Pinnacle sharp feed fails, the browser uses browser polling and public ESPN quotes. Stored props stay. Labels remain synthetic consensus or single book, and failed feeds never invent prices or edge.</p></section>
+        <section><h4 class="font-bold text-white">Sources and storage</h4><p class="mt-1">ESPN public feeds power scores, odds and props. The Neon <code>sharpfeed</code> Function stores Pinnacle sharp benchmarks in Postgres and accepts new snapshots every minute from the Render sharp collector. PrizePicks and BetBetter lines are imported with clear source labels. Multi-book labels are observed consensus. The Python Worker (<code>sportsdataverse-py</code>) stores compact ESPN retail snapshots and changed-line ticks every 5 minutes. Local state stays in this browser. Data Providers can export an encrypted backup with your passphrase, verify tamper checks, and restore your ledger and odds archive. The forward test freezes picks before kickoff and says NO PROVEN EDGE until sample and confidence gates pass.</p><p class="mt-1"><strong>Fallback when SBR or Pinnacle fails:</strong> If the SBR Worker or Pinnacle sharp feed fails, the browser uses the SBR GraphQL proxy fallback when available, plus browser polling and public ESPN quotes. Stored props stay. Labels remain synthetic consensus or single book, and failed feeds never invent prices or edge.</p></section>
       </div>
     </div>
   </div>
@@ -2284,11 +2284,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=9115012f6dab"></script>
+<script defer src="./app.bundle.js?v=e34479895983"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=9115012f6dab").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=e34479895983").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

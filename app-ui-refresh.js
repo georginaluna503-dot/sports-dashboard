@@ -65,7 +65,7 @@
     };
     function mergeRefreshedProps(currentProps, freshProps, sportCat) {
       const fresh = Array.isArray(freshProps) ? freshProps : [], freshGameIds = new Set(fresh.map(p => String(p && (p.gameId || p.eventId) || "")).filter(Boolean)), current = Array.isArray(currentProps) ? currentProps : [];
-      const preserved = current.filter(p => { if (!p) return false; if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter") return true; if (sportCat !== "all" && p.sport !== sportCat) return true; const gid = String(p.gameId || p.eventId || ""); return !(gid && freshGameIds.has(gid)); });
+      const preserved = current.filter(p => { if (!p) return false; if (p.sportsbook === "PrizePicks" || p.sportsbook === "BetBetter" || p.sportsbook === "SBR") return true; if (sportCat !== "all" && p.sport !== sportCat) return true; const gid = String(p.gameId || p.eventId || ""); return !(gid && freshGameIds.has(gid)); });
       return dedupePropsList([...fresh, ...preserved]);
     }
     async function refreshFromEspn() {
