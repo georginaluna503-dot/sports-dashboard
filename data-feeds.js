@@ -231,7 +231,7 @@
     if (!ka || !kb) return false;
     if (ka === kb) return true;
     const shorter = ka.length <= kb.length ? ka : kb, longer = shorter === ka ? kb : ka;
-    return shorter.length >= 4 && longer.startsWith(shorter);
+    return shorter.length >= 3 && longer.startsWith(shorter);
   }
   function isRejectedGameLineProp(p) {
     if (!p || typeof p !== "object") return false;
