@@ -37,11 +37,11 @@
   }
 
   const BOOK_ALIASES = {
-    draftkings: "DraftKings", draftkingssportsbook: "DraftKings", draftkingsdataverse: "DraftKings", draftkings_dataverse: "DraftKings",
+    draftkings: "DraftKings", draftkingssportsbook: "DraftKings", draftkingsdataverse: "DraftKings", draftkings_dataverse: "DraftKings", draftkingsliveodds: "DraftKings",
     bet365: "Bet 365", bet365sportsbook: "Bet 365",
     espnbet: "ESPN BET", williamhill: "William Hill",
     caesars: "Caesars", caesarssportsbooknj: "Caesars",
-    mgm: "MGM", betmgm: "BetMGM", pinnacle: "Pinnacle",
+    mgm: "MGM", betmgm: "BetMGM", pinnacle: "Pinnacle Odds", pinnacleodds: "Pinnacle Odds",
     fanatics: "Fanatics", betway: "Betway", pointsbet: "PointsBet"
   };
   /** Canonical sportsbook name shared across Market, Odds & Futures, Moneylines & Spreads and Props. */

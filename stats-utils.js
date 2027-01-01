@@ -373,11 +373,24 @@
     const transitions = Number.isFinite(Number(opts.transitionCount))
       ? Math.max(0, Number(opts.transitionCount))
       : events.reduce((n, e) => n + Math.max(0, (Number(e?.snapshots) || 1) - 1), 0);
-    const quoteTsList = events.map((e) => Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt)).filter((ts) => Number.isFinite(ts) && ts > 0).map((ts) => (ts < 1e12 ? ts * 1000 : ts));
+    const isActiveEvent = (e) => {
+      if (!e || typeof e !== "object") return true;
+      const rawStart = e.startTimestamp ?? e.commenceTime ?? e.startTime ?? e.gameStart ?? e.start ?? e.startTs;
+      const start = Number(rawStart);
+      if (!Number.isFinite(start) || start <= 0) return true;
+      const startMs = start < 1e12 ? start * 1000 : start;
+      // upcoming or live (not yet finished): treat as active if start within 4h future or started within last 4h
+      return startMs >= (now - 4 * 3600000);
+    };
+    const activeEvents = events.filter(isActiveEvent);
+    const quoteTsList = activeEvents.map((e) => Number(e?.latest?.sourceQuoteAt ?? e?.sourceQuoteAt)).filter((ts) => Number.isFinite(ts) && ts > 0).map((ts) => (ts < 1e12 ? ts * 1000 : ts));
     const oldestQuoteTs = quoteTsList.length ? Math.min(...quoteTsList) : null;
     const newestQuoteTs = quoteTsList.length ? Math.max(...quoteTsList) : null;
     const oldestQuoteAgeMin = oldestQuoteTs === null ? null : Math.round((now - oldestQuoteTs) / 60000);
     const newestQuoteAgeMin = newestQuoteTs === null ? null : Math.round((now - newestQuoteTs) / 60000);
+    const oldestActiveQuote = oldestQuoteTs;
+    const oldestActiveQuoteTs = oldestQuoteTs;
+    const oldestActiveQuoteAgeMin = oldestQuoteAgeMin;
     const reasons = [];
     const feedStatus = String(opts.feedStatus || "").toLowerCase();
     if (feedStatus === "error" || feedStatus === "warn") reasons.push(`feed ${feedStatus}`);
@@ -397,7 +410,7 @@
     const status = feedStatus === "error" ? "error" : (reasons.length ? "warn" : "ok");
     const details = reasons.slice();
     const cleanReasons = reasons.length ? reasons.slice() : [];
-    return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, transitions, reasons: cleanReasons, details, oldestQuoteTs, newestQuoteTs, oldestQuoteAgeMin, newestQuoteAgeMin };
+    return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, activeEventCount: activeEvents.length, transitions, reasons: cleanReasons, details, oldestQuoteTs, newestQuoteTs, oldestQuoteAgeMin, newestQuoteAgeMin, oldestActiveQuote, oldestActiveQuoteTs, oldestActiveQuoteAgeMin };
   }
 
   // ── Shared player props summary ───────────────────────────────────────
@@ -760,7 +773,7 @@
   function formatPropsSummaryLine(summary) {
     const s = summary || {};
     const fmt = (n) => Math.max(0, Number(n) || 0).toLocaleString("en-US");
-    return `${fmt(s.uiVisible)} visible · ${fmt(s.activeEvaluated)} active evaluated · ${fmt(s.workerFetched)} Worker fetched · ${fmt(s.rawCoreV2)} Core v2 raw · ${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(s.cachedCap)} cached cap`;
+    return `${fmt(s.uiVisible)} visible · ${fmt(s.activeEvaluated)} active evaluated · ${fmt(s.workerFetched)} Worker fetched · ${fmt(s.rawCoreV2)} Core v2 raw · ${fmt(s.playableOver)} OVER / ${fmt(s.playableUnder)} UNDER playable · ${fmt(s.cachedCap)} persisted cap`;
   }
   // One status-line formatter so the sync badge, Worker card and KPI card read
   // the same propsSummary numbers.
