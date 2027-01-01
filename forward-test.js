@@ -727,12 +727,13 @@
       const diagKeys = [timeToKickoffBucket(Number(r.kickoffAt) - Number(r.predictionAt)), String(r.league || "UNKNOWN").toUpperCase()];
       const diagCloseProb = pinCloseProb !== null ? pinCloseProb : SU.impliedProb(closingOddsForSide(s.game, side));
       const sharpClvRow = diagCloseProb !== null && takenP !== null ? (diagCloseProb - takenP) * 100 : null;
-      const beatCloseRow = diagCloseProb !== null ? SU.logLoss(y, diagCloseProb) - SU.logLoss(y, mp) : null;
+      const llEdgeRow = diagCloseProb !== null ? SU.logLoss(y, diagCloseProb) - SU.logLoss(y, mp) : null;
       for (const [map, key] of [[diagBuckets, diagKeys[0]], [diagLeagues, diagKeys[1]]]) {
         const acc = _diagAcc(map, key);
         acc.n++; acc.modelLlSum += SU.logLoss(y, mp); acc.marketLlSum += SU.logLoss(y, marketP);
         if (sharpClvRow !== null) { acc.clvSum += sharpClvRow; acc.clvN++; }
-        if (beatCloseRow !== null) { acc.llEdgeSum += beatCloseRow; acc.llEdgeN++; if (beatCloseRow > 0) acc.beatCloseSum++; acc.beatCloseN++; }
+        if (llEdgeRow !== null) { acc.llEdgeSum += llEdgeRow; acc.llEdgeN++; }
+        if (sharpClvRow !== null) { acc.beatCloseN++; if (sharpClvRow > 0) acc.beatCloseSum++; }
       }
       let roiReturn = null;
       if (takenOdds !== null && SU.validAmericanOdds(takenOdds)) {

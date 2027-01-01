@@ -527,7 +527,8 @@
         psdNote = `Correlation matrix check (${markets.length} markets): ${mat.projected ? "non-PSD input projected to nearest PSD" : "positive semi-definite"}.`;
       } catch (_) {}
     }
-    const _humanizeMarket = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()).replace(/\s+And\s+/g, " + ");
+    const _MARKET_LABELS = { spct: "Shooting %", sa: "Shots Against", gaa: "Goals Against Avg", sv: "Saves", tgts: "Targets", lng: "Longest", fum: "Fumbles", lst: "Lost", fg: "Field Goals", "3p": "3-Pointers Made", threes: "3-Pointers Made", yds: "Yards", rec: "Receptions", avg: "Average", tds: "Touchdowns" };
+    const _humanizeMarket = (s) => { const key = String(s || "").trim().toLowerCase().replace(/[^a-z0-9]/g, ""); if (_MARKET_LABELS[key]) return _MARKET_LABELS[key]; return String(s || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()).replace(/\s+And\s+/g, " + "); };
     const rows = pairs.slice(0, 24).map(p => [
       `<span class="font-mono text-[11px] text-white">${esc(_humanizeMarket(p.a))}</span>`,
       `<span class="font-mono text-[11px] text-white">${esc(_humanizeMarket(p.b))}</span>`,

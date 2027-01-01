@@ -609,7 +609,7 @@
       const winPct = Number(row.winPct);
       const games = Number(row.games);
       if (!sport || !norm || !Number.isFinite(winPct) || !Number.isFinite(games) || games < 8) continue;
-      const key = `${sport}:${norm}`;
+      const key = `${sport}:${row.league || ""}:${norm}`;
       const prev = unique.get(key);
       if (!prev || games > prev.games) unique.set(key, { sport, key, winPct, games });
     }
@@ -674,7 +674,7 @@
       if (!Number.isFinite(ts) || ts <= 0) continue;
       const sportTag = g.sport || "other";
       const aNorm = normalizeTeamKey(g.awayFull || g.away), hNorm = normalizeTeamKey(g.homeFull || g.home);
-      const aKey = `${sportTag}:${aNorm}`, hKey = `${sportTag}:${hNorm}`;
+      const aKey = `${sportTag}:${g.league || ""}:${aNorm}`, hKey = `${sportTag}:${g.league || ""}:${hNorm}`;
       const gameKey = `${sportTag}|${g.id || `${aNorm}@${hNorm}`}|${ts}`;
       if (!aNorm || !hNorm || ratingStore.processedGames.has(gameKey)) continue;
       if (!hasFiniteScoreValue(g.awayScore) || !hasFiniteScoreValue(g.homeScore)) continue;
@@ -733,7 +733,7 @@
       let wp = Number(row.winPct);
       if (!Number.isFinite(wp)) continue;
       if (wp > 1) wp = wp / 100;
-      const key = `${sportTag}:${norm}`;
+      const key = `${sportTag}:${row.league || ""}:${norm}`;
       if (ratingStore.elo.has(key)) continue;
       const offset = clamp((wp - 0.5) * 400, -180, 180);
       ratingStore.elo.set(key, Number((1500 + offset).toFixed(1)));
@@ -1350,7 +1350,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "2.0.11-quant",
+    version: "2.0.12-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,

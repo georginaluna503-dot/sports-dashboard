@@ -441,7 +441,7 @@
               </thead>
               <tbody class="divide-y divide-slate-800/50">
                 ${grp.rows.slice(0, 16).map((r, idx) => {
-                  const elo = Math.round(Number(getEloState(`${b.sportCat}:${normalizeTeamKey(r.teamFull || r.team)}`)) || 1500);
+                  const elo = Math.round(Number(getEloState(`${b.sportCat}:${r.league || ""}:${normalizeTeamKey(r.teamFull || r.team)}`)) || 1500);
                   const diffVal = Number(r.diff || 0);
                   const pctVal = Number(r.winPct || 0);
                   const pctDisp = pctVal <= 1 && pctVal > 0 ? (pctVal * 100).toFixed(1) : pctVal.toFixed(1);
@@ -449,7 +449,7 @@
                     <tr class="hover:bg-slate-800/30">
                       <td class="px-3 py-1.5 text-slate-400 tabular-nums">${idx + 1}</td>
                       <td class="px-2 py-1.5 font-medium text-slate-200">${escapeHtml(r.teamFull || r.team)}</td>
-                      <td class="px-2 py-1.5 whitespace-nowrap text-right tabular-nums text-slate-300">${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}</td>
+                      <td class="px-2 py-1.5 whitespace-nowrap text-right tabular-nums text-slate-300">${r.wins}-${r.losses}${(/soccer/i.test(String(b.sportCat || "")) || /soccer/i.test(String(b.league || ""))) ? `-${Number.isFinite(Number(r.ties)) ? r.ties : 0}` : (r.ties ? `-${r.ties}` : "")}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums text-slate-300">${pctDisp}%</td>
                       <td class="px-2 py-1.5 text-right tabular-nums ${diffVal >= 0 ? "text-emerald-400" : "text-rose-400"}">${diffVal >= 0 ? `+${diffVal}` : diffVal}</td>
                       <td class="px-3 py-1.5 text-right tabular-nums font-semibold text-sky-300">${elo}</td>
@@ -564,7 +564,7 @@
     let hiddenPinnacleRows = 0;
     const isPinnacleQuote = (obj) => /pinnacle|sharp\s*feed/i.test(`${obj?.providerName || obj?.provider || obj?.book || obj?.bookLabel || obj?.sportsbook || ""}`);
     const displayedSharpEventKeys = new Set();
-    const oddsBookLabel = (name) => /^pinnacle$/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
+    const oddsBookLabel = (name) => /^pinnacle/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
     const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
     const sharpFeedSourceLabel = "Pinnacle sharp feed";
     for (const g of state.scores) {
@@ -580,7 +580,7 @@
         // Hide Pinnacle and every Pinnacle-backed Sharp Feed quote/CLOSE row.
         if (hidePinnacle && (isSharpFeedBook || isPinnacleQuote(b) || bookLabel === "Pinnacle Odds")) { hiddenPinnacleRows++; continue; }
         provNames.add(bookLabel);
-        if (b.providerName && b.providerName !== bookLabel) provNames.add(b.providerName);
+        if (b.providerName && b.providerName !== bookLabel && !( /pinnacle/i.test(String(b.providerName)) && /pinnacle/i.test(String(bookLabel)) )) provNames.add(b.providerName);
         if (isSharpFeedBook && g.sharpBenchmark && g.sharpBenchmark.eventKey) {
           displayedSharpEventKeys.add(String(g.sharpBenchmark.eventKey));
         }
@@ -627,7 +627,7 @@
       const providerName = String(ev.provider || "Pinnacle");
       const bookLabel = oddsBookLabel(providerName);
       provNames.add(bookLabel);
-      if (providerName && providerName !== bookLabel) provNames.add(providerName);
+      if (providerName && providerName !== bookLabel && !( /pinnacle/i.test(String(providerName)) && /pinnacle/i.test(String(bookLabel)) )) provNames.add(providerName);
       oddsRows.push({
         gameId: "",
         startTimestamp: startMs,
