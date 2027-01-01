@@ -1387,7 +1387,12 @@
       const statusDesc = comp.status?.type?.shortDetail || ev.status?.type?.description || "Scheduled";
       if (/POSTPONED|CANCELED|CANCELLED/i.test(statusDesc)) continue;
       const statusState = String(comp.status?.type?.state || ev.status?.type?.state || "").toLowerCase();
-      const completed = Boolean(comp.status?.type?.completed || ev.status?.type?.completed);
+      // Only trust completed=true when the competition state is genuinely post.
+      // Tennis tournaments flag the parent event completed while individual
+      // matches are still scheduled/in-progress; never infer finals from that.
+      const hasGroupedComps = Array.isArray(ev?.groupings) && ev.groupings.length > 0;
+      const rawCompleted = Boolean(comp.status?.type?.completed || (!hasGroupedComps && ev?.status?.type?.completed));
+      const completed = rawCompleted && (statusState === "post" || statusState === "");
       const isLive = statusState === "in" && !completed;
       const clock = String(comp.status?.displayClock || ev.status?.displayClock || "").trim();
       const period = Number(comp.status?.period ?? ev.status?.period ?? 0) || 0;
@@ -1410,6 +1415,28 @@
 
         const compDate = comp.date || ev.date || "";
         const compTs = (compDate && Number.isFinite(Date.parse(compDate))) ? Date.parse(compDate) : 0;
+        // Preserve the originating tennis tour (wta vs atp) instead of
+        // defaulting every match to the request label. Explicit tour markers
+        // in event/grouping metadata win over the scoreboard slug.
+        let gameLeagueLabel = String(league || "").trim().toUpperCase();
+        let gameEspnLeague = String(espnLeagueSlug || SPORT_CONFIG[sportCat]?.league || String(league || "").toLowerCase()).trim().toLowerCase();
+        if (String(sportCat || "").toLowerCase() === "tennis") {
+          const metaText = [
+            ev?.name, ev?.shortName, ev?.league?.abbreviation, ev?.league?.name,
+            ...(Array.isArray(ev?.groupings) ? ev.groupings.map(g => `${g?.grouping?.slug || ""} ${g?.grouping?.text || ""}`) : []),
+            comp?.type?.text, comp?.type?.abbreviation, comp?.notes?.[0]?.headline
+          ].filter(Boolean).join(" ");
+          let tour = "";
+          if (/\bWTA\b|\bwomen(?:'s)?\b/i.test(metaText)) tour = "wta";
+          else if (/\bATP\b|\bmen(?:'s)?\b/i.test(metaText)) tour = "atp";
+          if (!tour) {
+            if (/^wta$/i.test(gameLeagueLabel) || /^wta$/i.test(gameEspnLeague)) tour = "wta";
+            else if (/^atp$/i.test(gameLeagueLabel) || /^atp$/i.test(gameEspnLeague)) tour = "atp";
+            else tour = "atp";
+          }
+          gameLeagueLabel = tour.toUpperCase();
+          gameEspnLeague = tour;
+        }
         const gameId = (compList.length > 1 && comp.id) ? `${ev.id}_${comp.id}` : String(ev.id);
         const resolveCompetitorName = (c, fallback) => {
           const rosterShort = Array.isArray(c?.roster?.athletes) && c.roster.athletes.length
@@ -1443,7 +1470,7 @@
         };
         games.push({
           id: gameId, espnEventId: String(ev.id), espnCompId: String(comp.id || ev.id),
-          eventName: ev.shortName || ev.name || "", sport: sportCat, league: league.toUpperCase(), espnSport: SPORT_CONFIG[sportCat]?.sport || sportCat, espnLeague: espnLeagueSlug || SPORT_CONFIG[sportCat]?.league || league.toLowerCase(),
+          eventName: ev.shortName || ev.name || "", sport: sportCat, league: gameLeagueLabel, espnSport: SPORT_CONFIG[sportCat]?.sport || sportCat, espnLeague: gameEspnLeague,
           date: compDate, startTimestamp: compTs,
           status: statusDesc, statusState, isLive, clock, period, statusDetail, situation, completed,
           home: hNames.shortN,
@@ -2716,8 +2743,9 @@
       ? clamp(Number(slipRaw), 0, 1) : 0.005;
     const trialsRaw = Number(options && options.numTestedHypotheses);
     const numTestedHypotheses = Number.isFinite(trialsRaw) && trialsRaw >= 1 ? Math.floor(trialsRaw) : 12;
+    const validCompleted = SU && typeof SU.isValidCompletedGame === "function" ? SU.isValidCompletedGame : (g => Boolean(g && isGameConcluded(g)));
     const completed = dedupeGamesList(gamesList)
-      .filter(g => isGameConcluded(g) && /ESPN/i.test(String(g.source || "")) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) && Number(g.homeScore) !== Number(g.awayScore))
+      .filter(g => validCompleted(g) && /ESPN/i.test(String(g.source || "")) && Number.isFinite(Number(g.homeScore)) && Number.isFinite(Number(g.awayScore)) && Number(g.homeScore) !== Number(g.awayScore))
       .sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
     const datasetSource = gamesList === state.scores ? "state.scores" : "custom";
 

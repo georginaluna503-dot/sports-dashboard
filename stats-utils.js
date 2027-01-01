@@ -832,7 +832,76 @@
     return key || null;
   }
 
+  const NON_DRAW_SPORTS = new Set(["tennis", "basketball", "football", "hockey", "golf", "racing"]);
+
+  /** True when a name is a placeholder rather than a real competitor. */
+  function isPlaceholderTeamName(name) {
+    const s = String(name ?? "").trim();
+    return !s || /^(TBD|TBA|TBC|Unknown|Team\s*\d*|Home|Away)$/i.test(s);
+  }
+
+  /**
+   * Shared completed-final gate for Recap & Standings, Calibration (IRLS)
+   * and the Walk-Forward Backtest. A game is a real final only when the
+   * status is genuinely final (never inferred from missing/0 scores), the
+   * start time is not in the future, both competitors are real names, and
+   * non-soccer sports have a decisive non-0-0 result.
+   */
+  function isValidCompletedGame(game, nowMs = Date.now()) {
+    if (!game || typeof game !== "object") return false;
+    const statusState = String(game.statusState || "").trim().toLowerCase();
+    const statusText = String(game.status || game.statusDetail || "").trim();
+    // Pre-game / in-progress statuses are never completed finals, even if a
+    // cached record or provider payload flagged completed=true.
+    if (statusState === "pre" || statusState === "in" || statusState === "live") return false;
+    if (/\b(TBD|TBA)\b/i.test(statusText)) return false;
+    if (/^(scheduled|pre-?game|not started|in progress|live)$/i.test(statusText)) return false;
+    if (/\b(LIVE|HALFTIME|Q[1-4]|OT|1ST|2ND|3RD|4TH|TOP|BOT|MID|INNING)\b/i.test(statusText)) return false;
+    const stateFinal = statusState === "post" || statusState === "final" || statusState === "completed" || statusState === "closed";
+    const textFinal = /\b(FINAL|COMPLETED|FULL TIME|ENDED|FT)\b/i.test(statusText);
+    if (!(game.completed === true || stateFinal) && !textFinal) return false;
+    const startTs = Number(game.startTimestamp) > 0 ? Number(game.startTimestamp) : Date.parse(String(game.date || game.dateIso || ""));
+    if (!Number.isFinite(startTs) || startTs <= 0) return false;
+    if (startTs > nowMs + 5 * 60 * 1000) return false;
+    const homeName = game.home || game.homeTeam || game.homeFull;
+    const awayName = game.away || game.awayTeam || game.awayFull;
+    const homeFullName = game.homeFull || homeName;
+    const awayFullName = game.awayFull || awayName;
+    if (isPlaceholderTeamName(homeName) || isPlaceholderTeamName(awayName)) return false;
+    if (isPlaceholderTeamName(homeFullName) || isPlaceholderTeamName(awayFullName)) return false;
+    const hs = Number(game.homeScore), as = Number(game.awayScore);
+    if (game.homeScore === null || game.homeScore === undefined || game.homeScore === "" || typeof game.homeScore === "boolean") return false;
+    if (game.awayScore === null || game.awayScore === undefined || game.awayScore === "" || typeof game.awayScore === "boolean") return false;
+    if (!Number.isFinite(hs) || !Number.isFinite(as) || hs < 0 || as < 0) return false;
+    const sport = String(game.sport || "").trim().toLowerCase();
+    // These sports cannot legitimately finish 0-0 or level as a draw.
+    if (NON_DRAW_SPORTS.has(sport)) {
+      if (hs === 0 && as === 0) return false;
+      if (hs === as) return false;
+    }
+    return true;
+  }
+
+  /** Canonical key for deduplicating Recap & Standings cards. */
+  function canonicalRecapKey(game) {
+    if (!game || typeof game !== "object") return "";
+    const sport = String(game.sport || "").trim().toLowerCase();
+    if (sport === "tennis") {
+      const home = normKey(game.homeFull || game.home);
+      const away = normKey(game.awayFull || game.away);
+      const players = [home, away].sort().join("@");
+      const day = String(game.date || "").slice(0, 10) || (Number(game.startTimestamp) > 0 ? new Date(Number(game.startTimestamp)).toISOString().slice(0, 10) : "");
+      return `tennis|${String(game.league || "").trim().toUpperCase()}|${day}|${players}`;
+    }
+    if (game.espnCompId) return `${sport}|${String(game.espnCompId)}`;
+    if (game.espnEventId && sport === "soccer") return `${sport}|${String(game.espnEventId)}`;
+    return String(game.id || `${sport}|${game.startTimestamp || game.date || ""}|${normKey(game.away)}@${normKey(game.home)}`);
+  }
+
   return Object.freeze({
+    isPlaceholderTeamName,
+    isValidCompletedGame,
+    canonicalRecapKey,
     getCanonicalPropTier,
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,

@@ -896,14 +896,19 @@
     if (_idbConn) return Promise.resolve(_idbConn);
     return new Promise((resolve, reject) => {
       if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
-      // Version 5 creates every shared store no matter which module opens the DB first.
-      const req = indexedDB.open(IDB_NAME, 5);
+      // Version 6 creates every shared store no matter which module opens the DB
+      // first and purges the pre-v2.0.10 cache payload (stale tennis finals and
+      // calibration persisted under the old cache schema).
+      const req = indexedDB.open(IDB_NAME, 6);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
         // Player game-log cache shared with ESPN stat hydration (6-hour TTL).
         if (!db.objectStoreNames.contains(IDB_PLAYER_GAME_LOG_STORE)) db.createObjectStore(IDB_PLAYER_GAME_LOG_STORE, { keyPath: "playerKey" });
         if (!db.objectStoreNames.contains("propClvSnapshots")) db.createObjectStore("propClvSnapshots", { keyPath: "canonicalKey" });
+        try {
+          if (req.transaction && db.objectStoreNames.contains(IDB_STORE)) req.transaction.objectStore(IDB_STORE).delete(IDB_KEY);
+        } catch (_) {}
       };
       req.onblocked = () => {
         if (_idbConn) { try { _idbConn.close(); } catch (_) {} _idbConn = null; }
@@ -1057,7 +1062,7 @@
 
   function sanitizeCachedGame(g) {
     if (!g || typeof g !== "object" || !g.id || !g.sport) return null;
-    return {
+    const out = {
       ...g,
       homeScore: extractEspnScoreNumber(g.homeScore),
       awayScore: extractEspnScoreNumber(g.awayScore),
@@ -1075,6 +1080,15 @@
       })(),
       overUnder: (g.overUnder !== null && g.overUnder !== undefined && Number.isFinite(Number(g.overUnder)) && Number(g.overUnder) > 0) ? Number(g.overUnder) : null
     };
+    if (String(out.sport || "").toLowerCase() === "tennis") {
+      // Preserve the originating WTA/ATP tour from ESPN metadata when present.
+      if (/^(atp|wta)$/i.test(String(out.espnLeague || ""))) out.league = String(out.espnLeague).toUpperCase();
+      // Purge invalid cached tennis finals (future, TBD placeholder, or 0-0).
+      const looksConcluded = out.completed === true || /^(post|final|completed|closed)$/i.test(String(out.statusState || "").trim()) || /\b(FINAL|COMPLETED|FULL TIME|ENDED)\b/i.test(String(out.status || ""));
+      const SU = root.StatsUtils || (typeof require === "function" ? require("./stats-utils.js") : null);
+      if (looksConcluded && SU && typeof SU.isValidCompletedGame === "function" && !SU.isValidCompletedGame(out)) return null;
+    }
+    return out;
   }
   function normalizeBetBetterProp(p) {
     if (!p || typeof p !== "object") return p;

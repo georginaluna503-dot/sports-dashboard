@@ -760,6 +760,7 @@
     const calTempText = appliedCal.temp.toFixed(3);
     const calBiasText = `${appliedCal.bias >= 0 ? "+" : ""}${appliedCal.bias.toFixed(3)}`;
     const calLogLoss = (cal.logLossCal !== null && cal.logLossCal !== undefined && Number.isFinite(Number(cal.logLossCal))) ? Number(cal.logLossCal).toFixed(4) : "—";
+    const calBrier = (cal.brierCal !== null && cal.brierCal !== undefined && Number.isFinite(Number(cal.brierCal))) ? Number(cal.brierCal).toFixed(4) : "—";
     const labRow = (label, value, cls = "text-slate-200") => `<div class="flex items-start justify-between gap-3 rounded-lg bg-slate-950/60 px-3 py-2"><span class="shrink-0 text-slate-300">${label}</span><span class="min-w-0 break-words text-right font-semibold ${cls} tabular-nums">${value}</span></div>`;
     document.getElementById("labWeightsBox").innerHTML = `
       ${labRow("MOV-Elo Weight", `${(empW.wElo * 100).toFixed(1)}%`, "text-sky-400")}
@@ -769,13 +770,14 @@
       ${Math.abs(Number(appliedCal.bias) || 0) > 0.15 ? `<div class="mt-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300">|b| > 0.15 bias warning: T=${calTempText} / b=${calBiasText} exceeds 0.15 — home/favorite residual intercept bias.</div>` : ""}
       ${labRow("Market-Prior Blend α", `${Math.round((Number(state?.settings?.bbWeight) || 0) * 100)}% (alpha)`, "text-sky-400")}
       ${labRow("Calibration Active", appliedCal.applied ? "Yes (OOS gate passed)" : "No (baseline / gate not passed)", appliedCal.applied ? "text-emerald-300" : "text-slate-300")}
+      ${labRow("Calibration Brier", calBrier, "text-sky-300")}
       ${labRow("Calibration Log-Loss", calLogLoss, "text-sky-300")}
       ${labRow("Calibration Source", `${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)`, "text-slate-200")}
       ${labRow("Calibration Target", escapeHtml(calTargetLabel), "text-amber-300")}
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
       ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "2.0.9-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "2.0.10-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     const btForBuckets = state.backtestResults && typeof state.backtestResults === "object" ? state.backtestResults : {};
     const evBucketData = Array.isArray(btForBuckets.evBuckets) ? btForBuckets.evBuckets : [];

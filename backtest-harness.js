@@ -979,7 +979,7 @@
         const dateMs = Date.parse(compDate);
         // Invalid dates must not turn into contemporary events.
         if (!Number.isFinite(dateMs) || dateMs <= 0) continue;
-        out.push({
+        const parsedGame = {
           id: compList.length > 1 && comp.id ? `${ev.id}_${comp.id}` : String(ev.id || `${leagueSlug}_${out.length}`),
           espnEventId: String(ev.id || ""), espnCompId: String(comp.id || ev.id || ""),
           name: ev.shortName || ev.name || "",
@@ -1003,7 +1003,10 @@
           completed: true,
           status: "Final",
           source: "ESPN"
-        });
+        };
+        const validFinal = SU && typeof SU.isValidCompletedGame === "function" ? SU.isValidCompletedGame : () => true;
+        if (!validFinal(parsedGame)) continue;
+        out.push(parsedGame);
       }
     }
     return out;

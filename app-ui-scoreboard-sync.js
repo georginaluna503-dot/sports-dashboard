@@ -78,6 +78,8 @@
       };
     }
 
+    const keepValidTennisFinal = (g) => String(g?.sport || "").toLowerCase() !== "tennis" || !isGameConcluded(g) || Boolean(globalThis.StatsUtils?.isValidCompletedGame?.(g));
+
     async function fetchFullScoreboards() {
       const scopedSport = settingsStore.getSportCat();
       const scopedLeague = String(settingsStore.getLeagueFilter ? settingsStore.getLeagueFilter() : "ALL").toUpperCase();
@@ -97,8 +99,7 @@
       const leagueKeyFor = (cfg) => `${cfg.sportCat}|${String(cfg.league || "").toLowerCase()}`;
       const gameLeagueKeys = (g) => {
         const out = [];
-        if (g && g.sport && g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`);
-        if (g && g.sport && g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`);
+        if (g && g.sport) { if (g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`); if (g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`); }
         return out;
       };
       const mergeScoreboardGames = () => {
@@ -108,7 +109,7 @@
         const targetLeagues = new Set(espnTargets.map(t => `${t.sportCat}|${String(t.league || "").toLowerCase()}`));
         const cached = scoresStore.getScores();
         const preserved = cached.filter(g => {
-          if (!g) return false;
+          if (!g || !keepValidTennisFinal(g)) return false;
           if (sportCat !== "all" && g.sport !== sportCat) return true;
           if (leagueFilter !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
           // Keep concluded rows (imports/archives); fresh copies win in dedupeGamesList.
@@ -258,8 +259,7 @@
       const leagueKeyFor = (cfg) => `${cfg.sportCat}|${String(cfg.league || "").toLowerCase()}`;
       const gameLeagueKeys = (g) => {
         const out = [];
-        if (g && g.sport && g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`);
-        if (g && g.sport && g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`);
+        if (g && g.sport) { if (g.espnLeague) out.push(`${g.sport}|${String(g.espnLeague).toLowerCase()}`); if (g.league) out.push(`${g.sport}|${String(g.league).toLowerCase()}`); }
         return out;
       };
       const { settings, concurrency: roConc, timeoutMs: roTimeout, upcomingDays: roUpDays } = readSyncSettings();
@@ -283,7 +283,7 @@
       });
       mergeGolfTournaments(roGolfTours);
       if (freshGames.length) {
-        const preserved = scoresStore.getScores().filter(g => { if (!g) return false; if (scopedSport !== "all" && g.sport !== scopedSport) return true; if (scopedLeague !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
+        const preserved = scoresStore.getScores().filter(g => { if (!g || !keepValidTennisFinal(g)) return false; if (scopedSport !== "all" && g.sport !== scopedSport) return true; if (scopedLeague !== "ALL" && !targetLabels.has(String(g.league || "").toUpperCase()) && !gameLeagueKeys(g).some(k => targetLeagues.has(k))) return true;
           if (isGameConcluded(g)) return true;
           return gameLeagueKeys(g).some(k => failedLeagueKeys.has(k));
         });

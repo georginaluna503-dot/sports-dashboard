@@ -18,6 +18,8 @@
   "use strict";
 
   const _SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils) || ((typeof module === "object" && module.exports && typeof require === "function") ? require("./stats-utils.js") : null);
+  const isValidCompletedGame = (game, nowMs) => (_SU && typeof _SU.isValidCompletedGame === "function" ? _SU.isValidCompletedGame(game, nowMs) : Boolean(game && game.completed === true));
+  const canonicalRecapKey = (game) => (_SU && typeof _SU.canonicalRecapKey === "function" ? _SU.canonicalRecapKey(game) : String(game && game.id || ""));
   function betBetterPredictionsInScope(preds, state, games) {
     if (_SU && typeof _SU.betBetterPredictionsInScope === "function") return _SU.betBetterPredictionsInScope(preds, state, games);
     return Array.isArray(preds) ? preds : [];
@@ -471,6 +473,8 @@
     parseRecordWinPct,
     buildScoreLookupIndex,
     isGameConcluded,
+    isValidCompletedGame,
+    canonicalRecapKey,
     isPropGameConcluded,
     resolveGameTimeForProp,
     resolveGameTimestampForProp,

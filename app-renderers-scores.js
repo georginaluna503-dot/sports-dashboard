@@ -11,7 +11,7 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function(core) {
   "use strict";
-  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, parseSafeDate, cmpNullableNum, cmpNullableOdds, getAllEspnLeagues, getSportConfig, getEloState, normalizeTeamKey, isGameConcluded, infoBtnGame, evaluateAllMatchups, evaluateGolfTournament, safeHref } = core;
+  const { getState, getQE, escapeHtml, fmtGameDateTime, fmtOdds, fmtSpread, getGameTimeMs, parseSafeDate, cmpNullableNum, cmpNullableOdds, getAllEspnLeagues, getSportConfig, getEloState, normalizeTeamKey, isGameConcluded, isValidCompletedGame, canonicalRecapKey, infoBtnGame, evaluateAllMatchups, evaluateGolfTournament, safeHref } = core;
 
   function isGamePlayingSoon(g, windowHours = 3) {
     if (!g || isGameConcluded(g) || isGameLive(g)) return false;
@@ -283,14 +283,20 @@
 
     // 1. Match Recaps
     if (recapBox) {
+      const seenRecap = new Set();
       const finals = (state.scores || []).filter(g => {
-        if (!isGameConcluded(g)) return false;
+        if (!isValidCompletedGame(g)) return false;
         if (!hasFinalScore(g)) return false;
         if (state.sportCat !== "all" && g.sport !== state.sportCat) return false;
         if (state.leagueFilter !== "ALL" && String(g.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) return false;
         if (rq) {
           const hay = `${g.awayFull || g.away} ${g.homeFull || g.home} ${g.league} ${g.sport}`.toLowerCase();
           if (!hay.includes(rq)) return false;
+        }
+        const dedupeKey = canonicalRecapKey(g);
+        if (dedupeKey) {
+          if (seenRecap.has(dedupeKey)) return false;
+          seenRecap.add(dedupeKey);
         }
         return true;
       }).sort((a, b) => getGameTimeMs(b, 0) - getGameTimeMs(a, 0));
@@ -361,8 +367,11 @@
 
       const derivedMap = new Map();
       if (!officialByLeague.size) {
+        const seenDerived = new Set();
         for (const g of (state.scores || [])) {
-          if (!isGameConcluded(g)) continue;
+          if (!isValidCompletedGame(g)) continue;
+          const derivedKey = canonicalRecapKey(g);
+          if (derivedKey) { if (seenDerived.has(derivedKey)) continue; seenDerived.add(derivedKey); }
           if (state.sportCat !== "all" && g.sport !== state.sportCat) continue;
           if (state.leagueFilter !== "ALL" && String(g.league || "").toUpperCase() !== state.leagueFilter.toUpperCase()) continue;
           if (!hasFinalScore(g)) continue;

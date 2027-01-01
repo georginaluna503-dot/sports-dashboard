@@ -574,6 +574,7 @@
       scores = [], pregameSnapshots = {}, betLedger = [],
       normalizeTeamKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
       isGameConcluded = (g) => Boolean(g && (g.completed || /\b(FINAL|COMPLETED)\b/i.test(String(g.status || "")))),
+      isValidCompletedGame = null,
       dedupeGamesList = (list) => list,
       tennis = null,
       existing = null,
@@ -595,8 +596,11 @@
       if (!ledgerByGame.has(key)) ledgerByGame.set(key, []);
       ledgerByGame.get(key).push(entry);
     }
+    const validFinal = typeof isValidCompletedGame === "function"
+      ? isValidCompletedGame
+      : (g => Boolean(g && isGameConcluded(g)));
     const games = (dedupeGamesList(Array.isArray(scores) ? scores : []) || [])
-      .filter(g => g && String(g.sport || "").toLowerCase() === "tennis" && isGameConcluded(g))
+      .filter(g => g && String(g.sport || "").toLowerCase() === "tennis" && isGameConcluded(g) && validFinal(g) && Number(g.homeScore) !== Number(g.awayScore))
       .sort((a, b) => Number(a.startTimestamp || a.dateMs || 0) - Number(b.startTimestamp || b.dateMs || 0));
 
     const samples = [];
@@ -853,6 +857,7 @@
       ratingStore,
       dedupeGamesList = (list) => list,
       isGameConcluded,
+      isValidCompletedGame = null,
       normalizeTeamKey,
       getSportHfa,
       sportPythExp = {},
@@ -880,8 +885,11 @@
     }
 
     const hasScoreValue = getEngineMath().hasNum;
+    const validFinal = typeof isValidCompletedGame === "function"
+      ? isValidCompletedGame
+      : (g => Boolean(g && isGameConcluded(g)));
     const allCompleted = dedupeGamesList(scores || []).filter(
-      g => isGameConcluded(g) && hasScoreValue(g.homeScore) && hasScoreValue(g.awayScore)
+      g => isGameConcluded(g) && validFinal(g) && hasScoreValue(g.homeScore) && hasScoreValue(g.awayScore)
     );
     const completed = allCompleted
       .filter(g => /ESPN/i.test(String(g.source || "")))

@@ -43,6 +43,12 @@
   const _CAL = (typeof globalThis !== "undefined" && globalThis.Calibration)
     || (typeof window !== "undefined" && window.Calibration)
     || (typeof require === "function" ? require("./calibration.js") : null);
+  const _SU = (typeof globalThis !== "undefined" && globalThis.StatsUtils)
+    || (typeof window !== "undefined" && window.StatsUtils)
+    || (typeof require === "function" ? require("./stats-utils.js") : null);
+  const isValidCompletedGame = _SU && typeof _SU.isValidCompletedGame === "function"
+    ? _SU.isValidCompletedGame
+    : (g) => Boolean(g && g.completed === true);
 
   const _MATH = (typeof globalThis !== "undefined" && globalThis.EngineMath)
     || (typeof window !== "undefined" && window.EngineMath)
@@ -485,7 +491,7 @@
         scores: state.scores || [],
         pregameSnapshots: state.pregameSnapshots || {},
         betLedger: state.betLedger || [],
-        dedupeGamesList, isGameConcluded, normalizeTeamKey,
+        dedupeGamesList, isGameConcluded, isValidCompletedGame, normalizeTeamKey,
         tennis: _SIM || null, existing: prevTennisCal
       });
       ratingStore.calibration.tennis = tennisCal;
@@ -496,6 +502,7 @@
       ratingStore,
       dedupeGamesList,
       isGameConcluded,
+      isValidCompletedGame,
       normalizeTeamKey,
       getSportHfa,
       sportPythExp: SPORT_PYTH_EXP,
@@ -1000,7 +1007,7 @@
     calibratePropProbability, canonicalPlayerKey, canonicalTeamKey, clamp, clampProb, computePlayerCompositeValue,
     computePropOverUnderProb, selectPropDistribution, computeSituationalModifiers, decimalFromAmerican, expectedValue, findGameInIndex,
     fmtGameDateTime, getEmpiricalBinConfidence, getEngineVersion: () => _engineVersion, getLeagueScoringBaseline,
-    getPlayerStatProfile, getStatDispersionCV, getTeamFeature, impliedProb, isGameConcluded, mulberry32,
+    getPlayerStatProfile, getStatDispersionCV, getTeamFeature, impliedProb, isGameConcluded, isValidCompletedGame, mulberry32,
     getPropCalibrationUncertainty: _PC ? _PC.getPropCalibrationUncertainty : null,
     noVigMultiWay, noVigTwoWay, normalCDF, normalizePlayerStatKey, parseAmericanOdds, probToAmerican,
     quantKellySizing, ratingStore, resolveGameTimeForProp, resolveGameTimestampForProp,
@@ -1301,7 +1308,7 @@
   if (typeof globalThis !== "undefined") globalThis.InDashboardUpgradesBridge = InDashboardUpgradesBridge;
 
   return Object.freeze({
-    version: "2.0.9-quant",
+    version: "2.0.10-quant",
     backtestDatasetSignature,
     openPositionsFromLedger,
     getPortfolioRiskPolicy,
@@ -1440,6 +1447,7 @@
     buildScoreLookupIndex,
     findGameInIndex,
     isGameConcluded,
+    isValidCompletedGame,
     isPropGameConcluded,
     resolveGameTimeForProp,
     resolveGameTimestampForProp,
