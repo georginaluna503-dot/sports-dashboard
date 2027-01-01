@@ -23,13 +23,13 @@
   const wire = (deps) => Object.freeze(deps);
 
   const stateTools = window.AppUiState.createStateTools();
+  try { if (typeof localStorage !== "undefined" && localStorage.getItem("sbr_auto_enable_v2012") !== "1") { stateTools.state.dataSettings.enableSbr = true; const cb = typeof document !== "undefined" ? document.getElementById("dsEnableSbr") : null; if (cb) cb.checked = true; localStorage.setItem("sbr_auto_enable_v2012", "1"); } } catch (_) {}
   const {
     state, CACHE_KEY, SHORT_CACHE_TTL_MS, SPORT_CONFIG, ALL_ESPN_LEAGUES, KNOWN_ESPN_ATHLETE_IDS,
     BETBETTER_BASE, BETBETTER_LEAGUES, BETBETTER_SPORTS, ESPN_SCOREBOARD_LIMIT,
     escapeHtml, getSportEmoji, fmtOdds, fmtSpread, parseOddsSortable, cmpNullableOdds, cmpNullableNum,
     parseSafeDate, getGameTimeMs, fmtGameDateTime, debounce, yyyymmddOffset
   } = stateTools;
-
   const statusTools = window.AppUiStatus.createStatusTools(wire({
     state, ALL_ESPN_LEAGUES, escapeHtml
   }));
