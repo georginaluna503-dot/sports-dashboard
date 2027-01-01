@@ -162,11 +162,13 @@
     const paids = positiveIntList(s.sbrBookPaids);
     const timeout = Number(s.requestTimeoutMs);
     const egid = Number(s.sbrEventGroupId);
-    let proxyUrl = isAllowedHttpUrl(s.sbrProxyUrl) ? String(s.sbrProxyUrl).trim().replace(/\/+$/, "") : "";
-    proxyUrl = migrateSbrProxyUrl(proxyUrl);
-    if (!String(s.sbrProxyUrl || "").trim()) proxyUrl = "";
+    const rawProxy = String(s.sbrProxyUrl || "").trim();
+    let proxyUrl = "";
+    if (!rawProxy) proxyUrl = "";
+    else if (/sportsdata-sharp-feed\.georginaluna503\.workers\.dev/i.test(rawProxy)) proxyUrl = migrateSbrProxyUrl(rawProxy);
+    else if (isAllowedHttpUrl(rawProxy)) proxyUrl = rawProxy.replace(/\/+$/, "");
     const explicitWorker = isAllowedHttpUrl(s.sbrWorkerUrl) ? workerBaseFromProxy(s.sbrWorkerUrl) : "";
-    const proxyWorker = (/\/(sbr|sbr-proxy)\/?$/i.test(String(s.sbrProxyUrl || "").trim())) ? workerBaseFromProxy(proxyUrl) : "";
+    const proxyWorker = (/\/(sbr|sbr-proxy)$/i.test(String(proxyUrl || "").trim())) ? workerBaseFromProxy(proxyUrl) : "";
     const workerUrl = isAllowedHttpUrl(explicitWorker) ? explicitWorker : (isAllowedHttpUrl(proxyWorker) ? proxyWorker : "");
     return {
       enabled: (s.enableSbr === undefined ? true : Boolean(s.enableSbr)),
@@ -225,6 +227,8 @@
           const headers = { "content-type": "application/json" };
           if (config.proxyUrl && url === config.proxyUrl && config.proxyToken) {
             headers["x-proxy-token"] = config.proxyToken;
+            headers["X-SBR-Token"] = config.proxyToken;
+            headers["Authorization"] = `Bearer ${config.proxyToken}`;
           }
           const res = await fetchImpl(url, {
             method: "POST",
@@ -291,8 +295,29 @@
 
   function epochMs(raw) {
     const n = toFiniteNumber(raw);
-    if (n === null || n <= 0) return null;
-    return Math.trunc(n < 1e11 ? n * 1000 : n); // seconds vs milliseconds
+    if (n !== null) {
+      if (n <= 0) return null;
+      return Math.trunc(n < 1e11 ? n * 1000 : n); // seconds vs milliseconds
+    }
+    if (typeof raw === "string" && raw.trim()) {
+      const parsed = Date.parse(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return null;
+  }
+
+  function normalizeQuoteMs(raw) {
+    return epochMs(raw);
+  }
+
+  // Spec guard: future clock skew > 5 minutes or quotes older than 120 minutes are stale.
+  function evaluateSbrQuoteFreshness(raw, nowMs = Date.now()) {
+    const quoteTs = normalizeQuoteMs(raw);
+    if (quoteTs === null) return { quoteTs: null, stale: false, staleReason: "", future: false };
+    const now = Number(nowMs);
+    if (quoteTs > now + 5 * 60000) return { quoteTs, stale: true, staleReason: "future quote", future: true };
+    if (now - quoteTs > 120 * 60000) return { quoteTs, stale: true, staleReason: "stale quote", future: false };
+    return { quoteTs, stale: false, staleReason: "", future: false };
   }
 
   function parseQuoteMs(rawTim, nowMs = Date.now()) {
@@ -307,7 +332,19 @@
     return String(m[paid] || m[String(paid)] || DEFAULT_BOOK_NAMES[paid] || DEFAULT_BOOK_NAMES[String(paid)] || `SBR Book #${paid}`);
   }
 
-  const CITY_ALIASES = Object.freeze({ ny: ["new", "york"], la: ["los", "angeles"], nj: ["new", "jersey"] });
+  const CITY_ALIASES = Object.freeze({
+    ny: ["new", "york"], la: ["los", "angeles"], nj: ["new", "jersey"],
+    // Team abbreviation aliases shared with the dashboard alias table.
+    gsw: ["golden", "state"], gs: ["golden", "state"],
+    phx: ["phoenix"], pho: ["phoenix"],
+    nop: ["new", "orleans"], no: ["new", "orleans"],
+    sas: ["san", "antonio"], sa: ["san", "antonio"],
+    nyk: ["new", "york"],
+    bkn: ["brooklyn"], brk: ["brooklyn"],
+    wsh: ["washington"], was: ["washington"],
+    uta: ["utah"], jax: ["jacksonville"], jac: ["jacksonville"],
+    lv: ["las", "vegas"], lvr: ["las", "vegas"], oak: ["las", "vegas"]
+  });
 
   function normalizeName(s) {
     const raw = String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -387,9 +424,12 @@
     for (const [paid, group] of byPaid.entries()) {
       // Later sequence wins for duplicate selections by the same book.
       const sorted = group.slice().sort((a, b) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
+      const rawBookName = resolveBookName(bookNames, paid);
       const row = {
         providerId: `sbr:${paid}`,
-        providerName: resolveBookName(bookNames, paid),
+        providerName: canonicalBookName(rawBookName),
+        bookRaw: rawBookName,
+        source: "sbr",
         provider: "SBR",
         sourceQuoteAt: null,
         details: "",
@@ -458,9 +498,29 @@
    */
   function mergeBooksIntoGame(game, sbrBooks, opts = {}) {
     if (!game || !Array.isArray(sbrBooks) || !sbrBooks.length) return 0;
-    const existing = (Array.isArray(game.allOdds) ? game.allOdds : [])
+    const existingRaw = (Array.isArray(game.allOdds) ? game.allOdds : [])
       .filter(b => b && typeof b === "object" && !String(b.providerId || "").startsWith("sbr:"));
-    const merged = [...existing, ...sbrBooks];
+    // Canonical book names prevent duplicate leaderboard rows. Direct Pinnacle
+    // sharp quotes always win; otherwise the newer quote wins per book.
+    const sbrByName = new Map();
+    for (const b of sbrBooks) {
+      const name = canonicalBookName(b.providerName || b.bookRaw || b.book || "");
+      if (name && !sbrByName.has(name)) sbrByName.set(name, b);
+    }
+    const existing = [];
+    const droppedSbr = new Set();
+    for (const b of existingRaw) {
+      const name = canonicalBookName(b.providerName || b.bookRaw || b.book || "");
+      const sbr = sbrByName.get(name);
+      if (!sbr) { existing.push(b); continue; }
+      const isSharp = b.sharp === true || b.sharpSource === "sportsdata-worker";
+      if (isSharp || /^pinnacle$/i.test(name)) { existing.push(b); droppedSbr.add(sbr); continue; }
+      const exT = Number(b.sourceQuoteAt ?? b.quoteTs) || 0;
+      const sbrT = Number(sbr.sourceQuoteAt ?? sbr.quoteTs) || 0;
+      if (exT > sbrT) { existing.push(b); droppedSbr.add(sbr); }
+      // Otherwise the existing row is replaced by the newer SBR row.
+    }
+    const merged = [...existing, ...sbrBooks.filter(b => !droppedSbr.has(b))];
     game.allOdds = merged;
     game.oddsUpdatedAt = Date.now();
     // Keep ESPN as the primary quote when present; otherwise seed from SBR.
@@ -573,6 +633,7 @@
   }
 
   async function fetchSbrBundle(configOrSettings, options = {}) {
+    const startedAt = Date.now();
     const cfg = (configOrSettings && typeof configOrSettings === "object" && (configOrSettings.workerUrl || configOrSettings.sbrWorkerUrl))
       ? (configOrSettings.workerUrl ? configOrSettings : normalizeConfig(configOrSettings))
       : normalizeConfig(configOrSettings || {});
@@ -582,7 +643,7 @@
     if (!enabled) {
       const idle = { ok: true, status: 0, json: null, ms: 0, error: null, timeout: false };
       return {
-        fetchedAt: Date.now(), status: "Idle", okCount: 0,
+        startedAt, fetchedAt: Date.now(), status: "Idle", okCount: 0,
         odds: [], props: [], models: [],
         counts: { odds: 0, props: 0, models: 0, droppedMalformed: 0 },
         statuses: { odds: idle, props: idle, models: idle },
@@ -593,7 +654,7 @@
     if (!workerUrl) {
       const err = { ok: false, status: null, json: null, ms: 0, error: "worker URL is invalid", timeout: false };
       return {
-        fetchedAt: Date.now(), status: "Error", okCount: 0,
+        startedAt, fetchedAt: Date.now(), status: "Error", okCount: 0,
         odds: [], props: [], models: [],
         counts: { odds: 0, props: 0, models: 0, droppedMalformed: 0 },
         statuses: { odds: err, props: err, models: err },
@@ -638,6 +699,7 @@
     const status = okCount === 3 ? "Synced" : okCount === 0 ? (allTimeout ? "Unreachable" : "Error") : "Degraded";
     const droppedTotal = (odds.droppedMalformed || 0) + (props.droppedMalformed || 0) + (models.droppedMalformed || 0);
     return {
+      startedAt,
       fetchedAt: Date.now(),
       status,
       okCount,
@@ -674,32 +736,60 @@
     if (/SERIE\s*A/i.test(r)) return "SERIE A";
     if (/LIGUE\s*1/i.test(r)) return "LIGUE 1";
     const isFootball = /football|nfl|ncaaf/i.test(s) || /NCAAF|NCAA.*FOOTBALL/i.test(r);
-    const isBasketball = /basketball|nba|wnba|ncaab|ncaaw/i.test(s) || /NCAA.*BASKETBALL/i.test(r);
+    const isBasketball = /basketball|nba|wnba|ncaab|ncaaw/i.test(s) || /NCAA.*BASKETBALL|\bBASKETBALL\b/i.test(r);
     if (isFootball && (/NCAA/i.test(r) || /NCAAF/i.test(r))) return "NCAAF";
     if (isBasketball) {
-      if (/NCAAW|WOMEN|\bWBB\b/i.test(r)) return "NCAAW";
-      if (/NCAA/i.test(r) || /NCAAB/i.test(r)) return "NCAAB";
+      if (/NCAAW|\bWBB\b|WOMEN/i.test(r)) return "NCAAW";
+      if (/NCAA|NCAAB/i.test(r)) return "NCAAB";
     }
     return r;
   }
 
-  function matchSbrEventToGame(ev, games) {
+  function matchSbrEventToGameDetailed(ev, games) {
     const list = Array.isArray(games) ? games : [];
     const away = String(ev?.away || "");
     const home = String(ev?.home || "");
-    const startMs = epochMs(ev?.startMs);
-    let best = null;
-    for (const g of list) {
-      if (!g || typeof g !== "object" || g.completed) continue;
-      const awayScore = away ? teamMatchScore(away, g.awayFull || g.away || "") : 0;
-      const homeScore = home ? teamMatchScore(home, g.homeFull || g.home || "") : 0;
-      if (awayScore < 0.5 || homeScore < 0.5 || awayScore + homeScore < 1.4) continue;
-      const gameStart = Number(g.startTimestamp) > 0 ? (Number(g.startTimestamp) < 1e11 ? Number(g.startTimestamp) * 1000 : Number(g.startTimestamp)) : Date.parse(String(g.date || ""));
-      if (startMs && Number.isFinite(gameStart) && Math.abs(gameStart - startMs) > 24 * 3600 * 1000) continue;
-      const score = awayScore + homeScore - (startMs && Number.isFinite(gameStart) ? Math.min(0.2, Math.abs(gameStart - startMs) / (48 * 3600 * 1000)) : 0);
-      if (!best || score > best.score) best = { game: g, score };
-    }
-    return best ? best.game : null;
+    const startMs = epochMs(ev?.startMs ?? ev?.dt);
+    const evLeague = canonicalLeagueKey(typeof ev?.league === "string" ? ev.league : (ev?.league?.nam || ev?.leagueName || ""), ev?.sport);
+    const search = (hName, aName) => {
+      let best = null;
+      for (const g of list) {
+        if (!g || typeof g !== "object" || g.completed) continue;
+        const gLeague = canonicalLeagueKey(g.espnLeague || g.league, g.sport);
+        if (evLeague && gLeague && evLeague !== gLeague) continue;
+        const awayScore = aName ? teamMatchScore(aName, g.awayFull || g.away || "") : 0;
+        const homeScore = hName ? teamMatchScore(hName, g.homeFull || g.home || "") : 0;
+        if (awayScore < 0.5 || homeScore < 0.5 || awayScore + homeScore < 1.4) continue;
+        const gameStart = Number(g.startTimestamp) > 0 ? (Number(g.startTimestamp) < 1e11 ? Number(g.startTimestamp) * 1000 : Number(g.startTimestamp)) : Date.parse(String(g.date || ""));
+        if (startMs && Number.isFinite(gameStart) && Math.abs(gameStart - startMs) > 24 * 3600 * 1000) continue;
+        const score = awayScore + homeScore - (startMs && Number.isFinite(gameStart) ? Math.min(0.2, Math.abs(gameStart - startMs) / (48 * 3600 * 1000)) : 0);
+        if (!best || score > best.score) best = { game: g, score };
+      }
+      return best ? best.game : null;
+    };
+    const normal = search(home, away);
+    if (normal) return { game: normal, swappedSide: false };
+    const swapped = search(away, home);
+    if (swapped) return { game: swapped, swappedSide: true };
+    return null;
+  }
+
+  function matchSbrEventToGame(ev, games) {
+    const m = matchSbrEventToGameDetailed(ev, games);
+    return m ? m.game : null;
+  }
+
+  function invertBookRow(row) {
+    if (!row || typeof row !== "object") return row;
+    return {
+      ...row,
+      homeMl: row.awayMl ?? null,
+      awayMl: row.homeMl ?? null,
+      spread: row.spread === null || row.spread === undefined ? null : -Number(row.spread),
+      homeSpreadOdds: row.awaySpreadOdds ?? null,
+      awaySpreadOdds: row.homeSpreadOdds ?? null,
+      swappedSide: true
+    };
   }
 
   function bestAmericanOdds(a, b) {
@@ -711,6 +801,11 @@
   function buildSbrPropRows(payload, games, options = {}) {
     const raw = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.props) ? payload.props : []);
     const maxRows = Math.max(1, Math.min(5000, Number(options.limit) || 2500));
+    const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+    const modelsByEventKey = new Map();
+    for (const m of (Array.isArray(options.models) ? options.models : [])) {
+      if (m && typeof m === "object" && m.eventKey) modelsByEventKey.set(String(m.eventKey), m);
+    }
     const byKey = new Map();
     for (const p of raw) {
       if (!p || typeof p !== "object") continue;
@@ -732,20 +827,24 @@
         continue;
       }
       const startMs = epochMs(p.startMs) || (game && Number(game.startTimestamp) > 0 ? (Number(game.startTimestamp) < 1e11 ? Number(game.startTimestamp) * 1000 : Number(game.startTimestamp)) : null);
+      const quote = evaluateSbrQuoteFreshness(p.sourceQuoteAt ?? p.quoteTs ?? p.tim ?? p.oddsUpdatedAt ?? null, nowMs);
       const matchup = game ? `${game.away || p.away} @ ${game.home || p.home}` : `${p.away || ""} @ ${p.home || ""}`;
       const idPart = `${eventKey}:${player}:${market}:${line}`.toLowerCase().replace(/[^a-z0-9:_-]+/g, "_");
+      const modelRow = modelsByEventKey.get(eventKey) || null;
       byKey.set(key, {
         id: `sbr:${idPart.replace(/^sbr:/, "")}`, player, team: "",
-        sport: game?.sport || String(p.sport || ""), league: game?.league || String(p.league || ""),
+        sport: game?.sport || String(p.sport || ""), league: canonicalLeagueKey(game?.league || String(p.league || ""), game?.sport || String(p.sport || "")),
         market, line, lineDisplay: String(line), overOdds, underOdds,
         sportsbook: "SBR", source: "SBR", book: "SBR", dataSourceLabel: "SportsbookReview GraphQL",
-        quoteTs: p.sourceQuoteAt ?? null, propBookCount: 1, hasBookOdds: true,
+        quoteTs: quote.quoteTs, propBookCount: 1, hasBookOdds: true,
+        stale: quote.stale, staleReason: quote.staleReason, weakStaleQuote: quote.stale, staleQuoteBlocked: quote.stale,
         sharpFeed: false, importedBb: false, importedPp: false,
         gameId: game?.id || "", matchup,
         startTimestamp: startMs || null,
         dateIso: startMs ? new Date(startMs).toISOString() : "",
         gameDateTime: game?.date || (startMs ? new Date(startMs).toISOString().slice(0, 16).replace("T", " ") : ""),
-        sbrEventKey: eventKey
+        sbrEventKey: eventKey,
+        ...(modelRow ? { sbrModel: modelRow } : {})
       });
       if (byKey.size >= maxRows) break;
     }
@@ -774,17 +873,125 @@
   async function fetchSbrWorkerOdds(config, games, options = {}) {
     const timeoutMs = Number(config.timeoutMs) || 6500;
     const payload = await fetchWorkerJson(`${config.workerUrl}/v1/sbr/odds?limit=500`, timeoutMs, options.fetch);
-    const events = Array.isArray(payload.events) ? payload.events : [];
+    const events = Array.isArray(payload.events) ? payload.events : (Array.isArray(payload.data) ? payload.data : []);
+    return applySbrOddsEvents(events, games, { aggregateMultiBookProviders: options.aggregateMultiBookProviders });
+  }
+
+  function canonicalizeSbrBookRow(b) {
+    if (!b || typeof b !== "object") return null;
+    const rawName = String(b.bookRaw || b.providerName || b.book || b.name || "").trim();
+    const canonical = canonicalBookName(rawName);
+    const quoteMs = epochMs(b.sourceQuoteAt ?? b.quoteTs ?? b.tim ?? null);
+    return {
+      ...b,
+      providerId: b.providerId || `sbr:${canonical.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      providerName: canonical,
+      bookRaw: rawName,
+      source: "sbr",
+      provider: b.provider || "SBR",
+      sourceQuoteAt: quoteMs !== null ? quoteMs : (b.sourceQuoteAt ?? null)
+    };
+  }
+
+  function applySbrOddsEvents(events, games, options = {}) {
+    const list = Array.isArray(events) ? events.filter(e => e && typeof e === "object") : [];
     let matched = 0;
     let updated = 0;
-    for (const ev of events) {
-      const game = matchSbrEventToGame(ev, games);
-      if (!game) continue;
+    for (const ev of list) {
+      const hit = matchSbrEventToGameDetailed(ev, games);
+      if (!hit) continue;
       matched += 1;
-      const books = Array.isArray(ev.books) ? ev.books.filter(b => b && typeof b === "object") : [];
-      if (books.length && mergeBooksIntoGame(game, books, { aggregateMultiBookProviders: options.aggregateMultiBookProviders })) updated += 1;
+      let books = (Array.isArray(ev.books) ? ev.books : []).map(canonicalizeSbrBookRow).filter(Boolean);
+      if (hit.swappedSide) books = books.map(invertBookRow);
+      if (books.length && mergeBooksIntoGame(hit.game, books, { aggregateMultiBookProviders: options.aggregateMultiBookProviders })) updated += 1;
     }
-    return { events: events.length, matched, updated };
+    return { events: list.length, matched, updated };
+  }
+
+  function applySbrModelsToGames(models, games) {
+    const list = Array.isArray(models) ? models.filter(m => m && typeof m === "object") : [];
+    let matched = 0;
+    for (const row of list) {
+      const hit = matchSbrEventToGameDetailed(row, games);
+      if (!hit) continue;
+      const prev = hit.game.sbrModel && typeof hit.game.sbrModel === "object" ? hit.game.sbrModel : {};
+      hit.game.sbrModel = { ...prev, ...row, swappedSide: hit.swappedSide || Boolean(prev.swappedSide) };
+      matched += 1;
+    }
+    return { models: list.length, matched };
+  }
+
+  // Apply a persisted or freshly fetched bundle to dashboard games and build prop rows.
+  // Modeling rows only attach as supplementary sbrModel data; primary calibration and
+  // ensemble weights stay untouched.
+  function endpointStatusLabel(s) {
+    if (!s) return "—";
+    if (s.ok) return `OK/${Math.round(Number(s.ms) || 0)}ms`;
+    return s.timeout ? "timeout" : (s.status ? String(s.status) : "error");
+  }
+
+  function summarizeSbrBundle(bundle, applied = {}) {
+    const b = bundle && typeof bundle === "object" ? bundle : {};
+    const counts = b.counts && typeof b.counts === "object" ? b.counts : { odds: 0, props: 0, models: 0, droppedMalformed: 0 };
+    const endpointStatuses = b.endpointStatuses || b.statuses || {};
+    const endpointText = ["odds", "props", "models"].map(k => `${k}: ${endpointStatusLabel(endpointStatuses[k])}`).join(" · ");
+    const status = String(b.status || (b.okCount === 3 ? "Synced" : (b.okCount > 0 ? "Degraded" : "Error")));
+    const matched = Number(applied && applied.matched) || 0;
+    const detail = `${status} · matched ${matched} · odds ${Number(counts.odds) || 0} · props ${Number(counts.props) || 0} · models ${Number(counts.models) || 0} · dropped ${Number(counts.droppedMalformed) || 0}`;
+    const timingMs = Math.round(Number(b.timingMs) || 0);
+    return { counts, endpointStatuses, endpointText, status, matched, detail, timingMs, fetchedAt: Number(b.fetchedAt) || Date.now() };
+  }
+
+  function describeSbrBundle(bundle, applied = {}) {
+    const sum = summarizeSbrBundle(bundle, applied);
+    const status = sum.status;
+    const providerStatus = status === "Synced" ? "ok" : "warn";
+    const feedbackText = (status === "Synced" || status === "Degraded")
+      ? `Synced ${Number(sum.counts.odds) || 0} odds, ${Number(sum.counts.props) || 0} props, ${Number(sum.counts.models) || 0} models in ${sum.timingMs} ms (${sum.endpointText})`
+      : `Render worker sleeping/unreachable (${sum.endpointText}) — cached snapshot retained`;
+    const failedText = ["odds", "props", "models"].map(k => `${k}: ${endpointStatusLabel(sum.endpointStatuses[k])}`).join(", ");
+    const isError = status === "Error" || status === "Unreachable";
+    const logLine = isError ? `SBR worker unreachable (${failedText}) — using cached snapshot.` : `SBR bundle ${status}: odds ${Number(sum.counts.odds) || 0} · props ${Number(sum.counts.props) || 0} · models ${Number(sum.counts.models) || 0} in ${sum.timingMs} ms.`;
+    const b = bundle && typeof bundle === "object" ? bundle : {};
+    const snapshot = { fetchedAt: sum.fetchedAt, status, odds: b.odds || [], props: b.props || [], models: b.models || [], counts: sum.counts, endpointStatuses: sum.endpointStatuses };
+    return { ...sum, providerStatus, feedbackText, logLine, logLevel: isError ? "warn" : "info", snapshot };
+  }
+
+  function applySbrSnapshot(snapshot, games, options = {}) {
+    const snap = snapshot && typeof snapshot === "object" ? snapshot : {};
+    const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+    const models = Array.isArray(snap.models) ? snap.models : [];
+    const modelResult = applySbrModelsToGames(models, games);
+    const oddsResult = applySbrOddsEvents(Array.isArray(snap.odds) ? snap.odds : [], games, options);
+    const props = buildSbrPropRows(Array.isArray(snap.props) ? snap.props : [], games, { nowMs, limit: options.limit || 3000, models });
+    return { ...oddsResult, props, models: modelResult.models, modelsMatched: modelResult.matched };
+  }
+
+  function commitSbrBundle(bundle, runtime = {}) {
+    const { state, scoresStore, propsStore, providersStore, dedupePropsList, aggregateMultiBookProviders, idbWriteSbrSnapshot, renderProviderSyncBadge, logTerminal, document: doc } = runtime;
+    if (!bundle || typeof bundle !== "object") return null;
+    if (state && state._lastSbrManualAt && Number(bundle.startedAt || bundle.fetchedAt || 0) < Number(state._lastSbrManualAt)) return null;
+    const games = scoresStore && typeof scoresStore.getScores === "function" ? scoresStore.getScores() : (Array.isArray(state && state.scores) ? state.scores : []);
+    const applied = applySbrSnapshot({ ...bundle, fetchedAt: bundle.fetchedAt }, games, { aggregateMultiBookProviders, nowMs: Date.now() });
+    if (propsStore && Array.isArray(applied.props) && applied.props.length) {
+      const prev = typeof propsStore.getProps === "function" ? propsStore.getProps() : [];
+      const kept = prev.filter(p => p && p.sportsbook !== "SBR" && !String(p.id || "").startsWith("sbr:"));
+      const next = [...applied.props, ...kept];
+      propsStore.setProps(typeof dedupePropsList === "function" ? dedupePropsList(next) : next);
+    }
+    const info = describeSbrBundle(bundle, applied);
+    if (providersStore && typeof providersStore.setProviderSyncEntry === "function") providersStore.setProviderSyncEntry("sbrWorker", { status: info.providerStatus, detail: info.detail });
+    if (state) {
+      state.syncHealth = { ...(state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {}), sbrSyncedAt: info.fetchedAt, sbrResult: { status: info.status, counts: info.counts, endpointStatuses: info.endpointStatuses, okCount: Number(bundle.okCount) || 0, matched: info.matched, updated: Number(applied.updated) || 0, droppedMalformed: Number(info.counts.droppedMalformed) || 0, cached: false, timingMs: info.timingMs, fetchedAt: info.fetchedAt } };
+      state.sbrSnapshot = { fetchedAt: info.fetchedAt, status: info.status, counts: info.counts, endpointStatuses: info.endpointStatuses, cached: false };
+    }
+    const fb = doc && typeof doc.getElementById === "function" ? doc.getElementById("sbrSyncFeedback") : null;
+    const locked = Boolean(state && state.secretLocks && state.secretLocks.sbrProxyToken && state.secretLocks.sbrProxyToken.locked);
+    if (fb && !locked && info.feedbackText) fb.textContent = info.feedbackText;
+    if (info.snapshot && typeof idbWriteSbrSnapshot === "function") { try { void Promise.resolve(idbWriteSbrSnapshot(info.snapshot)).catch(() => {}); } catch (_) {} }
+    if (info.logLine && typeof logTerminal === "function") logTerminal(info.logLevel === "warn" ? "WARN" : "PARSE", info.logLine, info.logLevel === "warn" ? "warn" : undefined);
+    if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
+    return { ...info, bundle, applied };
   }
 
   /* ── Main enrichment entry point ───────────────────────────────────── */
@@ -1053,6 +1260,14 @@
     fetchSbrBundle,
     canonicalBookName,
     canonicalLeagueKey,
+    evaluateSbrQuoteFreshness,
+    matchSbrEventToGame,
+    applySbrOddsEvents,
+    applySbrModelsToGames,
+    applySbrSnapshot,
+    summarizeSbrBundle,
+    describeSbrBundle,
+    commitSbrBundle,
     enrichGamesWithSbrOdds,
     resetSbrCaches
   });

@@ -113,8 +113,8 @@ describe("Saved feed contract tests (offline)", () => {
     assert.equal(betonline.awaySpreadOdds, -105);
     assert.equal(betonline.overUnder, 224.5);
     assert.equal(betonline.sourceQuoteAt, NOW);
-    const wh = rows.find((r) => r.providerName === "William Hill");
-    assert.ok(wh && wh.homeMl === -145 && wh.awayMl === 125);
+    const wh = rows.find((r) => r.bookRaw === "William Hill");
+    assert.ok(wh && wh.providerName === "Caesars" && wh.homeMl === -145 && wh.awayMl === 125);
     assert.equal(wh.spread, null, "moneyline-only provider must not invent spread prices");
   });
 

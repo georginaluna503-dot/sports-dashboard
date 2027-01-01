@@ -116,17 +116,46 @@
     const sbrLock = state.secretLocks?.sbrProxyToken && state.secretLocks.sbrProxyToken.locked ? state.secretLocks.sbrProxyToken : null;
     const sbrLockOld = Boolean(sbrLock && sbrLock.reason === "old-format");
     const sbrProxyConfigured = state.syncHealth?.worker?.sbrProxy?.configured;
+    const sbrResult = (state.syncHealth && state.syncHealth.sbrResult && typeof state.syncHealth.sbrResult === "object") ? state.syncHealth.sbrResult : null;
+    const sbrSnap = (state.sbrSnapshot && typeof state.sbrSnapshot === "object") ? state.sbrSnapshot : null;
+    const sbrStatusName = String((sbrResult && sbrResult.status) || (sbrSnap && sbrSnap.status) || "");
+    const sbrEndpointStatuses = (sbrResult && (sbrResult.endpointStatuses || sbrResult.statuses)) || (sbrSnap && sbrSnap.endpointStatuses) || null;
+    const sbrCounts = (sbrResult && sbrResult.counts) || (sbrSnap && sbrSnap.counts) || null;
+    const sbrCached = Boolean((sbrResult && sbrResult.cached) || (sbrSnap && sbrSnap.cached));
+    const sbrEndpointText = sbrEndpointStatuses ? ["odds", "props", "models"].map(k => {
+      const s = sbrEndpointStatuses[k];
+      if (!s) return `${k}: —`;
+      if (s.ok) return `${k}: OK/${Math.round(Number(s.ms) || 0)}ms`;
+      return `${k}: ${s.timeout ? "timeout" : (s.status ? String(s.status) : "error")}`;
+    }).join(" · ") : "";
+    const sbrFetchedAt = Number((sbrResult && sbrResult.fetchedAt) || (sbrSnap && sbrSnap.fetchedAt) || state.syncHealth?.sbrSyncedAt || 0);
+    const sbrAgeText = sbrFetchedAt > 0 ? (() => { const m = Math.max(0, Math.round((Date.now() - sbrFetchedAt) / 60000)); return m < 1 ? "<1m" : `${m}m`; })() : "";
+    const sbrCountText = sbrCounts ? `matched ${Number(sbrResult && sbrResult.matched) || 0} · odds ${Number(sbrCounts.odds) || 0} · props ${Number(sbrCounts.props) || 0} · models ${Number(sbrCounts.models) || 0} · dropped ${Number(sbrCounts.droppedMalformed) || 0}` : "";
+    const sbrStateWord = sbrStatusName === "Synced" ? "Synced" : (sbrStatusName === "Degraded" ? "Degraded" : ((sbrStatusName === "Error" || sbrStatusName === "Unreachable") ? "Error" : "Idle"));
     let sbrStatus = "idle";
     let sbrDetail = "Disabled · enable SBR for moneyline odds and player props";
+    let sbrSub = "SportsbookReview GraphQL · moneyline odds + player props · /v1/sbr/models for modeling";
     if (sbrLock) {
       sbrStatus = "warn";
       sbrDetail = sbrLockOld ? "Old-format token locked · re-enter the SBR token in Data Providers, or skip SBR sync" : "Stored token locked · re-enter the SBR token in Data Providers, or skip SBR sync";
     } else if (sbrEnabled) {
       if (sbrProxyConfigured === false) { sbrStatus = "warn"; sbrDetail = "Worker SBR proxy is not configured"; }
-      else if (!sbrHasToken) { sbrStatus = "warn"; sbrDetail = sbrWorkerUrl ? "Passphrase required for GraphQL fallback · public Render worker feed active" : "Passphrase required · click Sync SBR"; }
-      else { sbrStatus = ps.sbrWorker?.status || (sbrWorkerUrl ? "ok" : "idle"); sbrDetail = ps.sbrWorker?.detail || (sbrWorkerUrl ? "Render worker · public SBR feed" : "Waiting for first sync"); }
+      else if (sbrStatusName) {
+        sbrStatus = sbrStatusName === "Synced" ? "ok" : "warn";
+        sbrDetail = `${sbrStateWord}${sbrEndpointText ? ` · ${sbrEndpointText}` : ""}`;
+        sbrSub = `${sbrCached ? `cached ${sbrAgeText} ago` : "live this sync"} · ${sbrCountText || (ps.sbrWorker?.detail || "no rows yet")}`;
+      } else if (!sbrHasToken && !(ps.sbrWorker && ps.sbrWorker.status && ps.sbrWorker.status !== "idle")) {
+        sbrStatus = "idle";
+        sbrDetail = sbrWorkerUrl ? "Idle · Passphrase required for GraphQL fallback · public Render worker feed active" : "Idle · Passphrase required · click Sync SBR";
+      } else {
+        sbrStatus = ps.sbrWorker?.status || "idle";
+        sbrDetail = ps.sbrWorker?.detail || (sbrWorkerUrl ? "Idle · Render worker · public SBR feed" : "Idle · waiting for first sync");
+        if (sbrCounts) sbrSub = `${sbrCached ? `cached ${sbrAgeText} ago` : "live this sync"} · ${sbrCountText}`;
+      }
     }
-    const sbrSub = "SportsbookReview GraphQL · moneyline odds + player props · /v1/sbr/models for modeling";
+    const sbrDataSourcesDetail = sbrStatusName
+      ? `${sbrStateWord}${sbrAgeText ? ` (${sbrAgeText} ago)` : ""} · ${sbrCountText || "no rows"}`
+      : sbrDetail;
     const sbrApi = (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
     const sbrUsage = sbrApi && typeof sbrApi.getWorkerUsage === "function" ? sbrApi.getWorkerUsage() : { day: "", used: 0, limit: 100000, remaining: 100000 };
     const sbrNum = (n) => Number(n).toLocaleString("en-US");
@@ -220,7 +249,7 @@
         { kind: "Source", name: "ESPN Core API v2", status: ps.espnCore?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.espnCore?.detail || "Idle"} · ${state.providers.length} sportsbooks · ${state.futures.length} futures` },
         { kind: "Source", name: "ESPN Common API v3", status: ps.espnStats?.status || "idle", last: atText(state.lastUpdated), detail: `${commonV3Detail} · ${ratingStore.playerStats.size} player profiles` },
         { kind: "Source", name: "BetBetter Modeling API", status: ps.betbetter?.status || "idle", last: atText(state.lastUpdated), detail: `${ps.betbetter?.detail || "Idle"} · ${bbCount} props · ${activeBbPreds} active predictions` },
-        { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: atText(state.syncHealth?.sbrSyncedAt || state.lastUpdated), detail: sbrDetail },
+        { kind: "Source", name: "Sportsbook Review (SBR) Odds", status: sbrStatus, last: atText(sbrFetchedAt || state.syncHealth?.sbrSyncedAt || state.lastUpdated), detail: sbrDataSourcesDetail },
         { kind: "Source", name: "Pinnacle Sharp Feed", status: sharpPanelStatus, last: atText(state.sharpFeed?.receivedAt || Date.parse(state.sharpFeed?.generatedAt || "")), detail: sharpPanelDetail, sharedHealth: sharpHealth },
         { kind: "Source", name: "Neon Sharpfeed Function", status: workerH ? (workerH.ok ? "ok" : "warn") : "idle", last: atText(workerH ? (Date.parse(workerH.generatedAt || "") || workerH.lastRun?.finishedAt) : 0), detail: workerH ? `${workerH.service || "sportsdata-sharp-feed"} v${workerH.version || "?"} · storage ${workerD1?.storage || "—"} · last run ${workerH.lastRun?.ok ? "ok" : "warn"}${!workerH.ok ? ` · reason: ${workerH.lastRun?.error || workerH.error || sharpHealth.reasons.join(", ") || "health check failed"}` : ""}` : "Health not checked · click Check Sync Health" },
         { kind: "Source", name: "Sportsdataverse Python Worker", status: dvLock ? "warn" : (!dvEnabled ? "idle" : (ps.sportsdataverse?.status || "idle")), last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `${dvLock ? `${dvLockText} · ` : ""}storage ${dvH.storage || "—"} · last run ${dvH.lastRun?.ok ? "ok" : "warn"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : `${dvDetail}${dvUrl ? " · health not checked" : ""}` },
