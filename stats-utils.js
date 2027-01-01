@@ -856,10 +856,12 @@
     if (statusState === "pre" || statusState === "in" || statusState === "live") return false;
     if (/\b(TBD|TBA)\b/i.test(statusText)) return false;
     if (/^(scheduled|pre-?game|not started|in progress|live)$/i.test(statusText)) return false;
-    if (/\b(LIVE|HALFTIME|Q[1-4]|OT|1ST|2ND|3RD|4TH|TOP|BOT|MID|INNING)\b/i.test(statusText)) return false;
     const stateFinal = statusState === "post" || statusState === "final" || statusState === "completed" || statusState === "closed";
     const textFinal = /\b(FINAL|COMPLETED|FULL TIME|ENDED|FT)\b/i.test(statusText);
     if (!(game.completed === true || stateFinal) && !textFinal) return false;
+    // In-progress wording is invalid unless the record is explicitly final
+    // (e.g. "Final/OT" is a real completed overtime result).
+    if (!stateFinal && !textFinal && /\b(LIVE|HALFTIME|Q[1-4]|OT|1ST|2ND|3RD|4TH|TOP|BOT|MID|INNING)\b/i.test(statusText)) return false;
     const startTs = Number(game.startTimestamp) > 0 ? Number(game.startTimestamp) : Date.parse(String(game.date || game.dateIso || ""));
     if (!Number.isFinite(startTs) || startTs <= 0) return false;
     if (startTs > nowMs + 5 * 60 * 1000) return false;
@@ -872,8 +874,10 @@
     const hs = Number(game.homeScore), as = Number(game.awayScore);
     if (game.homeScore === null || game.homeScore === undefined || game.homeScore === "" || typeof game.homeScore === "boolean") return false;
     if (game.awayScore === null || game.awayScore === undefined || game.awayScore === "" || typeof game.awayScore === "boolean") return false;
-    if (!Number.isFinite(hs) || !Number.isFinite(as) || hs < 0 || as < 0) return false;
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) return false;
     const sport = String(game.sport || "").trim().toLowerCase();
+    // Golf leaderboard scores are to-par and may be negative.
+    if (sport !== "golf" && (hs < 0 || as < 0)) return false;
     // These sports cannot legitimately finish 0-0 or level as a draw.
     if (NON_DRAW_SPORTS.has(sport)) {
       if (hs === 0 && as === 0) return false;
