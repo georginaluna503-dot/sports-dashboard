@@ -205,8 +205,8 @@
     yyyymmddOffset,
     parseOddsSortable
   });
-
-  window.OddsArchive.configure({ getState: () => state, ALL_ESPN_LEAGUES, SPORT_CONFIG, ESPN_SCOREBOARD_LIMIT, yyyymmddOffset, fetchJsonWithTimeout, mapWithConcurrency, parseEspnScoreboard, fetchEspnEventOdds, aggregateMultiBookProviders, isGameConcluded, setProgress: setTerminalProgress, log: logTerminal, ingestArchiveGames: (games) => { state.scores = dedupeGamesList([...(state.scores || []), ...games]); recordClientOddsSnapshots(games, Date.now(), { skipArchive: true }); saveDataCache(); } });
+  window.OddsArchive.configure({ getState: () => state, ALL_ESPN_LEAGUES, SPORT_CONFIG, ESPN_SCOREBOARD_LIMIT, yyyymmddOffset, fetchJsonWithTimeout, mapWithConcurrency, parseEspnScoreboard, fetchEspnEventOdds, aggregateMultiBookProviders, isGameConcluded, setProgress: setTerminalProgress, log: logTerminal, ingestArchiveGames: (games) => { state.scores = dedupeGamesList([...(state.scores || []), ...games]); recordClientOddsSnapshots(games, Date.now(), { skipArchive: true }); saveDataCache(); },
+    onSeedImported: () => { try { const cal = runEspnCalibration({ log: false }); if (cal) { saveDataCache(); try { renderCalibrationKpis(cal); } catch (_) {} try { renderLab(); } catch (_) {} } } catch (_) {} } });
   window.OddsArchive.scheduleSeedImport?.(`./espn-archive-seed.js?v=${window.__APP_BUILD__ || "1.26.0"}`);
   DF.configure({
     getState: () => state, oddsArchive: window.OddsArchive,

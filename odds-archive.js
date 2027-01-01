@@ -44,7 +44,8 @@
     setProgress: () => {},
     log: () => {},
     renderAll: () => {},
-    ingestArchiveGames: null
+    ingestArchiveGames: null,
+    onSeedImported: null
   };
 
   const _store = StoreModule.createStore();
@@ -755,6 +756,7 @@
           if (added > 0) {
             try { root.AppUiIntel?.refreshAnalyticsFromArchive?.(true); } catch (_) {}
           }
+          try { if (typeof _host.onSeedImported === "function") _host.onSeedImported(root.ESPN_ARCHIVE_SEED, added); } catch (_) {}
           return added > 0;
         } catch (_) { return false; }
       };

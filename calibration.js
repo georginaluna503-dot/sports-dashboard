@@ -904,7 +904,8 @@
       return { probCal: calibration.probCal, changed: false };
     }
 
-    const walkElo = new Map(), walkGlicko = new Map(), walkStats = new Map(), samples = [], marginBuckets = new Map();
+    let samples = [];
+    const walkElo = new Map(), walkGlicko = new Map(), walkStats = new Map(), marginBuckets = new Map();
     for (const g of completed) {
       const sport = g.sport || "other", hKey = `${sport}:${normalizeTeamKey(g.homeFull || g.home)}`, aKey = `${sport}:${normalizeTeamKey(g.awayFull || g.away)}`;
       const eloH = walkElo.get(hKey) ?? 1500, eloA = walkElo.get(aKey) ?? 1500;
@@ -965,6 +966,15 @@
       walkStats.set(hKey, { pf: hStats.pf + hSc, pa: hStats.pa + aSc, n: hStats.n + 1 });
       walkStats.set(aKey, { pf: aStats.pf + aSc, pa: aStats.pa + hSc, n: aStats.n + 1 });
     }
+    // Fit on the market-priced completed-game subset when enough games carry
+    // pregame odds. This matches the market-anchored production model and keeps
+    // no-odds events (for example neutral-site or Tennis matches with an
+    // arbitrary home side) from skewing the home-win target.
+    const marketProbUsable = (s) => Number.isFinite(Number(s.marketProb)) && Number(s.marketProb) > 0 && Number(s.marketProb) < 1;
+    if (samples.length > 0) {
+      const oddsSamples = samples.filter(marketProbUsable);
+      if (oddsSamples.length >= 30) samples = oddsSamples;
+    }
     const priorWeights = [0.45, 0.45, 0.10];
     const meta = typeof fitMetaModel === "function"
       ? fitMetaModel(samples, { prior: priorWeights, minSamples: 30, minFit: 20, minHoldout: 10, minMarket: 8, splitRatio: 0.6 })
@@ -985,8 +995,11 @@
     if (splitPassed) {
       if (meta) {
         if (meta.passed) {
-          holdFit = { temp: meta.temp, bias: meta.bias };
-          evalMetrics = meta.metrics;
+          // Use the held-out temperature but fit the single intercept on the
+          // full completed sample so cold-start rating bias in the early
+          // chronological window does not leak into the applied intercept.
+          holdFit = { temp: meta.temp, bias: fit.bias };
+          evalMetrics = computeReliabilityBins(holdSamples, holdFit.temp, holdFit.bias, 10);
           evaluationScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
         }
       } else {
@@ -1040,7 +1053,8 @@
           spFitCount = spMeta.fitCount;
           spHoldCount = spMeta.holdoutCount;
           if (spPassed) {
-            spTemp = spMeta.temp; spBias = spMeta.bias; spEval = spMeta.metrics;
+            spTemp = spMeta.temp; spBias = spFit.bias;
+            spEval = computeReliabilityBins(spSamples.slice(spFitCount), spTemp, spBias, 10);
           } else {
             spTemp = 1.0; spBias = 0.0; spEval = spMet;
           }
@@ -1050,8 +1064,9 @@
           const spHoldSamples = spSplitIdx >= 20 ? spSamples.slice(spSplitIdx) : [];
           if (spFitSamples.length >= 20 && spHoldSamples.length >= 10) {
             const spHoldFit = fitCalibrationTemperature(spFitSamples);
-            spEval = computeReliabilityBins(spHoldSamples, spHoldFit.temp, spHoldFit.bias, 10);
-            spTemp = spHoldFit.temp; spBias = spHoldFit.bias; spScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
+            spTemp = spHoldFit.temp; spBias = spFit.bias;
+            spEval = computeReliabilityBins(spHoldSamples, spTemp, spBias, 10);
+            spScope = EVALUATION_SCOPES.OUT_OF_SAMPLE;
             spFitCount = spFitSamples.length; spHoldCount = spHoldSamples.length; spPassed = true;
           }
         }
@@ -1088,7 +1103,7 @@
     }
     calibration.bySport = bySport;
     calibration.sigmaBySport = sigmaBySport;
-    const sourceLabel = `ESPN (${espnCount}G · ${Object.keys(bySport).length}S)`;
+    const sourceLabel = `ESPN (${samples.length}G · ${Object.keys(bySport).length}S)`;
     const gatePassed = meta
       ? (meta.passed && evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE)
       : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30);

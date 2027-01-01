@@ -483,6 +483,44 @@
   function computeReliabilityBins(samples, temp = 1.0, bias = 0.0, numBins = 10) { return _ML.computeReliabilityBins(samples, temp, bias, numBins); }
   function getEmpiricalBinConfidence(prob) { return _ML.getEmpiricalBinConfidence(prob, ratingStore); }
 
+  let _archiveCalGamesCache = null;
+  function getArchiveSeedCalibrationGames() {
+    const seed = (typeof globalThis !== "undefined" && globalThis.ESPN_ARCHIVE_SEED)
+      || (typeof window !== "undefined" && window.ESPN_ARCHIVE_SEED) || null;
+    if (!seed || !Array.isArray(seed.records) || !seed.records.length) return [];
+    if (_archiveCalGamesCache && _archiveCalGamesCache.length) return _archiveCalGamesCache;
+    const games = [], seen = new Set();
+    for (const r of seed.records) {
+      if (!r || r.completed !== true) continue;
+      const hs = Number(r.homeScore), as = Number(r.awayScore);
+      if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
+      const at = String(r.matchup || "").indexOf(" @ ");
+      if (at <= 0) continue;
+      const away = String(r.matchup).slice(0, at).trim(), home = String(r.matchup).slice(at + 3).trim();
+      if (!away || !home) continue;
+      const id = String(r.eventId || (`seed_${r.archiveId}`));
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const open = r.open || {}, close = r.close || {}, primary = r.primary || {};
+      const ts = Number(r.startTimestamp) || 0;
+      games.push({
+        id, espnEventId: String(r.eventId || ""), sport: r.sport || "other", league: r.league || "",
+        home, away, homeFull: home, awayFull: away,
+        homeScore: hs, awayScore: as,
+        status: "Final", completed: true, startTimestamp: ts,
+        date: ts > 0 ? new Date(ts).toISOString() : "",
+        source: "ESPN", neutralSite: Boolean(r.neutralSite),
+        homeMl: primary.homeMl ?? null, awayMl: primary.awayMl ?? null,
+        openHomeMl: open.homeMl ?? null, openAwayMl: open.awayMl ?? null,
+        closeHomeMl: close.homeMl ?? null, closeAwayMl: close.awayMl ?? null,
+        openHomeOdds: open.homeMl ?? null, openAwayOdds: open.awayMl ?? null,
+        closeHomeOdds: close.homeMl ?? null, closeAwayOdds: close.awayMl ?? null
+      });
+    }
+    _archiveCalGamesCache = games;
+    return games;
+  }
+
   function runEspnCalibration({ log = true } = {}) {
     const prevTennisCal = ratingStore.calibration.tennis;
     let tennisCal = prevTennisCal;
@@ -497,8 +535,12 @@
       ratingStore.calibration.tennis = tennisCal;
     }
     const tennisCalChanged = JSON.stringify(tennisCal) !== JSON.stringify(prevTennisCal);
+    const archiveGames = getArchiveSeedCalibrationGames();
+    const calibrationScores = archiveGames.length
+      ? [...(state.scores || []), ...archiveGames]
+      : (state.scores || []);
     const result = _CAL.runEspnCalibration({
-      scores: state.scores || [],
+      scores: calibrationScores,
       ratingStore,
       dedupeGamesList,
       isGameConcluded,
