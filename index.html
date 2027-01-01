@@ -693,7 +693,7 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
         <div id="leagueScrollWrap" class="relative min-w-0 flex-1 overflow-hidden">
           <div id="leagueFadeLeft" class="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-[#191A20] to-transparent opacity-0 transition-opacity" aria-hidden="true"></div>
           <div id="leaguePillsScroll" class="min-w-0">
-            <div id="leaguePills" class="flex flex-wrap items-center gap-1"></div>
+            <div id="leaguePills" class="flex flex-wrap items-center gap-1" style="padding-right: 2.25rem;"></div>
           </div>
           <div id="leagueFadeRight" class="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-[#191A20] to-transparent opacity-0 transition-opacity" aria-hidden="true"></div>
         </div>
@@ -2288,11 +2288,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=a2ad52e66c80"></script>
+<script defer src="./app.bundle.js?v=6b3f98c81241"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=a2ad52e66c80").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=6b3f98c81241").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

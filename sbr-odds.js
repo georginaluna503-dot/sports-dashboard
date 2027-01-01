@@ -670,7 +670,15 @@
             return stats;
           }
         } catch (err) {
-          log("WARN", `SBR Render worker feed skipped (${err.message}); trying GraphQL fallback.`, "warn");
+          const msg = String((err && err.message) || err || "");
+          if (/HTTP\s*(401|403)/i.test(msg)) {
+            stats.ok = false;
+            stats.error = msg;
+            stats.skipped = "auth";
+            log("WARN", `SBR odds skipped (${msg})`, "warn");
+            return stats;
+          }
+          log("WARN", `SBR Render worker feed skipped (${msg}); trying GraphQL fallback.`, "warn");
         }
       }
       const leagueMap = { ...SPORT_LEAGUE_IDS, ...(helpers.leagueIdMap || {}) };

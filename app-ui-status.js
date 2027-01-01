@@ -14,7 +14,6 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
-
   function createStatusTools(ctx) {
     const { state, ALL_ESPN_LEAGUES, escapeHtml } = ctx;
     const TB = (typeof globalThis !== "undefined" && globalThis.AppUiTerminalBuffer) || (typeof window !== "undefined" && window.AppUiTerminalBuffer) || (typeof require === "function" ? (() => { try { return require("./app-ui-terminal-buffer.js"); } catch (_) { return null; } })() : null);
@@ -64,7 +63,6 @@
       });
     }
     if (TB && typeof TB.count === "function" && state) state.terminalWarnCount = TB.count();
-
     function renderProviderSyncBadge() {
       const el = document.getElementById("providerSyncBadge");
       if (!el) return;
@@ -83,6 +81,7 @@
       const espnLoadedLeagues = new Set((state.scores || []).filter(g => /ESPN/i.test(String(g.source || ""))).map(g => `${g.sport}:${g.espnLeague || g.league}`)).size;
       const espnFallbackPct = Math.min(100, Math.round((espnLoadedLeagues / Math.max(1, ALL_ESPN_LEAGUES.length)) * 100));
       const espnItem = (ps.espnSite?.detail && /%/.test(ps.espnSite.detail)) ? ps.espnSite : { status: espnLoadedLeagues > 0 ? "ok" : (ps.espnSite?.status || "idle"), detail: `${espnFallbackPct}% (${espnLoadedLeagues}/${ALL_ESPN_LEAGUES.length})` };
+      const _espnM = String(espnItem && espnItem.detail || "").match(/(\d+)\s*\/\s*(\d+)/); if (_espnM && Number(_espnM[1]) < Number(_espnM[2]) && espnItem) espnItem.status = "warn";
       const hasBbCached = (state.betBetterRankings?.length || 0) > 0 || (state.betBetterProps?.length || 0) > 0 || (state.betBetterPredictions?.length || 0) > 0;
       const bbItem = (ps.betbetter?.detail && /%/.test(ps.betbetter.detail)) ? ps.betbetter : { status: hasBbCached ? "ok" : "warn", detail: hasBbCached ? `Cached (${state.betBetterRankings?.length || 0} SRS)` : "0% (ESPN Fallback)" };
       const SU = (typeof StatsUtils !== "undefined" && StatsUtils) || (typeof window !== "undefined" && window.StatsUtils) || (typeof globalThis !== "undefined" && globalThis.StatsUtils) || null;
