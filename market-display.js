@@ -41,8 +41,9 @@
     bet365: "Bet 365", bet365sportsbook: "Bet 365",
     espnbet: "ESPN BET", williamhill: "William Hill",
     caesars: "Caesars", caesarssportsbooknj: "Caesars",
-    mgm: "MGM", betmgm: "BetMGM", pinnacle: "Pinnacle",
-    fanatics: "Fanatics", betway: "Betway", pointsbet: "PointsBet"
+    mgm: "MGM", betmgm: "BetMGM", pinnacle: "Pinnacle", pinnacleodds: "Pinnacle", pinnacleoddsfeed: "Pinnacle",
+    fanatics: "Fanatics", betway: "Betway", pointsbet: "PointsBet",
+    draftkingsdataverse: "DraftKings", draftkingsdataversesportsbook: "DraftKings", dk: "DraftKings"
   };
   /** Canonical sportsbook name shared across Market, Odds & Futures, Moneylines & Spreads and Props. */
   function canonicalBookName(value) {

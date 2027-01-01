@@ -51,6 +51,14 @@
       document.getElementById("btnSaveDataSettings")?.addEventListener("click", async () => {
         const numVal = (id, def) => { const v = Number(document.getElementById(id)?.value); return Number.isFinite(v) ? v : def; };
         const chkVal = (id) => Boolean(document.getElementById(id)?.checked);
+        const urlVal = (id, def) => { const raw = String(document.getElementById(id)?.value || "").trim().replace(/\/+$/, ""); return raw || def; };
+        const allowedUrl = (raw) => { try { const u = new URL(String(raw || "").trim()); if (u.protocol === "https:") return true; return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1"); } catch (_) { return false; } };
+        const sbrDefaultWorker = window.SbrOdds?.WORKER_DEFAULT_URL || "https://sportsdata-render-worker.onrender.com";
+        const sbrDefaultProxy = `${sbrDefaultWorker.replace(/\/+$/, "")}/sbr`, sbrDefaultEndpoint = window.SbrOdds?.DEFAULT_ENDPOINT || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+        const rawProxy = String(document.getElementById("dsSbrProxyUrl")?.value || "").trim().replace(/\/+$/, "");
+        const sbrEndpointVal = urlVal("dsSbrEndpoint", sbrDefaultEndpoint), sbrWorkerVal = urlVal("dsSbrWorkerUrl", sbrDefaultWorker);
+        const sbrProxyVal = (!rawProxy || /sportsdata-sharp-feed\.georginaluna503\.workers\.dev/i.test(rawProxy)) ? sbrDefaultProxy : rawProxy;
+        if (![sbrEndpointVal, sbrWorkerVal, sbrProxyVal].every(allowedUrl)) { const fb = document.getElementById("dsSettingsFeedback"); if (fb) fb.textContent = "SBR URLs must use https:// (localhost or 127.0.0.1 allowed for local dev). Settings were not saved."; return; }
         Object.assign(state.dataSettings, {
           enableEspnSite: chkVal("dsEnableEspnSite"),
           enableEspnCore: chkVal("dsEnableEspnCore"),
@@ -71,11 +79,7 @@
           mcTrials: clamp(numVal("dsMcTrials", defaultMcTrials), 100, 2000),
           betBetterBaseUrl: String(document.getElementById("dsBetBetterUrl")?.value || "https://betbetter.world").trim(),
           corsProxyUrl: String(document.getElementById("dsCorsProxyUrl")?.value || "").trim(),
-          sbrEndpoint: String(document.getElementById("dsSbrEndpoint")?.value || (window.SbrOdds?.DEFAULT_ENDPOINT || "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service")).trim(),
-          sbrWorkerUrl: String(document.getElementById("dsSbrWorkerUrl")?.value || (window.SbrOdds?.WORKER_DEFAULT_URL || "https://sportsdata-render-worker.onrender.com")).trim(),
-          sbrProxyUrl: String(document.getElementById("dsSbrProxyUrl")?.value || "").trim(),
-          sbrProxyToken: String(document.getElementById("dsSbrToken")?.value || "").trim(),
-          sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
+          sbrEndpoint: sbrEndpointVal, sbrWorkerUrl: sbrWorkerVal, sbrProxyUrl: sbrProxyVal, sbrProxyToken: String(document.getElementById("dsSbrToken")?.value || "").trim(), sharpFeedUrl: String(document.getElementById("dsSharpFeedUrl")?.value || "").trim(),
           enableSportsdataverse: chkVal("dsEnableSportsdataverse"), sportsdataverseUrl: String(document.getElementById("dsSportsdataverseUrl")?.value || "").trim(), sportsdataverseFallbackUrl: String(document.getElementById("dsSportsdataverseFallbackUrl")?.value || "").trim(), sportsdataverseToken: String(document.getElementById("dsSportsdataverseToken")?.value || "").trim()
         });
         const secretsSaved = typeof queueSecretPersistence === "function" ? await queueSecretPersistence({ unlockTyped: true }) : true;

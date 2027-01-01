@@ -193,7 +193,8 @@ test("parseSbrBookRows returns complete rows for live-shaped currentLines", () =
     assert.equal(row.overUnder, 224.5);
   }
   assert.equal(rows.find(r => r.sbrPaid === 8).providerName, "BetOnline");
-  assert.equal(rows.find(r => r.sbrPaid === 36).providerName, "William Hill");
+  assert.equal(rows.find(r => r.sbrPaid === 36).providerName, "Caesars");
+  assert.equal(rows.find(r => r.sbrPaid === 36).bookRaw, "William Hill");
   assert.equal(rows.find(r => r.sbrPaid === 123).providerName, "BetAnything");
   assert.equal(rows.find(r => r.sbrPaid === 130).providerName, "Bet105");
   assert.equal(rows.find(r => r.sbrPaid === 131).providerName, "SportsBetting");
@@ -208,12 +209,12 @@ test("default book names cover live SBR ids and catalog names take precedence", 
   assert.deepEqual(SBR.DEFAULT_BOOK_NAMES, { 36: "William Hill", 123: "BetAnything", 130: "Bet105", 131: "SportsBetting" });
   const rows = SBR.parseSbrBookRows(lines, { optionsByMtid: optionMaps(), homeName: HOME, awayName: AWAY, nowMs: NOW });
   assert.deepEqual(ids.map(id => rows.find(r => r.sbrPaid === id).providerName),
-    ["William Hill", "BetAnything", "Bet105", "SportsBetting"]);
+    ["Caesars", "BetAnything", "Bet105", "SportsBetting"]);
   const withCatalog = SBR.parseSbrBookRows(lines, {
     bookNames: { 123: "BetAnything (Catalog)" }, optionsByMtid: optionMaps(), homeName: HOME, awayName: AWAY, nowMs: NOW
   });
   assert.equal(withCatalog.find(r => r.sbrPaid === 123).providerName, "BetAnything (Catalog)");
-  assert.equal(withCatalog.find(r => r.sbrPaid === 36).providerName, "William Hill");
+  assert.equal(withCatalog.find(r => r.sbrPaid === 36).providerName, "Caesars");
 });
 
 test("parseSbrBookRows groups lines by book into ESPN-compatible rows", () => {
@@ -477,7 +478,7 @@ test("enrichGamesWithSbrOdds posts to the Worker proxy URL with query and endpoi
   assert.equal(stats.ok, true);
   assert.equal(stats.updated, 1);
   assert.ok(calls.length > 0);
-  assert.ok(calls.every(c => c.url === "https://sbr-proxy.example.workers.dev/"));
+  assert.ok(calls.every(c => c.url === "https://sbr-proxy.example.workers.dev"), "proxy URL trailing slash must be stripped");
   assert.ok(calls.every(c => c.body.endpoint === "https://sbr.example/graphql"));
   assert.ok(calls.every(c => typeof c.body.query === "string"));
   assert.ok(calls.every(c => c.init.headers["x-proxy-token"] === "proxy-secret-token"), "proxy requests must send trimmed x-proxy-token");

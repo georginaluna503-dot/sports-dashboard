@@ -186,6 +186,22 @@
     };
   }
 
+  function canonicalLeagueKey(raw, sport) {
+    const s = String(sport || "").toLowerCase();
+    const r = String(raw || "").trim().toUpperCase();
+    if (!r) return r;
+    if (/PREMIER/i.test(r)) return "EPL";
+    if (/SERIE\s*A/i.test(r)) return "SERIE A";
+    if (/LIGUE\s*1/i.test(r)) return "LIGUE 1";
+    const isFootball = /football|nfl|ncaaf/i.test(s) || /NCAAF|NCAA.*FOOTBALL/i.test(r);
+    const isBasketball = /basketball|nba|wnba|ncaab|ncaaw/i.test(s) || /NCAA.*BASKETBALL/i.test(r);
+    if (isFootball && (/NCAA/i.test(r) || /NCAAF/i.test(r))) return "NCAAF";
+    if (isBasketball) {
+      if (/NCAAW|WOMEN|\bWBB\b/i.test(r)) return "NCAAW";
+      if (/NCAA/i.test(r) || /NCAAB/i.test(r)) return "NCAAB";
+    }
+    return r;
+  }
   function fitDevigProfile(records, opts = {}) {
     const minSamples = Math.max(5, Math.floor(finite(opts.minSamples) ?? 20));
     const list = Array.isArray(records) ? records : [];
@@ -196,7 +212,7 @@
     for (const rec of list) {
       if (!rec || typeof rec !== "object") continue;
       const sport = String(rec.sport || "").toLowerCase();
-      const league = String(rec.league || "").toUpperCase();
+      const league = canonicalLeagueKey(rec.league, sport);
       const leagueKey = `${sport}|${league}`;
       for (const q of extractBookQuotes(rec)) {
         const bkKey = bookKeyOf(q.book);
@@ -243,7 +259,7 @@
     if (!profile || typeof profile !== "object") return { entry: null, source: "fallback" };
     const minSamples = Math.max(1, finite(profile.minSamples) ?? 20);
     const bkKey = bookKeyOf(ctx.book || ctx.bookId || ctx.providerName || ctx.name);
-    const league = String(ctx.league || "").toUpperCase();
+    const league = canonicalLeagueKey(ctx.league, ctx.sport);
     const sport = String(ctx.sport || "").toLowerCase();
     const leagueKey = `${sport}|${league}`;
     const checks = [];
@@ -494,7 +510,7 @@
       method: "snapshot-first-move + open-close-agreement, shrunk to 0.5",
       thresholds: { minEvents, minQuotes, moveThresholdProb, maxSnapshotGapMs, followWindowMs },
       eventCount: events.size,
-      transitionCount: transitions,
+      transitionCount: Math.max(transitions, books.reduce((s, b) => s + (Number(b.leadMoves) || 0), 0)),
       openCloseEventCount: openCloseEvents,
       reliableBooks: books.filter(b => b.reliable).length,
       weights, byBook: byKey, books
@@ -762,7 +778,7 @@
       // false cross-book duplicate warnings.
       if (oneSided && (/\+$/.test(display) || /milestone/i.test(market) || wager === "over")) continue;
       const sport = String(p.sport || "").toLowerCase();
-      const groupKey = `${sport}|${player.toLowerCase()}|${market}`;
+      const groupKey = `${sport}|${player.toLowerCase()}|${market}|${line}`;
       if (!byGroup.has(groupKey)) byGroup.set(groupKey, { sport, player, market, entries: [] });
       const odds = normalizePropOdds(p);
       byGroup.get(groupKey).entries.push({
@@ -875,6 +891,7 @@
     };
   }
 
+  // expose helper
   return Object.freeze({
     normKey,
     isAttributedBook,
@@ -898,6 +915,7 @@
     computeOpenCloseDrift,
     detectCrossMarketConflicts,
     detectPropConflicts,
+    canonicalLeagueKey,
     buildCrossMarketReport,
     constants: { SD_SPREAD, TOTAL_RANGE, ML_SPREAD_MAX_DIFF, BOOK_SPREAD_RANGE, BOOK_TOTAL_RANGE }
   });

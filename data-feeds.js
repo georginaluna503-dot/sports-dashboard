@@ -885,6 +885,8 @@
   const IDB_NAME = "SportsAnalyticsDB";
   const IDB_STORE = "cacheStore";
   const IDB_PLAYER_GAME_LOG_STORE = "playerGameLogs";
+  const IDB_SBR_SNAPSHOT_STORE = "sbr_snapshot_v1";
+  const IDB_SBR_SNAPSHOT_KEY = "sbr_snapshot_v1";
   const IDB_KEY = "dashboard_state_v1";
 
   let _idbConn = null;
@@ -899,13 +901,15 @@
       // Version 6 creates every shared store no matter which module opens the DB
       // first and purges the pre-v2.0.10 cache payload (stale tennis finals and
       // calibration persisted under the old cache schema).
-      const req = indexedDB.open(IDB_NAME, 6);
+      const req = indexedDB.open(IDB_NAME, 7);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
         // Player game-log cache shared with ESPN stat hydration (6-hour TTL).
         if (!db.objectStoreNames.contains(IDB_PLAYER_GAME_LOG_STORE)) db.createObjectStore(IDB_PLAYER_GAME_LOG_STORE, { keyPath: "playerKey" });
         if (!db.objectStoreNames.contains("propClvSnapshots")) db.createObjectStore("propClvSnapshots", { keyPath: "canonicalKey" });
+        // Last good SBR worker snapshot, stored apart from the main dashboard cache.
+        if (!db.objectStoreNames.contains(IDB_SBR_SNAPSHOT_STORE)) db.createObjectStore(IDB_SBR_SNAPSHOT_STORE);
         try {
           if (req.transaction && db.objectStoreNames.contains(IDB_STORE)) req.transaction.objectStore(IDB_STORE).delete(IDB_KEY);
         } catch (_) {}
@@ -989,6 +993,66 @@
       return true;
     });
     return _idbWriteChain;
+  }
+  function sbrSnapshotRowCount(snap) {
+    if (!snap || typeof snap !== "object") return 0;
+    const count = (v) => (Array.isArray(v) ? v.length : (v && typeof v === "object" ? Number(v.odds) + Number(v.props) + Number(v.models) || 0 : 0));
+    const counts = snap.counts && typeof snap.counts === "object"
+      ? (Number(snap.counts.odds) || 0) + (Number(snap.counts.props) || 0) + (Number(snap.counts.models) || 0)
+      : 0;
+    return Math.max(counts, count(snap.odds) + count(snap.props) + count(snap.models));
+  }
+  async function idbReadSbrSnapshot() {
+    try {
+      const db = await openCacheDb();
+      const result = await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_SBR_SNAPSHOT_STORE, "readonly");
+        const req = tx.objectStore(IDB_SBR_SNAPSHOT_STORE).get(IDB_SBR_SNAPSHOT_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error || new Error("IDB SBR read error"));
+        tx.onabort = () => reject(tx.error || new Error("IDB SBR read aborted"));
+      });
+      if (typeof result === "string") { try { return JSON.parse(result); } catch (_) { return null; } }
+      return result && typeof result === "object" ? result : null;
+    } catch (_) { return null; }
+  }
+  async function idbWriteSbrSnapshot(snapshot, options = {}) {
+    if (!snapshot || typeof snapshot !== "object") return { written: false, kept: false, snapshot: null };
+    try {
+      const incomingRows = sbrSnapshotRowCount(snapshot);
+      const prev = await idbReadSbrSnapshot();
+      // Never replace a non-empty cached snapshot with an empty worker failure.
+      if (incomingRows === 0 && !options.force && sbrSnapshotRowCount(prev) > 0) {
+        return { written: false, kept: true, snapshot: prev };
+      }
+      const record = { ...snapshot, fetchedAt: Number(snapshot.fetchedAt) || Date.now() };
+      const db = await openCacheDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_SBR_SNAPSHOT_STORE, "readwrite");
+        tx.objectStore(IDB_SBR_SNAPSHOT_STORE).put(record, IDB_SBR_SNAPSHOT_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("IDB SBR write error"));
+        tx.onabort = () => reject(tx.error || new Error("IDB SBR write aborted"));
+      });
+      return { written: true, kept: false, snapshot: record };
+    } catch (err) {
+      _idbConn = null;
+      logTerminal("WARN", `SBR snapshot write skipped: ${err?.message || err}`, "warn");
+      return { written: false, kept: false, snapshot: null };
+    }
+  }
+  async function idbClearSbrSnapshot() {
+    try {
+      const db = await openCacheDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(IDB_SBR_SNAPSHOT_STORE, "readwrite");
+        tx.objectStore(IDB_SBR_SNAPSHOT_STORE).delete(IDB_SBR_SNAPSHOT_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    } catch (_) { _idbConn = null; }
+    return true;
   }
   function dedupeGamesList(list = []) {
     const entries = [];
@@ -1550,6 +1614,32 @@
         if (migrated) { changed = true; persistDataSettings(); }
         localStorage.setItem(concKey, "1");
       }
+      let migrationChanged = false;
+      // One-time SBR auto-enable: old implicit-default false becomes true once.
+      const sbrEnableKey = "sbr_auto_enable_v2012";
+      if (!localStorage.getItem(sbrEnableKey)) {
+        if (state.dataSettings.enableSbr !== true) { state.dataSettings.enableSbr = true; migrationChanged = true; }
+        localStorage.setItem(sbrEnableKey, "1");
+      }
+      const allowedSbrUrl = (raw) => {
+        const t = String(raw || "").trim();
+        if (/^https:\/\/[^\s/]+/i.test(t)) return true;
+        return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(t);
+      };
+      const defaultSbrWorker = "https://sportsdata-render-worker.onrender.com";
+      const defaultSbrProxy = "https://sportsdata-render-worker.onrender.com/sbr";
+      const defaultSbrEndpoint = "https://ms.virginia.us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service";
+      const savedProxy = String(state.dataSettings.sbrProxyUrl || "").trim();
+      const nextProxy = (!savedProxy || /sportsdata-sharp-feed\.georginaluna503\.workers\.dev/i.test(savedProxy) || !allowedSbrUrl(savedProxy))
+        ? defaultSbrProxy : savedProxy.replace(/\/+$/, "");
+      if (nextProxy !== state.dataSettings.sbrProxyUrl) { state.dataSettings.sbrProxyUrl = nextProxy; migrationChanged = true; }
+      const savedWorker = String(state.dataSettings.sbrWorkerUrl || "").trim();
+      const nextWorker = savedWorker && allowedSbrUrl(savedWorker) ? savedWorker.replace(/\/+$/, "") : defaultSbrWorker;
+      if (nextWorker !== state.dataSettings.sbrWorkerUrl) { state.dataSettings.sbrWorkerUrl = nextWorker; migrationChanged = true; }
+      const savedEndpoint = String(state.dataSettings.sbrEndpoint || "").trim();
+      const nextEndpoint = savedEndpoint && allowedSbrUrl(savedEndpoint) ? savedEndpoint.replace(/\/+$/, "") : defaultSbrEndpoint;
+      if (nextEndpoint !== state.dataSettings.sbrEndpoint) { state.dataSettings.sbrEndpoint = nextEndpoint; migrationChanged = true; }
+      if (migrationChanged || Object.keys(legacy).length) { changed = true; persistDataSettings(); }
       if (changed) _host.syncDataSettingsForm();
       return changed;
     } catch (_) { return false; }
@@ -3127,6 +3217,9 @@
     idbWritePayload,
     idbReadPayload,
     idbClearPayload,
+    idbReadSbrSnapshot,
+    idbWriteSbrSnapshot,
+    idbClearSbrSnapshot,
     dedupeGamesList,
     dedupePropsList,
     dedupeProvidersList,

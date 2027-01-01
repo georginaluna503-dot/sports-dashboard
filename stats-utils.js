@@ -642,7 +642,7 @@
         if (_tk && tierCounts[_tk] !== undefined) tierCounts[_tk]++;
         twoSided++; modeled++; multiBook++;
         const side = (p.signal === "OVER" || p.signal === "UNDER") ? p.signal : p.tierSide;
-        if (side === "OVER" || side === "UNDER") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }
+        if ((side === "OVER" || side === "UNDER") && p.blockedReason == null && (p.decision == null || p.decision === "PLAY") && !(Number.isFinite(Number(p.evPct)) && Number(p.evPct) < 0) && String(p.signal || "").toUpperCase() !== "SKIP") { playable++; if (side === "OVER") playableOver++; else playableUnder++; }
         else dropReasons.NO_EDGE_PASS++;
         continue;
       }
@@ -668,7 +668,7 @@
       multiBook++;
       const qLabel = String(p.evQualityLabel || "");
       if (isStaleQuoteBlocked(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) { dropReasons.STALE_OR_FUTURE_QUOTE++; continue; }
-      if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true) {
+      if ((p.signal === "OVER" || p.signal === "UNDER") && p.isOut !== true && p.blockedReason == null && (p.decision == null || p.decision === "PLAY") && !(Number.isFinite(Number(p.evPct)) && Number(p.evPct) < 0) && String(p.signal || "").toUpperCase() !== "SKIP") {
         playable++;
         if (p.signal === "OVER") playableOver++; else playableUnder++;
         continue;
@@ -726,6 +726,7 @@
       .map(([reason, count]) => ({ reason: REASON_LABEL[reason] || reason, count }));
     return {
       rawCoreV2, workerFetched, activeEvaluated: funnel.activeEvaluated, uiVisible: visible.length, cachedCap,
+      totalActive: funnel.activeEvaluated, totalBlocked: blocked, totalVisibleUnfiltered: pool.length,
       playableOver, playableUnder, paperOver, paperUnder, blocked, topReasons,
       primaryBlockReasonCounts: funnel.dropReasons, funnel, tierCounts: funnel.tierCounts, hiddenPinnacle: funnel.hiddenPinnacle,
       propClvCount: Math.max(0, Number(st._frozenPropSnapshotCount) || 0, Number((typeof globalThis !== "undefined" && globalThis.AppPropClv && typeof globalThis.AppPropClv.getCount === "function") ? globalThis.AppPropClv.getCount() : 0) || 0), propClvTarget: 7500,
@@ -802,6 +803,10 @@
     const qLabel = String(p.evQualityLabel || "");
     if (isStaleQuoteBlocked(p) || (p.weakEv === true && /stale|quote/i.test(qLabel))) return null;
     if (p.isOut === true) return null;
+    if (p.blockedReason != null) return null;
+    if (p.decision != null && p.decision !== "PLAY") return null;
+    if (Number.isFinite(Number(p.evPct)) && Number(p.evPct) < 0) return null;
+    if (String(p.signal || "").toUpperCase() === "SKIP") return null;
     if (p.signal === "OVER" || p.signal === "UNDER") return p.signal;
     return null;
   }
@@ -902,6 +907,8 @@
     return String(game.id || `${sport}|${game.startTimestamp || game.date || ""}|${normKey(game.away)}@${normKey(game.home)}`);
   }
 
+  function canonicalLeagueKey(raw, sport) { const AA = (typeof globalThis !== "undefined" && globalThis.ArchiveAnalytics) ? globalThis.ArchiveAnalytics : null; if (AA && typeof AA.canonicalLeagueKey === "function") return AA.canonicalLeagueKey(raw, sport); // fallback
+    const s = String(sport || "").toLowerCase(); const r = String(raw || "").trim().toUpperCase(); if (!r) return r; if (/PREMIER/i.test(r)) return "EPL"; if (/SERIE\s*A/i.test(r)) return "SERIE A"; if (/LIGUE\s*1/i.test(r)) return "LIGUE 1"; const isFootball = /football|nfl|ncaaf/i.test(s); const isBasketball = /basketball|nba|wnba|ncaab|ncaaw/i.test(s); if (isFootball && (/NCAA/i.test(r) || /NCAAF/i.test(r))) return "NCAAF"; if (isBasketball) { if (/NCAAW|WOMEN|\bWBB\b/i.test(r)) return "NCAAW"; if (/NCAA/i.test(r) || /NCAAB/i.test(r)) return "NCAAB"; } return r; }
   return Object.freeze({
     isPlaceholderTeamName,
     isValidCompletedGame,
@@ -910,7 +917,7 @@
     betBetterPredictionsInScope, computeSharpHealth,
     validPropPrice, propBlockReasons, propPaperLean, buildPropsSummary, applyPropsSummaryToUi, formatPropsKpiSplit, formatPropsSummaryLine, formatPropsStatusDetail, formatCommonV3Status, propPlayableSide,
     computePropBiasDiagnostic,     propBiasFamily, primaryPropBlockReason, computePropsFunnel, formatPropsFunnelLine, formatPropsBlockedBreakdown, PROP_FUNNEL_BLOCK_ORDER, PROP_REASON_LABELS, isFutureQuote, isStaleQuoteBlocked, PROP_STALE_QUOTE_MAX_MIN,
-    Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey,
+    Z95, T95, clamp, rotr32, finite, hasNum, clampProb, logit, sigmoid, normKey, canonicalLeagueKey,
     impliedProb, validAmericanOdds, validOdds, validImpliedProb, resolveCacheTtlForUrl, decimalFromAmerican, americanFromProb, blendLogit,
     brier, logLoss, ece, mean, tCritical95, wilsonInterval, proportionBand, meanCi95,
     normalCdf, normalCdfPrecise, normalInv, signedPct, pairedDiffCi, powerGate, rps3, seededRng, percentile

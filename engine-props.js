@@ -811,13 +811,13 @@
     const evOver = Number.isFinite(evOverRaw) ? evOverRaw * 100 : null;
     const evUnder = Number.isFinite(evUnderRaw) ? evUnderRaw * 100 : null;
 
-    const bestSideByEv = (overAllowed && underAllowed)
-      ? ((evOver ?? -999) >= (evUnder ?? -999) ? "OVER" : "UNDER")
-      : (underAllowed ? "UNDER" : "OVER");
-    const bestSideProb = bestSideByEv === "OVER" ? blendedOver : blendedUnder;
-    const bestSideOdds = bestSideByEv === "OVER" ? (overAllowed ? Number(p.overOdds) : null) : (underAllowed ? Number(p.underOdds) : null);
+    const recommendedSide = (!overAllowed)
+      ? "UNDER"
+      : (!underAllowed ? "OVER" : (blendedOver >= blendedUnder ? "OVER" : "UNDER"));
+    const bestSideProb = recommendedSide === "OVER" ? blendedOver : blendedUnder;
+    const bestSideOdds = recommendedSide === "OVER" ? (overAllowed ? Number(p.overOdds) : null) : (underAllowed ? Number(p.underOdds) : null);
     const hasChosenPrice = hasValidPropPrice(bestSideOdds);
-    const bestSideEv = (canPrice && hasChosenPrice) ? (bestSideByEv === "OVER" ? evOver : evUnder) : null;
+    const bestSideEv = (canPrice && hasChosenPrice) ? (recommendedSide === "OVER" ? evOver : evUnder) : null;
     const bestSideImp = impliedProb(hasChosenPrice ? bestSideOdds : null);
     const bestSideEdgePct = (canPrice && hasChosenPrice && Number.isFinite(bestSideImp)) ? (bestSideProb - bestSideImp) * 100 : null;
     const propProbOk = (canPrice && hasChosenPrice && Number.isFinite(bestSideEdgePct))
@@ -825,7 +825,7 @@
       : false;
 
     let signal = "PASS";
-    let sideLean = bestSideByEv;
+    let sideLean = recommendedSide;
     let chosenProb = bestSideProb;
     let bestEv = bestSideEv;
     const hasSharpAnchor = Boolean(market.sharpRef);
@@ -833,7 +833,7 @@
     // anchor exists; they stay capped at LEAN/WATCH.
     const singleBookBlocked = Boolean(row.weakSingleBook) && !hasSharpAnchor;
     if (canPrice && hasChosenPrice && Number.isFinite(bestSideEv) && bestSideEv >= minEvTh && propProbOk && !singleBookBlocked) {
-      signal = bestSideByEv;
+      signal = recommendedSide;
     }
     const effHitForRec = sideLean === "UNDER" ? row.hitRateUnderPct : row.hitRateOverPct;
     const strongHitOk = row.totalRecent > 0 ? (effHitForRec >= strongHitTh) : (chosenProb >= 0.62);
@@ -974,7 +974,7 @@
       pPush: model.probRes.pPush, pOverRaw: model.probRes.pOverRaw, pUnderRaw: model.probRes.pUnderRaw,
       ledgerEdgeHaircutProb: Number(ledgerAdj.edgeHaircutProb) || 0, ledgerKellyDampener: Number.isFinite(Number(ledgerAdj.kellyMultiplierDampener)) ? Number(ledgerAdj.kellyMultiplierDampener) : 1, ledgerFeedbackStatus: ledgerAdj.status || "default",
       mcOverProb: model.mcOverProb, posteriorOverProb: model.posteriorOverProb, posteriorCi: model.posteriorCi, propKelly, posteriorSd: Number((Number.isFinite(postSd) ? postSd : 0.04).toFixed(4)), posteriorSdInput, breakEvenProb, edgePct: hasModelData ? edgePct : null, confidenceLabel: hasModelData ? confidenceLabel : null,
-      nvOver, marketFairProb: Number.isFinite(marketFairProb) ? Number(marketFairProb.toFixed(6)) : null, marketFairOver: Number.isFinite(nvOver) ? Number(clampProb(Number(nvOver)).toFixed(6)) : null, marketFairUnder: Number.isFinite(nvOver) ? Number(clampProb(1 - Number(nvOver)).toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
+      nvOver: hasBothOdds ? nvOver : null, marketFairProb: (hasBothOdds && Number.isFinite(marketFairProb)) ? Number(marketFairProb.toFixed(6)) : null, marketFairOver: (hasBothOdds && Number.isFinite(nvOver)) ? Number(clampProb(Number(nvOver)).toFixed(6)) : null, marketFairUnder: (hasBothOdds && Number.isFinite(nvOver)) ? Number(clampProb(1 - Number(nvOver)).toFixed(6)) : null, fairOverProb: (hasBothOdds && Number.isFinite(nvOver)) ? Number(clampProb(Number(nvOver)).toFixed(6)) : null, fairUnderProb: (hasBothOdds && Number.isFinite(nvOver)) ? Number(clampProb(1 - Number(nvOver)).toFixed(6)) : null, blendedOverProb: (hasBothOdds && Number.isFinite(blendedOver)) ? Number(Number(blendedOver).toFixed(6)) : null, blendedUnderProb: (hasBothOdds && Number.isFinite(blendedUnder)) ? Number(Number(blendedUnder).toFixed(6)) : null, modelRawProb: hasModelData ? Number(modelRawProb.toFixed(6)) : null, lowSample: Boolean(row.lowSample), propStatusBadge, rSpecific: row.rSpecific, offeredLine: row.line, espnCalibrated: row.hasProfile, playRec: displayPlayRec, fairOdds: hasModelData ? effectiveFairOdds : null,
       blendedOver: hasModelData ? blendedOver : null, blendedUnder: hasModelData ? blendedUnder : null, chosenProb: hasModelData ? chosenProb : null, modelPct: hasModelData ? modelPct : null, hitRate: hasModelData ? effectiveHitRate : null, sampleLabel: hasModelData ? sampleLabel : "", signal, sideLean,
       propBookCount: row.propBookCount, quoteAgeMin: row.quoteAgeMin, evQuality: row.evQuality, evQualityLabel: row.evQualityLabel, weakEv: !row.isOut && (row.weakSingleBook || row.weakStaleQuote), hasSharpAnchor: Boolean(market.sharpRef), primaryBlockReason, blockReason, blockReasons, paperLean, paperBlocked, dataSourceLabel: row.dataSourceLabel, teammateUsageBoostPct: Number(row.teammateUse.usageBoostPct) || 0, scratchedTeammates: Number(row.teammateUse.scratchedTeammates) || 0,
       contextMeta: { oppDefMult: Number(row.oppDefMult.toFixed(3)), paceMult: Number(row.paceMult.toFixed(3)), homeMult: Number(row.homeMult.toFixed(3)), starterMult: Number(row.starterMult.toFixed(3)), injMult: Number(row.injMult.toFixed(3)), usageBoost: Number(row.usageShock.toFixed(3)), usageRedistributionPct: Number(row.teammateUse.usageBoostPct) || 0, oppTeam: row.oppTeamName }, injuryBadge, lineupBadge, evPct: hasModelData && Number.isFinite(bestEv) ? Number(bestEv.toFixed(1)) : null, recentVals: row.profile?.recentVals || [], recentHomeAway: Array.isArray(row.profile?.recentHomeAway) ? row.profile.recentHomeAway : [], homeAwaySplit: buildRecentHomeAwaySplit(row.profile, row.line),

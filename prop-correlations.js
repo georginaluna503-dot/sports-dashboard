@@ -68,8 +68,8 @@
   }
 
   // pools: Map pairKey -> {a,b, weightedR, weight, n, samples, playersSet}
-  function addPair(pool, a, b, r, n, playerKey) {
-    const key = pairKey(a, b);
+  function addPair(pool, a, b, r, n, playerKey, sport) {
+    const key = `${String(sport || "unknown").toLowerCase()}|${pairKey(a, b)}`;
     const ma = normMarket(a), mb = normMarket(b);
     const [first, second] = ma <= mb ? [ma, mb] : [mb, ma];
     if (!pool.has(key)) pool.set(key, { a: first, b: second, weightedR: 0, weight: 0, n: 0, samples: 0, players: new Set(), rs: [] });
@@ -112,6 +112,7 @@
     const players = entriesOf(src);
     let usedPlayers = 0;
     for (const [pKey, pl] of players) {
+      const sport = String(pKey).includes("|") ? String(pKey).split("|")[0] : "unknown";
       const stats = pl && pl.stats ? pl.stats : pl;
       const sEntries = entriesOf(stats);
       const marketSeries = [];
@@ -131,7 +132,7 @@
           if (!ov) continue;
           const r = pearson(ov.xs, ov.ys);
           if (r === null) continue;
-          addPair(pool, A.market, B.market, r, ov.n, pKey);
+          addPair(pool, A.market, B.market, r, ov.n, pKey, sport);
         }
       }
     }
@@ -147,18 +148,21 @@
     for (const p of (Array.isArray(props) ? props : [])) {
       if (!p || typeof p !== "object") continue;
       const player = String(p.player || p.playerName || p.name || "").trim().toLowerCase();
+      const sport = String(p.sport || "unknown").toLowerCase();
       const market = p.market || p.statType || p.propType || "";
       if (!player || !market) continue;
       const recent = Array.isArray(p.recentVals) ? p.recentVals : (Array.isArray(p.recentValues) ? p.recentValues : null);
       if (!recent || recent.length < minOverlap) continue;
-      if (!byPlayer.has(player)) byPlayer.set(player, new Map());
-      const map = byPlayer.get(player);
+      const playerKey = `${sport}|${player}`;
+      if (!byPlayer.has(playerKey)) byPlayer.set(playerKey, new Map());
+      const map = byPlayer.get(playerKey);
       const key = normMarket(market);
       if (!map.has(key)) map.set(key, { market: String(market), series: [...recent] });
       else if (recent.length > map.get(key).series.length) map.set(key, { market: String(market), series: [...recent] });
     }
     let usedPlayers = 0;
-    for (const [player, map] of byPlayer.entries()) {
+    for (const [playerKey, map] of byPlayer.entries()) {
+      const sport = String(playerKey).split("|")[0];
       const list = [...map.values()];
       if (list.length < 2) continue;
       usedPlayers++;
@@ -174,7 +178,7 @@
           if (xs.length < minOverlap) continue;
           const r = pearson(xs, ys);
           if (r === null) continue;
-          addPair(pool, list[i].market, list[j].market, r, xs.length, player);
+          addPair(pool, list[i].market, list[j].market, r, xs.length, playerKey, sport);
         }
       }
     }

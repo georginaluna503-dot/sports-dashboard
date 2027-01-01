@@ -36,6 +36,8 @@
       persistDataSettings,
       idbReadPayload,
       idbWritePayload,
+      idbReadSbrSnapshot,
+      sbrOdds,
       loadDataCache,
       logTerminal,
       ratingStore,
@@ -188,6 +190,33 @@
             propsStore.setProps(dedupePropsList([...sharpRows, ...kept]));
           }
           if (state && !state.sharpFeed) state.sharpFeed = cachedFeed;
+        }
+      } catch (_) {}
+      // Hydrate the last good SBR snapshot (< 6 hours old) before network work so
+      // the first paint shows SBR coverage with an honest cached timestamp.
+      try {
+        const snap = typeof idbReadSbrSnapshot === "function" ? await idbReadSbrSnapshot() : null;
+        const fetchedAt = Number(snap && snap.fetchedAt) || 0;
+        if (snap && fetchedAt > 0 && Date.now() - fetchedAt < 6 * 3600 * 1000) {
+          const so = sbrOdds || (typeof window !== "undefined" && window.SbrOdds) || (typeof globalThis !== "undefined" && globalThis.SbrOdds) || null;
+          if (so && typeof so.applySbrSnapshot === "function") {
+            const res = so.applySbrSnapshot(snap, scoresStore.getScores(), { nowMs: Date.now() });
+            if (Array.isArray(res.props) && res.props.length) {
+              const kept = propsStore.getProps().filter(p => p && p.sportsbook !== "SBR" && !String(p.id || "").startsWith("sbr:"));
+              propsStore.setProps(dedupePropsList([...res.props, ...kept]));
+            }
+            const counts = snap.counts && typeof snap.counts === "object" ? snap.counts : { odds: (snap.odds || []).length, props: (snap.props || []).length, models: (snap.models || []).length };
+            const ageMin = Math.max(0, Math.round((Date.now() - fetchedAt) / 60000));
+            const ageText = ageMin < 1 ? "<1m" : `${ageMin}m`;
+            state.sbrSnapshot = { fetchedAt, status: snap.status || "Synced", counts, endpointStatuses: snap.endpointStatuses || snap.statuses || null, cached: true };
+            state.syncHealth = { ...(state.syncHealth && typeof state.syncHealth === "object" ? state.syncHealth : {}), sbrResult: { ...(state.syncHealth && state.syncHealth.sbrResult && typeof state.syncHealth.sbrResult === "object" ? state.syncHealth.sbrResult : {}), fetchedAt, status: snap.status || "Synced", counts, endpointStatuses: snap.endpointStatuses || snap.statuses || null, cached: true, hydratedAt: Date.now() } };
+            if (state.providerSync && state.providerSync.sbrWorker) {
+              const statusMap = snap.status === "Synced" ? "ok" : (snap.status === "Degraded" ? "warn" : "warn");
+              state.providerSync.sbrWorker = { status: statusMap, detail: `cached ${ageText} ago · odds ${Number(counts.odds) || 0} · props ${Number(counts.props) || 0} · models ${Number(counts.models) || 0}` };
+            }
+            logTerminal("CACHE", `Hydrated SBR snapshot (cached ${ageText} ago: ${res.matched || 0} games matched, ${Array.isArray(res.props) ? res.props.length : 0} props).`);
+            hasCache = true;
+          }
         }
       } catch (_) {}
       if (hasCache) {

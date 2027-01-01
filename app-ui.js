@@ -29,7 +29,6 @@
     escapeHtml, getSportEmoji, fmtOdds, fmtSpread, parseOddsSortable, cmpNullableOdds, cmpNullableNum,
     parseSafeDate, getGameTimeMs, fmtGameDateTime, debounce, yyyymmddOffset
   } = stateTools;
-
   const statusTools = window.AppUiStatus.createStatusTools(wire({
     state, ALL_ESPN_LEAGUES, escapeHtml
   }));
@@ -65,7 +64,7 @@
     extractBetBetterArray, parseBetBetterProps, recordClientOddsSnapshots,
     dedupeGamesList, dedupePropsList, dedupeProvidersList, dedupeFuturesList,
     sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, hydrateSettingsFromCache,
-    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, flushDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, updateCacheUi, getClientClvSummary, recordSummaryMetrics, loadDurableLedger,
+    hydrateDataSettingsFromStorage, persistDataSettings, queueSecretPersistence, hydrateSecureSecrets, saveDataCache, flushDataCache, loadDataCache, clearDataCache, idbReadPayload, idbWritePayload, idbReadSbrSnapshot, idbWriteSbrSnapshot, updateCacheUi, getClientClvSummary, recordSummaryMetrics, loadDurableLedger,
     getSummaryMetrics, hydrateSummaryMetrics
   } = DF;
 
@@ -104,7 +103,7 @@
   const syncCenter = window.AppUiSyncCenter.createSyncCenter(wire({
     state, sbrOdds: window.SbrOdds, aggregateMultiBookProviders, isGameConcluded,
     runWithRequestSlot: EHO.runWithRequestSlot, renderAll, renderDataSourcesTab,
-    renderProviderSyncBadge, logTerminal, queueSecretPersistence
+    renderProviderSyncBadge, logTerminal, queueSecretPersistence, idbWriteSbrSnapshot
   }));
 
   const modalTools = window.AppUiModals.createModalTools(wire({
@@ -151,18 +150,18 @@
 
   const hydrateTools = window.AppUiHydrate.createHydrateTools(wire({
     buildTeamAndPropFeatureStore, canonicalTeamKey, dedupeGamesList, dedupePropsList, loadDurableLedger,
-    cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSecureSecrets, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, idbWritePayload, loadDataCache, logTerminal,
+    cacheStore, feedsStore, hydrateDataSettingsFromStorage, hydrateSecureSecrets, hydrateSettingsFromCache, hydrateSummaryMetrics, persistDataSettings, idbReadPayload, idbWritePayload, idbReadSbrSnapshot, loadDataCache, logTerminal,
     propsStore, providersStore, ratingStore, rebuildSpforgeAgg, rebuildTeamInjuriesFromStore, recoverLedgerWal,
     stripEspnLeaderSamplesFromPlayerStats,
-    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state
+    renderAll, runEspnCalibration, sanitizeCachedGame, sanitizeCachedProp, sanitizeCachedBetBetterPrediction, scoresStore, seedRatingsFromGames, state, sbrOdds: window.SbrOdds
   }));
 
   const waitForKpiStable = async (ms = 30000) => { try { if (QE && typeof QE.whenMatchupsEvalIdle === "function") await Promise.race([QE.whenMatchupsEvalIdle(), new Promise(r => setTimeout(r, ms))]); } catch (_) {} };
   const refreshTools = window.AppUiRefresh.createRefreshTools(wire({
     autoGradeBetLedger, buildTeamAndPropFeatureStore, commitFinalKpiSnapshot, dedupeFuturesList, dedupePropsList,
     cacheStore, dedupeProvidersList, evaluateAllProps, evaluateAllPropsAsync, feedsSyncTools, flushDataCache, getClientClvSummary, getRequestLimiterStats: EHO.getRequestLimiterStats, hydrateSummaryMetrics, hydrateTools, logTerminal,
-    oddsSyncTools, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
-    renderAll, renderAllBatched, commitSnapshot: () => { try { renderAll(); } catch (_) {} }, waitForKpiStable, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, setPropsSyncBadge,
+    oddsSyncTools, aggregateMultiBookProviders, propsStore, providersStore, recordClientOddsSnapshots, refreshAllTrackedPlayers,
+    renderAll, renderAllBatched, commitSnapshot: () => { try { renderAll(); } catch (_) {} }, waitForKpiStable, renderProviderSyncBadge, resetRequestLimiterStats: EHO.resetRequestLimiterStats, runEspnCalibration, saveDataCache, scoreboardSyncTools, setPropsSyncBadge, idbWriteSbrSnapshot, sbrOdds: window.SbrOdds,
     scoresStore, seedRatingsFromGames, setSyncStatus, setSyncPhase, setTerminalProgress, settingsStore, state
   }));
   const { refreshFromEspn, refreshOddsOnly, initDashboardData, getIsRefreshing } = refreshTools;

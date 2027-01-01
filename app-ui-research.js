@@ -333,13 +333,14 @@
       ? `${roiAfterSlip.meanPct >= 0 ? "+" : ""}${num(roiAfterSlip.meanPct, 2)}%` : null;
     const netUnitsTxt = slipNetUnits !== null ? `${slipNetUnits >= 0 ? "+" : ""}${num(slipNetUnits, 2)}u` : null;
     const _diagClvN = fwdDiag ? (fwdDiag.byTimeToKickoff || []).reduce((s, d) => s + (Number(d.n) || 0), 0) : 0;
+    const _diagClvPaired = fwdDiag ? (fwdDiag.byTimeToKickoff || []).reduce((s, d) => s + (Number(d.clvN) || 0), 0) : 0;
     const _diagClvMean = _diagClvN > 0 && fwdDiag
       ? (fwdDiag.byTimeToKickoff || []).reduce((s, d) => s + (Number(d.meanSharpClvPct) || 0) * (Number(d.n) || 0), 0) / _diagClvN
       : null;
     const clvTxt = clv.n > 0
       ? `${clv.meanPct >= 0 ? "+" : ""}${num(clv.meanPct, 2)}% (n=${clv.n}${clv.ciLow !== null && clv.ciHigh !== null ? `, 95% CI ${num(clv.ciLow, 2)} to ${num(clv.ciHigh, 2)}` : ""})`
       : (_diagClvN > 0 && _diagClvMean !== null
-        ? `${_diagClvMean >= 0 ? "+" : ""}${num(_diagClvMean, 2)}% (n=${_diagClvN} settled)`
+        ? `${_diagClvMean >= 0 ? "+" : ""}${num(_diagClvMean, 2)}% (n=${_diagClvPaired} paired / ${_diagClvN} settled)`
         : "No game-level closing odds matched yet (player-prop closes are tracked separately)");
     const sharpClvCi = Boolean(sharpClv && sharpClv.ciLow !== null && sharpClv.ciLow !== undefined && sharpClv.ciHigh !== null && sharpClv.ciHigh !== undefined);
     const clvCi = Boolean(sharpClvCi || (clv && clv.ciLow !== null && clv.ciLow !== undefined && clv.ciHigh !== null && clv.ciHigh !== undefined));

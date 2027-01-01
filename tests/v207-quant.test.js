@@ -23,10 +23,10 @@ function loadQuantEngine() {
 
 test("v2.0.7 version label and bundle cache bust are bumped", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  assert.ok(html.includes("Version: QuantEngine v2.0.11-quant"));
+  assert.ok(html.includes("Version: QuantEngine v2.0.12-quant"));
   assert.ok(html.includes('app.bundle.js?v='));
   assert.ok(!html.includes("v=81c605b5b910"), "old bundle hash must be replaced");
-  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.11-quant"'));
+  assert.ok(fs.readFileSync(path.join(root, "quant-engine.js"), "utf8").includes('version: "2.0.12-quant"'));
   assert.ok(fs.readFileSync(path.join(root, "app-ui-state.js"), "utf8").includes("props-eval-v4"));
 });
 
