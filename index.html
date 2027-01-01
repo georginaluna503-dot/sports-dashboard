@@ -2288,11 +2288,11 @@ body.light-theme #marketsTableWrap table tbody tr:nth-child(even) td:first-child
   </div>
 
 <!-- APP_BUNDLE_START -->
-<script defer src="./app.bundle.js?v=7231dde00b1d"></script>
+<script defer src="./app.bundle.js?v=5d7fddc2f06c"></script>
 <!-- APP_BUNDLE_END -->
 <script>
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("./sw.js?v=7231dde00b1d").then((reg) => {
+    navigator.serviceWorker.register("./sw.js?v=5d7fddc2f06c").then((reg) => {
       if (reg && reg.periodicSync && typeof reg.periodicSync.register === "function") {
         reg.periodicSync.register("clv-snapshot-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
       }

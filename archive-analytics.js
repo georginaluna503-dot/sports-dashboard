@@ -454,6 +454,7 @@
     const byKey = {};
     for (const st of stats.values()) {
       const transSamples = st.leadMoves + st.coMoves + st.followMoves;
+      if (st.leadMoves > transSamples) st.leadMoves = transSamples;
       const leadRate = transSamples ? st.leadMoves / transSamples : null;
       const followRate = transSamples ? st.followMoves / transSamples : null;
       const closingAgreeRate = st.closingMoves ? st.closingAgree / st.closingMoves : null;
@@ -682,7 +683,7 @@
         if (homeTotal <= 0 || awayTotal <= 0) add("TEAM_TOTAL_IMPOSSIBLE", "error", `Implied team totals are invalid (home ${homeTotal.toFixed(1)}, away ${awayTotal.toFixed(1)})`, "spread-total");
       }
     }
-    if (pMarketHome !== null && spread !== null && SD_SPREAD[sport]) {
+    if (pMarketHome !== null && spread !== null && SD_SPREAD[sport] && sport !== "soccer") {
       const pSpread = normCdf((-spread) / SD_SPREAD[sport]);
       const diff = Math.abs(pSpread - pMarketHome);
       const maxDiff = ML_SPREAD_MAX_DIFF[sport] || 0.16;
