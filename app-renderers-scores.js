@@ -425,7 +425,7 @@
         standingsBox.innerHTML = visibleBlocks.map(b => b.groups.slice(0, 4).map(grp => `
           <div class="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
             <div class="flex items-center justify-between bg-slate-900 px-3 py-2 text-xs font-semibold text-white">
-              <span>${escapeHtml(b.league)} · ${escapeHtml(grp.name)}</span>
+              <span>${escapeHtml(b.league)}${grp.name && grp.name !== b.league ? ` · ${escapeHtml(grp.name)}` : ""}</span>
               <span class="text-[10px] text-slate-400">${grp.rows.length} teams</span>
             </div>
             <table class="w-full text-left text-xs">
@@ -433,7 +433,7 @@
                 <tr>
                   <th class="px-3 py-1.5">#</th>
                   <th class="px-2 py-1.5">Team</th>
-                  <th class="px-2 py-1.5 whitespace-nowrap text-right">W-L</th>
+                  <th class="px-2 py-1.5 whitespace-nowrap text-right">${/soccer/i.test(String(b.sportCat || "")) || /soccer/i.test(String(b.league || "")) ? "W-L-D" : "W-L"}</th>
                   <th class="px-2 py-1.5 text-right">Win%</th>
                   <th class="px-2 py-1.5 text-right">Diff</th>
                   <th class="px-3 py-1.5 text-right">Elo</th>
@@ -580,6 +580,7 @@
         // Hide Pinnacle and every Pinnacle-backed Sharp Feed quote/CLOSE row.
         if (hidePinnacle && (isSharpFeedBook || isPinnacleQuote(b) || bookLabel === "Pinnacle Odds")) { hiddenPinnacleRows++; continue; }
         provNames.add(bookLabel);
+        if (b.providerName && b.providerName !== bookLabel) provNames.add(b.providerName);
         if (isSharpFeedBook && g.sharpBenchmark && g.sharpBenchmark.eventKey) {
           displayedSharpEventKeys.add(String(g.sharpBenchmark.eventKey));
         }
@@ -626,6 +627,7 @@
       const providerName = String(ev.provider || "Pinnacle");
       const bookLabel = oddsBookLabel(providerName);
       provNames.add(bookLabel);
+      if (providerName && providerName !== bookLabel) provNames.add(providerName);
       oddsRows.push({
         gameId: "",
         startTimestamp: startMs,

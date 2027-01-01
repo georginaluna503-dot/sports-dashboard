@@ -332,6 +332,9 @@
           <td class="px-3 py-3 tabular-nums" data-label="Win & Draw">
             ${(() => {
               const ml = mlProbView(m);
+              if (/\bTBD\b/i.test(String(m.away || "")) || /\bTBD\b/i.test(String(m.home || ""))) {
+                return `<span class="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-semibold text-slate-400">Matchup TBD</span>`;
+              }
               if (ml.home === null && ml.away === null) {
                 return `<span class="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-semibold text-slate-400">Model —</span>
                 <div class="mt-0.5 text-[10px] text-slate-400">${escapeHtml(m.away)} Model — · Mkt ${pctText(ml.mktAway)} · ${escapeHtml(m.home)} Model — · Mkt ${pctText(ml.mktHome)}</div>`;

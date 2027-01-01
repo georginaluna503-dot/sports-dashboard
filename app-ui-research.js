@@ -302,6 +302,7 @@
     const espnClv = (ev && ev.clv) || { n: 0, meanPct: null, ciLow: null, ciHigh: null };
     const sharpClv = (ev && ev.sharpClv) || { n: 0, meanPct: null, ciLow: null, ciHigh: null };
     const clv = sharpClv.n > 0 ? sharpClv : espnClv;
+    const fwdDiag = ev && ev.diagnostics;
     const useSharpClv = sharpClv.n > 0;
     const roiAfterSlip = ev && ev.roiAfterSlippage && ev.roiAfterSlippage.n > 0 ? ev.roiAfterSlippage : null;
     const slipPct = Number.isFinite(Number(ev && ev.gates && ev.gates.slippagePct)) ? Number(ev.gates.slippagePct) : 0.5;
@@ -331,9 +332,15 @@
     const netRoiTxt = roiAfterSlip && roiAfterSlip.meanPct !== null && roiAfterSlip.meanPct !== undefined
       ? `${roiAfterSlip.meanPct >= 0 ? "+" : ""}${num(roiAfterSlip.meanPct, 2)}%` : null;
     const netUnitsTxt = slipNetUnits !== null ? `${slipNetUnits >= 0 ? "+" : ""}${num(slipNetUnits, 2)}u` : null;
+    const _diagClvN = fwdDiag ? (fwdDiag.byTimeToKickoff || []).reduce((s, d) => s + (Number(d.n) || 0), 0) : 0;
+    const _diagClvMean = _diagClvN > 0 && fwdDiag
+      ? (fwdDiag.byTimeToKickoff || []).reduce((s, d) => s + (Number(d.meanSharpClvPct) || 0) * (Number(d.n) || 0), 0) / _diagClvN
+      : null;
     const clvTxt = clv.n > 0
       ? `${clv.meanPct >= 0 ? "+" : ""}${num(clv.meanPct, 2)}% (n=${clv.n}${clv.ciLow !== null && clv.ciHigh !== null ? `, 95% CI ${num(clv.ciLow, 2)} to ${num(clv.ciHigh, 2)}` : ""})`
-      : "No game-level closing odds matched yet (player-prop closes are tracked separately)";
+      : (_diagClvN > 0 && _diagClvMean !== null
+        ? `${_diagClvMean >= 0 ? "+" : ""}${num(_diagClvMean, 2)}% (n=${_diagClvN} settled)`
+        : "No game-level closing odds matched yet (player-prop closes are tracked separately)");
     const sharpClvCi = Boolean(sharpClv && sharpClv.ciLow !== null && sharpClv.ciLow !== undefined && sharpClv.ciHigh !== null && sharpClv.ciHigh !== undefined);
     const clvCi = Boolean(sharpClvCi || (clv && clv.ciLow !== null && clv.ciLow !== undefined && clv.ciHigh !== null && clv.ciHigh !== undefined));
     const clvReasons = (Array.isArray(evidence.reasons) ? evidence.reasons : []).filter(r => !(clvCi && /^CLV 95% CI unavailable/.test(String(r))));
@@ -343,7 +350,6 @@
       ? `<div class="mt-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] tabular-nums text-indigo-100"><strong>PLAYER PROP CLOSES</strong> · frozen pregame closes ${Number(propClosesInfo.count) || 0}${propClosesFamilies ? ` · ${esc(propClosesFamilies)}` : ""}</div>`
       : "";
     const evReasons = clvReasons.length ? clvReasons.join("; ") : "Sample floor and positive Brier and CLV confidence gates are satisfied.";
-    const fwdDiag = ev && ev.diagnostics;
     const diagRow = (d) => `<tr><td class="px-2 py-1 text-slate-300">${esc(d.key)}</td><td class="px-2 py-1 text-right">${d.n}</td><td class="px-2 py-1 text-right ${d.meanSharpClvPct > 0 ? "text-emerald-300" : "text-slate-300"}">${d.meanSharpClvPct !== null ? `${d.meanSharpClvPct >= 0 ? "+" : ""}${num(d.meanSharpClvPct, 2)}%` : "—"}</td><td class="px-2 py-1 text-right ${d.meanLogLossEdge > 0 ? "text-emerald-300" : "text-slate-300"}">${d.meanLogLossEdge !== null ? `${d.meanLogLossEdge >= 0 ? "+" : ""}${num(d.meanLogLossEdge, 4)}` : "—"}</td><td class="px-2 py-1 text-right">${d.beatClosePct !== null ? `${num(d.beatClosePct, 1)}%` : "—"}</td></tr>`;
     const fwdDiagHtml = fwdDiag
       ? `<div class="mt-2 rounded-lg border border-[#2F3139] bg-slate-950/50 p-2" data-forward-diagnostics="1"><div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Read-only forward diagnostics · edge by time to kickoff and league</div><div class="overflow-x-auto"><table class="w-full text-left text-[11px] tabular-nums"><thead class="text-[10px] uppercase text-slate-500"><tr><th class="px-2 py-1">Bucket / League</th><th class="px-2 py-1 text-right">Settled</th><th class="px-2 py-1 text-right">Sharp CLV</th><th class="px-2 py-1 text-right">LL edge vs close</th><th class="px-2 py-1 text-right">Beat close</th></tr></thead><tbody>${(fwdDiag.byTimeToKickoff || []).slice(0, 4).map(diagRow).join("")}${(fwdDiag.byLeague || []).slice(0, 8).map(diagRow).join("")}</tbody></table></div></div>`

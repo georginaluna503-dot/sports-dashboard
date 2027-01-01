@@ -431,7 +431,7 @@
     let priorRate = rawRate;
     if (Number.isFinite(Number(sp?.curSeasonAvg)) && Number.isFinite(Number(mp?.curSeasonAvg)) && Number(mp.curSeasonAvg) > 0) priorRate = Number(sp.curSeasonAvg) / Number(mp.curSeasonAvg);
     const rateShrink = (count * rawRate + 5 * priorRate) / (count + 5);
-    return Number(rateShrink.toFixed(3));
+    return Number(clamp(rateShrink, 0, 1).toFixed(3));
   }
   function parseQuoteTimestampMs(raw) {
     if (raw === null || raw === undefined || raw === "") return 0;

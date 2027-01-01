@@ -527,9 +527,10 @@
         psdNote = `Correlation matrix check (${markets.length} markets): ${mat.projected ? "non-PSD input projected to nearest PSD" : "positive semi-definite"}.`;
       } catch (_) {}
     }
+    const _humanizeMarket = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()).replace(/\s+And\s+/g, " + ");
     const rows = pairs.slice(0, 24).map(p => [
-      `<span class="font-mono text-[11px] text-white">${esc(p.a)}</span>`,
-      `<span class="font-mono text-[11px] text-white">${esc(p.b)}</span>`,
+      `<span class="font-mono text-[11px] text-white">${esc(_humanizeMarket(p.a))}</span>`,
+      `<span class="font-mono text-[11px] text-white">${esc(_humanizeMarket(p.b))}</span>`,
       `<span class="font-semibold ${p.r >= 0 ? "text-emerald-300" : "text-rose-300"}">${Number(p.r) >= 0 ? "+" : ""}${Number(p.r).toFixed(3)}</span>`,
       `<span class="text-slate-400">${Number(p.rawR) >= 0 ? "+" : ""}${Number(p.rawR).toFixed(3)}</span>`,
       String(p.n),

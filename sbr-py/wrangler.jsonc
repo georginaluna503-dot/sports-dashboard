@@ -1,0 +1,25 @@
+{
+  "name": "sbr-py",
+  "main": "src/entry.py",
+  "compatibility_date": "2026-12-21",
+  "compatibility_flags": ["python_workers", "disable_python_external_sdk"],
+  "workers_dev": true,
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sbr_py",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "SBR_LEAGUES": "basketball/nba,football/nfl,baseball/mlb,hockey/nhl",
+    "SBR_MAX_LEAGUES_PER_RUN": "3",
+    "MODELING_DATA_LIMIT": "500",
+    "PY_SBR_ENDPOINT": "https://ms.production-us-east-1.bookmakersreview.com/ms-odds-v2/odds-v2-service",
+    "SERVICE_NAME": "sbr-py"
+  }
+}
