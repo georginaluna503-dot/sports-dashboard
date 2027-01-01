@@ -269,7 +269,7 @@ describe("Calibration module", () => {
     assert.equal(result.probCal.fitCount, 1);
     assert.equal(result.probCal.holdoutCount, 0);
     assert.equal(result.probCal.evaluationScope, C.EVALUATION_SCOPES.IN_SAMPLE);
-    assert.equal(result.probCal.sourceLabel, "ESPN (1G · 0S)");
+    assert.equal(result.probCal.sourceLabel, "ESPN Archive + Live (1G · 0S)");
 
     const kept = C.runEspnCalibration({ ratingStore, scores: [], isGameConcluded: () => true });
     assert.equal(kept.changed, false);

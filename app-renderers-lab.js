@@ -775,9 +775,9 @@
       ${labRow("Calibration Source", `${escapeHtml(cal.sourceLabel || _CAL.DEFAULT_SOURCE_LABEL)} (IRLS)`, "text-slate-200")}
       ${labRow("Calibration Target", escapeHtml(calTargetLabel), "text-amber-300")}
       ${labRow("Evaluation Scope", escapeHtml(calScopeLabel), calScopeInfo.outOfSample ? "text-emerald-300" : "text-slate-300")}
-      ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).slice(0, 4).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); return `${k.slice(0, 3).toUpperCase()}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
+      ${labRow("Per-Sport Calibration", Object.entries(ratingStore.calibration.bySport || {}).map(([k]) => { const p = _CAL.getActiveCalibrationParams(ratingStore.calibration, k); const code = ({ basketball: "BKB", baseball: "BSB", hockey: "HOC", tennis: "TEN", soccer: "SOC", football: "FOO" })[String(k).toLowerCase()] || String(k).slice(0, 3).toUpperCase(); return `${code}:T=${p.temp.toFixed(2)}/b=${p.bias >= 0 ? "+" : ""}${p.bias.toFixed(2)}`; }).join(" · ") || "Global Fallback", "text-cyan-300")}
       ${labRow("Sim Engines", "footballsim · fbsimcore · basket-sim · ZenGM", "text-fuchsia-300")}
-      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "2.0.10-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
+      ${labRow("Active Engine", `v${escapeHtml(window.QuantEngine?.version || "2.0.11-quant")} · Per-Sport Cal · Convex QP (PSD)`, "text-violet-300")}
     `;
     const btForBuckets = state.backtestResults && typeof state.backtestResults === "object" ? state.backtestResults : {};
     const evBucketData = Array.isArray(btForBuckets.evBuckets) ? btForBuckets.evBuckets : [];

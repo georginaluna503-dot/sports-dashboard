@@ -1103,7 +1103,7 @@
     }
     calibration.bySport = bySport;
     calibration.sigmaBySport = sigmaBySport;
-    const sourceLabel = `ESPN (${samples.length}G · ${Object.keys(bySport).length}S)`;
+    const sourceLabel = `ESPN Archive + Live (${samples.length}G · ${Object.keys(bySport).length}S)`;
     const gatePassed = meta
       ? (meta.passed && evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE)
       : (evaluationScope === EVALUATION_SCOPES.OUT_OF_SAMPLE && holdSamples.length >= 10 && samples.length >= 30);

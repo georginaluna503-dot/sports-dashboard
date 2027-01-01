@@ -365,7 +365,7 @@
       if (Math.abs(det) < 1e-10) break;
       const dT = (hBB * gT - hTB * gB) / det;
       const dB = (hTT * gB - hTB * gT) / det;
-      temp = clamp(temp - dT, 0.35, 2.5);
+      temp = clamp(temp - dT, 0.70, 2.5);
       bias = clamp(bias - dB, -0.75, 0.75);
       if (Math.abs(dT) < 1e-6 && Math.abs(dB) < 1e-6) break;
     }

@@ -298,6 +298,13 @@
     const issues = Object.entries(sync)
       .filter(([, v]) => v && /^(warn|error|fail|failed|offline|degraded|degrad|attention|needs\s*attention)$/i.test(String(v.status || "").toLowerCase().replace(/\s+/g, " ")))
       .map(([k]) => names[k] || k);
+    // Reflect partial ESPN feeds (e.g. 23/26) as degraded even when status is ok.
+    for (const [k, v] of Object.entries(sync)) {
+      if (!v || !/^espn/i.test(k)) continue;
+      const detail = String(v.detail || "");
+      const m = detail.match(/(\d+)\s*\/\s*(\d+)/);
+      if (m && Number(m[1]) < Number(m[2]) && !issues.includes(names[k] || k)) issues.push(`${names[k] || k} ${m[1]}/${m[2]}`);
+    }
     const sharpH = state.syncHealth && state.syncHealth.sharp;
     if (sharpH && sharpH.status === "warn" && !issues.includes(names.sharpFeed)) issues.push(names.sharpFeed);
     const workerH = state.syncHealth && state.syncHealth.worker;
