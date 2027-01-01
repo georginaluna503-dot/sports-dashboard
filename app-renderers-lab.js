@@ -231,7 +231,7 @@
         { kind: "Database", name: "Browser IndexedDB (SportsAnalyticsDB)", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${((Number(state.lastIdbBytes) || 0) / 1024).toFixed(1)} KB IndexedDB cache (all local stores) · ${state.scores.length} games · props ${pipelineText}` },
         { kind: "Database", name: "Browser localStorage", status: state.lastUpdated ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${(state.betLedger || []).length} ledger picks · settings and token envelopes` },
         { kind: "Database", name: "Neon Postgres (sharp feed)", status: workerH ? ((workerD1?.ok !== false) && sharpHealth.status !== "warn" ? "ok" : "warn") : "idle", last: atText(workerD1?.lastRun?.finishedAt || 0), detail: workerH ? `storage ${workerD1?.storage || "—"} · durable ${workerD1?.durable ? "yes" : "no"} · last run ${workerD1?.lastRun ? (workerD1.lastRun.ok !== false ? "ok" : "warn") : "none"} · sharp ${sharpHealth.code}${sharpHealth.code !== "OK" ? ` · reason: ${sharpHealth.reasons.join(", ") || "needs attention"}` : ""}` : "Health not checked" },
-        { kind: "Database", name: "Neon Postgres", status: dvH ? (dvH.ok && (!dvH.lastRun || dvH.lastRun.ok) ? "ok" : "warn") : "idle", last: atText(dvH?.lastRun?.finishedAt), detail: dvH ? `storage ${dvH.storage || "—"} · ${Number(dvH.lastRun?.gameCount) || 0} games · ${Number(dvH.lastRun?.leaguesOk) || 0} leagues ok` : "Health not checked" },
+
         { kind: "Database", name: "Local CLV & odds archive", status: snapshotCount + archiveCount > 0 ? "ok" : "idle", last: atText(state.lastUpdated), detail: `${snapshotCount} pregame snapshots · ${archiveCount} archived odds records` }
       ];
       const allRows = [...sourceRows, ...databaseRows];

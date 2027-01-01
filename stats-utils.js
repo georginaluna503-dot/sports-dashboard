@@ -388,10 +388,15 @@
     if (d1Run && d1Run.ok === false) reasons.push("D1 last run failed");
     if (opts.checkEmpty !== false && events.length === 0) reasons.push("0 events");
     if (fresh === 0) reasons.push("0 fresh quotes");
+    if (events.length > 0) {
+      const ratio = fresh / events.length;
+      if (ratio < 0.6) reasons.push(`fresh ${fresh}/${events.length} (${(ratio * 100).toFixed(1)}% < 60%)`);
+    }
+    if (newestQuoteAgeMin !== null && newestQuoteAgeMin > 15) reasons.push(`newest ${newestQuoteAgeMin}m > 15m`);
+    // Do not mark degraded solely because historical quotes are old.
     const status = feedStatus === "error" ? "error" : (reasons.length ? "warn" : "ok");
-    // One clean degraded-mode label for the badge; keep the full list in details.
     const details = reasons.slice();
-    const cleanReasons = reasons.length ? [`Sharp feed degraded${fresh === 0 ? " · no fresh quotes" : ""}`] : [];
+    const cleanReasons = reasons.length ? reasons.slice() : [];
     return { status, code: status.toUpperCase(), degraded: status !== "ok", freshCount: fresh, eventCount: events.length, transitions, reasons: cleanReasons, details, oldestQuoteTs, newestQuoteTs, oldestQuoteAgeMin, newestQuoteAgeMin };
   }
 

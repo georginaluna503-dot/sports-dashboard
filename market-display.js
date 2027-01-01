@@ -37,7 +37,7 @@
   }
 
   const BOOK_ALIASES = {
-    draftkings: "DraftKings", draftkingssportsbook: "DraftKings",
+    draftkings: "DraftKings", draftkingssportsbook: "DraftKings", draftkingsdataverse: "DraftKings", draftkings_dataverse: "DraftKings",
     bet365: "Bet 365", bet365sportsbook: "Bet 365",
     espnbet: "ESPN BET", williamhill: "William Hill",
     caesars: "Caesars", caesarssportsbooknj: "Caesars",

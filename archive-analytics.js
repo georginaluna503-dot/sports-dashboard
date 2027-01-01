@@ -388,6 +388,7 @@
     }
 
     let transitions = 0;
+    const seenTransitions = new Set();
     for (const [eventId, ev] of events.entries()) {
       // Snapshot transitions.
       ev.snapshots.sort((a, b) => a.ts - b.ts);
@@ -410,6 +411,9 @@
         }
         const significant = deltas.filter(d => Math.abs(d.delta) >= moveThresholdProb);
         if (!significant.length) continue;
+        const transitionKey = `${eventId}|${cur.ts}`;
+        if (seenTransitions.has(transitionKey)) continue;
+        seenTransitions.add(transitionKey);
         transitions++;
         const leader = significant.slice().sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
         const dir = Math.sign(leader.delta);
