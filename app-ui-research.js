@@ -8,7 +8,8 @@
   "use strict";
   const _rc = () => (typeof globalThis !== "undefined" && globalThis.RendererCore) || (typeof require === "function" ? require("./renderer-core.js") : null);
   const esc = (s) => _rc().escapeHtmlStrict(s);
-  const num = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d));
+  const cleanZero = (n, d) => (Math.abs(n) < 0.5 * Math.pow(10, -d) ? 0 : n);
+  const num = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : cleanZero(Number(v), d).toFixed(d));
   const pct = (v, d = 1, signed = false) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : `${signed && Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(d)}%`);
   const el = (id) => _rc().getEl(id);
   const setHtml = (id, html) => { const e = el(id); if (e && "innerHTML" in e) e.innerHTML = html; };

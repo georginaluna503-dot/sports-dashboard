@@ -564,7 +564,8 @@
     let hiddenPinnacleRows = 0;
     const isPinnacleQuote = (obj) => /pinnacle|sharp\s*feed/i.test(`${obj?.providerName || obj?.provider || obj?.book || obj?.bookLabel || obj?.sportsbook || ""}`);
     const displayedSharpEventKeys = new Set();
-    const oddsBookLabel = (name) => /^pinnacle$/i.test(String(name || "").trim()) ? "Pinnacle Odds" : String(name || "");
+    const MD = (typeof MarketDisplay !== "undefined" && MarketDisplay) || (typeof window !== "undefined" && window.MarketDisplay) || (typeof globalThis !== "undefined" && globalThis.MarketDisplay) || null;
+    const oddsBookLabel = (name) => { const raw = String(name || "").trim(); if (!raw) return ""; return MD && typeof MD.canonicalBookName === "function" ? (MD.canonicalBookName(raw) || raw) : (/^pinnacle$/i.test(raw) ? "Pinnacle Odds" : raw); };
     const feedState = state.sharpFeed && typeof state.sharpFeed === "object" ? state.sharpFeed : null;
     const sharpFeedSourceLabel = "Pinnacle sharp feed";
     for (const g of state.scores) {
@@ -647,6 +648,14 @@
         apiSource: sharpFeedSourceLabel,
         sharpFeed: true
       });
+    }
+    // Futures rows can carry books (for example ESPN BET) that have no game odds row today.
+    for (const f of (Array.isArray(state.futures) ? state.futures : [])) {
+      for (const e of (Array.isArray(f && f.entries) ? f.entries : [])) {
+        const rawSb = e && (e.sportsbook || e.book || e.provider || e.providerName);
+        const sb = oddsBookLabel(rawSb);
+        if (sb && !(hidePinnacle && /pinnacle/i.test(sb))) provNames.add(sb);
+      }
     }
     const provSel = document.getElementById("filterOddsProvider");
     const curProv = provSel.value || "ALL";

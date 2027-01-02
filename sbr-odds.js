@@ -55,6 +55,8 @@
   const WORKER_USAGE_KEY = "apexquant_sbr_worker_usage_v1";
   const catalogCache = new Map();
   const optionsCache = new Map();
+  let _sbrAuthFailedToken = null;
+  const isSbrAuthError = (msg) => /HTTP\s*(401|403)/i.test(String(msg || ""));
 
   function resetSbrCaches() {
     catalogCache.clear();
@@ -594,6 +596,9 @@
     const stats = { ok: true, requests: 0, workerRequests: 0, props: 0, error: "" };
     if (!config.enabled) return { ...stats, skipped: "disabled", props: [] };
     if (!config.workerUrl) return { ...stats, ok: false, skipped: "no-worker", props: [] };
+    const tokenKey = String(config.sbrProxyToken || config.workerToken || "");
+    if (_sbrAuthFailedToken !== null && _sbrAuthFailedToken !== tokenKey) _sbrAuthFailedToken = null;
+    if (_sbrAuthFailedToken === tokenKey) return { ...stats, ok: false, skipped: "auth", authRequired: true, error: "Auth required (HTTP 401) — enter SBR token in Providers", props: [] };
     try {
       stats.requests += 1; stats.workerRequests += 1;
       const payload = await fetchWorkerJson(`${config.workerUrl}/v1/sbr/props?limit=5000`, timeoutMs, helpers.fetch);
@@ -603,6 +608,7 @@
     } catch (err) {
       stats.ok = false;
       stats.error = err && err.message ? err.message : String(err);
+      if (isSbrAuthError(stats.error)) { stats.skipped = "auth"; stats.authRequired = true; stats.error = "Auth required (HTTP 401) — enter SBR token in Providers"; _sbrAuthFailedToken = String(config.sbrProxyToken || config.workerToken || ""); }
       return { ...stats, props: [] };
     }
   }
@@ -637,6 +643,13 @@
     const usageBefore = getWorkerUsage();
     const stats = { enabled: config.enabled, ok: true, requests: 0, workerRequests: 0, workerLimit: usageBefore.limit, workerRemaining: usageBefore.remaining, events: 0, matched: 0, updated: 0, errors: 0 };
     if (!config.enabled) { stats.skipped = "disabled"; return stats; }
+    const tokenKey = String(config.sbrProxyToken || config.workerToken || "");
+    if (_sbrAuthFailedToken !== null && _sbrAuthFailedToken !== tokenKey) _sbrAuthFailedToken = null;
+    if (_sbrAuthFailedToken === tokenKey) {
+      stats.ok = false; stats.skipped = "auth"; stats.authRequired = true;
+      stats.error = "Auth required (HTTP 401) — enter SBR token in Providers";
+      return stats;
+    }
     const list = (Array.isArray(games) ? games : []).filter(g => g && typeof g === "object" && !g.completed &&
       !(typeof helpers.isGameConcluded === "function" && helpers.isGameConcluded(g)));
     if (!list.length) { stats.skipped = "no-games"; return stats; }
@@ -671,11 +684,13 @@
           }
         } catch (err) {
           const msg = String((err && err.message) || err || "");
-          if (/HTTP\s*(401|403)/i.test(msg)) {
+          if (isSbrAuthError(msg)) {
             stats.ok = false;
-            stats.error = msg;
+            stats.error = "Auth required (HTTP 401) — enter SBR token in Providers";
             stats.skipped = "auth";
-            log("WARN", `SBR odds skipped (${msg})`, "warn");
+            stats.authRequired = true;
+            _sbrAuthFailedToken = tokenKey;
+            log("WARN", `SBR odds skipped: ${stats.error} (${msg})`, "warn");
             return stats;
           }
           log("WARN", `SBR Render worker feed skipped (${msg}); trying GraphQL fallback.`, "warn");

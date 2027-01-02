@@ -888,6 +888,7 @@
   const IDB_KEY = "dashboard_state_v1";
 
   let _idbConn = null;
+  let _idbUnavailable = false;
   let _idbWriteChain = Promise.resolve(true);
   let _idbSaveTimer = null;
   let _lastIdbWrittenRaw = "";
@@ -895,7 +896,7 @@
   function openCacheDb() {
     if (_idbConn) return Promise.resolve(_idbConn);
     return new Promise((resolve, reject) => {
-      if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
+      if (typeof indexedDB === "undefined") { _idbUnavailable = true; reject(new Error("IndexedDB unavailable")); return; }
       // Version 6 creates every shared store no matter which module opens the DB
       // first and purges the pre-v2.0.10 cache payload (stale tennis finals and
       // calibration persisted under the old cache schema).
@@ -911,16 +912,18 @@
         } catch (_) {}
       };
       req.onblocked = () => {
+        _idbUnavailable = true;
         if (_idbConn) { try { _idbConn.close(); } catch (_) {} _idbConn = null; }
       };
       req.onsuccess = () => {
         const db = req.result;
+        _idbUnavailable = false;
         db.onversionchange = () => { try { db.close(); } catch (_) {} _idbConn = null; };
         db.onclose = () => { _idbConn = null; };
         _idbConn = db;
         resolve(db);
       };
-      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+      req.onerror = () => { _idbUnavailable = true; reject(req.error || new Error("IndexedDB open failed")); };
     });
   }
   function sanitizeForIdb(obj) {
@@ -955,7 +958,21 @@
   }
   async function idbReadPayload() {
     try {
-      const db = await openCacheDb();
+      const openWithTimeout = () => Promise.race([
+        openCacheDb(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("IndexedDB open timeout")), 1500))
+      ]);
+      let db;
+      try { db = await openWithTimeout(); }
+      catch (err) {
+        if (!/timeout/i.test(String(err && err.message || err))) throw err;
+        _idbConn = null;
+        try { db = await openWithTimeout(); }
+        catch (err2) {
+          if (/timeout/i.test(String(err2 && err2.message || err2))) { _idbUnavailable = false; return null; }
+          throw err2;
+        }
+      }
       const result = await new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, "readonly");
         const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
@@ -968,6 +985,7 @@
       }
       return result || null;
     } catch (_) {
+      _idbUnavailable = true;
       _idbConn = null;
       return null;
     }
@@ -1259,7 +1277,7 @@
   function openSecretKeyDb() {
     if (_secretKeyDbPromise) return _secretKeyDbPromise;
     _secretKeyDbPromise = new Promise((resolve, reject) => {
-      if (typeof indexedDB === "undefined") { reject(new Error("IndexedDB unavailable")); return; }
+      if (typeof indexedDB === "undefined") { _idbUnavailable = true; reject(new Error("IndexedDB unavailable")); return; }
       const req = indexedDB.open(SECRET_KEY_DB, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -1839,7 +1857,7 @@
         flushPendingIdbWrite().then(ok => {
           if (ok) {
             updateCacheUi();
-            logTerminal("CACHE", `IndexedDB synced (${idbPayload.scores.length}G, ${idbPayload.props.length}P cached cap ${idbPayload.propsPipeline?.cap || 3000} of ${idbPayload.propsPipeline?.active ?? idbPayload.props.length} active / ${idbPayload.propsPipeline?.fetched ?? idbPayload.props.length} fetched, ${idbPayload.betBetterProps.length}BB, ${idbPayload.playerStats.length} players).`);
+            logTerminal("CACHE", `IndexedDB synced (${idbPayload.scores.length}G, ${idbPayload.props.length}P persisted cap ${idbPayload.propsPipeline?.cap || 3000} of ${idbPayload.propsPipeline?.active ?? idbPayload.props.length} active / ${idbPayload.propsPipeline?.fetched ?? idbPayload.props.length} fetched, ${idbPayload.betBetterProps.length}BB, ${idbPayload.playerStats.length} players).`);
           }
         });
       }, 450);
@@ -1938,7 +1956,7 @@
         Object.keys(state.marketSteamHistory || {}).length
       );
       if (!hasAny) return false;
-      logTerminal("WARN", `IndexedDB unavailable; hydrated truncated localStorage fallback (${state.scores.length}G, ${state.props.length}P).`, "warn");
+      if (_idbUnavailable) logTerminal("WARN", `IndexedDB unavailable; hydrated truncated localStorage fallback (${state.scores.length}G, ${state.props.length}P).`, "warn");
       return true;
     } catch (_) { return false; }
   }

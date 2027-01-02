@@ -245,12 +245,17 @@
           try { persisted = (await queueSecretPersistence({ unlockTyped: true })) !== false; } catch (_) { persisted = false; }
         }
       }
+      const authRequired = Boolean(stats && (stats.authRequired || skippedResult === "auth"));
+      const usage = sbrOdds && typeof sbrOdds.getWorkerUsage === "function" ? sbrOdds.getWorkerUsage() : null;
+      const callsTxt = usage ? `${requests} calls · ${Number(usage.used) || 0}/${Number(usage.limit) || 0} worker calls today` : `${requests} calls`;
       const errorText = stats && stats.error ? `: ${stats.error}` : "";
-      const detail = !ok
-        ? `Sync failed${errorText}`
-        : skippedResult
-          ? `No sync (${skippedResult})`
-          : `${matched} matched · ${updated} updated · ${requests} calls`;
+      const detail = authRequired
+        ? `Auth required (HTTP 401) — enter SBR token in Providers · ${callsTxt}`
+        : !ok
+          ? `Sync failed${errorText} · ${callsTxt}`
+          : skippedResult
+            ? `No sync (${skippedResult}) · ${callsTxt}`
+            : `${matched} matched · ${updated} updated · ${callsTxt}`;
       const detailWithPersist = persisted ? detail : `${detail} · passphrase not saved`;
       if (!persisted) status = "warn";
       state.providerSync.sbrWorker = { status, detail: detailWithPersist };
@@ -262,9 +267,11 @@
       if (typeof renderProviderSyncBadge === "function") renderProviderSyncBadge();
       logTerminal(status === "ok" ? "RES" : "WARN",
         `SBR sync ${ok ? "finished" : "failed"}: ${detailWithPersist}.`, status === "ok" ? undefined : "warn");
-      setFeedback(!ok
-        ? `SBR sync failed: ${detail}.${validated ? "" : " The passphrase was not saved."}`
-        : (persisted ? `SBR sync complete: ${detail}.` : `SBR sync complete, but the passphrase could not be saved in this browser: ${detail}.`));
+      setFeedback(authRequired
+        ? `Auth required (HTTP 401) — enter SBR token in Providers.`
+        : !ok
+          ? `SBR sync failed: ${detail}.${validated ? "" : " The passphrase was not saved."}`
+          : (persisted ? `SBR sync complete: ${detail}.` : `SBR sync complete, but the passphrase could not be saved in this browser: ${detail}.`));
       if (typeof renderAll === "function") { try { renderAll(); } catch (_) {} }
       if (typeof renderDataSourcesTab === "function") { try { renderDataSourcesTab(); } catch (_) {} }
       return { ok, detail: detailWithPersist, stats };

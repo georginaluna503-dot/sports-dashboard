@@ -624,8 +624,9 @@
       if (typeof Node === "undefined") host.textContent = emptyMsg;
       return;
     }
+    const cleanZero = (n, d) => (Math.abs(n) < 0.5 * Math.pow(10, -d) ? 0 : n);
     const fmtNum = (v, digits = 4) => (v !== null && v !== undefined && Number.isFinite(Number(v)))
-      ? Number(v).toFixed(digits) : "—";
+      ? cleanZero(Number(v), digits).toFixed(digits) : "—";
     const ci = Array.isArray(evaluation.pairedBrierImprovementCi95) ? evaluation.pairedBrierImprovementCi95 : [null, null];
     const ciText = ci[0] !== null && ci[1] !== null
       ? `[${fmtNum(ci[0])}, ${fmtNum(ci[1])}]`
